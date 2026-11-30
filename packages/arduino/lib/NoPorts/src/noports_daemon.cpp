@@ -60,9 +60,6 @@ extern "C" {
 static inline unsigned _internal_free() { return (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
 static inline unsigned _internal_largest() { return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL); }
 
-// NOPORTS_POLICY_DOMAIN_NS is defined in noports_monitor_filter.h, and
-// ATCLIENT_RPC_NS_RPCS ("__rpcs") in atclient/rpc.h
-
 // Milliseconds since boot; unlike millis() it never wraps
 static int64_t _now_ms() { return esp_timer_get_time() / 1000; }
 
