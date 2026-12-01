@@ -91,7 +91,7 @@ int main(void) {
       all_ignored = false;
     }
   }
-  check(all_ignored && d.policy.calls == 0, "13 A daemon sends no auth check for a message that is not a request");
+  check(all_ignored && d.policy.calls == 0, "13 A daemon asks no policy check about a message that is not a request");
 
   daemon_free(&d);
   daemon_init(&d, true, POLICY_CACHE_DEFAULT_SIZE);

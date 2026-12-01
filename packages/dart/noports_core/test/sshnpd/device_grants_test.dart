@@ -71,7 +71,7 @@ void main() {
 
   group('Given a daemon for "pump" with a policy service', () {
     test(
-      '13 A daemon sends no auth check for a message that is not a request',
+      '13 A daemon asks no policy check about a message that is not a request',
       () async {
         daemon.logger.logger.level = Level.ALL;
         final records = <LogRecord>[];

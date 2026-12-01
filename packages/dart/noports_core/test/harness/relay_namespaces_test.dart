@@ -96,9 +96,10 @@ void main() {
     return namespace;
   }
 
-  group('Given a caller on the new release that chooses among relays', () {
-    test('20 A caller choosing its relay uses relays.sshnp only with one that'
-        ' lists it', () async {
+  group('Given a client on the new release that picks a relay from several',
+      () {
+    test('20 A client that picks its own relay uses relays.sshnp only when the'
+        ' relay lists it', () async {
       final listing = NoPortsHarness.create();
       await listing.startRelay(
         enrollment: relayEnrollment(listing, {
@@ -175,7 +176,7 @@ void main() {
     });
   });
 
-  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw"', () {
+  group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw"', () {
     test("22 A relay's port answer lists the namespaces it serves", () async {
       final harness = NoPortsHarness.create();
       await harness.startRelay(
@@ -231,7 +232,7 @@ void main() {
     });
   });
 
-  group('Given a relay holding only "sshrvd:rw"', () {
+  group('Given a relay enrolled with only "sshrvd:rw"', () {
     test('a session request in relays.sshnp never reaches it', () async {
       final harness = NoPortsHarness.create();
       final srvd = await harness.startRelay(
