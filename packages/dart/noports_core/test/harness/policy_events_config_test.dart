@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
@@ -8,6 +9,7 @@ import 'package:noports_core/npa.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:test/test.dart';
 
+import 'fake_atserver.dart';
 import 'noports_harness.dart';
 
 /// Rules naming [daemons], answering every check with a grant.
@@ -26,6 +28,30 @@ class _Rules implements NPARequestHandler {
         message: 'allowed',
         permitOpen: ['localhost:22'],
       );
+}
+
+/// A policy service whose events config shares wait for [gate], recording
+/// the namespace of each.
+class _GatedShares extends NPAImpl {
+  _GatedShares({
+    required super.atClient,
+    required super.homeDirectory,
+    required super.handler,
+    required super.eventLoggingAtsign,
+  });
+
+  final Completer<void> gate = Completer<void>();
+  final List<String> namespaces = [];
+
+  @override
+  Future<void> shareEventLoggingConfigWithAtsigns({
+    required AtEventConfig config,
+    required List<Atsign> atSigns,
+    required String namespace,
+  }) async {
+    namespaces.add(namespace);
+    await gate.future;
+  }
 }
 
 /// Records every log line, so a test can check what was logged.
@@ -53,12 +79,15 @@ void main() {
     const policy = '@policy';
     const daemon = '@daemon';
     const other = '@other';
+    const second = '@second';
     const events = '@events';
 
     late NoPortsHarness harness;
 
     setUp(() async {
-      harness = NoPortsHarness.create(atSigns: {policy, daemon, other, events});
+      harness = NoPortsHarness.create(
+        atSigns: {policy, daemon, other, second, events},
+      );
       final listener = AtEventListenerService(
         atClient: await harness.openClient(
           events,
@@ -79,7 +108,7 @@ void main() {
           namespace: DefaultArgs.namespace,
         ),
         homeDirectory: harness.home.path,
-        handler: _Rules({daemon.toAtsign()}),
+        handler: _Rules({daemon.toAtsign(), second.toAtsign()}),
         eventLoggingAtsign: events.toAtsign(),
       )..deviceConfigsPerAtsign = 2;
       await npa.run();
@@ -87,33 +116,30 @@ void main() {
 
     /// [from] sends [policy] a heartbeat named [name], by default as its
     /// device [device] does when its grants are named for it, asking for an
-    /// events config when [needsConfig], [times] times at once.
+    /// events config when [needsConfig].
     Future<void> reportFrom(
       String device, {
       required bool needsConfig,
       String from = daemon,
       String? name,
-      int times = 1,
     }) async {
       final atClient = await harness.openClient(
         from,
         namespace: DefaultArgs.namespace,
       );
-      final key = AtKey.fromString(
-        '$policy:${name ?? 'report.$device.devices.policy.sshnp'}$from',
-      );
-      final value = jsonEncode({
-        'devicename': device,
-        if (needsConfig) 'needEventLoggingConfig': true,
-      });
-      await Future.wait([
-        for (var i = 0; i < times; i++)
-          atClient.notificationService.notify(
-            NotificationParams.forUpdate(key, value: value),
-            waitForFinalDeliveryStatus: false,
-            checkForFinalDeliveryStatus: false,
+      await atClient.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey.fromString(
+            '$policy:${name ?? 'report.$device.devices.policy.sshnp'}$from',
           ),
-      ]);
+          value: jsonEncode({
+            'devicename': device,
+            if (needsConfig) 'needEventLoggingConfig': true,
+          }),
+        ),
+        waitForFinalDeliveryStatus: false,
+        checkForFinalDeliveryStatus: false,
+      );
       await atClient.stop();
       await Future.delayed(const Duration(milliseconds: 500));
     }
@@ -190,11 +216,38 @@ void main() {
       expect(sharesIn(DefaultArgs.eventLoggingNamespace, to: other), 0);
     });
 
-    test('reports arriving together share one config', () async {
-      await reportFrom('pump', needsConfig: true, times: 2);
+    test('the same device on two Atsigns gets a config for each', () async {
+      await reportFrom('pump', needsConfig: true);
+      await reportFrom('pump', needsConfig: true, from: second);
 
       expect(sharesIn('events.logging.pump.sshnp'), 1);
+      expect(sharesIn('events.logging.pump.sshnp', to: second), 1);
     });
+
+    test(
+      'a report whose key and Atsigns are not folded gets its config',
+      () async {
+        harness.server[policy].receiveAsIs(
+          FakeNotification(
+            id: 'a-report-not-folded',
+            from: '@Daemon',
+            to: '@Policy',
+            key: '@Policy:REPORT.Pump.devices.policy.sshnp@Daemon',
+            value: jsonEncode({
+              'devicename': 'Pump',
+              'needEventLoggingConfig': true,
+            }),
+            operation: 'update',
+            messageType: 'key',
+            isEncrypted: false,
+            metadata: null,
+          ),
+        );
+        await Future.delayed(const Duration(milliseconds: 500));
+
+        expect(sharesIn('events.logging.pump.sshnp'), 1);
+      },
+    );
 
     test('a share that fails is tried again on the next report', () async {
       harness.server[daemon].unreachable = true;
@@ -270,6 +323,74 @@ void main() {
         isEmpty,
       );
       expect(logs.records.where((r) => r.level >= Level.WARNING), isEmpty);
+    });
+  });
+
+  group('Given a policy service whose events config shares are slow', () {
+    const policy = '@policy';
+    const daemon = '@daemon';
+    const events = '@events';
+
+    test('two reports for one device while a share is under way share one'
+        ' config', () async {
+      final harness = NoPortsHarness.create(atSigns: {policy, daemon, events});
+      final listener = AtEventListenerService(
+        atClient: await harness.openClient(
+          events,
+          namespace: DefaultArgs.namespace,
+        ),
+      );
+      await listener.shareEventLoggingConfigWithAtsigns(
+        config: await listener.getOrCreateConfig(
+          namespace: DefaultArgs.eventLoggingNamespace,
+          ttln: 60 * 60 * 1000,
+        ),
+        atSigns: [policy.toAtsign()],
+        namespace: DefaultArgs.eventLoggingNamespace,
+      );
+      final npa = _GatedShares(
+        atClient: await harness.openClient(
+          policy,
+          namespace: DefaultArgs.namespace,
+        ),
+        homeDirectory: harness.home.path,
+        handler: _Rules({daemon.toAtsign()}),
+        eventLoggingAtsign: events.toAtsign(),
+      );
+      await npa.run();
+      final atClient = await harness.openClient(
+        daemon,
+        namespace: DefaultArgs.namespace,
+      );
+      for (var i = 0; i < 2; i++) {
+        await atClient.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey.fromString('$policy:report.pump.devices.policy.sshnp$daemon'),
+            value: jsonEncode({
+              'devicename': 'pump',
+              'needEventLoggingConfig': true,
+            }),
+          ),
+          waitForFinalDeliveryStatus: false,
+          checkForFinalDeliveryStatus: false,
+        );
+      }
+      for (var i = 0; i < 50 && npa.namespaces.length < 2; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(
+        npa.namespaces,
+        hasLength(2),
+        reason: 'each report is waiting on a share',
+      );
+
+      npa.gate.complete();
+      await Future.delayed(const Duration(milliseconds: 200));
+
+      expect(
+        npa.namespaces.where((n) => n == 'events.logging.pump.sshnp'),
+        hasLength(1),
+      );
     });
   });
 }

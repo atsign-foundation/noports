@@ -103,6 +103,15 @@ void main() {
         {'sessionId': 's3', 'sender': '@daemon', 'device': 'valve'},
       ]);
       final pattern = RegExp(subscribedTo.single);
+      expect(
+        eventTopicsPattern(AtEventConfig(
+          atSign: '@events'.toAtsign(),
+          topic: 'ABCD1234.events.logging.sshnp',
+          ttln: 60000,
+        )).hasMatch('@events:abcd1234.events.logging.pump.sshnp@daemon'),
+        isTrue,
+        reason: 'a topic is matched folded',
+      );
       for (final key in [
         '@events:abcd1234.events.logging.sshnp@daemon',
         '@events:abcd1234.events.logging.pump.sshnp@daemon',
