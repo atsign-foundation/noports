@@ -17,7 +17,9 @@ Feature: atsc services generate makes each endpoint's services document from a f
   that endpoint and nothing else, and a caller that is an endpoint in the file
   gets one tunnel per service. The fleet file names the relay its tunnels
   use, and an access line may name another; each tunnel carries its relay,
-  and a relay's Atsign is never an endpoint's. A document also has a place
+  and a relay's Atsign is never an endpoint's. A relay is one Atsign, never
+  a list, and an access line from an Atsign outside the file names none,
+  since it makes no tunnel. A document also has a place
   for the access lines a later outage fallback will read, which this
   version leaves empty.
 
@@ -78,6 +80,16 @@ Feature: atsc services generate makes each endpoint's services document from a f
     Given the fleet file names no relay, and its access line from @hq1 device hq to @site1 device pump's sensors names none
     When "atsc services generate" runs on the fleet file
     Then it reports the line, and that no relay is named for it, and writes nothing
+
+  Scenario: A relay that names several Atsigns is a problem
+    Given the fleet file names relay "@rv1,@rv2"
+    When "atsc services generate" runs on the fleet file
+    Then it reports that a relay is one Atsign, and writes nothing
+
+  Scenario: A relay on an outside Atsign's access line is a problem
+    Given the fleet file has an access line from @oncall, which is not an endpoint in the file, naming relay @rv2
+    When "atsc services generate" runs on the fleet file
+    Then it reports the line, and that @oncall gets no tunnel, so the relay has no effect, and writes nothing
 
   Scenario: A relay whose Atsign is an endpoint's is a problem
     Given the fleet file names relay @site1, which has an endpoint in the file
