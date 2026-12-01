@@ -120,6 +120,8 @@ class SshnpdImpl
 
   static const String commandToSend = 'sshd';
 
+  static final RegExp _requestType = RegExp(r'^[a-z0-9_]+$');
+
   AuthChecker? authChecker;
 
   late final Map<String, dynamic> pingResponse;
@@ -503,6 +505,15 @@ class SshnpdImpl
           // convert to lower case as the latest AtClient converts notification
           // keys to lower case when received
           .toLowerCase();
+
+      // NOTE: only a single-label message type names a request.
+      if (!_requestType.hasMatch(messageType)) {
+        logger.warning(
+          'Ignoring $messageType from ${notification.from},'
+          ' which is not a request',
+        );
+        return;
+      }
 
       NPAAuthCheckResponse auth = await authCheck(notification);
       if (!auth.authorized) {
