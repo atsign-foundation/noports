@@ -111,7 +111,8 @@ void main() {
         homeDirectory: harness.home.path,
         handler: _Rules({daemon.toAtsign(), second.toAtsign()}),
         eventLoggingAtsign: events.toAtsign(),
-      )..deviceConfigsPerAtsign = 2;
+        deviceConfigsPerAtsign: 2,
+      );
       await npa.run();
     });
 

@@ -37,9 +37,8 @@ class NPAImpl
   final Set<String> _sharedElcWith = {};
 
   /// The most devices of one Atsign this service shares a per-device events
-  /// config with.
-  @visibleForTesting
-  int deviceConfigsPerAtsign = 1000;
+  /// config with, per run of the service.
+  final int deviceConfigsPerAtsign;
 
   /// The devices, by Atsign, this service has shared a per-device events
   /// config with.
@@ -57,6 +56,7 @@ class NPAImpl
     required this.homeDirectory,
     required this.handler,
     required this.eventLoggingAtsign,
+    @visibleForTesting this.deviceConfigsPerAtsign = 1000,
   }) {
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
