@@ -82,13 +82,15 @@ void main() {
   /// A relay whose atClient authenticates as enrollment `e1` holding
   /// [grants], whose session locks go to [locks], and which has read its
   /// grants when [learnt]. [listEnrollments], when given, answers the
-  /// relay's `enroll:list` instead; [retryInterval] replaces how long it
-  /// waits to read unreadable grants again.
+  /// relay's `enroll:list` instead; [retryInterval] and [grantsTimeout]
+  /// replace how long it waits to read unreadable grants again, and for a
+  /// read to answer.
   Future<_Relay> relay({
     Map<String, dynamic> grants = const {'sshrvd': 'rw', 'relays.sshnp': 'rw'},
     FakeLockStore? locks,
     Future<List<Enrollment>> Function()? listEnrollments,
     Duration? retryInterval,
+    Duration? grantsTimeout,
     bool learnt = true,
   }) async {
     final atClient = MockAtClient();
@@ -146,6 +148,7 @@ void main() {
     if (retryInterval != null) {
       srvd.servedNamespacesRetryInterval = retryInterval;
     }
+    if (grantsTimeout != null) srvd.ownGrantsTimeout = grantsTimeout;
     await srvd.init();
     addTearDown(srvd.portPair.close);
     addTearDown(srvd.stop);
@@ -180,26 +183,31 @@ void main() {
       );
 
   /// A session request from @alice to @bob's device [device], sent in
-  /// [namespace].
+  /// [namespace], with [changes] made to its fields; a null change removes
+  /// the field.
   AtNotification requestPorts({
     String device = 'pump',
     String namespace = 'sshrvd',
     bool multipleAcksOk = true,
+    Map<String, Object?> changes = const {},
   }) => notification(
-    '$device.request_ports.$namespace',
+    '${device.isEmpty ? '' : '$device.'}request_ports.$namespace',
     '@alice',
-    jsonEncode({
-      'sessionId': sessionId,
-      'atSignA': '@alice',
-      'atSignB': '@bob',
-      'clientNonce': 'client nonce',
-      'authenticateSocketA': false,
-      'authenticateSocketB': false,
-      'relayAuthMode': RelayAuthMode.escr.name,
-      'relayAuthAesKey': 'relay auth key',
-      'only443': false,
-      'multipleAcksOk': multipleAcksOk,
-    }),
+    jsonEncode(
+      {
+        'sessionId': sessionId,
+        'atSignA': '@alice',
+        'atSignB': '@bob',
+        'clientNonce': 'client nonce',
+        'authenticateSocketA': false,
+        'authenticateSocketB': false,
+        'relayAuthMode': RelayAuthMode.escr.name,
+        'relayAuthAesKey': 'relay auth key',
+        'only443': false,
+        'multipleAcksOk': multipleAcksOk,
+        ...changes,
+      }..removeWhere((_, value) => value == null),
+    ),
   );
 
   /// A logging config for the session from [from], naming [device].
@@ -369,6 +377,18 @@ void main() {
       });
     });
 
+    test('a read that does not answer is given up on', () async {
+      final srvd = await relay(
+        learnt: false,
+        grantsTimeout: const Duration(milliseconds: 50),
+        listEnrollments: () => Completer<List<Enrollment>>().future,
+      );
+
+      await srvd.learnServedNamespaces();
+
+      expect(srvd.servedNamespaces, ['sshrvd']);
+    });
+
     test('it reads them again until it can', () async {
       var reads = 0;
       final srvd = await relay(
@@ -430,6 +450,168 @@ void main() {
         await Future.delayed(const Duration(milliseconds: 100));
 
         expect(reads, 1);
+      },
+    );
+  });
+
+  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw",'
+      ' answering in "relays.sshnp"', () {
+    test('it refuses a request in "relays.sshnp" in "relays.sshnp"', () async {
+      for (final changes in [
+        {'clientNonce': null},
+        {'only443': true},
+        {
+          'only443': true,
+          'authenticateSocketA': true,
+          'authenticateSocketB': true,
+        },
+      ]) {
+        sent = [];
+        final srvd = await relay();
+
+        await srvd.notificationHandler(
+          requestPorts(namespace: 'relays.sshnp', changes: changes),
+        );
+
+        expect(
+          keyOf(sent.single),
+          '@alice:nack.$sessionId.relays.sshnp@relay',
+          reason: '$changes',
+        );
+        expectNamedInFull(sent.single);
+      }
+    });
+
+    test('it answers a discover in "relays.sshnp" in "relays.sshnp"', () async {
+      final srvd = await relay();
+
+      await srvd.notificationHandler(discover('relays.sshnp'));
+
+      expect(keyOf(sent.single), '@alice:discover_response.relays.sshnp@relay');
+      expectNamedInFull(sent.single);
+    });
+
+    test('it needs write on each relay key shape to serve a namespace', () {
+      expect(SrvdImpl.relayKeysIn('relays.sshnp'), [
+        'device.request_ports.relays.sshnp',
+        'device.auth_modes.relays.sshnp',
+        'discover_request.relays.sshnp',
+        'logging.session.device.sessions.relays.sshnp',
+        'session.relays.sshnp',
+        'nack.session.relays.sshnp',
+        'discover_response.relays.sshnp',
+        'session.session_mutexes.relays.sshnp',
+      ]);
+    });
+  });
+
+  group('Given a relay reading the keys it is sent', () {
+    AtNotification sentAs(
+      String key, {
+      String from = '@alice',
+      String to = '@relay',
+    }) => AtNotification(
+      'notif-id',
+      key,
+      from,
+      to,
+      DateTime.now().millisecondsSinceEpoch,
+      'key',
+      true,
+      value: '{}',
+    );
+
+    test('the sender and recipient are compared folded', () async {
+      final srvd = await relay();
+
+      final fromFolded = srvd.relayKeyOf(
+        sentAs('@relay:pump.request_ports.sshrvd@alice', from: '@Alice'),
+      );
+      final toFolded = srvd.relayKeyOf(
+        sentAs('@relay:pump.request_ports.sshrvd@alice', to: '@Relay'),
+      );
+
+      expect(fromFolded?.messageType, 'request_ports');
+      expect(toFolded?.topic, ['pump']);
+    });
+
+    test(
+      'a relay namespace that does not end the key is not read as one',
+      () async {
+        final srvd = await relay();
+
+        expect(
+          srvd.relayKeyOf(
+            sentAs('@relay:x.request_ports.sshrvd@alice.y@alice'),
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test('a request or auth modes naming no device is well formed', () async {
+      final srvd = await relay();
+
+      for (final key in [
+        '@relay:request_ports.sshrvd@alice',
+        '@relay:auth_modes.sshrvd@alice',
+        '@relay:request_ports.relays.sshnp@alice',
+        '@relay:auth_modes.relays.sshnp@alice',
+      ]) {
+        expect(
+          srvd.wellFormedRequest(sentAs(key), throwIfFalse: false),
+          isTrue,
+          reason: key,
+        );
+      }
+    });
+
+    test('a sessions message is well formed only as logging, naming a valid'
+        ' device in "relays.sshnp"', () async {
+      final srvd = await relay();
+
+      for (final key in [
+        '@relay:other.$sessionId.sessions.sshrvd@bob',
+        '@relay:other.$sessionId.pump.sessions.relays.sshnp@bob',
+        '@relay:logging.$sessionId.${'a' * 37}.sessions.relays.sshnp@bob',
+      ]) {
+        expect(
+          srvd.wellFormedRequest(
+            sentAs(key, from: '@bob'),
+            throwIfFalse: false,
+          ),
+          isFalse,
+          reason: key,
+        );
+      }
+    });
+
+    test('only a request naming one device gives a device name', () async {
+      final srvd = await relay();
+
+      expect(
+        srvd.deviceNameFromRequestKey(
+          sentAs('@relay:request_ports.sshrvd@alice'),
+        ),
+        isNull,
+      );
+      expect(
+        srvd.deviceNameFromRequestKey(
+          sentAs('@relay:pump.auth_modes.sshrvd@alice'),
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'a request naming no device starts a session with no device name',
+      () async {
+        final srvd = await relay();
+
+        await srvd.notificationHandler(requestPorts(device: ''));
+
+        expect(srvd.sessions[sessionId], isNotNull);
+        expect(srvd.sessions[sessionId]!.deviceName, isNull);
       },
     );
   });

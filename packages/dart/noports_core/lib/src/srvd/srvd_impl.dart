@@ -304,6 +304,10 @@ class SrvdImpl
   @visibleForTesting
   Duration servedNamespacesRetryInterval = const Duration(minutes: 5);
 
+  /// How long the relay waits for its grants to be read.
+  @visibleForTesting
+  Duration ownGrantsTimeout = const Duration(seconds: 30);
+
   /// The keys a relay reads or writes in relay namespace [namespace], one of
   /// each shape.
   static List<String> relayKeysIn(String namespace) => [
@@ -325,7 +329,7 @@ class SrvdImpl
   Future<void> learnServedNamespaces() async {
     final Map<String, String>? grants;
     try {
-      grants = await ownGrants(atClient).timeout(const Duration(seconds: 30));
+      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
     } catch (e) {
       logger.warning(
         'Serving ${Srvd.namespace} alone: this relay\'s grants could not be'
