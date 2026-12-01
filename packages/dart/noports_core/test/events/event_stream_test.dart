@@ -13,6 +13,7 @@ void main() {
   group('Given npevents listening on its event topic', () {
     late StreamController<AtNotification> notifications;
     late AtEventListenerService events;
+    late List<String> subscribedTo;
     final config = AtEventConfig(
       atSign: '@events'.toAtsign(),
       topic: 'abcd1234.events.logging.sshnp',
@@ -21,13 +22,17 @@ void main() {
 
     setUp(() {
       notifications = StreamController<AtNotification>.broadcast();
+      subscribedTo = [];
       final notificationService = MockNotificationService();
       when(
         () => notificationService.subscribe(
           regex: any(named: 'regex'),
           shouldDecrypt: any(named: 'shouldDecrypt'),
         ),
-      ).thenAnswer((_) => notifications.stream);
+      ).thenAnswer((i) {
+        subscribedTo.add(i.namedArguments[#regex] as String);
+        return notifications.stream;
+      });
       final atClient = MockAtClient();
       when(() => atClient.notificationService).thenReturn(notificationService);
       events = AtEventListenerService(atClient: atClient);
@@ -35,9 +40,10 @@ void main() {
 
     tearDown(() => notifications.close());
 
-    AtNotification event(String from, Object? payload) => AtNotification(
+    AtNotification event(String from, Object? payload, {String? topic}) =>
+        AtNotification(
           Uuid().v4(),
-          '@events:${config.topic}$from',
+          '@events:${topic ?? config.topic}$from',
           from,
           '@events',
           1,
@@ -78,6 +84,59 @@ void main() {
           '@daemon', {'sessionId': 's3', 'state': 'done', 'sender': '@other'}));
 
       expect(jsonDecode(await printed)['sender'], '@daemon');
+    });
+
+    test('22 The events receiver records both topics', () async {
+      final printed = events.getJsonStream(config).take(3).toList();
+      await pumpEventQueue();
+
+      notifications
+        ..add(event('@daemon', {'sessionId': 's1'}))
+        ..add(event('@daemon', {'sessionId': 's2'},
+            topic: 'abcd1234.events.logging.pump.sshnp'))
+        ..add(event('@daemon', {'sessionId': 's3'},
+            topic: 'ABCD1234.events.logging.Valve.sshnp'));
+
+      expect([for (final p in await printed) jsonDecode(p)], [
+        {'sessionId': 's1', 'sender': '@daemon'},
+        {'sessionId': 's2', 'sender': '@daemon', 'device': 'pump'},
+        {'sessionId': 's3', 'sender': '@daemon', 'device': 'valve'},
+      ]);
+      final pattern = RegExp(subscribedTo.single);
+      for (final key in [
+        '@events:abcd1234.events.logging.sshnp@daemon',
+        '@events:abcd1234.events.logging.pump.sshnp@daemon',
+      ]) {
+        expect(pattern.hasMatch(key), isTrue, reason: key);
+      }
+      for (final key in [
+        '@events:abcd1234.events.logging.ab.cd.sshnp@daemon',
+        '@events:abcd1234.events.logging.${'a' * 37}.sshnp@daemon',
+        '@events:other123.events.logging.sshnp@daemon',
+        '@events:abcd1234xevents.logging.sshnp@daemon',
+        '@events:abcd1234.events.logging.pump.sshnpx@daemon',
+        '@events:abcd1234.events.logging.sshnp.pump@daemon',
+      ]) {
+        expect(pattern.hasMatch(key), isFalse, reason: key);
+      }
+    });
+
+    test('a topic of one label has no device-named form', () async {
+      final oneLabel = AtEventConfig(
+        atSign: '@events'.toAtsign(),
+        topic: 'abcd1234',
+        ttln: 60000,
+      );
+      final pattern = eventTopicsPattern(oneLabel);
+
+      expect(pattern.firstMatch('@events:abcd1234@daemon')?.groupCount, 0);
+      expect(pattern.hasMatch('@events:abcd1234.pump@daemon'), isFalse);
+
+      final printed = events.getJsonStream(oneLabel).first;
+      await pumpEventQueue();
+      notifications.add(event('@daemon', {'sessionId': 's1'}, topic: 'abcd1234'));
+
+      expect(jsonDecode(await printed), {'sessionId': 's1', 'sender': '@daemon'});
     });
 
     test(

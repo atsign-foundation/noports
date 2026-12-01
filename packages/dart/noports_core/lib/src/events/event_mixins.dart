@@ -6,6 +6,8 @@ import 'package:at_base2e15/at_base2e15.dart';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
+import 'package:noports_core/src/common/validation_utils.dart'
+    show sshnpDeviceNameRegex;
 import 'package:archive/archive.dart';
 
 final GetRequestOptions _gro = GetRequestOptions()..useRemoteAtServer = true;
@@ -86,24 +88,33 @@ mixin AtEventListener on AtClientBindings {
     }
   }
 
-  /// Each event on [elc]'s topic as a JSON object, with a `sender` field
-  /// naming the atSign that sent it; payloads that aren't JSON objects are
-  /// skipped.
+  /// Each event on [elc]'s topic, or on the topic a device names itself in,
+  /// as a JSON object, with a `sender` field naming the atSign that sent it
+  /// and, for a device-named topic, a `device` field naming the device;
+  /// payloads that aren't JSON objects are skipped.
   Stream<String> getJsonStream(AtEventConfig elc) async* {
-    logger.info('Subscribing to ${elc.topicListenRegex}');
+    final RegExp topics = eventTopicsPattern(elc);
+    logger.info('Subscribing to ${topics.pattern}');
     Stream<AtNotification> stream = subscribe(
-      regex: elc.topicListenRegex.toLowerCase(),
+      regex: topics.pattern,
       shouldDecrypt: true,
     );
     await for (final n in stream) {
       if (n.value == null) {
         continue;
       }
+      final RegExpMatch? match = topics.firstMatch(n.key.toLowerCase());
+      final String? device =
+          match != null && match.groupCount > 0 ? match.group(1) : null;
       try {
         final event = AtEventEnvelope.fromJson(
           jsonDecode(n.value!),
         ).atEventPayload;
-        yield jsonEncode({...event, 'sender': n.from.toAtsign()});
+        yield jsonEncode({
+          ...event,
+          'sender': n.from.toAtsign(),
+          if (device != null) 'device': device,
+        });
       } catch (e) {
         logger.shout('Skipping event from ${n.from}: $e');
       }
@@ -317,3 +328,18 @@ class AtEventEnvelope {
 enum CompressionScheme { none, zlib }
 
 enum EncodingScheme { base64, base2e15 }
+
+/// The pattern an event key matches when it is sent on [elc]'s topic, or on
+/// the topic a device names itself in, the topic with the device's name
+/// before its last label, as `<rand>.events.logging.<device>.sshnp`; group 1
+/// is that device's name. A topic of one label has no device-named form.
+RegExp eventTopicsPattern(AtEventConfig elc) {
+  final String topic = elc.topic.toLowerCase();
+  final int lastDot = topic.lastIndexOf('.');
+  if (lastDot < 1) return RegExp('${RegExp.escape(topic)}@');
+  return RegExp(
+    '${RegExp.escape(topic.substring(0, lastDot))}'
+    '\\.(?:($sshnpDeviceNameRegex)\\.)?'
+    '${RegExp.escape(topic.substring(lastDot + 1))}@',
+  );
+}
