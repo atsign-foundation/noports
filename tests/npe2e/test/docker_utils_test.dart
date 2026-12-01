@@ -174,5 +174,19 @@ void main() {
         const Duration(seconds: 60),
       ]);
     });
+
+    test('a failed build keeps its last 600 lines', () async {
+      final (_, error) = await _run(
+        () => buildImageWithRetries(
+          'img',
+          _Builds([1], lines: 700).call,
+          pauses: const [],
+        ),
+      );
+
+      expect('$error', contains('\nattempt 1 line 102\n'));
+      expect('$error', isNot(contains('\nattempt 1 line 101\n')));
+      expect('$error', contains('attempt 1 stderr'));
+    });
   });
 }

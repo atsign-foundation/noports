@@ -83,6 +83,10 @@ const List<Duration> imageBuildPauses = [
   Duration(seconds: 60),
 ];
 
+/// How many of its last lines a failed build's output keeps: enough for a
+/// CMake download failure, whose report runs to about 500 lines.
+const int imageBuildOutputLines = 600;
+
 /// Runs [build] until it exits 0, at most once more than there are [pauses],
 /// waiting each pause in turn between attempts. Each failed attempt but the
 /// last prints its last [tailLines] lines of output; when the last attempt
@@ -92,7 +96,7 @@ Future<void> buildImageWithRetries(
   final Future<Process> Function() build, {
   final String context = '',
   final List<Duration> pauses = imageBuildPauses,
-  final int tailLines = 200,
+  final int tailLines = imageBuildOutputLines,
 }) async {
   final int attempts = pauses.length + 1;
   for (int attempt = 1;; attempt++) {
