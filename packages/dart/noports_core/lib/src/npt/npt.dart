@@ -324,6 +324,13 @@ class _NptImpl extends NptBase
   /// Shared setup log for [run] and [runInline]
   /// returns [localRvPort]
   Future<int> _preRun() async {
+    final String? hostProblem =
+        UnixSocket.hostProblem(params.localHost) ??
+        UnixSocket.hostProblem(params.remoteHost);
+    if (hostProblem != null) {
+      throw SshnpError(hostProblem);
+    }
+
     /// Ensure that npt is initialized
     await callInitialization();
 

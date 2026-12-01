@@ -195,6 +195,12 @@ class SshnpdImpl
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
     }
+    for (final String entry in permitOpen) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw ArgumentError('Invalid --permit-open entry $problem');
+      }
+    }
     logger.hierarchicalLoggingEnabled = true;
 
     if (sshKeyPermissionsLeavingOutFrom(sshPublicKeyPermissions).fromLeftOut) {
@@ -229,6 +235,7 @@ class SshnpdImpl
       },
       'authModes': RelayAuthMode.values.map((c) => c.name).toList(),
       'allowedServices': permitOpen,
+      'unixSockets': unixSockets,
       'npCpVersion': DaemonFeature.latestVersion.toString(),
       'publicSigningKeyUri': publicSigningKeyUri,
     };
@@ -608,7 +615,9 @@ class SshnpdImpl
         message:
             'Approved without policy check;'
             ' client atSign $clientAtsign is a manager of this daemon',
-        permitOpen: ['*:*'],
+        // No wildcard permits a unix socket, so a manager is granted, by
+        // name, each one which this daemon permits
+        permitOpen: ['*:*', ...permitOpen.where(UnixSocket.isUnixHost)],
       );
     }
 
@@ -952,7 +961,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req, perClient: true)) {
+    if (!_permittedToOpen(auth.permitOpen, req)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1032,12 +1041,13 @@ class SshnpdImpl
   ///
   /// [po] is the daemon's own list unless [perClient], when it is the list
   /// which this client is authorized for
-  bool _permittedToOpen(
-    List<String> po,
-    dynamic req, {
-    bool perClient = false,
-  }) {
+  bool _permittedToOpen(List<String> po, dynamic req) {
     if (req is NptSessionRequest) {
+      final String? hostProblem = UnixSocket.hostProblem(req.requestedHost);
+      if (hostProblem != null) {
+        logger.warning('denied: $hostProblem');
+        return false;
+      }
       if (UnixSocket.isUnixHost(req.requestedHost)) {
         if (!unixSockets) {
           logger.warning(
@@ -1046,12 +1056,11 @@ class SshnpdImpl
           );
           return false;
         }
-        // Exact path only: no wildcard in the daemon's list permits a unix
-        // socket
+        // Exact path only: no wildcard, in the daemon's list or in the one
+        // the client was granted, permits a unix socket
         return UnixSocket.permittedExitPath(
               po,
               req.requestedHost,
-              anythingMeansUnixToo: perClient,
               onDenied: (why) => logger.warning('unix socket denied: $why'),
             ) !=
             null;

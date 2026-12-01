@@ -687,6 +687,60 @@ void main() {
         ),
       )).permitOpen;
 
+  group('Given a service and a group', () {
+    test('when a service ACL names a unix socket by its exact path, then it is'
+        ' stored and the client is granted it', () async {
+      final c = callbacks();
+      final ids = await putPolicy(c);
+
+      await putRule(c, 'ServiceACL', {
+        'serviceId': ids['dev'],
+        'clientGroupId': ids['admins'],
+        'permitOpen': 'unix:/run/docker.sock',
+      });
+
+      expect(await permitOpenFor('@alice'), contains('unix:/run/docker.sock'));
+    });
+
+    test('when a service ACL could never match a socket, or is of a kind npp'
+        ' does not know, then it is refused and nothing is stored', () async {
+      final c = callbacks();
+      final ids = await putPolicy(c);
+      final before = cache.serviceACLs.length;
+
+      for (final permitOpen in [
+        'unix:/run/*.sock',
+        'unix:/run/../run/docker.sock',
+        r'npipe:\\.\pipe\docker_engine',
+      ]) {
+        final response = await putValue(c, 'ServiceACL', {
+          'serviceId': ids['dev'],
+          'clientGroupId': ids['admins'],
+          'permitOpen': permitOpen,
+        });
+
+        expect(response.respType, AtRpcRespType.error, reason: permitOpen);
+        expect(response.message, contains('Invalid permitOpen'));
+      }
+      expect(cache.serviceACLs, hasLength(before));
+      expect(await permitOpenFor('@alice'), isNot(contains(startsWith('np'))));
+    });
+
+    test('when a service ACL is for a host called unix, then it is stored',
+        () async {
+      final c = callbacks();
+      final ids = await putPolicy(c);
+
+      await putRule(c, 'ServiceACL', {
+        'serviceId': ids['dev'],
+        'clientGroupId': ids['admins'],
+        'permitOpen': 'unix:22',
+      });
+
+      expect(await permitOpenFor('@alice'), contains('unix:22'));
+    });
+  });
+
   group('Given a client who is a member of two groups', () {
     test('when the client is deleted, then its memberships are deleted with it'
         ' and both groups remain', () async {

@@ -12,8 +12,26 @@ import 'package:posix/posix.dart' show chmod;
 /// - entry (client) side: the local host the srv binds
 /// - exit (daemon) side: the requested host the srv connects to, which must
 ///   be listed exactly, as `unix:<path>`, in permit-open
+///
+/// The grammar of a host, and of a permit-open entry, is:
+/// - `unix:/<rest of an absolute path>` is a unix socket, and everything
+///   after `unix:` is its path, colons included
+/// - anything else which starts `<scheme>:/` or `<scheme>:\` is an endpoint
+///   of a kind this version does not know (`npipe:` is reserved for Windows
+///   named pipes) and is refused, never read as a host and a port
+/// - everything else is a network host, or `host:port`. No host name has a
+///   `/` in it, so a host which is called `unix` (`unix:22`, `unix:*`) is
+///   not mistaken for a socket.
 class UnixSocket {
   static const String scheme = 'unix:';
+
+  /// What a host or permit-open entry naming a unix socket starts with.
+  static const String _absolute = '$scheme/';
+
+  static final RegExp _schemed = RegExp(r'^([A-Za-z][A-Za-z0-9+.-]*):[/\\]');
+
+  /// Longest path any platform can bind; see [maxPathBytes].
+  static const int _maxPathBytesAnywhere = 107;
 
   /// Mode of a directory this code creates to hold entry sockets, and of the
   /// entry sockets themselves: owner only.
@@ -29,7 +47,58 @@ class UnixSocket {
 
   /// Whether [host] names a unix socket rather than a network host.
   static bool isUnixHost(String? host) =>
-      host != null && host.startsWith(scheme);
+      host != null && host.startsWith(_absolute);
+
+  /// Why [host] can be neither a unix socket nor a network host, or null
+  /// when it can be one of them.
+  static String? hostProblem(String? host) {
+    if (host == null || isUnixHost(host)) return null;
+    if (host.startsWith(scheme)) {
+      return '$host : the path of a unix socket must be absolute';
+    }
+    final String? other = _schemed.firstMatch(host)?.group(1);
+    if (other != null) {
+      return '$host : "$other:" endpoints are not supported,'
+          ' only host:port and $scheme<absolute path>';
+    }
+    return null;
+  }
+
+  /// Why the permit-open [entry] could never permit anything, or null when
+  /// it is a `host:port` or a well-formed `unix:<path>`.
+  ///
+  /// This is the same on every platform, so that a policy service may check
+  /// a rule for a daemon which runs on another one. It looks only at the
+  /// text: whether the path is a socket, and free of symlinks, is something
+  /// only the daemon it is for can tell.
+  static String? ruleProblem(String entry) {
+    if (!isUnixHost(entry)) {
+      final String? other = _schemed.firstMatch(entry)?.group(1);
+      return other == null
+          ? null
+          : '$entry : "$other:" endpoints are not supported,'
+                ' only host:port and $scheme<absolute path>';
+    }
+    final String socketPath = pathOf(entry);
+    if (socketPath.contains('\u0000')) {
+      return '$entry : the path contains a NUL';
+    }
+    if (socketPath.contains('*') || socketPath.contains('?')) {
+      return '$entry : a unix socket is permitted by its exact path,'
+          ' wildcards are not supported';
+    }
+    final List<String> parts = socketPath.split('/').sublist(1);
+    if (parts.any((p) => p.isEmpty || p == '.' || p == '..')) {
+      return '$entry : the path must be the exact path of the socket,'
+          " with no '.', '..', '//' or trailing '/'";
+    }
+    final int length = utf8.encode(socketPath).length;
+    if (length > _maxPathBytesAnywhere) {
+      return '$entry : the path is $length bytes,'
+          ' the most any platform can use is $_maxPathBytesAnywhere';
+    }
+    return null;
+  }
 
   /// `unix:<path>` for [socketPath]
   static String hostFor(String socketPath) => '$scheme$socketPath';
@@ -143,16 +212,12 @@ class UnixSocket {
   /// Allowed means that, once symlinks in the requested path are resolved,
   /// it is a socket whose path is listed in [permitOpen] exactly, as
   /// `unix:<path>`. No wildcard matches a unix socket: some (docker.sock) are
-  /// root-equivalent, and this list is the only control on them.
-  ///
-  /// The exception is [anythingMeansUnixToo], with which a [permitOpen] of
-  /// `*:*` allows it as well. That is for the per-client list, where `*:*`
-  /// is what a manager atSign gets and means "whatever the daemon permits";
-  /// the daemon's own list is then still checked without it.
+  /// root-equivalent. That holds for the daemon's own list and for the list
+  /// a policy service grants a client alike, so a `*:*` written when it
+  /// could only mean TCP never comes to mean a socket as well.
   static String? permittedExitPath(
     List<String> permitOpen,
     String requestedHost, {
-    bool anythingMeansUnixToo = false,
     void Function(String)? onDenied,
   }) {
     final String requested;
@@ -170,8 +235,7 @@ class UnixSocket {
       onDenied?.call('$requestedHost : $resolved is not a socket');
       return null;
     }
-    if (!permitOpen.contains(hostFor(resolved)) &&
-        !(anythingMeansUnixToo && permitOpen.contains('*:*'))) {
+    if (!permitOpen.contains(hostFor(resolved))) {
       onDenied?.call(
         '$requestedHost : ${hostFor(resolved)} is not in permit-open'
         ' (unix sockets must be listed by their exact, symlink-free path)',

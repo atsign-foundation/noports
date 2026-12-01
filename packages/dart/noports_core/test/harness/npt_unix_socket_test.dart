@@ -5,12 +5,32 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:at_client_cli/at_client_cli.dart' show Atsign;
+import 'package:noports_core/npa.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/utils.dart';
 import 'package:test/test.dart';
 
 import 'noports_harness.dart';
+
+/// A policy service's rules, granting every client [permitOpen].
+class _Grants implements NPARequestHandler {
+  _Grants(this.permitOpen);
+
+  final List<String> permitOpen;
+
+  @override
+  bool hasRulesFor(Atsign daemonAtsign) => true;
+
+  @override
+  Future<NPAAuthCheckResponse> doAuthCheck(NPAAuthCheckRequest request) async =>
+      NPAAuthCheckResponse(
+        authorized: true,
+        message: 'allowed',
+        permitOpen: permitOpen,
+      );
+}
 
 void main() {
   /// A short, symlink-free directory, deleted after the test.
@@ -315,12 +335,7 @@ void main() {
 
       await expectRefused(
         requestedPath: exitPath,
-        permitOpen: [
-          '*:*',
-          '*:0',
-          'unix:*',
-          '${UnixSocket.hostFor(exitPath)}:*',
-        ],
+        permitOpen: ['*:*', '*:0', 'unix:*'],
       );
     });
 
@@ -349,18 +364,263 @@ void main() {
       );
     });
 
-    test('reached by a path with .. in it', () async {
+    test('which permit-open lists by a path with .. in it', () async {
       final dir = tempDir();
       final exitPath = '${dir.path}/exit.sock';
       await startUnixEchoServer(exitPath);
       final devious = '${dir.path}/../${dir.path.split('/').last}/exit.sock';
 
-      await expectRefused(
-        requestedPath: devious,
-        permitOpen: [UnixSocket.hostFor(devious)],
+      // Such an entry could never match, as a request is compared once its
+      // path has been resolved, so the daemon will not start with it
+      await expectLater(
+        NoPortsHarness.create().startDaemon(
+          permitOpen: [UnixSocket.hostFor(devious)],
+          unixSockets: true,
+        ),
+        throwsArgumentError,
       );
     });
   });
+
+  group('Given a client which is no manager, and a policy service', () {
+    const policy = '@policy';
+
+    /// A relay, a policy service granting [granted], and a daemon which
+    /// permits [exitPath] and [tcpPort] and asks that policy service about
+    /// its clients. Returns an npt for [remoteHost]:[remotePort].
+    Future<Npt> nptUnderPolicy({
+      required List<String> granted,
+      required String exitPath,
+      required int tcpPort,
+      required String remoteHost,
+      required int remotePort,
+    }) async {
+      final harness = NoPortsHarness.create(
+        atSigns: {
+          NoPortsHarness.clientAtSign,
+          NoPortsHarness.daemonAtSign,
+          NoPortsHarness.relayAtSign,
+          policy,
+        },
+      );
+      await NPAImpl(
+        atClient: await harness.openClient(
+          policy,
+          namespace: DefaultArgs.namespace,
+        ),
+        homeDirectory: harness.home.path,
+        handler: _Grants(granted),
+        eventLoggingAtsign: null,
+      ).run();
+      await harness.startRelay();
+      await harness.startDaemon(
+        permitOpen: [UnixSocket.hostFor(exitPath), '127.0.0.1:$tcpPort'],
+        managerAtsigns: [],
+        policyAtSign: policy,
+        unixSockets: true,
+      );
+      return nptTo(
+        harness,
+        remoteHost: remoteHost,
+        remotePort: remotePort,
+        localHost: '127.0.0.1',
+      );
+    }
+
+    test('a policy which names the socket permits it', () async {
+      final dir = tempDir();
+      final exitPath = '${dir.path}/exit.sock';
+      await startUnixEchoServer(exitPath);
+      final echo = await startEchoServer();
+      final npt = await nptUnderPolicy(
+        granted: [UnixSocket.hostFor(exitPath)],
+        exitPath: exitPath,
+        tcpPort: echo.port,
+        remoteHost: UnixSocket.hostFor(exitPath),
+        remotePort: 0,
+      );
+
+      final localPort = await npt.run();
+
+      expect(
+        await roundTrip(InternetAddress.loopbackIPv4, localPort, 'by name'),
+        'by name',
+      );
+    });
+
+    test('a policy of *:* permits the TCP port but not the socket', () async {
+      final dir = tempDir();
+      final exitPath = '${dir.path}/exit.sock';
+      await startUnixEchoServer(exitPath);
+      final echo = await startEchoServer();
+
+      final toSocket = await nptUnderPolicy(
+        granted: ['*:*', '*:0', 'unix:*'],
+        exitPath: exitPath,
+        tcpPort: echo.port,
+        remoteHost: UnixSocket.hostFor(exitPath),
+        remotePort: 0,
+      );
+      await expectLater(
+        toSocket.run(),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('denied based on POLICY'),
+          ),
+        ),
+      );
+
+      final toPort = await nptUnderPolicy(
+        granted: ['*:*'],
+        exitPath: exitPath,
+        tcpPort: echo.port,
+        remoteHost: '127.0.0.1',
+        remotePort: echo.port,
+      );
+      final localPort = await toPort.run();
+      expect(
+        await roundTrip(InternetAddress.loopbackIPv4, localPort, 'tcp'),
+        'tcp',
+      );
+    });
+  });
+
+  group('a host which is called unix', () {
+    test('is a network host, not a socket', () {
+      expect(UnixSocket.isUnixHost('unix'), isFalse);
+      expect(UnixSocket.hostProblem('unix'), isNull);
+      for (final entry in ['unix:22', 'unix:*', 'unix:0']) {
+        expect(UnixSocket.isUnixHost(entry), isFalse, reason: entry);
+        expect(UnixSocket.ruleProblem(entry), isNull, reason: entry);
+      }
+    });
+
+    test('is reached over TCP when permit-open lists it', () async {
+      // Nothing here resolves a host called unix, so the session is granted
+      // and then fails to connect; what matters is that the daemon read the
+      // request, and its permit-open entry, as host and port
+      final harness = NoPortsHarness.create();
+      await harness.startRelay();
+      final daemon = await harness.startDaemon(
+        permitOpen: ['unix:22'],
+        unixSockets: true,
+      );
+      expect(daemon.pingResponse['allowedServices'], ['unix:22']);
+      final npt = await nptTo(
+        harness,
+        remoteHost: 'unix',
+        remotePort: 22,
+        localHost: '127.0.0.1',
+      );
+
+      expect(await npt.run(), greaterThan(0));
+    });
+  });
+
+  group('a permit-open entry', () {
+    test('for a socket carries every colon in its path', () {
+      const entry = 'unix:/run/app:1/x.sock';
+      expect(UnixSocket.isUnixHost(entry), isTrue);
+      expect(UnixSocket.pathOf(entry), '/run/app:1/x.sock');
+      expect(UnixSocket.ruleProblem(entry), isNull);
+    });
+
+    test('which is a host and port, of any kind, is no concern of ours', () {
+      for (final entry in [
+        'localhost:22',
+        '*:*',
+        '*:0',
+        '[::1]:22',
+        'fe80::1:22',
+        'host.example.com:*',
+      ]) {
+        expect(UnixSocket.ruleProblem(entry), isNull, reason: entry);
+      }
+    });
+
+    test('is refused when it could never match a socket', () {
+      for (final entry in [
+        'unix:/run/*.sock',
+        'unix:/run/?.sock',
+        'unix:/run/../run/docker.sock',
+        'unix:/run/./docker.sock',
+        'unix:/run//docker.sock',
+        'unix:/run/docker.sock/',
+        'unix:/',
+        'unix:/${'a' * 107}',
+        'unix:/run/a\u0000b.sock',
+      ]) {
+        expect(UnixSocket.ruleProblem(entry), isNotNull, reason: entry);
+      }
+    });
+
+    test('of a kind this version does not know is refused', () {
+      for (final entry in [
+        r'npipe:\\.\pipe\docker_engine',
+        'npipe:////./pipe/docker_engine',
+        'UNIX:/run/docker.sock',
+        r'C:\Users\me\x.sock',
+        'tcp://localhost:22',
+      ]) {
+        expect(UnixSocket.ruleProblem(entry), isNotNull, reason: entry);
+        expect(UnixSocket.hostProblem(entry), isNotNull, reason: entry);
+      }
+    });
+
+    test('of a kind it does not know stops the daemon starting', () async {
+      final harness = NoPortsHarness.create();
+      await expectLater(
+        harness.startDaemon(permitOpen: [r'npipe:\\.\pipe\docker_engine']),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  test(
+    'a socket host which is not absolute is refused by the client',
+    () async {
+      final harness = NoPortsHarness.create();
+      await harness.startRelay();
+      await harness.startDaemon(permitOpen: ['*:*'], unixSockets: true);
+      final npt = await nptTo(
+        harness,
+        remoteHost: 'unix:run/docker.sock',
+        remotePort: 0,
+        localHost: '127.0.0.1',
+      );
+
+      await expectLater(
+        npt.run(),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('must be absolute'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'a daemon says in its device info whether unix sockets are on',
+    () async {
+      final harness = NoPortsHarness.create();
+      expect(
+        (await harness.startDaemon(permitOpen: [])).pingResponse['unixSockets'],
+        isFalse,
+      );
+      expect(
+        (await NoPortsHarness.create().startDaemon(
+          permitOpen: [],
+          unixSockets: true,
+        )).pingResponse['unixSockets'],
+        isTrue,
+      );
+    },
+  );
 
   group('a unix socket path is rejected when', () {
     test('it is in the abstract namespace', () {

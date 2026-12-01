@@ -376,6 +376,9 @@ Future<void> main(List<String> args) async {
           throw ArgumentError('--remote-socket may not be combined with'
               ' --remote-host or --remote-port');
         }
+        if (!remoteSocket.startsWith('/')) {
+          throw ArgumentError('--remote-socket must be an absolute path');
+        }
         remoteHost = UnixSocket.hostFor(remoteSocket);
         remotePort = 0;
       } else {
@@ -395,6 +398,8 @@ Future<void> main(List<String> args) async {
         }
         if (!localSocket.contains('/')) {
           localSocket = '$homeDirectory/$localSocketDirName/$localSocket';
+        } else if (!localSocket.startsWith('/')) {
+          localSocket = '${Directory.current.path}/$localSocket';
         }
         UnixSocket.validatePath(localSocket);
         // Fail now, rather than once the session has been set up, if the
