@@ -241,6 +241,31 @@ void main() {
       verify(() => client.stop()).called(1);
     });
 
+    test('the enrollment it submits and the client it opens name atsc.noports',
+        () async {
+      stubResume(null);
+      whenSubmitted().thenAnswer((_) async => pending);
+      whenDecided(pending).thenAnswer((_) async => client);
+
+      await Activate(flows, enrollParams()).enroll();
+
+      final AtClientPreference submitted = verify(() => flows.enroll(any(),
+              otp: testOtp,
+              app: any(named: 'app'),
+              device: testDeviceName,
+              namespaces: any(named: 'namespaces'),
+              keys: any(named: 'keys'),
+              preference: captureAny(named: 'preference')))
+          .captured
+          .single as AtClientPreference;
+      final AtClientPreference opened = verify(() =>
+              pending.client(captureAny(), storage: any(named: 'storage')))
+          .captured
+          .single as AtClientPreference;
+      expect(submitted.atClientParticulars.appName, 'atsc.noports');
+      expect(opened.atClientParticulars.appName, 'atsc.noports');
+    });
+
     test(
         'an enrollment an earlier run left in the keyfile is resumed, '
         'not resubmitted', () async {

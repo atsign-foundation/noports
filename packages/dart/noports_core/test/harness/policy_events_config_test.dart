@@ -203,6 +203,20 @@ void main() {
         1,
         reason: 'each Atsign has a limit of its own',
       );
+
+      await reportFrom('valve', needsConfig: true, from: second);
+      await reportFrom('tap', needsConfig: true, from: second);
+
+      expect(sharesIn('events.logging.tap.sshnp', to: second), 0);
+      expect(
+        logs.records.where(
+          (r) =>
+              r.level >= Level.WARNING &&
+              r.message.contains('Not sharing an events config'),
+        ),
+        hasLength(2),
+        reason: 'each Atsign that reaches its limit is logged once',
+      );
     });
 
     test('a heartbeat in another shape gets no per-device config', () async {
