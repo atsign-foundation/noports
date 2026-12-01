@@ -21,7 +21,7 @@ Feature: A device's enrollment covers only its own keys
     18). The Atsign's primary keys and any wide enrollment can still reach
     every device's keys, as they can today. A client could change the list
     of relay namespaces it passes to the daemon (scenario 22), but the client
-    already chooses the relay.
+    already decides which relay it uses.
   - Replay: nothing new. Policy checks keep their request ids and request
     lock, now kept apart by who asked, the namespace and the id; the relay
     takes only the first logging config for a session, as today.
@@ -179,17 +179,17 @@ Feature: A device's enrollment covers only its own keys
     And a relay enrolled with only "sshrvd:rw" answers "sshrvd", and ignores
       messages in "relays.sshnp"
 
-  Scenario: 20 A client that picks its own relay uses relays.sshnp only when the relay lists it
-    Given a client on the new release that picks a relay from several
+  Scenario: 20 A client choosing among several relays uses relays.sshnp only when the chosen relay lists it
+    Given a client on the new release choosing among several relays
     And its own enrollment can send and receive its relay messages in
       "relays.sshnp"
-    When it asks the relay it picked for ports, and that relay lists
+    When it asks the relay it chose for ports, and that relay lists
       "relays.sshnp"
     Then the request, the reply and the relay authentication modes all use
       "relays.sshnp"
-    And they use "sshrvd" when the relay it picked does not list it, when the
-      client was given one relay by name, or when its enrollment cannot send
-      and receive there
+    And they use "sshrvd" when the chosen relay does not list it, when the
+      user names one relay, or when its enrollment cannot send and receive
+      there
 
   @race
   Scenario: 21 Old and new relay instances on one Atsign handle a request once

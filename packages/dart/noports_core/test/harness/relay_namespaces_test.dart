@@ -96,10 +96,10 @@ void main() {
     return namespace;
   }
 
-  group('Given a client on the new release that picks a relay from several',
+  group('Given a client on the new release choosing among several relays',
       () {
-    test('20 A client that picks its own relay uses relays.sshnp only when the'
-        ' relay lists it', () async {
+    test('20 A client choosing among several relays uses relays.sshnp only'
+        ' when the chosen relay lists it', () async {
       final listing = NoPortsHarness.create();
       await listing.startRelay(
         enrollment: relayEnrollment(listing, {
