@@ -1,10 +1,6 @@
 import 'dart:async';
 
-import 'package:at_client/at_client.dart';
-import 'package:noports_core/src/common/enrollment_signature.dart'
-    show signAndWrapRequest;
 import 'package:noports_core/src/common/io_types.dart';
-import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
 import 'package:noports_core/src/sshnp/util/ephemeral_port_binder.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 
@@ -56,49 +52,7 @@ class SshnpOpensshLocalImpl extends SshnpCore
     logger.info(msg);
     sendProgress(msg);
 
-    final sessionRequest = SshnpSessionRequest(
-      direct: true,
-      sessionId: sessionId,
-      host: srvdChannel.rvdHost,
-      port: srvdChannel.daemonPort,
-      authenticateToRvd: params.authenticateDeviceToRvd,
-      relayAuthMode: srvdChannel.daemonRelayAuthMode(
-        daemonSupportsEscr: sshnpdChannel.daemonSupportsRelayAuthEscr,
-      ),
-      relayAuthAesKey: srvdChannel.relayAuthAesKey,
-      clientNonce: srvdChannel.clientNonce,
-      rvdNonce: srvdChannel.rvdNonce,
-      encryptRvdTraffic: params.encryptRvdTraffic,
-      clientEphemeralPK: params.sessionKP.atPublicKey.publicKey,
-      clientEphemeralPKType: params.sessionKPType.name,
-      twinKeys: sshnpdChannel.twinKeys,
-      relayAtsign: srvdChannel.supportsEventLogging
-          ? params.srvdAtSign.toAtsign()
-          : null,
-      relayNamespaces: srvdChannel.relayNamespaces,
-    );
-
-    final notifyPayload = await signAndWrapRequest(
-      atClient,
-      this,
-      sessionRequest.toJson(),
-    );
-    logger.info(
-      'Sending ssh_request for session $sessionId to ${params.sshnpdAtSign}',
-    );
-
-    await notify(
-      AtKey()
-        ..key = 'ssh_request'
-        ..namespace = namespace
-        ..sharedBy = params.clientAtSign
-        ..sharedWith = params.sshnpdAtSign
-        ..metadata = (Metadata()..ttl = 10000),
-      notifyPayload,
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(minutes: 1),
-    );
+    await sendSshRequestToSshnpd();
 
     /// Wait for a response from sshnpd
     sendProgress('Waiting for response from the device daemon');

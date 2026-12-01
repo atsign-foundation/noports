@@ -583,8 +583,11 @@ void main() {
     });
 
     /// The payload of the ssh_request sshnp sends its daemon after its relay
-    /// answers with [relayAnswer].
-    Future<Map> sshRequestAfter(Map<String, dynamic> relayAnswer) async {
+    /// answers with [relayAnswer], using its OpenSSH client when [openssh].
+    Future<Map> sshRequestAfter(
+      Map<String, dynamic> relayAnswer, {
+      required bool openssh,
+    }) async {
       registerFallbackValue(FakeNotificationParams());
       final mockAtClient = MockAtClient();
       final mockNotificationService = MockNotificationService();
@@ -640,21 +643,33 @@ void main() {
         ),
       ).thenAnswer((_) => relayAnswers.stream);
 
-      final sshnp = SshnpDartPureImpl(
-        atClient: mockAtClient,
-        params: SshnpParams(
-          clientAtSign: '@alice',
-          sshnpdAtSign: '@alice_device',
-          srvdAtSign: '@srvd',
-        ),
-        identityKeyPair: await DartSshKeyUtil().generateKeyPair(
-          identifier: 'my-test',
-        ),
-        logStream: StreamController<String>().stream,
+      final params = SshnpParams(
+        clientAtSign: '@alice',
+        sshnpdAtSign: '@alice_device',
+        srvdAtSign: '@srvd',
       );
-      await sshnp.srvdChannel.initialize();
-      sshnp.sshnpdChannel.twinKeys = false;
-      await sshnp.sendSshRequestToSshnpd();
+      if (openssh) {
+        final sshnp = SshnpOpensshLocalImpl(
+          atClient: mockAtClient,
+          params: params,
+          logStream: StreamController<String>().stream,
+        );
+        await sshnp.srvdChannel.initialize();
+        sshnp.sshnpdChannel.twinKeys = false;
+        await sshnp.sendSshRequestToSshnpd();
+      } else {
+        final sshnp = SshnpDartPureImpl(
+          atClient: mockAtClient,
+          params: params,
+          identityKeyPair: await DartSshKeyUtil().generateKeyPair(
+            identifier: 'my-test',
+          ),
+          logStream: StreamController<String>().stream,
+        );
+        await sshnp.srvdChannel.initialize();
+        sshnp.sshnpdChannel.twinKeys = false;
+        await sshnp.sendSshRequestToSshnpd();
+      }
 
       return jsonDecode(
         sent.singleWhere((p) => p.atKey.key.contains('ssh_request')).value!,
@@ -669,21 +684,27 @@ void main() {
       'supportsEventLogging': true,
     };
 
-    test('sshnp passes the namespaces its relay listed to the daemon', () async {
-      final payload = await sshRequestAfter({
-        ...relayAnswer,
-        'namespaces': ['sshrvd', 'relays.sshnp'],
+    for (final openssh in [false, true]) {
+      final client = openssh ? 'OpenSSH' : 'Dart';
+
+      test('sshnp ($client) passes the namespaces its relay listed to the'
+          ' daemon', () async {
+        final payload = await sshRequestAfter({
+          ...relayAnswer,
+          'namespaces': ['sshrvd', 'relays.sshnp'],
+        }, openssh: openssh);
+
+        expect(payload['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
       });
 
-      expect(payload['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
-    });
+      test('sshnp ($client) passes "sshrvd" alone when its relay listed none',
+          () async {
+        final payload = await sshRequestAfter(relayAnswer, openssh: openssh);
 
-    test('sshnp passes "sshrvd" alone when its relay listed none', () async {
-      final payload = await sshRequestAfter(relayAnswer);
-
-      expect(payload['relayNamespaces'], ['sshrvd']);
-      expect(payload['relayAtsign'], '@srvd', reason: 'the answer was read');
-    });
+        expect(payload['relayNamespaces'], ['sshrvd']);
+        expect(payload['relayAtsign'], '@srvd', reason: 'the answer was read');
+      });
+    }
   });
 }
 
