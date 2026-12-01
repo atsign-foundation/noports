@@ -30,8 +30,9 @@ void main() {
           shouldDecrypt: any(named: 'shouldDecrypt'),
         ),
       ).thenAnswer((i) {
-        subscribedTo.add(i.namedArguments[#regex] as String);
-        return notifications.stream;
+        final regex = i.namedArguments[#regex] as String;
+        subscribedTo.add(regex);
+        return notifications.stream.where((n) => RegExp(regex).hasMatch(n.key));
       });
       final atClient = MockAtClient();
       when(() => atClient.notificationService).thenReturn(notificationService);
@@ -86,6 +87,18 @@ void main() {
       expect(jsonDecode(await printed)['sender'], '@daemon');
     });
 
+    test(
+        "when an event on a device-named topic carries a device of its own,"
+        " then npevents prints the topic's device", () async {
+      final printed = events.getJsonStream(config).first;
+      await pumpEventQueue();
+
+      notifications.add(event('@daemon', {'sessionId': 's4', 'device': 'valve'},
+          topic: 'abcd1234.events.logging.pump.sshnp'));
+
+      expect(jsonDecode(await printed)['device'], 'pump');
+    });
+
     test('22 The events receiver records both topics', () async {
       final printed = events.getJsonStream(config).take(3).toList();
       await pumpEventQueue();
@@ -95,7 +108,8 @@ void main() {
         ..add(event('@daemon', {'sessionId': 's2'},
             topic: 'abcd1234.events.logging.pump.sshnp'))
         ..add(event('@daemon', {'sessionId': 's3'},
-            topic: 'ABCD1234.events.logging.Valve.sshnp'));
+            topic: 'ABCD1234.Events.logging.Valve.SSHNP'));
+      await notifications.close();
 
       expect([for (final p in await printed) jsonDecode(p)], [
         {'sessionId': 's1', 'sender': '@daemon'},
@@ -140,12 +154,18 @@ void main() {
 
       expect(pattern.firstMatch('@events:abcd1234@daemon')?.groupCount, 0);
       expect(pattern.hasMatch('@events:abcd1234.pump@daemon'), isFalse);
+      expect(pattern.hasMatch('@events:ABCD1234@daemon'), isTrue);
 
       final printed = events.getJsonStream(oneLabel).first;
       await pumpEventQueue();
-      notifications.add(event('@daemon', {'sessionId': 's1'}, topic: 'abcd1234'));
+      notifications.add(
+        event('@daemon', {'sessionId': 's1'}, topic: 'abcd1234'),
+      );
 
-      expect(jsonDecode(await printed), {'sessionId': 's1', 'sender': '@daemon'});
+      expect(
+        jsonDecode(await printed),
+        {'sessionId': 's1', 'sender': '@daemon'},
+      );
     });
 
     test(

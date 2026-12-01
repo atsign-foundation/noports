@@ -90,8 +90,8 @@ mixin AtEventListener on AtClientBindings {
 
   /// Each event on [elc]'s topic, or on the topic a device names itself in,
   /// as a JSON object, with a `sender` field naming the atSign that sent it
-  /// and, for a device-named topic, a `device` field naming the device;
-  /// payloads that aren't JSON objects are skipped.
+  /// and, for a device-named topic, a `device` field naming the device,
+  /// folded; payloads that aren't JSON objects are skipped.
   Stream<String> getJsonStream(AtEventConfig elc) async* {
     final RegExp topics = eventTopicsPattern(elc);
     logger.info('Subscribing to ${topics.pattern}');
@@ -329,17 +329,36 @@ enum CompressionScheme { none, zlib }
 
 enum EncodingScheme { base64, base2e15 }
 
-/// The pattern an event key matches when it is sent on [elc]'s topic, or on
-/// the topic a device names itself in, the topic with the device's name
-/// before its last label, as `<rand>.events.logging.<device>.sshnp`; group 1
-/// is that device's name. A topic of one label has no device-named form.
+/// The pattern an event key matches, in any case, when it is sent on [elc]'s
+/// topic, or on the topic a device names itself in, the topic with the
+/// device's name before its last label, as
+/// `<rand>.events.logging.<device>.sshnp`; group 1 is that device's name as
+/// sent. A topic of one label has no device-named form.
 RegExp eventTopicsPattern(AtEventConfig elc) {
-  final String topic = elc.topic.toLowerCase();
+  final String topic = elc.topic;
   final int lastDot = topic.lastIndexOf('.');
-  if (lastDot < 1) return RegExp('${RegExp.escape(topic)}@');
+  if (lastDot < 1) return RegExp('${_caseless(topic)}@');
   return RegExp(
-    '${RegExp.escape(topic.substring(0, lastDot))}'
-    '\\.(?:($sshnpDeviceNameRegex)\\.)?'
-    '${RegExp.escape(topic.substring(lastDot + 1))}@',
+    '${_caseless(topic.substring(0, lastDot))}'
+    '\\.(?:($_deviceNameInAnyCase)\\.)?'
+    '${_caseless(topic.substring(lastDot + 1))}@',
   );
+}
+
+/// [sshnpDeviceNameRegex] matching in any case.
+final String _deviceNameInAnyCase =
+    sshnpDeviceNameRegex.replaceAll('a-z', 'a-zA-Z');
+
+/// [literal] as a pattern matching it in any case: each character, escaped,
+/// or any of its forms as written, lower case and upper case.
+String _caseless(String literal) => [
+      for (final rune in literal.runes)
+        _anyCaseOf(String.fromCharCode(rune)),
+    ].join();
+
+String _anyCaseOf(String char) {
+  final forms = {char, char.toLowerCase(), char.toUpperCase()};
+  return forms.length == 1
+      ? RegExp.escape(char)
+      : '(?:${forms.map(RegExp.escape).join('|')})';
 }
