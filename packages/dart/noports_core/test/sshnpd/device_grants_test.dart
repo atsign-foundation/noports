@@ -166,36 +166,32 @@ void main() {
         addTearDown(sub.cancel);
       });
 
-      test(
-        '12 A narrow daemon never handles a session without its lock',
-        () async {
-          final request = MockAtNotification();
-          when(() => request.from).thenReturn('@c');
-          when(() => request.value).thenReturn(
-            jsonEncode({
-              'payload': {'sessionId': Uuid().v4(), 'direct': true},
-              'signature': 'test-signature',
-              'hashingAlgo': 'sha256',
-              'signingAlgo': 'rsa2048',
-            }),
-          );
+      test('when a session request arrives, then it declines it and logs why'
+          ' at shout', () async {
+        final request = MockAtNotification();
+        when(() => request.from).thenReturn('@c');
+        when(() => request.value).thenReturn(
+          jsonEncode({
+            'payload': {'sessionId': Uuid().v4(), 'direct': true},
+            'signature': 'test-signature',
+            'hashingAlgo': 'sha256',
+            'signingAlgo': 'rsa2048',
+          }),
+        );
 
-          expect(
-            await daemon.tryAcquireSessionMutex(request, 'npt_request'),
-            isFalse,
-          );
-          expect(
-            records.where(
-              (r) =>
-                  r.level == Level.SHOUT &&
-                  r.message.contains(
-                    'refused its session mutex as unauthorized',
-                  ),
-            ),
-            hasLength(1),
-          );
-        },
-      );
+        expect(
+          await daemon.tryAcquireSessionMutex(request, 'npt_request'),
+          isFalse,
+        );
+        expect(
+          records.where(
+            (r) =>
+                r.level == Level.SHOUT &&
+                r.message.contains('refused its session mutex as unauthorized'),
+          ),
+          hasLength(1),
+        );
+      });
     },
   );
 }
