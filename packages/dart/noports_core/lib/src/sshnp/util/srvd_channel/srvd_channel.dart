@@ -9,8 +9,8 @@ import 'package:noports_core/src/common/mixins/subscription_tracking.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/sshnp/util/srvd_channel/relay_messages.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
+import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 import 'package:noports_core/srv.dart';
-import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnp.dart';
 import 'package:noports_core/utils.dart';
 
@@ -77,6 +77,12 @@ abstract class SrvdChannel<T>
   String get rvdNonce => relayResponse.rvdNonce;
 
   bool get supportsEventLogging => relayResponse.supportsEventLogging;
+
+  /// The relay namespaces the relay serves: those its answer listed, or
+  /// [Srvd.namespace] alone when the answer has no namespace list, since a
+  /// relay that lists none serves only that.
+  List<String> get relayNamespaces =>
+      relayResponse.namespaces ?? const [Srvd.namespace];
 
   /// Whether the relay we were assigned authenticates each side by its own
   /// relay-auth mode, taking side B's from [sendDefinitiveAuthModes] when the
@@ -380,7 +386,7 @@ abstract class SrvdChannel<T>
         _modesAtAssignedRelay(daemonSupportsEscr: daemonSupportsEscr);
 
     final AtKey authModesKey = AtKey()
-      ..key = '${params.device}.auth_modes.${Srvd.namespace}'
+      ..key = '${params.device}.auth_modes.${params.relayNamespace}'
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.srvdAtSign
       ..metadata = (Metadata()
@@ -420,7 +426,7 @@ abstract class SrvdChannel<T>
     );
     track(
       subscribe(
-        regex: '$sessionId.${Srvd.namespace}@',
+        regex: '$sessionId.${params.relayNamespace}@',
         shouldDecrypt: true,
       ).listen((notification) async {
         if (notification.from.toAtsign() != params.srvdAtSign.toAtsign()) {
@@ -481,7 +487,7 @@ abstract class SrvdChannel<T>
     late String rvdRequestValue;
 
     rvdRequestKey = AtKey()
-      ..key = '${params.device}.request_ports.${Srvd.namespace}'
+      ..key = '${params.device}.request_ports.${params.relayNamespace}'
       ..sharedBy = params
           .clientAtSign // shared by us
       ..sharedWith = params

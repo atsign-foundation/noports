@@ -1259,7 +1259,9 @@ class FakeConnection {
   }
 
 
-  /// Whether this connection's enrollment may read or write [key].
+  /// Whether this connection's enrollment may read or write [key], decided as
+  /// an atServer decides it: a grant on the key's last label, else the first
+  /// listed grant its name ends with after a dot, else `*`.
   bool _authorized(String key, {required bool write}) {
     final enrollment = this.enrollment!;
     if (enrollment.status != 'approved') return false;
@@ -1291,12 +1293,16 @@ class FakeConnection {
       ...enrollment.namespaces,
       '${enrollment.id}.a.__e': 'rw',
     };
-    String? access;
-    for (final MapEntry(key: granted, value: level) in grants.entries) {
-      if (granted == '*' || granted == '__manage') continue;
-      if ('.$namespace'.endsWith('.$granted')) {
-        access = level;
-        break;
+    final lastLabel = name.substring(name.lastIndexOf('.') + 1);
+    String? access =
+        lastLabel == '*' || lastLabel == '__manage' ? null : grants[lastLabel];
+    if (access == null) {
+      for (final MapEntry(key: granted, value: level) in grants.entries) {
+        if (granted == '*' || granted == '__manage') continue;
+        if ('.$namespace'.endsWith('.$granted')) {
+          access = level;
+          break;
+        }
       }
     }
     if (access == null &&
@@ -1305,7 +1311,7 @@ class FakeConnection {
       access = grants['*'];
     }
     if (access == null) return false;
-    return write ? access == 'rw' : access.contains('r');
+    return access.contains(write ? 'w' : 'r');
   }
 
   void _close() => _socket.destroy();
