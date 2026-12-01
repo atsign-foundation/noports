@@ -83,7 +83,6 @@ void main() {
           ('@c', '@d:x.ping.pump.sshnp@c'),
           ('@c', '@d:pump.sshnp@c'),
           ('@c', '@d:.pump.sshnp@c'),
-          ('@c', '@d:heartbeat.pump.sshnp@c'),
         ];
         for (final (from, key) in keys) {
           await daemon.clientRequestNotificationHandler(
@@ -99,6 +98,16 @@ void main() {
           ),
           hasLength(keys.length),
         );
+      },
+    );
+
+    test(
+      'a single-label type the daemon does not handle gets no auth check',
+      () async {
+        await daemon.clientRequestNotificationHandler(
+          notification('@c', '@d:heartbeat.pump.sshnp@c'),
+        );
+        expect(checker.asked, isEmpty);
       },
     );
 

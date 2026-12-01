@@ -82,7 +82,7 @@ int main(void) {
   const char *not_requests[][2] = {
       {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@p", "@p"}, {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@c", "@c"},
       {"@d:x.ping.pump.sshnp@c", "@c"},                   {"@d:pump.sshnp@c", "@c"},
-      {"@d:.pump.sshnp@c", "@c"},                         {"@d:heartbeat.pump.sshnp@c", "@c"},
+      {"@d:.pump.sshnp@c", "@c"},
   };
   bool all_ignored = true;
   for (size_t i = 0; i < sizeof(not_requests) / sizeof(not_requests[0]); i++) {
@@ -92,6 +92,11 @@ int main(void) {
     }
   }
   check(all_ignored && d.policy.calls == 0, "13 A daemon sends no auth check for a message that is not a request");
+
+  daemon_free(&d);
+  daemon_init(&d, true, POLICY_CACHE_DEFAULT_SIZE);
+  check(admit_key(&d, "@d:heartbeat.pump.sshnp@c", "@c") == SSHNPD_ADMIT_IGNORE && d.policy.calls == 0,
+        "a single-label type the daemon does not handle gets no auth check");
 
   daemon_free(&d);
   daemon_init(&d, true, POLICY_CACHE_DEFAULT_SIZE);
