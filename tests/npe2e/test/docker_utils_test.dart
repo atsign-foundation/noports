@@ -11,10 +11,16 @@ class _Builds {
 
   final List<int> exitCodes;
   final int lines;
-  int calls = 0;
+  final Stopwatch _clock = Stopwatch()..start();
+
+  /// When each attempt started, measured from when this was made.
+  final List<Duration> startedAt = [];
+
+  int get calls => startedAt.length;
 
   Future<Process> call() {
-    final int attempt = ++calls;
+    startedAt.add(_clock.elapsed);
+    final int attempt = calls;
     return Process.start('sh', [
       '-c',
       'i=1; while [ \$i -le $lines ]; do echo "attempt $attempt line \$i";'
@@ -67,20 +73,26 @@ void main() {
       expect(printed.last, 'Built docker image img on attempt 3 of 3');
     });
 
-    test('when every attempt fails, then it throws after the third, having'
-        ' printed each', () async {
+    test('when every attempt fails, then it throws after the third with its'
+        ' output, having printed the two before it', () async {
       final builds = _Builds([2, 2, 2]);
 
       final (printed, error) = await _run(
-        () => buildImageWithRetries('img', builds.call, pauses: _noPauses),
+        () => buildImageWithRetries(
+          'img',
+          builds.call,
+          context: ', after its pull failed',
+          pauses: _noPauses,
+        ),
       );
 
       expect(builds.calls, 3);
-      expect('$error', contains('Failed to build docker image img'));
-      expect('$error', contains('after 3 attempts. Exit code: 2'));
+      expect('$error', contains('Failed to build docker image img in 3'));
+      expect('$error', contains('attempts, after its pull failed (exit 2)'));
+      expect('$error', contains('attempt 3 line 3\nattempt 3 stderr'));
       expect(
         printed.where((p) => p.contains('failed on attempt')),
-        hasLength(3),
+        hasLength(2),
       );
     });
 
@@ -99,7 +111,6 @@ void main() {
 
     test('when an attempt fails, then the next waits out its pause', () async {
       final builds = _Builds([1, 0]);
-      final stopwatch = Stopwatch()..start();
 
       final (_, error) = await _run(
         () => buildImageWithRetries(
@@ -111,7 +122,12 @@ void main() {
 
       expect(error, isNull);
       expect(
-        stopwatch.elapsed,
+        builds.startedAt.first,
+        lessThan(const Duration(milliseconds: 300)),
+        reason: 'the first attempt does not wait',
+      );
+      expect(
+        builds.startedAt.last - builds.startedAt.first,
         greaterThanOrEqualTo(const Duration(milliseconds: 300)),
       );
     });
@@ -134,6 +150,22 @@ void main() {
       expect(failure, contains('attempt 1 line 10'));
       expect(failure, contains('attempt 1 stderr'));
       expect(failure, isNot(contains('attempt 1 line 8')));
+    });
+
+    test('when a failed build writes to both streams, then its output keeps'
+        ' them on separate lines', () async {
+      final (_, error) = await _run(
+        () => buildImageWithRetries(
+          'img',
+          () => Process.start('sh', [
+            '-c',
+            'printf "to stdout"; printf "to stderr" >&2; exit 1',
+          ]),
+          pauses: const [],
+        ),
+      );
+
+      expect('$error', contains('to stdout\nto stderr'));
     });
 
     test('the pauses between attempts are 20 s, then 60 s', () {

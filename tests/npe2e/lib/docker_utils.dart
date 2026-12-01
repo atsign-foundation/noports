@@ -84,12 +84,13 @@ const List<Duration> imageBuildPauses = [
 ];
 
 /// Runs [build] until it exits 0, at most once more than there are [pauses],
-/// waiting each pause in turn between attempts. Each failed attempt prints
-/// its last [tailLines] lines of output; when the last attempt fails, this
-/// throws.
+/// waiting each pause in turn between attempts. Each failed attempt but the
+/// last prints its last [tailLines] lines of output; when the last attempt
+/// fails, this throws with them, adding [context] to the message.
 Future<void> buildImageWithRetries(
   final String imageName,
   final Future<Process> Function() build, {
+  final String context = '',
   final List<Duration> pauses = imageBuildPauses,
   final int tailLines = 200,
 }) async {
@@ -104,17 +105,22 @@ Future<void> buildImageWithRetries(
       }
       return;
     }
-    print(
-      'Building docker image $imageName failed on attempt $attempt of'
-      ' $attempts (exit $exitCode); its output ends:\n'
-      '${_lastLines('$stdout$stderr', tailLines)}',
+    final String output = _lastLines(
+      [stdout.trimRight(), stderr.trimRight()]
+          .where((s) => s.isNotEmpty)
+          .join('\n'),
+      tailLines,
     );
     if (attempt == attempts) {
       throw Exception(
-        'Failed to build docker image $imageName after $attempts attempts.'
-        ' Exit code: $exitCode',
+        'Failed to build docker image $imageName in $attempts attempts'
+        '$context (exit $exitCode); its output ends:\n$output',
       );
     }
+    print(
+      'Building docker image $imageName failed on attempt $attempt of'
+      ' $attempts (exit $exitCode); its output ends:\n$output',
+    );
     await Future.delayed(pauses[attempt - 1]);
   }
 }
@@ -148,7 +154,11 @@ Future<DockerImage> ensureDockerImageVersion({
         '\npull stdout:\n$pullStdout'
         '\npull stderr:\n$pullStderr',
       );
-      await buildImageWithRetries(dockerImage.fullImageName, dockerImage.build);
+      await buildImageWithRetries(
+        dockerImage.fullImageName,
+        dockerImage.build,
+        context: ', after its pull failed',
+      );
     }
   }
 

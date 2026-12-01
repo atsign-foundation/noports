@@ -101,12 +101,24 @@ starts by 1s, and retry on either a timeout or a failed status.
 `buildImageWithRetries` (`lib/docker_utils.dart`) builds with
 `--progress=plain`, waits 20 s and then 60 s between attempts, and prints the
 end of each failed attempt's output, so a build that passes on a later attempt
-still shows why the earlier one failed; the third failure fails the pack. The C
-image's build fetches its dependencies from GitHub while cmake configures, and
-CMake's download step does not retry an HTTP error.
+still shows in the job's log why the earlier one failed; the third failure
+fails the pack with that output in its error. It retries every failure, so a
+real build break takes three builds and 80 s to fail, and a build that fails
+only now and then passes. The C image's build fetches its dependencies from
+GitHub while cmake configures; where its output could be seen, in CodeQL's C
+build, one download failed on an HTTP error from GitHub's release CDN, which
+CMake's download step does not retry. Rejected: retrying only output that
+looks like a download failure (the npe2e failures' own output was hidden, so
+it would presume the cause); a retry loop in each Dockerfile (it covers only
+CMake's downloads, and every Dockerfile that builds the C programs needs it); fetching the C dependencies before cmake
+(the local copies skip their pinned hashes); building the C image once per run
+(another job, and one failure then fails three).
 
 ## Not done yet
 
+- **An image build that hangs is never retried.** An attempt has no time
+  limit, so a build that stalls (a download that stops sending) runs until the
+  job's own timeout, with nothing printed.
 - **Retry exhaustion on timeout aborts the whole pack.** All three runners
   `rethrow` the `TimeoutException` instead of recording one failed test; the
   comment at `lib/core_tests/core_tests.dart:488-491` says why (no version info
