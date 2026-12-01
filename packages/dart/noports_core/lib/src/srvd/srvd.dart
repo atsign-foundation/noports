@@ -12,6 +12,13 @@ import 'package:noports_core/src/version.dart';
 abstract interface class Srvd {
   static const String namespace = 'sshrvd';
 
+  /// The relay namespace beneath `sshnp`, served beside [namespace] by a relay
+  /// whose enrollment writes it.
+  static const String sshnpNamespace = 'relays.sshnp';
+
+  /// Every namespace a relay can serve.
+  static const List<String> namespaces = [namespace, sshnpNamespace];
+
   /// The most [stop] takes, whatever the sessions do. A deployment's
   /// termination grace period must allow it.
   static const Duration stopBound = Duration(seconds: 12);
