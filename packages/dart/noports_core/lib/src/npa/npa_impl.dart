@@ -7,6 +7,7 @@ import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
 import 'package:logging/logging.dart';
+import 'package:meta/meta.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
@@ -34,6 +35,18 @@ class NPAImpl
   AtEventConfig? elc;
 
   final Set<String> _sharedElcWith = {};
+
+  /// The most devices of one Atsign this service shares a per-device events
+  /// config with.
+  @visibleForTesting
+  int deviceConfigsPerAtsign = 1000;
+
+  /// The devices, by Atsign, this service has shared a per-device events
+  /// config with.
+  final Map<Atsign, Set<String>> _sharedDeviceElcWith = {};
+
+  /// The Atsigns whose device limit has been logged.
+  final Set<Atsign> _deviceLimitLogged = {};
 
   @override
   final NPARequestHandler handler;
@@ -137,8 +150,73 @@ class NPAImpl
             );
           }
         }
+
+        final String? device = _deviceAskingForEventsConfig(n);
+        if (elc != null &&
+            device != null &&
+            handler.hasRulesFor(n.from.toAtsign())) {
+          await _shareDeviceEventsConfig(n.from.toAtsign(), device);
+        }
       },
     );
+  }
+
+  /// The device a heartbeat [n] names, when it is a device-named report,
+  /// `report.<device>.devices.policy.sshnp`, asking for an events config;
+  /// null otherwise.
+  String? _deviceAskingForEventsConfig(AtNotification n) {
+    var name = n.key.toLowerCase();
+    final recipient = '${n.to.toLowerCase()}:';
+    if (name.startsWith(recipient)) name = name.substring(recipient.length);
+    final sender = n.from.toLowerCase();
+    if (name.endsWith(sender)) {
+      name = name.substring(0, name.length - sender.length);
+    }
+    final match = RegExp(
+      '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
+      '\\.${DefaultArgs.namespace}\$',
+    ).firstMatch(name);
+    if (match == null) return null;
+    try {
+      final Object? heartbeat = jsonDecode(n.value!);
+      return heartbeat is Map && heartbeat['needEventLoggingConfig'] == true
+          ? match.group(1)
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Shares the events config with [atSign] for [device] alone, once, while
+  /// [atSign] has fewer than [deviceConfigsPerAtsign] such shares.
+  Future<void> _shareDeviceEventsConfig(Atsign atSign, String device) async {
+    final shared = _sharedDeviceElcWith.putIfAbsent(atSign, () => {});
+    if (shared.contains(device)) return;
+    if (shared.length >= deviceConfigsPerAtsign) {
+      if (_deviceLimitLogged.add(atSign)) {
+        logger.shout(
+          'Not sharing an events config for device $device with $atSign:'
+          ' it has one for $deviceConfigsPerAtsign devices, the most shared'
+          ' with one Atsign',
+        );
+      }
+      return;
+    }
+    shared.add(device);
+    try {
+      logger.info('Sharing the events config for device $device with $atSign');
+      await shareEventLoggingConfigWithAtsigns(
+        config: elc!,
+        atSigns: [atSign],
+        namespace: DefaultArgs.deviceEventLoggingNamespace(device),
+      );
+    } catch (e) {
+      shared.remove(device);
+      logger.warning(
+        'Failed to share the events config for device $device'
+        ' with $atSign: $e',
+      );
+    }
   }
 
   @override
