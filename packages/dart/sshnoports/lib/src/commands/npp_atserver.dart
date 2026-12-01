@@ -76,6 +76,7 @@ Future<void> main(List<String> args) async {
       rootDomain: p.rootDomain,
       atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       namespace: DefaultArgs.namespace,
+      appName: 'atsc.npp_atserver',
       storagePath: p.storagePath ??
           standardAtClientStoragePath(
               baseDir: p.homeDirectory,

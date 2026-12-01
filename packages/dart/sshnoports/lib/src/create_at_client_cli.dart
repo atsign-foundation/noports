@@ -3,8 +3,8 @@ import 'package:at_utils/at_utils.dart';
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/version.dart';
 
-/// Opens [atsign] from its keyfile, waits for it to come online, and makes it
-/// the manager's current client.
+/// Opens [atsign] from its keyfile, naming [appName] as its app, waits for it
+/// to come online, and makes it the manager's current client.
 ///
 /// Throws [UnAuthenticatedException] carrying the atServer's reason when it
 /// refuses the atSign, whether on this device's first open or on a later
@@ -19,6 +19,7 @@ Future<AtClient> createAtClientCli({
   required AtServiceFactory atServiceFactory,
   required String storagePath,
   required String namespace,
+  required String appName,
   String rootDomain = DefaultArgs.rootDomain,
   Duration onlineBudget = const Duration(seconds: 15),
 }) async {
@@ -26,6 +27,7 @@ Future<AtClient> createAtClientCli({
   final AtClientPreference preference = cliPreference(
     namespace: namespace,
     rootDomain: rootDomain,
+    appName: appName,
   );
 
   // NOTE open refuses while a client for the atSign is live in this process
@@ -67,11 +69,11 @@ Future<AtClient> createAtClientCli({
 
 /// The preference a program's client opens with: [namespace], the
 /// atDirectory at [rootDomain], no notifications replayed from before it
-/// connects, and atsc, at this release's version, as the app it names to its
-/// atServer.
+/// connects, and [cliParticulars] for [appName].
 AtClientPreference cliPreference({
   required String namespace,
   required String rootDomain,
+  required String appName,
 }) {
   final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
   return AtClientPreference()
@@ -79,10 +81,14 @@ AtClientPreference cliPreference({
     ..fetchOfflineNotifications = false
     ..rootDomain = parsedRootDomain.rootDomain
     ..rootPort = parsedRootDomain.rootPort
-    ..atClientParticulars = (AtClientParticulars()
-      ..appName = 'atsc'
-      ..appVersion = packageVersion);
+    ..atClientParticulars = cliParticulars(appName);
 }
+
+/// What a program's client tells its atServer about itself: [appName], at
+/// this release's version.
+AtClientParticulars cliParticulars(String appName) => AtClientParticulars()
+  ..appName = appName
+  ..appVersion = packageVersion;
 
 /// Waits up to [onlineBudget] for [client] to come online, retrying every
 /// three seconds. Stops the client and throws [UnAuthenticatedException]

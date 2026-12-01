@@ -132,7 +132,7 @@ void main() {
       expect(result, equals(0));
     });
 
-    test('the client it opens names atsc as its app', () async {
+    test('the client it opens names atsc.noports as its app', () async {
       params = ActivateParams(
         atsign: testAtsign,
         type: ActivateType.cram,
@@ -155,7 +155,7 @@ void main() {
               storage: any(named: 'storage')))
           .captured
           .single as AtClientPreference;
-      expect(preference.atClientParticulars.appName, 'atsc');
+      expect(preference.atClientParticulars.appName, 'atsc.noports');
     });
 
     test('case: onboarding failure', () async {

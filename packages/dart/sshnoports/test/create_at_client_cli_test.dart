@@ -19,17 +19,27 @@ _MockAtClient _clientWhoseAttempts(AtConnectionState Function() answer) {
 
 void main() {
   group('cliPreference', () {
-    test('names atsc, at this release\'s version, as the app', () {
+    test('names the app it is given, at this release\'s version', () {
       final preference = cliPreference(
         namespace: 'sshnp',
         rootDomain: 'root.example:1234',
+        appName: 'atsc.sshnp',
       );
 
-      expect(preference.atClientParticulars.appName, 'atsc');
+      expect(preference.atClientParticulars.appName, 'atsc.sshnp');
       expect(preference.atClientParticulars.appVersion, packageVersion);
       expect(preference.namespace, 'sshnp');
       expect(preference.rootDomain, 'root.example');
       expect(preference.rootPort, 1234);
+    });
+  });
+
+  group('cliParticulars', () {
+    test('names the app it is given, at this release\'s version', () {
+      final particulars = cliParticulars('atsc.npt');
+
+      expect(particulars.appName, 'atsc.npt');
+      expect(particulars.appVersion, packageVersion);
     });
   });
 

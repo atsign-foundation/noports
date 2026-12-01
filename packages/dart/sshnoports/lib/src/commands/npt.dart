@@ -13,6 +13,7 @@ import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/extended_arg_parser.dart';
 // local packages
 import 'package:sshnoports/src/print_version.dart';
@@ -412,7 +413,9 @@ Future<void> main(List<String> args) async {
           storageDir: storageDir?.path,
           verbose: parsedArgs['verbose'],
           syncDisabled: true,
-          passPhrase: parsedArgs['passPhrase']);
+          passPhrase: parsedArgs['passPhrase'],
+          preference: AtClientPreference()
+            ..atClientParticulars = cliParticulars('atsc.npt'));
 
       if (debug) {
         AtSignLogger.root_level = 'finest';

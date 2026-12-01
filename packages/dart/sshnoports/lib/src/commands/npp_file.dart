@@ -54,6 +54,7 @@ Future<void> main(List<String> args) async {
   await bootstrapper.run(
     policy,
     args,
+    appName: 'atsc.npp_file',
   );
 }
 

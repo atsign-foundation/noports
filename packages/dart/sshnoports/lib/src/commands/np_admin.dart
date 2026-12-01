@@ -8,6 +8,7 @@ import 'package:noports_core/admin.dart';
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/admin/expose_apis.dart' as expose;
 import 'package:sshnoports/src/admin/web_app.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/print_version.dart';
 
 const String _description =
@@ -84,7 +85,12 @@ Future<void> main(List<String> args) async {
 
   final CLIBase cli;
   try {
-    cli = await CLIBase.fromCommandLineArgs(args, parser: parser);
+    cli = await CLIBase.fromCommandLineArgs(
+      args,
+      parser: parser,
+      preference: AtClientPreference()
+        ..atClientParticulars = cliParticulars('atsc.np_admin'),
+    );
   } on ArgumentError catch (e) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
