@@ -58,6 +58,12 @@ class DockerImage {
     );
   }
 
+  /// The `release` build argument for a release image: the tag as written,
+  /// except a C release, whose Dockerfile takes the number without its `c`.
+  String get releaseBuildArg => language == Language.c && tag.startsWith('c')
+      ? tag.substring(1)
+      : tag;
+
   Future<bool> existsOnMachine() async {
     const String executable = 'docker';
     final List<String> args = ['images', '-q', fullImageName];
@@ -118,7 +124,7 @@ class DockerImage {
     }
     if (imageType == DockerImageType.release) {
       args.add('--build-arg');
-      args.add('release=$tag');
+      args.add('release=$releaseBuildArg');
     }
     args.add('.'); // context is this directory
     return startCommand(executable, args);

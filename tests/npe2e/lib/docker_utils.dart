@@ -54,7 +54,8 @@ DockerImage dockerImageForVersion(final NoPortsVersion version) {
 
   if (versionTag == 'current') {
     return DockerImage.current(language: language);
-  } else if (versionTag.startsWith('v')) {
+  } else if (versionTag.startsWith('v') ||
+      (language == Language.c && versionTag.startsWith('c'))) {
     return DockerImage.release(language: language, version: versionTag);
   } else {
     return DockerImage.branch(language: language, branch: versionTag);
