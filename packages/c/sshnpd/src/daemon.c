@@ -203,37 +203,37 @@ void main_loop() {
             atclient_atnotification_is_to_initialized(message.notification) ? message.notification->to : NULL,
             params.device, message.notification->from);
 
-        // Managers are approved without a policy check; everyone else is
-        // referred to the policy service when one is configured
-        policy_checked = false;
-        if (!is_manager_atsign(&params, message.notification->from)) {
-          if (params.policy != NULL && message.notification->from != NULL) {
-            const char *from = message.notification->from;
-            policy_gate_result gate = policy_gate(&decisions, &checked_senders, from, notification_key,
-                                                  policy_now_millis, check_with_policy_service, NULL, &policy_decision);
-            if (gate == POLICY_GATE_DROP) {
-              atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                           "Dropping a request from %s, whose last policy check for it was under %d ms ago\n", from,
-                           POLICY_THROTTLE_MS);
-              break;
-            }
-            if (gate == POLICY_GATE_DENY) {
-              atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                           "Rejecting request from atSign not authorized by the policy service: %s\n", from);
-              break;
-            }
-            policy_checked = true;
-          } else {
-            atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Rejecting request from unauthorized atSign: %s\n",
-                         message.notification->from == NULL ? "(none)" : message.notification->from);
-            break;
-          }
+        const char *from = message.notification->from;
+        enum sshnpd_admission admission = sshnpd_admission_of(notification_key, is_manager_atsign(&params, from),
+                                                               params.policy != NULL, from != NULL);
+        if (admission == SSHNPD_IGNORE) {
+          atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                       "Ignoring %s from %s, which names no request this daemon handles\n", message.notification->key,
+                       from == NULL ? "(none)" : from);
+          break;
+        }
+        if (admission == SSHNPD_REJECT) {
+          atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Rejecting request from unauthorized atSign: %s\n",
+                       from == NULL ? "(none)" : from);
+          break;
         }
 
-        if (notification_key == NK_NONE) {
-          atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Skipping message: %s names no request handled here\n",
-                       message.notification->key);
-          break;
+        policy_checked = false;
+        if (admission == SSHNPD_POLICY_CHECK) {
+          policy_gate_result gate = policy_gate(&decisions, &checked_senders, from, notification_key, policy_now_millis,
+                                                check_with_policy_service, NULL, &policy_decision);
+          if (gate == POLICY_GATE_DROP) {
+            atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                         "Dropping a request from %s, whose last policy check for it was under %d ms ago\n", from,
+                         POLICY_THROTTLE_MS);
+            break;
+          }
+          if (gate == POLICY_GATE_DENY) {
+            atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                         "Rejecting request from atSign not authorized by the policy service: %s\n", from);
+            break;
+          }
+          policy_checked = true;
         }
 
         if (!should_run) {

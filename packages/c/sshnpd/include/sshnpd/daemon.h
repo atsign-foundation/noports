@@ -88,6 +88,25 @@ void monitor_connection_alive(void);
  */
 enum notification_key sshnpd_notification_kind(const char *key, const char *to, const char *device, const char *from);
 
+/**
+ * @brief What the daemon does with a notification before any handler runs.
+ */
+enum sshnpd_admission {
+  SSHNPD_IGNORE,
+  SSHNPD_ACCEPT,
+  SSHNPD_POLICY_CHECK,
+  SSHNPD_REJECT,
+};
+
+/**
+ * @brief How the daemon admits a notification of the given kind: one naming no
+ * request is ignored before any authorization, a manager's is accepted, and
+ * anyone else's goes to the policy service when one is configured and the
+ * sender is known, and is rejected otherwise.
+ */
+enum sshnpd_admission sshnpd_admission_of(enum notification_key kind, bool from_manager, bool policy_configured,
+                                          bool has_sender);
+
 // Utility functions that act on global state
 int lock_atclient(void);
 int unlock_atclient(int);

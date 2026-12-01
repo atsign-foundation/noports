@@ -181,3 +181,14 @@ enum notification_key sshnpd_notification_kind(const char *key, const char *to, 
   }
   return NK_NONE;
 }
+
+enum sshnpd_admission sshnpd_admission_of(enum notification_key kind, bool from_manager, bool policy_configured,
+                                          bool has_sender) {
+  if (kind == NK_NONE) {
+    return SSHNPD_IGNORE;
+  }
+  if (from_manager) {
+    return SSHNPD_ACCEPT;
+  }
+  return policy_configured && has_sender ? SSHNPD_POLICY_CHECK : SSHNPD_REJECT;
+}
