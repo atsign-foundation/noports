@@ -889,15 +889,9 @@ class SrvdImpl
     var metaData = Metadata()
       ..isPublic = false
       ..isEncrypted = true
-      ..ttl = 10000
-      ..namespaceAware = true;
+      ..ttl = 10000;
 
-    var atKey = AtKey()
-      ..key = sessionParams.sessionId
-      ..sharedBy = atSign
-      ..sharedWith = n.from
-      ..namespace = namespace
-      ..metadata = metaData;
+    var atKey = relayKey(sessionParams.sessionId, n.from, namespace, metaData);
 
     String responseVal = createResponseValue(
       ipAddress,
@@ -1059,8 +1053,7 @@ class SrvdImpl
   Future<void> handleDiscover(AtNotification n) async {
     final metadata = Metadata()
       ..isPublic = false
-      ..isEncrypted = true
-      ..namespaceAware = true;
+      ..isEncrypted = true;
 
     if (n.value == null) {
       logger.info('Received discover request with an empty value. Ignoring.');
@@ -1091,12 +1084,12 @@ class SrvdImpl
       }
     }
 
-    final atKey = AtKey()
-      ..key = 'discover_response'
-      ..sharedBy = atSign
-      ..sharedWith = n.from
-      ..namespace = relayKeyOf(n)?.namespace ?? Srvd.namespace
-      ..metadata = metadata;
+    final atKey = relayKey(
+      'discover_response',
+      n.from,
+      relayKeyOf(n)?.namespace ?? Srvd.namespace,
+      metadata,
+    );
 
     final notificationParams = NotificationParams.forUpdate(
       atKey,
@@ -1755,6 +1748,25 @@ class SrvdImpl
     }
   }
 
+  /// The key [name] in relay namespace [namespace], shared with [to], with
+  /// [metadata]. In [Srvd.sshnpNamespace] the name carries the namespace and
+  /// the key is not namespace-aware, so at_client sends it as named rather
+  /// than folding it into this client's namespace, [Srvd.namespace].
+  @visibleForTesting
+  AtKey relayKey(String name, String to, String namespace, Metadata metadata) =>
+      namespace == Srvd.namespace
+          ? (AtKey()
+            ..key = name
+            ..sharedBy = atSign
+            ..sharedWith = to
+            ..namespace = namespace
+            ..metadata = (metadata..namespaceAware = true))
+          : (AtKey()
+            ..key = '$name.$namespace'
+            ..sharedBy = atSign
+            ..sharedWith = to
+            ..metadata = (metadata..namespaceAware = false));
+
   /// Notifies [requestingAtsign], in relay namespace [namespace], that
   /// session [sessionId] was refused, and why; the result says whether the
   /// notification failed.
@@ -1766,15 +1778,14 @@ class SrvdImpl
   }) async {
     var metaData = Metadata()
       ..isPublic = false
-      ..isEncrypted = true
-      ..namespaceAware = true;
+      ..isEncrypted = true;
 
-    var atKey = AtKey()
-      ..key = 'nack.$sessionId'
-      ..sharedBy = atSign
-      ..sharedWith = requestingAtsign
-      ..namespace = namespace
-      ..metadata = metaData;
+    var atKey = relayKey(
+      'nack.$sessionId',
+      requestingAtsign,
+      namespace,
+      metaData,
+    );
 
     return atClient.notificationService.notify(
       NotificationParams.forUpdate(

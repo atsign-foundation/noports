@@ -101,6 +101,9 @@ class MockSshnpParams extends Mock implements SshnpParams {
   bool get relayAuthModeExplicit => false;
 
   @override
+  String get relayNamespace => 'sshrvd';
+
+  @override
   bool get only443 => false;
 }
 

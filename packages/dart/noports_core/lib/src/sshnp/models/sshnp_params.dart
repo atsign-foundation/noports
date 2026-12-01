@@ -5,6 +5,7 @@ import 'package:at_commons/at_commons.dart';
 import 'package:at_utils/at_utils.dart';
 import 'package:noports_core/src/sshnp/models/config_file_repository.dart';
 import 'package:noports_core/src/sshnp/models/sshnp_arg.dart';
+import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
 
 abstract interface class ClientParams {
@@ -35,6 +36,10 @@ abstract interface class ClientParams {
   /// relay that applied the named modes was given a daemon mode the live ping
   /// changes.
   bool get relayAuthModeExplicit;
+
+  /// The relay namespace the session is requested in: [Srvd.namespace], or
+  /// [Srvd.sshnpNamespace] for a relay whose discover answer lists it.
+  String get relayNamespace;
 
   bool get encryptRvdTraffic;
 
@@ -92,6 +97,9 @@ abstract class ClientParamsBase implements ClientParams {
   final bool relayAuthModeExplicit;
 
   @override
+  final String relayNamespace;
+
+  @override
   final bool encryptRvdTraffic;
 
   @override
@@ -134,12 +142,20 @@ abstract class ClientParamsBase implements ClientParams {
     this.authenticateDeviceToRvd = DefaultArgs.authenticateDeviceToRvd,
     required this.relayAuthMode,
     this.relayAuthModeExplicit = false,
+    required this.relayNamespace,
     this.encryptRvdTraffic = DefaultArgs.encryptRvdTraffic,
     this.daemonPingTimeout = DefaultArgs.daemonPingTimeoutDuration,
     required this.only443,
   }) {
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
+    }
+    if (!Srvd.namespaces.contains(relayNamespace)) {
+      throw ArgumentError.value(
+        relayNamespace,
+        'relayNamespace',
+        'is not one of ${Srvd.namespaces.join(', ')}',
+      );
     }
     if (only443 && relayAuthMode != RelayAuthMode.escr) {
       throw ArgumentError(
@@ -208,6 +224,7 @@ class NptParams extends ClientParamsBase
     super.authenticateDeviceToRvd = DefaultArgs.authenticateDeviceToRvd,
     super.relayAuthMode = DefaultArgs.relayAuthMode,
     super.relayAuthModeExplicit = false,
+    super.relayNamespace = Srvd.namespace,
     super.encryptRvdTraffic = DefaultArgs.encryptRvdTraffic,
     required this.inline,
     super.daemonPingTimeout,
@@ -295,6 +312,7 @@ class SshnpParams extends ClientParamsBase
     super.authenticateDeviceToRvd = DefaultArgs.authenticateDeviceToRvd,
     super.relayAuthMode = DefaultArgs.relayAuthMode,
     super.relayAuthModeExplicit = false,
+    super.relayNamespace = Srvd.namespace,
     super.encryptRvdTraffic = DefaultArgs.encryptRvdTraffic,
     super.daemonPingTimeout,
     super.only443 = false,
@@ -349,6 +367,7 @@ class SshnpParams extends ClientParamsBase
       // otherwise inherit whatever the base params already resolved.
       relayAuthModeExplicit:
           params2.relayAuthMode != null || params1.relayAuthModeExplicit,
+      relayNamespace: params2.relayNamespace ?? params1.relayNamespace,
       encryptRvdTraffic: params2.encryptRvdTraffic ?? params1.encryptRvdTraffic,
       daemonPingTimeout: params2.daemonPingTimeout ?? params1.daemonPingTimeout,
       only443: params2.only443 ?? params1.only443,
@@ -411,6 +430,7 @@ class SshnpParams extends ClientParamsBase
       // A mode present in the partial came from a CLI flag or config file, so
       // the caller chose it deliberately — treat it as prescriptive.
       relayAuthModeExplicit: partial.relayAuthMode != null,
+      relayNamespace: partial.relayNamespace ?? Srvd.namespace,
       encryptRvdTraffic:
           partial.encryptRvdTraffic ?? DefaultArgs.encryptRvdTraffic,
       daemonPingTimeout:
@@ -514,6 +534,7 @@ class SshnpPartialParams {
   final bool? authenticateClientToRvd;
   final bool? authenticateDeviceToRvd;
   final RelayAuthMode? relayAuthMode;
+  final String? relayNamespace;
   final bool? encryptRvdTraffic;
   final Duration? daemonPingTimeout;
   final bool? only443;
@@ -546,6 +567,7 @@ class SshnpPartialParams {
     this.authenticateClientToRvd,
     this.authenticateDeviceToRvd,
     this.relayAuthMode,
+    this.relayNamespace,
     this.encryptRvdTraffic,
     this.daemonPingTimeout,
     this.only443,
@@ -591,6 +613,7 @@ class SshnpPartialParams {
       authenticateDeviceToRvd:
           params2.authenticateDeviceToRvd ?? params1.authenticateDeviceToRvd,
       relayAuthMode: params2.relayAuthMode ?? params1.relayAuthMode,
+      relayNamespace: params2.relayNamespace ?? params1.relayNamespace,
       encryptRvdTraffic: params2.encryptRvdTraffic ?? params1.encryptRvdTraffic,
       daemonPingTimeout: params2.daemonPingTimeout ?? params1.daemonPingTimeout,
       only443: params2.only443 ?? params1.only443,

@@ -167,6 +167,85 @@ void main() {
         expect(result, expected);
       });
 
+      void answerDiscoverWith(Map<String, dynamic> answer) {
+        when(
+          () => mockNotificationService.notify(
+            any(),
+            checkForFinalDeliveryStatus: any(
+              named: 'checkForFinalDeliveryStatus',
+            ),
+            waitForFinalDeliveryStatus: any(
+              named: 'waitForFinalDeliveryStatus',
+            ),
+            onSuccess: any(named: 'onSuccess'),
+            onError: any(named: 'onError'),
+          ),
+        ).thenAnswer((_) async {
+          streamCtrl.add(_discoverResponse(rv, clientAtSign, answer));
+          return NotificationResult();
+        });
+      }
+
+      test('asks the relay for the namespaces it serves', () async {
+        answerDiscoverWith({'ipaddr': '1.2.3.4', 'port': null});
+
+        await rs.requestRelayIpAddress(rv.toAtsign());
+
+        final sent = verify(
+          () => mockNotificationService.notify(
+            captureAny(),
+            checkForFinalDeliveryStatus: any(
+              named: 'checkForFinalDeliveryStatus',
+            ),
+            waitForFinalDeliveryStatus: any(
+              named: 'waitForFinalDeliveryStatus',
+            ),
+            onSuccess: any(named: 'onSuccess'),
+            onError: any(named: 'onError'),
+          ),
+        ).captured.single as NotificationParams;
+        expect(jsonDecode(sent.value!), {
+          'items': ['ipaddr', 'port', 'namespaces'],
+        });
+      });
+
+      test(
+        'a relay that lists relays.sshnp is used in relays.sshnp, and its'
+        ' list is not passed on with its address',
+        () async {
+          answerDiscoverWith({
+            'ipaddr': '1.2.3.4',
+            'port': null,
+            'namespaces': ['sshrvd', 'relays.sshnp'],
+          });
+
+          final result = await rs.requestRelayIpAddress(rv.toAtsign());
+
+          expect(result, {'ipaddr': '1.2.3.4', 'port': null});
+          expect(rs.namespaceFor(rv), 'relays.sshnp');
+        },
+      );
+
+      test('a relay that does not list relays.sshnp is used in sshrvd',
+          () async {
+        for (final answer in [
+          {'ipaddr': '1.2.3.4', 'port': null},
+          {
+            'ipaddr': '1.2.3.4',
+            'port': null,
+            'namespaces': ['sshrvd'],
+          },
+        ]) {
+          answerDiscoverWith(answer);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          expect(rs.namespaceFor(rv), 'sshrvd', reason: '$answer');
+        }
+      });
+
+      test('a relay this selector never asked is used in sshrvd', () {
+        expect(rs.namespaceFor('@rv_other'), 'sshrvd');
+      });
+
       test('throws TimeoutException when RV never responds', () {
         expect(
           () => rs.requestRelayIpAddress(

@@ -26,6 +26,19 @@ class RelaySelector with AtClientBindings {
   @visibleForTesting
   final Future<Map<String, int>> Function(Map<String, dynamic>) latencyMeasurer;
 
+  /// The relay namespaces each relay this selector asked listed in its
+  /// discover answer.
+  final Map<Atsign, List<String>> advertisedNamespaces = {};
+
+  /// The relay namespace to request a session from [relay] in:
+  /// [Srvd.sshnpNamespace] when its discover answer listed it, else
+  /// [Srvd.namespace].
+  String namespaceFor(String relay) =>
+      (advertisedNamespaces[relay.toAtsign()] ?? const <String>[])
+              .contains(Srvd.sshnpNamespace)
+          ? Srvd.sshnpNamespace
+          : Srvd.namespace;
+
   RelaySelector({
     required this.atClient,
     required this.clientAtSign,
@@ -188,6 +201,12 @@ class RelaySelector with AtClientBindings {
           notification.from == rvAtSign &&
           notification.value != null) {
         final discoverResponse = jsonDecode(notification.value!);
+        final listed = discoverResponse is Map
+            ? discoverResponse.remove('namespaces')
+            : null;
+        if (listed is List) {
+          advertisedNamespaces[rvAtSign] = listed.whereType<String>().toList();
+        }
         completer.complete(discoverResponse);
         subscription.cancel();
       }
@@ -205,7 +224,7 @@ class RelaySelector with AtClientBindings {
         ..namespaceAware = false);
 
     Map<String, dynamic> discoverItems = {
-      'items': ['ipaddr', 'port'],
+      'items': ['ipaddr', 'port', 'namespaces'],
     };
     await notify(
       atKey,

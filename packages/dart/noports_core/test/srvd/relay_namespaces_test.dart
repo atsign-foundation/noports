@@ -186,6 +186,13 @@ void main() {
 
   String keyOf(NotificationParams params) => params.atKey.toString();
 
+  /// Expects [params] to name its key in full, with no namespace for
+  /// at_client to fold into the relay's own.
+  void expectNamedInFull(NotificationParams params) {
+    expect(params.atKey.metadata.namespaceAware, isFalse);
+    expect(params.atKey.namespace, isNull);
+  }
+
   group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw",'
       ' and a session created by a caller in "sshrvd"'
       ' whose port request named the device "pump"', () {
@@ -228,6 +235,7 @@ void main() {
         await srvd.notificationHandler(requestPorts(namespace: 'relays.sshnp'));
 
         expect(keyOf(sent.single), '@alice:$sessionId.relays.sshnp@relay');
+        expectNamedInFull(sent.single);
       },
     );
   });

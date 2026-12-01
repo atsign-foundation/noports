@@ -10,7 +10,6 @@ import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/sshnp/util/srvd_channel/relay_messages.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:noports_core/srv.dart';
-import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnp.dart';
 import 'package:noports_core/utils.dart';
 
@@ -380,7 +379,7 @@ abstract class SrvdChannel<T>
         _modesAtAssignedRelay(daemonSupportsEscr: daemonSupportsEscr);
 
     final AtKey authModesKey = AtKey()
-      ..key = '${params.device}.auth_modes.${Srvd.namespace}'
+      ..key = '${params.device}.auth_modes.${params.relayNamespace}'
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.srvdAtSign
       ..metadata = (Metadata()
@@ -420,7 +419,7 @@ abstract class SrvdChannel<T>
     );
     track(
       subscribe(
-        regex: '$sessionId.${Srvd.namespace}@',
+        regex: '$sessionId.${params.relayNamespace}@',
         shouldDecrypt: true,
       ).listen((notification) async {
         if (notification.from.toAtsign() != params.srvdAtSign.toAtsign()) {
@@ -481,7 +480,7 @@ abstract class SrvdChannel<T>
     late String rvdRequestValue;
 
     rvdRequestKey = AtKey()
-      ..key = '${params.device}.request_ports.${Srvd.namespace}'
+      ..key = '${params.device}.request_ports.${params.relayNamespace}'
       ..sharedBy = params
           .clientAtSign // shared by us
       ..sharedWith = params

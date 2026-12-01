@@ -50,6 +50,43 @@ void main() {
         returnsNormally,
       );
     });
+
+    NptParams inRelayNamespace(String relayNamespace) => NptParams(
+      clientAtSign: '@client',
+      sshnpdAtSign: '@daemon',
+      srvdAtSign: '@relay',
+      device: 'foo',
+      inline: false,
+      remoteHost: 'localhost',
+      remotePort: 3389,
+      timeout: DefaultArgs.srvTimeout,
+      relayNamespace: relayNamespace,
+    );
+
+    test('the relay namespace is sshrvd unless the caller names another', () {
+      final params = NptParams(
+        clientAtSign: '@client',
+        sshnpdAtSign: '@daemon',
+        srvdAtSign: '@relay',
+        device: 'foo',
+        inline: false,
+        remoteHost: 'localhost',
+        remotePort: 3389,
+        timeout: DefaultArgs.srvTimeout,
+      );
+      expect(params.relayNamespace, 'sshrvd');
+      expect(inRelayNamespace('relays.sshnp').relayNamespace, 'relays.sshnp');
+    });
+
+    test('refuses a relay namespace no relay serves', () {
+      for (final namespace in ['sshnp', 'x.relays.sshnp', 'SSHRVD', '']) {
+        expect(
+          () => inRelayNamespace(namespace),
+          throwsA(isA<ArgumentError>()),
+          reason: namespace,
+        );
+      }
+    });
   });
 
   group('NptParams localHost functionality', () {
@@ -783,6 +820,34 @@ void main() {
         expect(params.clientAtSign, equals('@myClientAtSign'));
         expect(params.sshnpdAtSign, equals('@mySshnpdAtSign'));
         expect(params.srvdAtSign, equals('@mySrvdAtSign'));
+      });
+      test('the relay namespace a partial names is carried through', () {
+        final named = SshnpPartialParams(
+          clientAtSign: '@client',
+          sshnpdAtSign: '@daemon',
+          relayNamespace: 'relays.sshnp',
+        );
+        final unnamed = SshnpPartialParams(
+          clientAtSign: '@client',
+          sshnpdAtSign: '@daemon',
+        );
+        final merged = SshnpParams.merge(SshnpParams.empty(), named);
+        expect(merged.relayNamespace, 'relays.sshnp');
+        expect(
+          SshnpParams.merge(merged, unnamed).relayNamespace,
+          'relays.sshnp',
+        );
+        expect(SshnpParams.fromPartial(named).relayNamespace, 'relays.sshnp');
+        expect(SshnpParams.fromPartial(unnamed).relayNamespace, 'sshrvd');
+        expect(SshnpParams.empty().relayNamespace, 'sshrvd');
+        expect(
+          SshnpPartialParams.merge(named, unnamed).relayNamespace,
+          'relays.sshnp',
+        );
+        expect(
+          SshnpPartialParams.merge(unnamed, named).relayNamespace,
+          'relays.sshnp',
+        );
       });
       test('SshnpParams.fromConfigLines() test', () {
         final configLines = [

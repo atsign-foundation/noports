@@ -11,6 +11,7 @@ import 'package:duration/duration.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/extended_arg_parser.dart';
 // local packages
@@ -321,6 +322,7 @@ Future<void> main(List<String> args) async {
       String clientAtSign = parsedArgs['from'];
       String daemonAtSign = parsedArgs['to'];
       String srvdAtSign = parsedArgs['srvd'] ?? '';
+      String relayNamespace = Srvd.namespace;
 
       try {
         clientAtSign = AtUtils.fixAtSign(clientAtSign);
@@ -522,6 +524,7 @@ Future<void> main(List<String> args) async {
           rootDomain: rootDomain,
         );
         srvdAtSign = await rs.selectBestRelay(rvAtSigns: rvAtSigns);
+        relayNamespace = rs.namespaceFor(srvdAtSign);
       }
 
       NptParams params = NptParams(
@@ -543,6 +546,7 @@ Future<void> main(List<String> args) async {
         // Prescriptive only when the user actually passed the flag (this parser
         // has a defaultsTo, so the value alone can't tell explicit from default).
         relayAuthModeExplicit: parsedArgs.wasParsed('relay-auth-mode'),
+        relayNamespace: relayNamespace,
         timeout: parseDuration(timeoutArg),
         controlChannelHeartbeat: parseDuration(parsedArgs['heartbeat']),
         localHost: resolvedLocalHost,
