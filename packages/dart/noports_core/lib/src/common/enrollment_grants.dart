@@ -46,3 +46,8 @@ String? accessTo(Map<String, String>? grants, String key) {
 /// holding `w`, as an atServer reads it.
 bool writesAll(Map<String, String>? grants, Iterable<String> keys) =>
     keys.every((key) => accessTo(grants, key)?.contains('w') ?? false);
+
+/// Whether [grants] let their holder read every one of [keys]: an access
+/// holding `r`, as an atServer reads it.
+bool readsAll(Map<String, String>? grants, Iterable<String> keys) =>
+    keys.every((key) => accessTo(grants, key)?.contains('r') ?? false);

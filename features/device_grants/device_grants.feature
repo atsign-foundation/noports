@@ -156,11 +156,12 @@ Feature: Device grants named for the device
     Then it answers "sshrvd" and "relays.sshnp"
     And a relay holding only "sshrvd:rw" answers "sshrvd" and ignores "relays.sshnp"
 
-  Scenario: 20 A caller uses relays.sshnp only with a relay that lists it
-    Given a caller on the new release
-    When it requests ports from a relay that lists "relays.sshnp"
+  Scenario: 20 A caller choosing its relay uses relays.sshnp only with one that lists it
+    Given a caller on the new release that chooses among relays
+    And its own grants write its relay keys in "relays.sshnp"
+    When it requests ports from the relay it chose, which lists "relays.sshnp"
     Then the request, the reply and the auth modes use "relays.sshnp"
-    And with a relay that does not list it, they use "sshrvd"
+    And with a chosen relay that does not list it, a relay named alone, or grants that do not write it, they use "sshrvd"
 
   @race
   Scenario: 21 Old and new relay instances on one Atsign handle a request once

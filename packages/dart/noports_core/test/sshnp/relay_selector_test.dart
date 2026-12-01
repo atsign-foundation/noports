@@ -10,6 +10,8 @@ import 'package:test/test.dart';
 
 import 'sshnp_mocks.dart';
 
+class MockEnrollmentService extends Mock implements EnrollmentService {}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -222,7 +224,7 @@ void main() {
           final result = await rs.requestRelayIpAddress(rv.toAtsign());
 
           expect(result, {'ipaddr': '1.2.3.4', 'port': null});
-          expect(rs.namespaceFor(rv), 'relays.sshnp');
+          expect(await rs.namespaceFor(rv), 'relays.sshnp');
         },
       );
 
@@ -235,7 +237,20 @@ void main() {
 
         await rs.requestRelayIpAddress(rv.toAtsign());
 
-        expect(rs.namespaceFor(rv), 'relays.sshnp');
+        expect(await rs.namespaceFor(rv), 'relays.sshnp');
+      });
+
+      test('entries a relay lists that are not strings are passed over',
+          () async {
+        answerDiscoverWith({
+          'ipaddr': '1.2.3.4',
+          'port': null,
+          'namespaces': [1, null, 'relays.sshnp'],
+        });
+
+        await rs.requestRelayIpAddress(rv.toAtsign());
+
+        expect(await rs.namespaceFor(rv), 'relays.sshnp');
       });
 
       test('a relay that does not list relays.sshnp is used in sshrvd',
@@ -250,12 +265,131 @@ void main() {
         ]) {
           answerDiscoverWith(answer);
           await rs.requestRelayIpAddress(rv.toAtsign());
-          expect(rs.namespaceFor(rv), 'sshrvd', reason: '$answer');
+          expect(await rs.namespaceFor(rv), 'sshrvd', reason: '$answer');
         }
       });
 
-      test('a relay this selector never asked is used in sshrvd', () {
-        expect(rs.namespaceFor('@rv_other'), 'sshrvd');
+      test('a relay this selector never asked is used in sshrvd', () async {
+        expect(await rs.namespaceFor('@rv_other'), 'sshrvd');
+      });
+
+      group("given the caller's own grants", () {
+        late MockEnrollmentService enrollments;
+
+        void listsRelaysSshnp(bool lists) => answerDiscoverWith({
+              'ipaddr': '1.2.3.4',
+              'port': null,
+              'namespaces': ['sshrvd', if (lists) 'relays.sshnp'],
+            });
+
+        void enrolledWith(Map<String, dynamic> grants) {
+          when(() => mockAtClient.enrollmentId).thenReturn('e1');
+          when(
+            () => enrollments.fetchEnrollmentRequests(
+              enrollmentListParams: any(named: 'enrollmentListParams'),
+            ),
+          ).thenAnswer(
+            (_) async => [
+              Enrollment()
+                ..enrollmentId = 'e1'
+                ..namespace = grants,
+            ],
+          );
+        }
+
+        void verifyGrantsNeverRead() => verifyNever(
+              () => enrollments.fetchEnrollmentRequests(
+                enrollmentListParams: any(named: 'enrollmentListParams'),
+              ),
+            );
+
+        setUp(() {
+          enrollments = MockEnrollmentService();
+          when(() => mockAtClient.enrollmentService).thenReturn(enrollments);
+        });
+
+        test(
+            'a caller on its primary keys uses relays.sshnp without reading'
+            ' them', () async {
+          listsRelaysSshnp(true);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+
+          expect(await rs.namespaceFor(rv), 'relays.sshnp');
+          verifyGrantsNeverRead();
+        });
+
+        test(
+            'grants covering its relay messages in relays.sshnp give'
+            ' relays.sshnp', () async {
+          listsRelaysSshnp(true);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          for (final grants in [
+            {'sshnp': 'rw', 'sshrvd': 'rw'},
+            {'*': 'rw'},
+            {'relays.sshnp': 'rw', '$device.sshnp': 'rw'},
+          ]) {
+            enrolledWith(grants);
+            expect(await rs.namespaceFor(rv), 'relays.sshnp',
+                reason: '$grants');
+          }
+        });
+
+        test('grants not covering them give sshrvd', () async {
+          listsRelaysSshnp(true);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          for (final grants in [
+            {'$device.sshnp': 'rw', 'sshrvd': 'rw'},
+            {'sshnp': 'r', 'sshrvd': 'rw'},
+            {
+              'request_ports.relays.sshnp': 'rw',
+              'auth_modes.relays.sshnp': 'rw',
+              'sshrvd': 'rw',
+            },
+            {'auth_modes.relays.sshnp': 'rw', 'relays.sshnp': 'r'},
+            {'request_ports.relays.sshnp': 'rw', 'relays.sshnp': 'r'},
+          ]) {
+            enrolledWith(grants);
+            expect(await rs.namespaceFor(rv), 'sshrvd', reason: '$grants');
+          }
+        });
+
+        test('grants that cannot be read give sshrvd', () async {
+          listsRelaysSshnp(true);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          when(() => mockAtClient.enrollmentId).thenReturn('e1');
+          when(
+            () => enrollments.fetchEnrollmentRequests(
+              enrollmentListParams: any(named: 'enrollmentListParams'),
+            ),
+          ).thenAnswer((_) async => throw AtException('enroll:list failed'));
+
+          expect(await rs.namespaceFor(rv), 'sshrvd');
+        });
+
+        test('grants that take too long to read give sshrvd', () async {
+          listsRelaysSshnp(true);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          when(() => mockAtClient.enrollmentId).thenReturn('e1');
+          when(
+            () => enrollments.fetchEnrollmentRequests(
+              enrollmentListParams: any(named: 'enrollmentListParams'),
+            ),
+          ).thenAnswer((_) => Completer<List<Enrollment>>().future);
+          rs.ownGrantsTimeout = const Duration(milliseconds: 50);
+
+          expect(await rs.namespaceFor(rv), 'sshrvd');
+        });
+
+        test(
+            'a relay that does not list relays.sshnp gives sshrvd without'
+            ' reading them', () async {
+          listsRelaysSshnp(false);
+          await rs.requestRelayIpAddress(rv.toAtsign());
+          enrolledWith({'sshnp': 'rw', 'sshrvd': 'rw'});
+
+          expect(await rs.namespaceFor(rv), 'sshrvd');
+          verifyGrantsNeverRead();
+        });
       });
 
       test('throws TimeoutException when RV never responds', () {

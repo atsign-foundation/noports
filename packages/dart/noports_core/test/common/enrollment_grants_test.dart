@@ -94,6 +94,18 @@ void main() {
       expect(writesAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp']), isFalse);
       expect(writesAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp']), isTrue);
     });
+
+    test('readsAll needs an access holding r on every key', () {
+      expect(readsAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp']), isTrue);
+      expect(readsAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp']), isFalse);
+      expect(
+        readsAll(
+          {'nack.s1.relays.sshnp': 'w', 'relays.sshnp': 'rw'},
+          ['s1.relays.sshnp', 'x.nack.s1.relays.sshnp'],
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('ownGrants', () {
@@ -152,7 +164,16 @@ void main() {
           enrollment('e0', {'*': 'rw'}),
         ],
       );
-      await expectLater(ownGrants(atClient), throwsStateError);
+      await expectLater(
+        ownGrants(atClient),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'the atServer listed no record for enrollment e1',
+          ),
+        ),
+      );
     });
   });
 }

@@ -52,13 +52,18 @@ void main() {
 
   /// Asks [relay] for its namespaces through a relay selector, as a caller
   /// choosing a relay does, then runs an npt through it in the namespace
-  /// the selector picks; returns that namespace.
-  Future<String> sessionThroughSelectedNamespace(NoPortsHarness harness) async {
+  /// the selector picks, as [callerEnrollment] when given; returns that
+  /// namespace.
+  Future<String> sessionThroughSelectedNamespace(
+    NoPortsHarness harness, {
+    FakeEnrollment? callerEnrollment,
+  }) async {
     final echo = await startEchoServer();
     await harness.startDaemon(permitOpen: ['127.0.0.1:${echo.port}']);
     final atClient = await harness.openClient(
       client,
       namespace: DefaultArgs.namespace,
+      enrollment: callerEnrollment,
     );
     final selector = RelaySelector(
       atClient: atClient,
@@ -68,7 +73,7 @@ void main() {
       rootDomain: 'test.invalid',
     );
     await selector.requestRelayIpAddress(relay.toAtsign());
-    final namespace = selector.namespaceFor(relay);
+    final namespace = await selector.namespaceFor(relay);
     final npt = Npt.create(
       params: NptParams(
         clientAtSign: client,
@@ -91,61 +96,83 @@ void main() {
     return namespace;
   }
 
-  group('Given a caller on the new release', () {
-    test(
-      '20 A caller uses relays.sshnp only with a relay that lists it',
-      () async {
-        final listing = NoPortsHarness.create();
-        await listing.startRelay(
-          enrollment: relayEnrollment(listing, {
-            'sshrvd': 'rw',
-            'relays.sshnp': 'rw',
-          }),
-        );
-        expect(await sessionThroughSelectedNamespace(listing), 'relays.sshnp');
-        final fromCaller = receivedBy(listing, relay).where(
-          (k) => k.endsWith(client) && k != '$relay:shared_key$client',
-        );
-        expect(
-          fromCaller,
-          contains('$relay:harness.request_ports.relays.sshnp$client'),
-        );
-        expect(
-          fromCaller.where((k) => !k.endsWith('.relays.sshnp$client')),
-          ['$relay:discover_request.sshrvd$client'],
-          reason:
-              'all but the discover request, auth modes included, go in'
-              ' relays.sshnp',
-        );
-        expect(
-          receivedBy(listing, client).where(
-            (k) => RegExp(
-              '^$client:[0-9a-f-]{36}\\.relays\\.sshnp$relay\$',
-            ).hasMatch(k),
-          ),
-          hasLength(1),
-          reason: 'the reply comes in relays.sshnp',
-        );
-        expect(
-          receivedBy(listing, client).where((k) => k.endsWith('sshrvd$relay')),
-          ['$client:discover_response.sshrvd$relay'],
-          reason: 'only the discover answer comes in sshrvd',
-        );
+  group('Given a caller on the new release that chooses among relays', () {
+    test('20 A caller choosing its relay uses relays.sshnp only with one that'
+        ' lists it', () async {
+      final listing = NoPortsHarness.create();
+      await listing.startRelay(
+        enrollment: relayEnrollment(listing, {
+          'sshrvd': 'rw',
+          'relays.sshnp': 'rw',
+        }),
+      );
+      expect(await sessionThroughSelectedNamespace(listing), 'relays.sshnp');
+      final fromCaller = receivedBy(
+        listing,
+        relay,
+      ).where((k) => k.endsWith(client) && k != '$relay:shared_key$client');
+      expect(
+        fromCaller,
+        contains('$relay:harness.request_ports.relays.sshnp$client'),
+      );
+      expect(
+        fromCaller.where((k) => !k.endsWith('.relays.sshnp$client')),
+        ['$relay:discover_request.sshrvd$client'],
+        reason:
+            'all but the discover request, auth modes included, go in'
+            ' relays.sshnp',
+      );
+      expect(
+        receivedBy(listing, client).where(
+          (k) => RegExp(
+            '^$client:[0-9a-f-]{36}\\.relays\\.sshnp$relay\$',
+          ).hasMatch(k),
+        ),
+        hasLength(1),
+        reason: 'the reply comes in relays.sshnp',
+      );
+      expect(
+        receivedBy(listing, client).where((k) => k.endsWith('sshrvd$relay')),
+        ['$client:discover_response.sshrvd$relay'],
+        reason: 'only the discover answer comes in sshrvd',
+      );
 
-        final notListing = NoPortsHarness.create();
-        await notListing.startRelay(
-          enrollment: relayEnrollment(notListing, {'sshrvd': 'rw'}),
-        );
-        expect(await sessionThroughSelectedNamespace(notListing), 'sshrvd');
-        expect(
-          receivedBy(
-            notListing,
-            relay,
-          ).where((k) => k.contains('.request_ports.')),
-          ['$relay:harness.request_ports.sshrvd$client'],
-        );
-      },
-    );
+      final notListing = NoPortsHarness.create();
+      await notListing.startRelay(
+        enrollment: relayEnrollment(notListing, {'sshrvd': 'rw'}),
+      );
+      expect(await sessionThroughSelectedNamespace(notListing), 'sshrvd');
+      expect(
+        receivedBy(
+          notListing,
+          relay,
+        ).where((k) => k.contains('.request_ports.')),
+        ['$relay:harness.request_ports.sshrvd$client'],
+      );
+
+      final narrowCaller = NoPortsHarness.create();
+      await narrowCaller.startRelay(
+        enrollment: relayEnrollment(narrowCaller, {
+          'sshrvd': 'rw',
+          'relays.sshnp': 'rw',
+        }),
+      );
+      expect(
+        await sessionThroughSelectedNamespace(
+          narrowCaller,
+          callerEnrollment: narrowCaller.server[client].enroll(
+            appName: 'noports',
+            deviceName: 'narrow',
+            namespaces: {
+              '${NoPortsHarness.device}.sshnp': 'rw',
+              'sshrvd': 'rw',
+            },
+          ),
+        ),
+        'sshrvd',
+        reason: "grants that don't write relays.sshnp keep it on sshrvd",
+      );
+    });
   });
 
   group('Given a relay holding only "sshrvd:rw"', () {

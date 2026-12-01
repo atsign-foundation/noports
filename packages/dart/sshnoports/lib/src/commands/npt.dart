@@ -524,7 +524,7 @@ Future<void> main(List<String> args) async {
           rootDomain: rootDomain,
         );
         srvdAtSign = await rs.selectBestRelay(rvAtSigns: rvAtSigns);
-        relayNamespace = rs.namespaceFor(srvdAtSign);
+        relayNamespace = await rs.namespaceFor(srvdAtSign);
       }
 
       NptParams params = NptParams(
