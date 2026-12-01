@@ -175,6 +175,62 @@ void main() {
     });
   });
 
+  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw"', () {
+    test("22 A relay's port answer lists the namespaces it serves", () async {
+      final harness = NoPortsHarness.create();
+      await harness.startRelay(
+        enrollment: relayEnrollment(harness, {
+          'sshrvd': 'rw',
+          'relays.sshnp': 'rw',
+        }),
+      );
+      final echo = await startEchoServer();
+      final daemon = await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+      );
+      final List<Object?> listedToDaemon = [];
+      final requests = daemon.atClient.notificationService
+          .subscribe(regex: 'npt_request', shouldDecrypt: true)
+          .listen(
+            (n) => listedToDaemon.add(
+              jsonDecode(n.value!)['payload']['relayNamespaces'],
+            ),
+          );
+      addTearDown(requests.cancel);
+      final atClient = await harness.openClient(
+        client,
+        namespace: DefaultArgs.namespace,
+      );
+
+      for (final namespace in ['sshrvd', 'relays.sshnp']) {
+        final npt = Npt.create(
+          params: NptParams(
+            clientAtSign: client,
+            sshnpdAtSign: NoPortsHarness.daemonAtSign,
+            srvdAtSign: relay,
+            remoteHost: '127.0.0.1',
+            remotePort: echo.port,
+            device: NoPortsHarness.device,
+            localPort: 0,
+            localHost: '127.0.0.1',
+            inline: true,
+            timeout: const Duration(seconds: 30),
+            relayNamespace: namespace,
+          ),
+          atClient: atClient,
+        );
+        final localPort = await npt.run();
+        expect(await roundTrip(localPort, 'hello'), 'hello');
+        await npt.close();
+      }
+
+      expect(listedToDaemon, [
+        ['sshrvd', 'relays.sshnp'],
+        ['sshrvd', 'relays.sshnp'],
+      ], reason: 'the caller passes the list on, whichever namespace it used');
+    });
+  });
+
   group('Given a relay holding only "sshrvd:rw"', () {
     test('a session request in relays.sshnp never reaches it', () async {
       final harness = NoPortsHarness.create();

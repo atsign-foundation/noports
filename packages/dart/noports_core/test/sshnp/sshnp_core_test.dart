@@ -581,6 +581,109 @@ void main() {
       sshnp.sshnpdChannel.twinKeys = false;
       await sshnp.sendSshRequestToSshnpd();
     });
+
+    /// The payload of the ssh_request sshnp sends its daemon after its relay
+    /// answers with [relayAnswer].
+    Future<Map> sshRequestAfter(Map<String, dynamic> relayAnswer) async {
+      registerFallbackValue(FakeNotificationParams());
+      final mockAtClient = MockAtClient();
+      final mockNotificationService = MockNotificationService();
+      stubSigningKeyPublish(mockAtClient);
+      when(
+        () => mockAtClient.get(
+          any(),
+          getRequestOptions: any(named: 'getRequestOptions'),
+        ),
+      ).thenAnswer((_) => Future.value(AtValue()..value = 'Hello hello'));
+      stubEncryptionKeys(
+        mockAtClient,
+        RsaKeyPair.generate(),
+        apkamKeyPair: RsaKeyPair.generate(),
+      );
+      when(
+        () => mockAtClient.notificationService,
+      ).thenAnswer((_) => mockNotificationService);
+      final List<NotificationParams> sent = [];
+      when(
+        () => mockNotificationService.notify(
+          any(),
+          checkForFinalDeliveryStatus: any(
+            named: 'checkForFinalDeliveryStatus',
+          ),
+          waitForFinalDeliveryStatus: any(named: 'waitForFinalDeliveryStatus'),
+          onSuccess: any(named: 'onSuccess'),
+          onError: any(named: 'onError'),
+          onSentToSecondary: any(named: 'onSentToSecondary'),
+        ),
+      ).thenAnswer((i) async {
+        sent.add(i.positionalArguments.first as NotificationParams);
+        return NotificationResult()
+          ..notificationStatusEnum = NotificationStatusEnum.delivered;
+      });
+      final relayAnswers = StreamController<AtNotification>();
+      addTearDown(relayAnswers.close);
+      relayAnswers.add(
+        AtNotification(
+          '123',
+          'local.request_ports.${Srvd.namespace}',
+          '@srvd',
+          '@bob',
+          123,
+          'key',
+          true,
+        )..value = jsonEncode(relayAnswer),
+      );
+      when(
+        () => mockNotificationService.subscribe(
+          regex: any(named: 'regex'),
+          shouldDecrypt: any(named: 'shouldDecrypt'),
+        ),
+      ).thenAnswer((_) => relayAnswers.stream);
+
+      final sshnp = SshnpDartPureImpl(
+        atClient: mockAtClient,
+        params: SshnpParams(
+          clientAtSign: '@alice',
+          sshnpdAtSign: '@alice_device',
+          srvdAtSign: '@srvd',
+        ),
+        identityKeyPair: await DartSshKeyUtil().generateKeyPair(
+          identifier: 'my-test',
+        ),
+        logStream: StreamController<String>().stream,
+      );
+      await sshnp.srvdChannel.initialize();
+      sshnp.sshnpdChannel.twinKeys = false;
+      await sshnp.sendSshRequestToSshnpd();
+
+      return jsonDecode(
+        sent.singleWhere((p) => p.atKey.key.contains('ssh_request')).value!,
+      )['payload'];
+    }
+
+    final Map<String, dynamic> relayAnswer = {
+      'address': '127.0.0.1',
+      'portA': 98878,
+      'portB': 98879,
+      'rvdNonce': 'rvd_dummy_nonce',
+      'supportsEventLogging': true,
+    };
+
+    test('sshnp passes the namespaces its relay listed to the daemon', () async {
+      final payload = await sshRequestAfter({
+        ...relayAnswer,
+        'namespaces': ['sshrvd', 'relays.sshnp'],
+      });
+
+      expect(payload['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
+    });
+
+    test('sshnp passes no namespaces when its relay listed none', () async {
+      final payload = await sshRequestAfter(relayAnswer);
+
+      expect(payload.containsKey('relayNamespaces'), isFalse);
+      expect(payload['relayAtsign'], '@srvd', reason: 'the answer was read');
+    });
   });
 }
 

@@ -1,3 +1,4 @@
+import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
 import 'package:at_commons/atsign.dart';
 
@@ -23,6 +24,10 @@ class SshnpSessionRequest {
   final bool twinKeys;
   final Atsign? relayAtsign;
 
+  /// The relay namespaces the session's relay said it serves, as
+  /// [Srvd.namespacesFrom] reads them; null when it listed none.
+  final List<String>? relayNamespaces;
+
   SshnpSessionRequest({
     required this.direct,
     required this.sessionId,
@@ -43,6 +48,7 @@ class SshnpSessionRequest {
     this.privateKey,
     required this.twinKeys,
     required this.relayAtsign,
+    required this.relayNamespaces,
   }) {
     // sessionId, host (of the rvd) and port (of the rvd) are required.
     assertValidSessionId(sessionId);
@@ -90,6 +96,7 @@ class SshnpSessionRequest {
       clientEphemeralPKType: json['clientEphemeralPKType'],
       twinKeys: json['twinKeys'] ?? false,
       relayAtsign: json['relayAtsign'],
+      relayNamespaces: Srvd.namespacesFrom(json['relayNamespaces']),
     );
   }
 
@@ -109,6 +116,7 @@ class SshnpSessionRequest {
     'clientEphemeralPKType': clientEphemeralPKType,
     'twinKeys': twinKeys,
     'relayAtsign': relayAtsign,
+    if (relayNamespaces != null) 'relayNamespaces': relayNamespaces,
   };
 }
 
@@ -133,6 +141,10 @@ class NptSessionRequest {
   final bool twinKeys;
   final Atsign? relayAtsign;
 
+  /// The relay namespaces the session's relay said it serves, as
+  /// [Srvd.namespacesFrom] reads them; null when it listed none.
+  final List<String>? relayNamespaces;
+
   NptSessionRequest({
     required this.sessionId,
     required this.rvdHost,
@@ -150,6 +162,7 @@ class NptSessionRequest {
     required this.timeout,
     required this.twinKeys,
     required this.relayAtsign,
+    required this.relayNamespaces,
   }) {
     assertValidSessionId(sessionId);
   }
@@ -174,6 +187,7 @@ class NptSessionRequest {
       timeout: Duration(milliseconds: json['timeout'] ?? defaultTimeout),
       twinKeys: json['twinKeys'] ?? false,
       relayAtsign: json['relayAtsign'],
+      relayNamespaces: Srvd.namespacesFrom(json['relayNamespaces']),
     );
   }
 
@@ -195,5 +209,6 @@ class NptSessionRequest {
     'timeout': timeout.inMilliseconds,
     'twinKeys': twinKeys,
     'relayAtsign': relayAtsign,
+    if (relayNamespaces != null) 'relayNamespaces': relayNamespaces,
   };
 }

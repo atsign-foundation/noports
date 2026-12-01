@@ -27,8 +27,8 @@ class RelaySelector with AtClientBindings {
   @visibleForTesting
   final Future<Map<String, int>> Function(Map<String, dynamic>) latencyMeasurer;
 
-  /// The relay namespaces, folded, each relay this selector asked listed in
-  /// its discover answer.
+  /// The relay namespaces each relay this selector asked listed in its
+  /// discover answer, as [Srvd.namespacesFrom] reads them.
   final Map<Atsign, List<String>> advertisedNamespaces = {};
 
   /// How long [namespaceFor] waits to read this client's own grants.
@@ -236,15 +236,10 @@ class RelaySelector with AtClientBindings {
           notification.from == rvAtSign &&
           notification.value != null) {
         final discoverResponse = jsonDecode(notification.value!);
-        final listed = discoverResponse is Map
-            ? discoverResponse.remove('namespaces')
+        final List<String>? listed = discoverResponse is Map
+            ? Srvd.namespacesFrom(discoverResponse.remove('namespaces'))
             : null;
-        if (listed is List) {
-          advertisedNamespaces[rvAtSign] = [
-            for (final namespace in listed.whereType<String>())
-              namespace.toLowerCase(),
-          ];
-        }
+        if (listed != null) advertisedNamespaces[rvAtSign] = listed;
         completer.complete(discoverResponse);
         subscription.cancel();
       }

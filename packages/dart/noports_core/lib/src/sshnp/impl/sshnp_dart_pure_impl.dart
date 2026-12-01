@@ -166,6 +166,7 @@ class SshnpDartPureImpl extends SshnpCore
       relayAtsign: srvdChannel.supportsEventLogging
           ? params.srvdAtSign.toAtsign()
           : null,
+      relayNamespaces: srvdChannel.relayNamespaces,
     );
     final notifyPayload = await signAndWrapRequest(
       atClient,

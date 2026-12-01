@@ -77,6 +77,10 @@ abstract class SrvdChannel<T>
 
   bool get supportsEventLogging => relayResponse.supportsEventLogging;
 
+  /// The relay namespaces the relay's answer said it serves; null when it
+  /// listed none.
+  List<String>? get relayNamespaces => relayResponse.namespaces;
+
   /// Whether the relay we were assigned authenticates each side by its own
   /// relay-auth mode, taking side B's from [sendDefinitiveAuthModes] when the
   /// request leaves it open. Only such a relay can reconcile a client and

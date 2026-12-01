@@ -19,6 +19,20 @@ abstract interface class Srvd {
   /// Every namespace a relay can serve.
   static const List<String> namespaces = [namespace, sshnpNamespace];
 
+  /// The relay namespaces [listed] names, folded, in [namespaces]' order and
+  /// only those; null when [listed] is not a list.
+  static List<String>? namespacesFrom(Object? listed) {
+    if (listed is! List) return null;
+    final Set<String> named = {
+      for (final namespace in listed.whereType<String>())
+        namespace.toLowerCase(),
+    };
+    return [
+      for (final namespace in namespaces)
+        if (named.contains(namespace)) namespace,
+    ];
+  }
+
   /// The most [stop] takes, whatever the sessions do. A deployment's
   /// termination grace period must allow it.
   static const Duration stopBound = Duration(seconds: 12);

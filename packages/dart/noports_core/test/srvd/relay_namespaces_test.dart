@@ -283,6 +283,27 @@ void main() {
         expectNamedInFull(sent.single);
       },
     );
+
+    test('its port answer lists both, whichever namespace the request came'
+        ' in', () async {
+      for (final namespace in ['sshrvd', 'relays.sshnp']) {
+        sent.clear();
+        final srvd = await relay();
+
+        await srvd.notificationHandler(
+          requestPorts(
+            namespace: namespace,
+            changes: {'sendJsonResponse': true},
+          ),
+        );
+
+        expect(
+          jsonDecode(sent.single.value!)['namespaces'],
+          ['sshrvd', 'relays.sshnp'],
+          reason: 'a request in $namespace',
+        );
+      }
+    });
   });
 
   group('Given a relay holding only "sshrvd:rw"', () {
@@ -294,6 +315,16 @@ void main() {
       expect(jsonDecode(sent.single.value!), {
         'namespaces': ['sshrvd'],
       });
+    });
+
+    test('its port answer lists "sshrvd" alone', () async {
+      final srvd = await relay(grants: {'sshrvd': 'rw'});
+
+      await srvd.notificationHandler(
+        requestPorts(changes: {'sendJsonResponse': true}),
+      );
+
+      expect(jsonDecode(sent.single.value!)['namespaces'], ['sshrvd']);
     });
 
     test('it ignores a session request in "relays.sshnp"', () async {
