@@ -35,6 +35,20 @@ void main() {
       );
     });
 
+    test('a "namespaces" that is not a list reads as none', () {
+      for (final listed in [
+        'sshrvd',
+        3,
+        {'sshrvd': true},
+      ]) {
+        expect(
+          RelayResponse.fromJson(answer({'namespaces': listed})).namespaces,
+          isNull,
+          reason: 'namespaces: $listed',
+        );
+      }
+    });
+
     test('it writes its namespaces under "namespaces"', () {
       final response = RelayResponse.fromJson(
         answer({

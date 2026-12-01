@@ -24,7 +24,7 @@ class RelayResponse {
   final bool appliedRelayAuthModes;
 
   /// The relay namespaces this relay serves, as [Srvd.namespacesFrom] reads
-  /// its answer; null from a relay whose answer lists none.
+  /// its answer; null when the answer has no namespace list.
   final List<String>? namespaces;
 
   RelayResponse({

@@ -225,6 +225,13 @@ void main() {
         await npt.close();
       }
 
+      expect(
+        receivedBy(harness, relay).where((k) => k.contains('.request_ports.')),
+        [
+          '$relay:harness.request_ports.sshrvd$client',
+          '$relay:harness.request_ports.relays.sshnp$client',
+        ],
+      );
       expect(listedToDaemon, [
         ['sshrvd', 'relays.sshnp'],
         ['sshrvd', 'relays.sshnp'],

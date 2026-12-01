@@ -678,10 +678,10 @@ void main() {
       expect(payload['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
     });
 
-    test('sshnp passes no namespaces when its relay listed none', () async {
+    test('sshnp passes "sshrvd" alone when its relay listed none', () async {
       final payload = await sshRequestAfter(relayAnswer);
 
-      expect(payload.containsKey('relayNamespaces'), isFalse);
+      expect(payload['relayNamespaces'], ['sshrvd']);
       expect(payload['relayAtsign'], '@srvd', reason: 'the answer was read');
     });
   });

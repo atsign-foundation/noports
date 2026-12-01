@@ -24,8 +24,9 @@ class SshnpSessionRequest {
   final bool twinKeys;
   final Atsign? relayAtsign;
 
-  /// The relay namespaces the session's relay said it serves, as
-  /// [Srvd.namespacesFrom] reads them; null when it listed none.
+  /// The relay namespaces the session's relay serves, as
+  /// [Srvd.namespacesFrom] reads them; null when the request has no
+  /// namespace list.
   final List<String>? relayNamespaces;
 
   SshnpSessionRequest({
@@ -141,8 +142,9 @@ class NptSessionRequest {
   final bool twinKeys;
   final Atsign? relayAtsign;
 
-  /// The relay namespaces the session's relay said it serves, as
-  /// [Srvd.namespacesFrom] reads them; null when it listed none.
+  /// The relay namespaces the session's relay serves, as
+  /// [Srvd.namespacesFrom] reads them; null when the request has no
+  /// namespace list.
   final List<String>? relayNamespaces;
 
   NptSessionRequest({
