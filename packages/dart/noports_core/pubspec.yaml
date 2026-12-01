@@ -13,7 +13,7 @@ dependencies:
   at_chops: ^3.7.0
   at_client: ^4.1.0-rc.2
   at_commons: ^5.21.0
-  at_client_cli: ^1.0.0
+  at_client_cli: ^1.1.0-rc.1
   at_utils: ^4.0.0
   at_base2e15: ^1.0.0
   archive: ^4.0.7

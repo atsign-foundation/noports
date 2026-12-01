@@ -85,10 +85,10 @@ packages:
     dependency: transitive
     description:
       name: at_client_cli
-      sha256: "3b0811920219c97018fb120de3f61808eba34ff3c4c35cb75335c10b5db7d3d1"
+      sha256: "92b148abf669f8890d1f814ed8ef3bea6e13b133a18a4a130ece0f8205bb2860"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.0"
+    version: "1.1.0-rc.1"
   at_client_flutter:
     dependency: "direct main"
     description:

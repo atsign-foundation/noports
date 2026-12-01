@@ -10,7 +10,7 @@ dependencies:
   noports_core:
     path: "../noports_core"
   at_commons: ^5.21.0
-  at_client_cli: ^1.0.0
+  at_client_cli: ^1.1.0-rc.1
   at_client: ^4.0.0
   args: 2.7.0
   socket_connector: 2.7.0
