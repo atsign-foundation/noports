@@ -226,6 +226,18 @@ void main() {
         },
       );
 
+      test('the namespaces a relay lists are compared folded', () async {
+        answerDiscoverWith({
+          'ipaddr': '1.2.3.4',
+          'port': null,
+          'namespaces': ['SSHRVD', 'Relays.Sshnp'],
+        });
+
+        await rs.requestRelayIpAddress(rv.toAtsign());
+
+        expect(rs.namespaceFor(rv), 'relays.sshnp');
+      });
+
       test('a relay that does not list relays.sshnp is used in sshrvd',
           () async {
         for (final answer in [

@@ -37,8 +37,8 @@ abstract interface class ClientParams {
   /// changes.
   bool get relayAuthModeExplicit;
 
-  /// The relay namespace the session is requested in: [Srvd.namespace], or
-  /// [Srvd.sshnpNamespace] for a relay whose discover answer lists it.
+  /// The relay namespace the session is requested in, folded: [Srvd.namespace],
+  /// or [Srvd.sshnpNamespace] for a relay whose discover answer lists it.
   String get relayNamespace;
 
   bool get encryptRvdTraffic;
@@ -142,15 +142,15 @@ abstract class ClientParamsBase implements ClientParams {
     this.authenticateDeviceToRvd = DefaultArgs.authenticateDeviceToRvd,
     required this.relayAuthMode,
     this.relayAuthModeExplicit = false,
-    required this.relayNamespace,
+    required String relayNamespace,
     this.encryptRvdTraffic = DefaultArgs.encryptRvdTraffic,
     this.daemonPingTimeout = DefaultArgs.daemonPingTimeoutDuration,
     required this.only443,
-  }) {
+  }) : relayNamespace = relayNamespace.toLowerCase() {
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
     }
-    if (!Srvd.namespaces.contains(relayNamespace)) {
+    if (!Srvd.namespaces.contains(this.relayNamespace)) {
       throw ArgumentError.value(
         relayNamespace,
         'relayNamespace',

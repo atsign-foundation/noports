@@ -76,10 +76,11 @@ void main() {
       );
       expect(params.relayNamespace, 'sshrvd');
       expect(inRelayNamespace('relays.sshnp').relayNamespace, 'relays.sshnp');
+      expect(inRelayNamespace('Relays.SSHNP').relayNamespace, 'relays.sshnp');
     });
 
     test('refuses a relay namespace no relay serves', () {
-      for (final namespace in ['sshnp', 'x.relays.sshnp', 'SSHRVD', '']) {
+      for (final namespace in ['sshnp', 'x.relays.sshnp', 'sshrvd.', '']) {
         expect(
           () => inRelayNamespace(namespace),
           throwsA(isA<ArgumentError>()),
