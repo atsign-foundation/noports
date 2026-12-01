@@ -239,7 +239,8 @@ void main() {
   }
 
   group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw",'
-      ' and a session a client asked for in "sshrvd", for the device "pump"',
+      ' and a session a client asked for in "sshrvd", whose port request'
+      ' named the device "pump"',
       () {
     test("18 The relay takes a session's logging config only from that"
         " session's daemon", () async {

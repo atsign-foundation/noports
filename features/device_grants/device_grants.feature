@@ -1,26 +1,34 @@
 Feature: A device's enrollment covers only its own keys
   A new device enrollment asks for access only to namespaces that start with
-  the device's name and end with ".sshnp", so it cannot read or write another
-  device's keys. Devices enrolled the old way, with access to all of "sshnp",
-  keep working unchanged.
+  the device's name and a dot, and end with ".sshnp", so it cannot read or
+  write another device's keys. Devices enrolled the old way, with access to
+  all of "sshnp", keep working unchanged.
+
+  Every key name ends in a namespace, such as "sshnp" or "relays.sshnp", and
+  an enrollment lists the namespaces it may read and write (":rw" is both).
+  "The new release" is the first release with these changes; "today's" key
+  names are the ones every release before it uses.
 
   In these scenarios "pump" and "valve" are two devices on one device Atsign,
-  @d; @c is a client, @p a policy Atsign, @r a relay and @e an events Atsign.
-  A "narrow" enrollment has access only to namespaces that start with its
-  device's name; a "wide" one has access to all of "sshnp".
+  @d; @c is a client and @r a relay. A "narrow" enrollment has access only to
+  namespaces that start with its device's name and a dot, such as
+  "pump.sshnp"; a "wide" one has access to all of "sshnp".
 
   Threats:
-  - Impersonation and forgery: a narrow enrollment cannot write another
-    device's keys, so where every device on an Atsign is enrolled narrow, no
-    device can act for another (scenarios 2, 3, 5, 15, 18). The Atsign's own
-    keys and any wide enrollment can still reach every device's keys, as they
-    can today. A client could change the list of relay namespaces it passes
-    to the daemon (scenario 22), but the client already chooses the relay.
+  - Impersonation and forgery: a narrow enrollment cannot read or write
+    another device's keys, so no device can act for another device whose
+    siblings on its Atsign are all enrolled narrow (scenarios 2, 3, 5, 15,
+    18). The Atsign's primary keys and any wide enrollment can still reach
+    every device's keys, as they can today. A client could change the list
+    of relay namespaces it passes to the daemon (scenario 22), but the client
+    already chooses the relay.
   - Replay: nothing new. Policy checks keep their request ids and request
     lock, now kept apart by who asked, the namespace and the id; the relay
     takes only the first logging config for a session, as today.
   - Denial of service: scenarios 9, 12, 13, 16, 17.
-  - Races: scenarios 8, 11, 12, 21.
+  - Races: scenarios 8, 11, 12, 21. A relay lists only "sshrvd" until it has
+    read its own enrollment, so for a session asked for in that window a
+    narrow daemon is told "sshrvd" alone (scenario 23).
 
   # Enrolling a device
 
@@ -34,7 +42,8 @@ Feature: A device's enrollment covers only its own keys
   Scenario: 2 issue-keys refuses an enrollment that asks for more than its device's namespaces
     Given a pending enrollment for device "pump" that asks for "sshnp:rw"
     When "noports issue-keys" runs for "pump"
-    Then it does not approve it, and names the namespace it did not offer
+    Then it does not approve it, and names the namespace and access it did
+      not offer
 
   @forgery @impersonation
   Scenario: 3 Enrolling refuses a device name that is also a key label, or has a dot in it
@@ -84,16 +93,17 @@ Feature: A device's enrollment covers only its own keys
       switches once the read succeeds
 
   @dos
-  Scenario: 9 A daemon whose enrollment covers none of its keys refuses to start
+  Scenario: 9 A daemon whose enrollment does not cover its keys refuses to start
     Given a daemon for "pump" whose enrollment covers neither the "pump" key
       names nor today's
     When it starts
-    Then it logs the namespace it needs, and exits
+    Then it logs the namespace and access it needs, and exits
 
   Scenario: 10 A daemon logs whether it runs wide or narrow
     Given any daemon
     When it has read its enrollment at start
-    Then it logs "wide" or "narrow", and the namespaces its enrollment covers
+    Then it logs "wide" or "narrow", and the namespaces and access its
+      enrollment holds
 
   # Session lock
 
@@ -104,7 +114,7 @@ Feature: A device's enrollment covers only its own keys
     Then exactly one of them handles it
 
   @race @dos
-  Scenario: 12 A narrow daemon never handles a session it could not lock
+  Scenario: 12 A narrow daemon never handles a session without holding its lock
     Given a narrow daemon whose session lock is refused as unauthorised
     When a session request arrives
     Then it declines the request, and logs why
@@ -112,11 +122,12 @@ Feature: A device's enrollment covers only its own keys
   # Messages that are not requests
 
   @dos
-  Scenario: 13 A daemon asks no policy check about a message that is not a request
+  Scenario: 13 A daemon sends no policy check for a message that is not a request
     Given a Dart or C daemon for "pump" with a policy service
-    When a notification arrives whose type is not one plain word, such as
-      "ack.<id>.auth_checks.__rpcs.pump.sshnp", or junk from anyone
-    Then it asks the policy service nothing about it
+    When a notification arrives whose type is not a single label (one word,
+      with no dots), such as "ack.<id>.auth_checks.__rpcs.pump.sshnp", or is
+      junk from anyone
+    Then it sends no policy check for it
 
   # Policy service
 
@@ -153,7 +164,8 @@ Feature: A device's enrollment covers only its own keys
   @impersonation
   Scenario: 18 The relay takes a session's logging config only from that session's daemon
     Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw"
-    And a session a client asked for in "sshrvd", for the device "pump"
+    And a session a client asked for in "sshrvd", whose port request named
+      the device "pump"
     When the session's daemon Atsign sends
       "logging.<sid>.pump.sessions.relays.sshnp"
     Then the relay attaches it to that session
@@ -169,14 +181,15 @@ Feature: A device's enrollment covers only its own keys
 
   Scenario: 20 A client that picks its own relay uses relays.sshnp only when the relay lists it
     Given a client on the new release that picks a relay from several
-    And its own enrollment can write its relay messages in "relays.sshnp"
+    And its own enrollment can send and receive its relay messages in
+      "relays.sshnp"
     When it asks the relay it picked for ports, and that relay lists
       "relays.sshnp"
     Then the request, the reply and the relay authentication modes all use
       "relays.sshnp"
     And they use "sshrvd" when the relay it picked does not list it, when the
-      client was given one relay by name, or when its enrollment cannot write
-      there
+      client was given one relay by name, or when its enrollment cannot send
+      and receive there
 
   @race
   Scenario: 21 Old and new relay instances on one Atsign handle a request once
@@ -189,10 +202,12 @@ Feature: A device's enrollment covers only its own keys
     When a client asks it for ports, in either namespace
     Then its answer lists "sshrvd" and "relays.sshnp"
     And the client passes that list on to the daemon in its session request
+    And from a relay whose answer lists none, as on older releases, the
+      client passes "sshrvd" alone
 
   Scenario: 23 A narrow daemon whose relay does not serve relays.sshnp says so
     Given "pump" enrolled narrow
-    When a session request says its relay "@r" serves only "sshrvd"
+    When a session request says its relay "@r" does not serve "relays.sshnp"
     Then it sends no logging config to "@r", and logs a warning naming "@r"
       and the session
     And when the request has no list, it sends
