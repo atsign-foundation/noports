@@ -132,6 +132,32 @@ void main() {
       expect(result, equals(0));
     });
 
+    test('the client it opens names atsc as its app', () async {
+      params = ActivateParams(
+        atsign: testAtsign,
+        type: ActivateType.cram,
+        cramSecret: testCramSecret,
+        rootDomain: 'root.test.com',
+      );
+      activate = Activate(flows, params);
+      when(() => flows.activate(any(),
+          cramSecret: any(named: 'cramSecret'),
+          keys: any(named: 'keys'),
+          preference: any(named: 'preference'),
+          storage: any(named: 'storage'))).thenAnswer((_) async => client);
+
+      await activate.cramAuthenticate();
+
+      final AtClientPreference preference = verify(() => flows.activate(any(),
+              cramSecret: any(named: 'cramSecret'),
+              keys: any(named: 'keys'),
+              preference: captureAny(named: 'preference'),
+              storage: any(named: 'storage')))
+          .captured
+          .single as AtClientPreference;
+      expect(preference.atClientParticulars.appName, 'atsc');
+    });
+
     test('case: onboarding failure', () async {
       params = ActivateParams(
         atsign: testAtsign,

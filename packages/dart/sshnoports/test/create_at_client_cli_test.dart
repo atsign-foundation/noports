@@ -1,6 +1,7 @@
 import 'package:at_client/at_client.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
+import 'package:sshnoports/src/version.dart';
 import 'package:test/test.dart';
 
 class _MockAtClient extends Mock implements AtClient {}
@@ -17,6 +18,21 @@ _MockAtClient _clientWhoseAttempts(AtConnectionState Function() answer) {
 }
 
 void main() {
+  group('cliPreference', () {
+    test('names atsc, at this release\'s version, as the app', () {
+      final preference = cliPreference(
+        namespace: 'sshnp',
+        rootDomain: 'root.example:1234',
+      );
+
+      expect(preference.atClientParticulars.appName, 'atsc');
+      expect(preference.atClientParticulars.appVersion, packageVersion);
+      expect(preference.namespace, 'sshnp');
+      expect(preference.rootDomain, 'root.example');
+      expect(preference.rootPort, 1234);
+    });
+  });
+
   group('onlineOrThrow', () {
     test('returns once the client is online', () async {
       final client = _clientWhoseAttempts(() => AtConnectionState.online());

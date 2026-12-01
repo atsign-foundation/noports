@@ -119,7 +119,8 @@ class Activate {
 
   AtClientPreference _preference() => AtClientPreference()
     ..rootDomain = _params.rootDomain
-    ..namespace = _params.appName;
+    ..namespace = _params.appName
+    ..atClientParticulars = (AtClientParticulars()..appName = 'atsc');
 
   /// The atSign's store under `~/.atsign/at_onboarding_cli/storage`, which
   /// the client closes when it stops.

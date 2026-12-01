@@ -1,6 +1,7 @@
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:at_utils/at_utils.dart';
 import 'package:noports_core/utils.dart';
+import 'package:sshnoports/src/version.dart';
 
 /// Opens [atsign] from its keyfile, waits for it to come online, and makes it
 /// the manager's current client.
@@ -22,13 +23,10 @@ Future<AtClient> createAtClientCli({
   Duration onlineBudget = const Duration(seconds: 15),
 }) async {
   atsign = AtUtils.fixAtSign(atsign);
-  final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
-
-  final AtClientPreference preference = AtClientPreference()
-    ..namespace = namespace
-    ..fetchOfflineNotifications = false
-    ..rootDomain = parsedRootDomain.rootDomain
-    ..rootPort = parsedRootDomain.rootPort;
+  final AtClientPreference preference = cliPreference(
+    namespace: namespace,
+    rootDomain: rootDomain,
+  );
 
   // NOTE open refuses while a client for the atSign is live in this process
   for (final live in AtClientImpl.liveClientsFor(atsign)) {
@@ -65,6 +63,25 @@ Future<AtClient> createAtClientCli({
   await onlineOrThrow(client, atsign, onlineBudget, rootDomain: rootDomain);
   AtClientManager.getInstance().use(client);
   return client;
+}
+
+/// The preference a program's client opens with: [namespace], the
+/// atDirectory at [rootDomain], no notifications replayed from before it
+/// connects, and atsc, at this release's version, as the app it names to its
+/// atServer.
+AtClientPreference cliPreference({
+  required String namespace,
+  required String rootDomain,
+}) {
+  final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
+  return AtClientPreference()
+    ..namespace = namespace
+    ..fetchOfflineNotifications = false
+    ..rootDomain = parsedRootDomain.rootDomain
+    ..rootPort = parsedRootDomain.rootPort
+    ..atClientParticulars = (AtClientParticulars()
+      ..appName = 'atsc'
+      ..appVersion = packageVersion);
 }
 
 /// Waits up to [onlineBudget] for [client] to come online, retrying every
