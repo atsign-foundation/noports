@@ -45,9 +45,10 @@ Feature: atsc services apply runs an endpoint's services as its document says
   reads as unset and so as "*:*" when a policy Atsign is set. sshnpd carries
   each session in a separate srv process, which a restart of sshnpd leaves
   running, and the reconciler never makes it carry sessions in its own
-  process. Each npt@ unit runs npt with --local-host 127.0.0.1, --keep-alive
-  and -T 0, so a tunnel listens on loopback only and keeps its session until
-  it is stopped; with --keep-alive and no -T, npt would end an idle session
+  process. Each npt@ unit runs npt with --srvd naming the tunnel's relay,
+  its only relay, so npt never picks one itself, and with --local-host
+  127.0.0.1, --keep-alive and -T 0, so a tunnel listens on loopback only and
+  keeps its session until it is stopped; with --keep-alive and no -T, npt would end an idle session
   after 24 hours and listen again 5 seconds later. Each npt@ unit stops
   everything it started when it stops, unlike the npt.service.template
   packaged today. Until npt reports its own session state, a tunnel's state
@@ -120,10 +121,10 @@ Feature: atsc services apply runs an endpoint's services as its document says
     When "atsc services apply" runs
     Then npt@a and npt@b are running and npt@c is not
 
-  Scenario: A tunnel's unit listens on loopback and keeps its session
-    Given a document with tunnel a switched on, local port 18554
+  Scenario: A tunnel's unit uses the tunnel's relay, listens on loopback and keeps its session
+    Given a document with tunnel a switched on, local port 18554, relay @rv1
     When "atsc services apply" runs
-    Then npt@a's unit runs npt with --local-port 18554, --local-host 127.0.0.1, --keep-alive and -T 0
+    Then npt@a's unit runs npt with --srvd @rv1, --local-port 18554, --local-host 127.0.0.1, --keep-alive and -T 0
 
   Scenario: A tunnel no longer in the document is stopped and its settings removed
     Given tunnel a is running

@@ -15,7 +15,11 @@ Feature: atsc services generate makes each endpoint's services document from a f
   An access line becomes both of its ends: the reached endpoint's document
   exposes the service, the policy rules let the caller reach that service on
   that endpoint and nothing else, and a caller that is an endpoint in the file
-  gets one tunnel per service.
+  gets one tunnel per service. The fleet file names the relay its tunnels
+  use, and an access line may name another; each tunnel carries its relay,
+  and a relay's Atsign is never an endpoint's. A document also has a place
+  for the access lines a later outage fallback will read, which this
+  version leaves empty.
 
   An address is typed: tcp, a host and a port, and no other kind in this
   version. A host is an IPv4 address in dotted-quad form or a host name of
@@ -53,6 +57,7 @@ Feature: atsc services generate makes each endpoint's services document from a f
   Background:
     Given a fleet file with @site1 device pump, with service sensors on 127.0.0.1:8554 and service plc on 127.0.0.1:502
     And @hq1 device hq, with no services
+    And relay @rv1 for its tunnels, unless the scenario says otherwise
 
   Scenario: An access line becomes the reached endpoint's exposed service
     Given the fleet file has an access line from @hq1 device hq to @site1 device pump's sensors, local port 18554
@@ -63,6 +68,21 @@ Feature: atsc services generate makes each endpoint's services document from a f
     Given the fleet file has an access line from @hq1 device hq to @site1 device pump's sensors, local port 18554
     When "atsc services generate" runs on the fleet file
     Then @hq1 device hq's document has one tunnel, switched on, from local port 18554 to @site1 device pump's 127.0.0.1:8554
+
+  Scenario: A tunnel carries the fleet's relay, or its own access line's
+    Given the fleet file names relay @rv1, and has access lines from @hq1 device hq to @site1 device pump's sensors and, naming relay @rv2, to its plc
+    When "atsc services generate" runs on the fleet file
+    Then @hq1 device hq's tunnel to sensors names relay @rv1, and its tunnel to plc names relay @rv2
+
+  Scenario: A tunnel with no relay is a problem
+    Given the fleet file names no relay, and its access line from @hq1 device hq to @site1 device pump's sensors names none
+    When "atsc services generate" runs on the fleet file
+    Then it reports the line, and that no relay is named for it, and writes nothing
+
+  Scenario: A relay whose Atsign is an endpoint's is a problem
+    Given the fleet file names relay @site1, which has an endpoint in the file
+    When "atsc services generate" runs on the fleet file
+    Then it reports that @site1 has an endpoint, so it cannot be a relay, and writes nothing
 
   Scenario: An access line becomes a policy rule for that caller alone
     Given the fleet file has an access line from @hq1 device hq to @site1 device pump's sensors, local port 18554
