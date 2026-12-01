@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -6,6 +7,8 @@ import 'package:at_client/at_client.dart';
 // ignore: implementation_imports
 import 'package:at_client/src/client/remote_secondary.dart';
 import 'package:at_commons/at_builders.dart';
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
@@ -74,12 +77,19 @@ void main() {
   });
 
   late List<NotificationParams> sent;
+  late List<String> subscribed;
 
   /// A relay whose atClient authenticates as enrollment `e1` holding
-  /// [grants], whose session locks go to [locks].
+  /// [grants], whose session locks go to [locks], and which has read its
+  /// grants when [learnt]. [listEnrollments], when given, answers the
+  /// relay's `enroll:list` instead; [retryInterval] replaces how long it
+  /// waits to read unreadable grants again.
   Future<_Relay> relay({
     Map<String, dynamic> grants = const {'sshrvd': 'rw', 'relays.sshnp': 'rw'},
     FakeLockStore? locks,
+    Future<List<Enrollment>> Function()? listEnrollments,
+    Duration? retryInterval,
+    bool learnt = true,
   }) async {
     final atClient = MockAtClient();
     final notificationService = MockNotificationService();
@@ -103,12 +113,23 @@ void main() {
         enrollmentListParams: any(named: 'enrollmentListParams'),
       ),
     ).thenAnswer(
-      (_) async => [
-        Enrollment()
-          ..enrollmentId = 'e1'
-          ..namespace = grants,
-      ],
+      (_) =>
+          listEnrollments?.call() ??
+          Future.value([
+            Enrollment()
+              ..enrollmentId = 'e1'
+              ..namespace = grants,
+          ]),
     );
+    when(
+      () => notificationService.subscribe(
+        regex: any(named: 'regex'),
+        shouldDecrypt: any(named: 'shouldDecrypt'),
+      ),
+    ).thenAnswer((i) {
+      subscribed.add(i.namedArguments[#regex] as String);
+      return const Stream<AtNotification>.empty();
+    });
     when(
       () => notificationService.notify(
         any(),
@@ -122,13 +143,29 @@ void main() {
         ..notificationStatusEnum = NotificationStatusEnum.delivered;
     });
     final srvd = _Relay(atClient: atClient);
+    if (retryInterval != null) {
+      srvd.servedNamespacesRetryInterval = retryInterval;
+    }
     await srvd.init();
-    await srvd.learnServedNamespaces();
     addTearDown(srvd.portPair.close);
+    addTearDown(srvd.stop);
+    if (learnt) await srvd.learnServedNamespaces();
     return srvd;
   }
 
-  setUp(() => sent = []);
+  /// Completes once [condition] holds, failing after two seconds.
+  Future<void> until(bool Function() condition) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (!condition()) {
+      if (DateTime.now().isAfter(deadline)) fail('timed out');
+      await Future.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  setUp(() {
+    sent = [];
+    subscribed = [];
+  });
 
   AtNotification notification(String key, String from, String value) =>
       AtNotification(
@@ -250,10 +287,55 @@ void main() {
         'namespaces': ['sshrvd'],
       });
     });
+
+    test('it ignores a session request in "relays.sshnp"', () async {
+      final srvd = await relay(grants: {'sshrvd': 'rw'});
+
+      await srvd.notificationHandler(requestPorts(namespace: 'relays.sshnp'));
+
+      expect(srvd.sessions, isEmpty);
+      expect(sent, isEmpty);
+    });
+  });
+
+  group('Given a relay holding only "relays.sshnp:rw"', () {
+    test('it says no caller can find it', () async {
+      final logged = <String>[];
+      final previous = AtSignLogger.defaultLoggingHandler;
+      AtSignLogger.defaultLoggingHandler = _Logged(logged);
+      addTearDown(() => AtSignLogger.defaultLoggingHandler = previous);
+
+      final srvd = await relay(grants: {'relays.sshnp': 'rw'});
+
+      expect(srvd.servedNamespaces, ['relays.sshnp']);
+      expect(logged, contains(endsWith('so no caller can find it')));
+    });
+  });
+
+  group('Given a relay starting while its grants are slow to read', () {
+    test('it listens for requests while it reads them', () async {
+      final grantsRead = Completer<List<Enrollment>>();
+      final srvd = await relay(
+        learnt: false,
+        listEnrollments: () => grantsRead.future,
+      );
+
+      final running = srvd.run();
+      await pumpEventQueue();
+
+      expect(subscribed, contains(SrvdImpl.subscriptionRegex));
+      grantsRead.complete([
+        Enrollment()
+          ..enrollmentId = 'e1'
+          ..namespace = {'sshrvd': 'rw', 'relays.sshnp': 'rw'},
+      ]);
+      await running;
+      expect(srvd.servedNamespaces, ['sshrvd', 'relays.sshnp']);
+    });
   });
 
   group('Given a relay whose grants cannot be read', () {
-    test('a discover answer lists "sshrvd" alone, as before', () async {
+    test('a discover answer lists "sshrvd" alone', () async {
       final atClient = MockAtClient();
       final notificationService = MockNotificationService();
       when(() => atClient.notificationService).thenReturn(notificationService);
@@ -286,6 +368,70 @@ void main() {
         'namespaces': ['sshrvd'],
       });
     });
+
+    test('it reads them again until it can', () async {
+      var reads = 0;
+      final srvd = await relay(
+        retryInterval: const Duration(milliseconds: 20),
+        listEnrollments: () async {
+          if (++reads == 1) throw AtException('enroll:list failed');
+          return [
+            Enrollment()
+              ..enrollmentId = 'e1'
+              ..namespace = {'sshrvd': 'rw', 'relays.sshnp': 'rw'},
+          ];
+        },
+      );
+      expect(srvd.servedNamespaces, ['sshrvd']);
+
+      await until(() => srvd.servedNamespaces.length == 2);
+      final readsOnceRead = reads;
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(srvd.servedNamespaces, ['sshrvd', 'relays.sshnp']);
+      expect(reads, readsOnceRead, reason: 'no read once they are read');
+    });
+
+    test('a stopped relay stops reading them', () async {
+      var reads = 0;
+      final srvd = await relay(
+        retryInterval: const Duration(milliseconds: 20),
+        listEnrollments: () async {
+          reads++;
+          throw AtException('enroll:list failed');
+        },
+      );
+
+      await srvd.stop();
+      final readsWhenStopped = reads;
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(reads, readsWhenStopped);
+    });
+
+    test(
+      'a relay stopped while reading them does not read them again',
+      () async {
+        var reads = 0;
+        final grantsRead = Completer<List<Enrollment>>();
+        final srvd = await relay(
+          learnt: false,
+          retryInterval: const Duration(milliseconds: 20),
+          listEnrollments: () {
+            reads++;
+            return grantsRead.future;
+          },
+        );
+
+        final learning = srvd.learnServedNamespaces();
+        await srvd.stop();
+        grantsRead.completeError(AtException('enroll:list failed'));
+        await learning;
+        await Future.delayed(const Duration(milliseconds: 100));
+
+        expect(reads, 1);
+      },
+    );
   });
 
   group('Given an old and a new relay instance on one Atsign', () {
@@ -318,4 +464,14 @@ void main() {
       expect(srvd.sessions[sessionId], isNotNull);
     });
   });
+}
+
+/// Collects the message of every record logged.
+class _Logged implements LoggingHandler {
+  _Logged(this.messages);
+
+  final List<String> messages;
+
+  @override
+  void call(LogRecord record) => messages.add(record.message);
 }

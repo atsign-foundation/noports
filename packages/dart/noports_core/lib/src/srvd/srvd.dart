@@ -59,8 +59,9 @@ abstract interface class Srvd {
 
   Future<void> init();
 
-  /// Subscribes to session requests and starts the relay's timers and
-  /// telemetry; does nothing once [stop] has been called.
+  /// Subscribes to session requests, starts the relay's timers and
+  /// telemetry, and completes once it has read which relay namespaces its
+  /// grants let it serve; does nothing once [stop] has been called.
   Future<void> run();
 
   /// Stops what [init] and [run] started: cancels the notification

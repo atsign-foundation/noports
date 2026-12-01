@@ -146,9 +146,14 @@ class SrvdImpl
   Map<String, SessionInfo> sessions = {};
 
   /// The relay namespaces this relay's enrollment lets it serve, which a
-  /// discover answer lists; [Srvd.namespace] alone until its grants are read.
+  /// discover answer lists and outside which it handles no message;
+  /// [Srvd.namespace] alone until its grants are read.
   @visibleForTesting
   List<String> servedNamespaces = const [Srvd.namespace];
+
+  /// The subscription regex matching a key in any of [Srvd.namespaces].
+  static final String subscriptionRegex =
+      '\\.(?:${Srvd.namespaces.map(RegExp.escape).join('|')})@';
 
   final Set<String> _startingSessions = {};
 
@@ -349,6 +354,13 @@ class SrvdImpl
     } else {
       logger.shout('Serving relay namespaces ${servedNamespaces.join(', ')}');
     }
+    if (servedNamespaces.isNotEmpty &&
+        !servedNamespaces.contains(Srvd.namespace)) {
+      logger.shout(
+        'This relay\'s enrollment cannot write ${Srvd.namespace}, where'
+        ' callers send discover requests, so no caller can find it',
+      );
+    }
   }
 
   @override
@@ -363,10 +375,6 @@ class SrvdImpl
     NotificationService notificationService = atClient.notificationService;
 
     _subscriptions.add(handlePublicKeyChangedEvent(atClient, atSign));
-
-    await learnServedNamespaces();
-
-    const String subscriptionRegex = '\\.(?:sshrvd|relays\\.sshnp)@';
 
     _subscriptions.add(
       notificationService
@@ -394,6 +402,8 @@ class SrvdImpl
         onReport: (String report) => logger.shout(report),
       )..start();
     }
+
+    await learnServedNamespaces();
   }
 
   /// Telemetry sent as notifications to [collector] through [atClient],
@@ -585,6 +595,13 @@ class SrvdImpl
       logger.shout('Notification key: ${n.key}');
       final RelayKey key = relayKeyOf(n)!;
       final String messageType = key.messageType;
+      if (!servedNamespaces.contains(key.namespace)) {
+        logger.warning(
+          'Ignoring ${n.key} from ${n.from}: this relay does not serve'
+          ' ${key.namespace}',
+        );
+        return;
+      }
 
       logger.info('$messageType received from ${n.from}');
       switch (messageType) {
@@ -610,7 +627,7 @@ class SrvdImpl
     }
   }
 
-  /// Handles session message [key], which [n] carries: today's
+  /// Handles session message [key], which [n] carries:
   /// `logging.<sessionId>` in [Srvd.namespace], or
   /// `logging.<sessionId>.<device>` in [Srvd.sshnpNamespace], whose device
   /// must be the one the session's request named.
