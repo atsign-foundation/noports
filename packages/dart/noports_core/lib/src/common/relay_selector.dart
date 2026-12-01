@@ -235,13 +235,26 @@ class RelaySelector with AtClientBindings {
       if (!completer.isCompleted &&
           notification.from == rvAtSign &&
           notification.value != null) {
-        final discoverResponse = jsonDecode(notification.value!);
-        final List<String>? listed = discoverResponse is Map
-            ? Srvd.namespacesFrom(discoverResponse.remove('namespaces'))
-            : null;
+        subscription.cancel();
+        Object? discoverResponse;
+        try {
+          discoverResponse = jsonDecode(notification.value!);
+        } on FormatException {
+          discoverResponse = null;
+        }
+        if (discoverResponse is! Map<String, dynamic>) {
+          completer.completeError(
+            FormatException(
+              'The discover answer from $rvAtSign is not a JSON object',
+            ),
+          );
+          return;
+        }
+        final List<String>? listed = Srvd.namespacesFrom(
+          discoverResponse.remove('namespaces'),
+        );
         if (listed != null) advertisedNamespaces[rvAtSign] = listed;
         completer.complete(discoverResponse);
-        subscription.cancel();
       }
     });
 
