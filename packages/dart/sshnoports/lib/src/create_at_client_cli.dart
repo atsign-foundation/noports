@@ -47,7 +47,7 @@ Future<AtClient> createAtClientCli({
         closedByClient: true,
       ),
       serviceFactory: atServiceFactory,
-      lookUps: lookUpsFor(preference.rootDomain),
+      lookUps: secureSocketLookUps(),
       secondaryAddressFinder: CacheableSecondaryAddressFinder(
         preference.rootDomain,
         preference.rootPort,
@@ -78,7 +78,7 @@ AtClientPreference cliPreference({
   final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
   return AtClientPreference()
     ..namespace = namespace
-    ..fetchOfflineNotifications = false
+    ..notificationReplay = const NotificationReplay.connect()
     ..rootDomain = parsedRootDomain.rootDomain
     ..rootPort = parsedRootDomain.rootPort
     ..atClientParticulars = cliParticulars(appName);

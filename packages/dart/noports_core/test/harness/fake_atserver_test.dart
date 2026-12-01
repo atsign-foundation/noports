@@ -23,7 +23,7 @@ void main() {
       )
         ..namespace = 'test'
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..notificationReplay = const NotificationReplay.connect(),
       storage: InMemoryAtClientStorage(atSign: atSign),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,
@@ -183,7 +183,7 @@ void main() {
       preference: AtClientPreference()
         ..namespace = 'sshnp'
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..notificationReplay = const NotificationReplay.connect(),
       storage: InMemoryAtClientStorage(atSign: '@alice'),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,

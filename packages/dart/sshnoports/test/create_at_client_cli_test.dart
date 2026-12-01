@@ -28,6 +28,11 @@ void main() {
 
       expect(preference.atClientParticulars.appName, 'atsc.sshnp');
       expect(preference.atClientParticulars.appVersion, packageVersion);
+      expect(
+        preference.notificationReplay,
+        const NotificationReplay.connect(),
+        reason: 'nothing sent before the client connects is replayed',
+      );
       expect(preference.namespace, 'sshnp');
       expect(preference.rootDomain, 'root.example');
       expect(preference.rootPort, 1234);

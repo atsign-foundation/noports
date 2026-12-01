@@ -32,14 +32,10 @@ class ActivateFlows {
   /// whatever app and device it was filed under, or null when there is none.
   Future<PendingEnrollment?> resumeEnrollment(
     Atsign atsign, {
-    required String app,
-    required String device,
     required WrittenAtKeysIo keys,
     required AtClientPreference preference,
   }) =>
       atsign.resumeEnrollment(
-          app: app,
-          device: device,
           keys: keys,
           preference: preference,
           lookUps: secureSocketLookUps(),
@@ -177,10 +173,7 @@ class Activate {
     }
     final preference = _preference();
     var pending = await _flows.resumeEnrollment(_params.atsign,
-        app: _params.appName,
-        device: _params.deviceName!,
-        keys: _keys(),
-        preference: preference);
+        keys: _keys(), preference: preference);
     if (pending != null) {
       logger.info('Resuming enrollment ${pending.enrollmentId}, submitted '
           'earlier from this keyfile');

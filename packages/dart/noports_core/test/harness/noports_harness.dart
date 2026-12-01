@@ -97,7 +97,7 @@ class NoPortsHarness {
       )
         ..namespace = namespace
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false
+        ..notificationReplay = const NotificationReplay.connect()
         ..atClientParticulars = (AtClientParticulars()
           ..appName = 'noports_harness'),
       storage: InMemoryAtClientStorage(atSign: atSign),

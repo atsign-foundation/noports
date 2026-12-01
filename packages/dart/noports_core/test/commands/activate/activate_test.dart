@@ -205,8 +205,6 @@ void main() {
 
     void stubResume(PendingEnrollment? found) =>
         when(() => flows.resumeEnrollment(any(),
-                app: any(named: 'app'),
-                device: any(named: 'device'),
                 keys: any(named: 'keys'),
                 preference: any(named: 'preference')))
             .thenAnswer((_) async => found);
