@@ -195,6 +195,14 @@ void main() {
         hasLength(1),
         reason: 'the limit is logged once per Atsign',
       );
+
+      await reportFrom('pump', needsConfig: true, from: second);
+
+      expect(
+        sharesIn('events.logging.pump.sshnp', to: second),
+        1,
+        reason: 'each Atsign has a limit of its own',
+      );
     });
 
     test('a heartbeat in another shape gets no per-device config', () async {
