@@ -28,8 +28,8 @@ class ActivateFlows {
           secondaryAddressFinder: CacheableSecondaryAddressFinder(
               preference.rootDomain, preference.rootPort));
 
-  /// The enrollment submitted earlier from [keys] for [app] on [device] and
-  /// not yet decided, or null when there is none.
+  /// The enrollment submitted earlier from [keys] and not yet decided,
+  /// whatever app and device it was filed under, or null when there is none.
   Future<PendingEnrollment?> resumeEnrollment(
     Atsign atsign, {
     required String app,
@@ -160,10 +160,10 @@ class Activate {
   }
 
   /// Enrolls a new device using APKAM enrollment, writing its keys to the
-  /// keyfile once the atSign's owner approves. An enrollment an earlier run
-  /// submitted from the same keyfile for this app and device is waited on
-  /// again rather than repeated. The client the approval opens is stopped at
-  /// once.
+  /// keyfile once the atSign's owner approves. A pending enrollment an
+  /// earlier run submitted from the same keyfile is waited on again rather
+  /// than repeated, whatever app and device it was filed under. The client
+  /// the approval opens is stopped at once.
   ///
   /// Requires [_params.otp] and [_params.device] to be set.
   /// Optionally uses [_params.atKeysFilePath] if provided.

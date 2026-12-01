@@ -113,8 +113,7 @@ class OnboardingApkamDialogState extends State<OnboardingApkamDialog> {
 
   /// The device name an enrollment is submitted under: the device's own name
   /// with anything but letters and digits removed, since the atServer takes
-  /// no spaces or special characters. Deterministic, so a restart can find
-  /// the enrollment it submitted.
+  /// no spaces or special characters.
   Future<String> _enrollmentDeviceName() async {
     final regExp = RegExp(r'[^a-zA-Z0-9]');
     return (await widget.deviceName()).replaceAll(regExp, '');
