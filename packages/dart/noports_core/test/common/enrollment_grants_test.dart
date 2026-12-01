@@ -76,7 +76,7 @@ void main() {
       expect(accessTo(null, 'x.request_ports.relays.sshnp'), 'rw');
     });
 
-    test('writesAll needs rw on every key', () {
+    test('writesAll needs an access holding w on every key', () {
       expect(
         writesAll(
           {'relays.sshnp': 'rw'},
@@ -92,6 +92,7 @@ void main() {
         isFalse,
       );
       expect(writesAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp']), isFalse);
+      expect(writesAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp']), isTrue);
     });
   });
 

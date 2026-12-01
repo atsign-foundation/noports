@@ -42,6 +42,7 @@ String? accessTo(Map<String, String>? grants, String key) {
   return grants[EnrollmentConstants.allNamespaces];
 }
 
-/// Whether [grants] let their holder write every one of [keys].
+/// Whether [grants] let their holder write every one of [keys]: an access
+/// holding `w`, as an atServer reads it.
 bool writesAll(Map<String, String>? grants, Iterable<String> keys) =>
-    keys.every((key) => accessTo(grants, key) == 'rw');
+    keys.every((key) => accessTo(grants, key)?.contains('w') ?? false);
