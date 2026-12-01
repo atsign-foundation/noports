@@ -272,6 +272,7 @@ void main() {
         timeout: const Duration(seconds: 5),
         twinKeys: false,
         relayAtsign: null,
+        relayNamespaces: null,
       ).toJson();
 
   /// The daemon's reply about [sessionId] once alice has sent it [envelope]
@@ -317,6 +318,7 @@ void main() {
         clientEphemeralPKType: EncryptionKeyType.rsa2048.name,
         twinKeys: false,
         relayAtsign: null,
+        relayNamespaces: null,
       ).toJson();
 
   const startFailed = 'Failed to start up the daemon side';

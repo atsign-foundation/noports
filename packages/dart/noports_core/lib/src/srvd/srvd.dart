@@ -12,6 +12,27 @@ import 'package:noports_core/src/version.dart';
 abstract interface class Srvd {
   static const String namespace = 'sshrvd';
 
+  /// The relay namespace beneath `sshnp`, served beside [namespace] by a relay
+  /// whose enrollment writes it.
+  static const String sshnpNamespace = 'relays.sshnp';
+
+  /// Every namespace a relay can serve.
+  static const List<String> namespaces = [namespace, sshnpNamespace];
+
+  /// The relay namespaces [listed] names, folded, in [namespaces]' order and
+  /// only those; null when [listed] is not a list.
+  static List<String>? namespacesFrom(Object? listed) {
+    if (listed is! List) return null;
+    final Set<String> named = {
+      for (final namespace in listed.whereType<String>())
+        namespace.toLowerCase(),
+    };
+    return [
+      for (final namespace in namespaces)
+        if (named.contains(namespace)) namespace,
+    ];
+  }
+
   /// The most [stop] takes, whatever the sessions do. A deployment's
   /// termination grace period must allow it.
   static const Duration stopBound = Duration(seconds: 12);
@@ -52,8 +73,9 @@ abstract interface class Srvd {
 
   Future<void> init();
 
-  /// Subscribes to session requests and starts the relay's timers and
-  /// telemetry; does nothing once [stop] has been called.
+  /// Subscribes to session requests, starts the relay's timers and
+  /// telemetry, and completes once it has read which relay namespaces its
+  /// grants let it serve; does nothing once [stop] has been called.
   Future<void> run();
 
   /// Stops what [init] and [run] started: cancels the notification

@@ -19,6 +19,7 @@
 #include <mbedtls/psa_util.h>
 #include <sshnpd/daemon.h>
 #include <sshnpd/file_utils.h>
+#include <sshnpd/handler_commons.h>
 #include <sshnpd/run_srv_process.h>
 #include <limits.h>
 #include <stdio.h>
@@ -180,4 +181,26 @@ enum notification_key sshnpd_notification_kind(const char *key, const char *to, 
     }
   }
   return NK_NONE;
+}
+
+sshnpd_admit_result sshnpd_admit(const sshnpd_params *params, enum notification_key kind, const char *from,
+                                 policy_cache *cache, policy_throttle *throttle, int64_t (*now_ms)(void),
+                                 policy_check_fn check, void *check_ctx, sshnpd_policy_decision *decision) {
+  if (kind == NK_NONE) {
+    return SSHNPD_ADMIT_IGNORE;
+  }
+  if (is_manager_atsign(params, from)) {
+    return SSHNPD_ADMIT_MANAGER;
+  }
+  if (params->policy == NULL || from == NULL) {
+    return SSHNPD_ADMIT_REJECT;
+  }
+  switch (policy_gate(cache, throttle, from, kind, now_ms, check, check_ctx, decision)) {
+  case POLICY_GATE_ALLOW:
+    return SSHNPD_ADMIT_POLICY;
+  case POLICY_GATE_DROP:
+    return SSHNPD_ADMIT_THROTTLED;
+  default:
+    return SSHNPD_ADMIT_DENY;
+  }
 }
