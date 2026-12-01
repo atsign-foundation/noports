@@ -238,10 +238,11 @@ void main() {
     expect(params.atKey.namespace, isNull);
   }
 
-  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw",'
-      ' and a session created by a caller in "sshrvd"'
-      ' whose port request named the device "pump"', () {
-    test("18 The relay takes a session's logging config only from the"
+  group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw",'
+      ' and a session a client asked for in "sshrvd", whose port request'
+      ' named the device "pump"',
+      () {
+    test("18 The relay takes a session's logging config only from that"
         " session's daemon", () async {
       final srvd = await relay();
       await srvd.notificationHandler(requestPorts());
@@ -260,8 +261,9 @@ void main() {
     });
   });
 
-  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw"', () {
-    test('19 A relay lists the namespaces it serves', () async {
+  group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw"', () {
+    test("19 A relay's discovery answer lists the namespaces it serves",
+        () async {
       final srvd = await relay();
 
       await srvd.notificationHandler(discover('sshrvd'));
@@ -283,9 +285,30 @@ void main() {
         expectNamedInFull(sent.single);
       },
     );
+
+    test('its port answer lists both, whichever namespace the request came'
+        ' in', () async {
+      for (final namespace in ['sshrvd', 'relays.sshnp']) {
+        sent.clear();
+        final srvd = await relay();
+
+        await srvd.notificationHandler(
+          requestPorts(
+            namespace: namespace,
+            changes: {'sendJsonResponse': true},
+          ),
+        );
+
+        expect(
+          jsonDecode(sent.single.value!)['namespaces'],
+          ['sshrvd', 'relays.sshnp'],
+          reason: 'a request in $namespace',
+        );
+      }
+    });
   });
 
-  group('Given a relay holding only "sshrvd:rw"', () {
+  group('Given a relay enrolled with only "sshrvd:rw"', () {
     test('a discover answer lists "sshrvd" alone', () async {
       final srvd = await relay(grants: {'sshrvd': 'rw'});
 
@@ -294,6 +317,16 @@ void main() {
       expect(jsonDecode(sent.single.value!), {
         'namespaces': ['sshrvd'],
       });
+    });
+
+    test('its port answer lists "sshrvd" alone', () async {
+      final srvd = await relay(grants: {'sshrvd': 'rw'});
+
+      await srvd.notificationHandler(
+        requestPorts(changes: {'sendJsonResponse': true}),
+      );
+
+      expect(jsonDecode(sent.single.value!)['namespaces'], ['sshrvd']);
     });
 
     test('it ignores a session request in "relays.sshnp"', () async {
@@ -306,7 +339,7 @@ void main() {
     });
   });
 
-  group('Given a relay holding only "relays.sshnp:rw"', () {
+  group('Given a relay enrolled with only "relays.sshnp:rw"', () {
     test('it says no caller can find it', () async {
       final logged = <String>[];
       final previous = AtSignLogger.defaultLoggingHandler;
@@ -454,7 +487,7 @@ void main() {
     );
   });
 
-  group('Given a relay holding "sshrvd:rw" and "relays.sshnp:rw",'
+  group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw",'
       ' answering in "relays.sshnp"', () {
     test('it refuses a request in "relays.sshnp" in "relays.sshnp"', () async {
       for (final changes in [

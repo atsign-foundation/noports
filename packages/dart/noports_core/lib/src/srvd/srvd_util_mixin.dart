@@ -262,12 +262,15 @@ mixin SrvdUtilMixin {
     );
   }
 
+  /// The answer to a port request for [sessionParams]: JSON listing
+  /// [servedNamespaces] when the request asks for JSON, else the CSV form.
   String createResponseValue(
     String ipAddress,
     int portA,
     int portB,
-    SrvdSessionParams sessionParams,
-  ) {
+    SrvdSessionParams sessionParams, {
+    required List<String> servedNamespaces,
+  }) {
     if (sessionParams.sendJsonResponse) {
       return jsonEncode(
         RelayResponse(
@@ -280,6 +283,7 @@ mixin SrvdUtilMixin {
           // to it waits for, only when this is true.
           autoDetectsRelayAuth: true,
           appliedRelayAuthModes: sessionParams.relayAuthModes != null,
+          namespaces: servedNamespaces,
         ),
       );
     } else {

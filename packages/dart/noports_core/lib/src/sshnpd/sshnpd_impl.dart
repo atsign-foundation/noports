@@ -1401,6 +1401,7 @@ class SshnpdImpl
       relayAuthAesKey: null,
       twinKeys: false,
       relayAtsign: null,
+      relayNamespaces: null,
     );
 
     String requested = '$localSshdHost:$localSshdPort';

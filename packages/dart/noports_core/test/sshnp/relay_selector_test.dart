@@ -473,6 +473,48 @@ void main() {
           throwsA(isA<TimeoutException>()),
         );
       });
+
+      for (final answer in ['["x"]', 'not json', '"text"']) {
+        test('a discover answer $answer fails that relay\'s request at once',
+            () async {
+          when(
+            () => mockNotificationService.notify(
+              any(),
+              checkForFinalDeliveryStatus: any(
+                named: 'checkForFinalDeliveryStatus',
+              ),
+              waitForFinalDeliveryStatus: any(
+                named: 'waitForFinalDeliveryStatus',
+              ),
+              onSuccess: any(named: 'onSuccess'),
+              onError: any(named: 'onError'),
+            ),
+          ).thenAnswer((_) async {
+            streamCtrl.add(
+              AtNotification(
+                rv,
+                'discover_response.${Srvd.namespace}$rv',
+                rv,
+                clientAtSign,
+                DateTime.now().millisecondsSinceEpoch,
+                'update',
+                false,
+                value: answer,
+                operation: 'update',
+              ),
+            );
+            return NotificationResult();
+          });
+
+          await expectLater(
+            rs.requestRelayIpAddress(
+              rv.toAtsign(),
+              timeout: const Duration(seconds: 5),
+            ),
+            throwsA(isA<FormatException>()),
+          );
+        });
+      }
     });
 
     // -----------------------------------------------------------------------
