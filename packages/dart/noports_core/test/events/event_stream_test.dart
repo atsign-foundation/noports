@@ -99,7 +99,8 @@ void main() {
       expect(jsonDecode(await printed)['device'], 'pump');
     });
 
-    test('22 The events receiver records both topics', () async {
+    test('24 The events receiver records events under both key names',
+        () async {
       final printed = events.getJsonStream(config).take(3).toList();
       await pumpEventQueue();
 

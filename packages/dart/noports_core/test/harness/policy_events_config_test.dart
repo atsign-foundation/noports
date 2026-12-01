@@ -157,8 +157,8 @@ void main() {
         .where((k) => k == '$to:config.$namespace$policy')
         .length;
 
-    test('17 The policy service shares an events config per device, up to a'
-        ' cap', () async {
+    test('17 The policy service shares an events config for each device, up to'
+        ' a limit', () async {
       await reportFrom('meter', needsConfig: false);
       await reportFrom('pump', needsConfig: true);
       await reportFrom('pump', needsConfig: true);

@@ -414,7 +414,7 @@ void main() {
       return found();
     }
 
-    test('14 The policy service answers both shapes', () async {
+    test('14 The policy service answers checks under both key names', () async {
       final fromPump = await askAs(device: 'pump', narrow: true);
       final fromWide = await askAs(device: 'valve', narrow: false);
 
@@ -437,8 +437,8 @@ void main() {
     });
 
     test(
-        '15 The policy service refuses a device-named check for another'
-        ' device', () async {
+        "15 The policy service refuses a check under one device's name about"
+        ' another device', () async {
       final answer = await askAs(device: 'pump', named: 'valve', narrow: true);
 
       expect(answer['authorized'], isFalse);
