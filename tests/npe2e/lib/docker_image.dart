@@ -90,45 +90,42 @@ class DockerImage {
     final bool forceOverwriteCache = false,
     final bool quiet = false,
   }) async {
-    // sudo docker build \
-    //  -f $dockerfile \
-    //  -t $tag \
-    //  --quiet \
-    //  ?--no-cache \
-    //  ?--build-arg release=v5.9.4 \
-    // --target runtime \
-    // .
-    final String dockerfile = path.join(
-      _getDockerfilesPath(),
-      'Dockerfile.${language.name}.${imageType.name}',
-    );
-    final File file = File(dockerfile);
-    if (!(await file.exists())) {
+    if (!(await File(dockerfile).exists())) {
       throw Exception('Dockerfile does not exist: $dockerfile');
     }
-    final String executable = 'docker';
-    final List<String> args = [
-      'build',
-      '-f',
-      dockerfile,
-      '-t',
-      fullImageName,
-      '--target',
-      'runtime',
-    ];
-    if (forceOverwriteCache) {
-      args.add('--no-cache');
-    }
-    if (quiet) {
-      args.add('--quiet');
-    }
-    if (imageType == DockerImageType.release) {
-      args.add('--build-arg');
-      args.add('release=$releaseBuildArg');
-    }
-    args.add('.'); // context is this directory
-    return startCommand(executable, args);
+    return startCommand(
+      'docker',
+      buildArgs(forceOverwriteCache: forceOverwriteCache, quiet: quiet),
+    );
   }
+
+  /// The Dockerfile this image is built from.
+  String get dockerfile => path.join(
+    _getDockerfilesPath(),
+    'Dockerfile.${language.name}.${imageType.name}',
+  );
+
+  /// The `docker build` arguments for this image, with this directory as the
+  /// build context.
+  List<String> buildArgs({
+    final bool forceOverwriteCache = false,
+    final bool quiet = false,
+  }) => [
+    'build',
+    '-f',
+    dockerfile,
+    '-t',
+    fullImageName,
+    '--target',
+    'runtime',
+    if (forceOverwriteCache) '--no-cache',
+    if (quiet) '--quiet',
+    if (imageType == DockerImageType.release) ...[
+      '--build-arg',
+      'release=$releaseBuildArg',
+    ],
+    '.',
+  ];
 }
 
 String _getDockerfilesPath() {

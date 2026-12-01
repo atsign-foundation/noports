@@ -11,7 +11,11 @@ void main() {
       );
 
       expect(image.imageType, DockerImageType.release);
-      expect(image.releaseBuildArg, '1.2.1');
+      expect(image.dockerfile, endsWith('Dockerfile.c.release'));
+      expect(
+        image.buildArgs(),
+        containsAllInOrder(['--build-arg', 'release=1.2.1']),
+      );
     });
 
     test('a Dart release is built from its release assets', () {
@@ -20,11 +24,15 @@ void main() {
       );
 
       expect(image.imageType, DockerImageType.release);
-      expect(image.releaseBuildArg, 'v5.18.2');
+      expect(image.dockerfile, endsWith('Dockerfile.dart.release'));
+      expect(
+        image.buildArgs(),
+        containsAllInOrder(['--build-arg', 'release=v5.18.2']),
+      );
     });
 
     test('a branch name is built from that branch', () {
-      for (final version in ['c:trunk', 'd:trunk']) {
+      for (final version in ['c:trunk', 'd:trunk', 'c:c3015269a']) {
         expect(
           dockerImageForVersion(
             NoPortsVersion.fromLanguageVersionString(version),
