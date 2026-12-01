@@ -78,8 +78,12 @@ jobs:
         if: ${{ matrix.language == 'c-cpp' }}
         run: |
           cd packages/c/sshnpd
-          cmake -B build -S . -DBUILD_SHARED_LIBS=off -DCMAKE_C_COMPILER=gcc \
-            -DCMAKE_C_FLAGS="-Wno-calloc-transposed-args -Wno-error -pthread -lrt"
+          configure() {
+            rm -rf build
+            cmake -B build -S . -DBUILD_SHARED_LIBS=off -DCMAKE_C_COMPILER=gcc \
+              -DCMAKE_C_FLAGS="-Wno-calloc-transposed-args -Wno-error -pthread -lrt"
+          }
+          configure || { sleep 20; configure; } || { sleep 60; configure; }
           cmake --build build
 
       - name: Setup node
