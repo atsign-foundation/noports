@@ -212,6 +212,37 @@ void main() {
   });
 
   test(
+    'a session whose entry socket is in use fails with a plain error',
+    () async {
+      final dir = tempDir();
+      final entryPath = '${dir.path}/entry.sock';
+      await startUnixEchoServer(entryPath);
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await harness.startRelay();
+      await harness.startDaemon(permitOpen: ['127.0.0.1:${echo.port}']);
+      final npt = await nptTo(
+        harness,
+        remoteHost: '127.0.0.1',
+        remotePort: echo.port,
+        localHost: UnixSocket.hostFor(entryPath),
+      );
+
+      await expectLater(
+        npt.run(),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => e.toString(),
+            'message',
+            contains('in use by another process'),
+          ),
+        ),
+      );
+      expect(await roundTrip(unix(entryPath), 0, 'still mine'), 'still mine');
+    },
+  );
+
+  test(
     'a file which is not a socket is never replaced by an entry socket',
     () async {
       final dir = tempDir();

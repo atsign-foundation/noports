@@ -51,8 +51,21 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  /// The unix socket this process is listening on, if any. exit() does not
+  /// run the cleanup which closing the socket would, so [exitProgram]
+  /// removes it.
+  String? boundLocalSocket;
+
   void exitProgram({int exitCode = 0}) {
     deleteStorage();
+    final String? socket = boundLocalSocket;
+    if (socket != null &&
+        FileSystemEntity.typeSync(socket, followLinks: false) ==
+            FileSystemEntityType.unixDomainSock) {
+      try {
+        File(socket).deleteSync();
+      } catch (_) {}
+    }
     exit(exitCode);
   }
 
@@ -384,6 +397,13 @@ Future<void> main(List<String> args) async {
           localSocket = '$homeDirectory/$localSocketDirName/$localSocket';
         }
         UnixSocket.validatePath(localSocket);
+        // Fail now, rather than once the session has been set up, if the
+        // path is taken
+        try {
+          await UnixSocket.prepareEntry(localSocket);
+        } on StateError catch (e) {
+          throw SshnpError(e.message);
+        }
       }
       String device = parsedArgs['device'];
       String rootDomain = parsedArgs['root-server'] ?? 'root.atsign.org';
@@ -614,6 +634,8 @@ Future<void> main(List<String> args) async {
           params.localPort = actualLocalPort;
 
           if (localSocket != null) {
+            // When not inline, the socket belongs to the srv we forked
+            boundLocalSocket = inline ? localSocket : null;
             logProgress('npt is listening on unix socket $localSocket');
 
             if (!inline) {
@@ -654,6 +676,8 @@ Future<void> main(List<String> args) async {
         }
 
         await npt.done;
+        // Closing the session removed the socket
+        boundLocalSocket = null;
 
         if (keepAlive) {
           logProgress('Session ended, keep-alive is set:'

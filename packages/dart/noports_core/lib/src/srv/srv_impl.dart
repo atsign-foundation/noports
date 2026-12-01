@@ -1372,7 +1372,15 @@ class SrvImplDart implements Srv<SocketConnector> {
     required Future<void> Function(Side, Side) beforeJoining,
   }) async {
     if (_localIsUnix) {
-      await UnixSocket.prepareEntry(addressA.address, warn: this.logger.shout);
+      try {
+        await UnixSocket.prepareEntry(
+          addressA.address,
+          warn: this.logger.shout,
+        );
+      } on StateError catch (e) {
+        // The path is taken: a plain failure, not a programming error
+        throw SshnpError(e.message);
+      }
     }
     final SocketConnector sc = await SocketConnector.serverToSocket(
       portA: portA,
