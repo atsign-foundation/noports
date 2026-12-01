@@ -8,6 +8,7 @@ extern "C" {
 #include "atclient/atclient.h"
 #include "atclient/monitor.h"
 #include "sshnpd/params.h"
+#include "sshnpd/policy_limits.h"
 #include "sshnpd/sshnpd.h"
 #include <signal.h>
 
@@ -90,22 +91,27 @@ enum notification_key sshnpd_notification_kind(const char *key, const char *to, 
 
 /**
  * @brief What the daemon does with a notification before any handler runs.
+ * Only SSHNPD_ADMIT_MANAGER and SSHNPD_ADMIT_POLICY dispatch it.
  */
-enum sshnpd_admission {
-  SSHNPD_IGNORE,
-  SSHNPD_ACCEPT,
-  SSHNPD_POLICY_CHECK,
-  SSHNPD_REJECT,
-};
+typedef enum {
+  SSHNPD_ADMIT_IGNORE,
+  SSHNPD_ADMIT_REJECT,
+  SSHNPD_ADMIT_THROTTLED,
+  SSHNPD_ADMIT_DENY,
+  SSHNPD_ADMIT_MANAGER,
+  SSHNPD_ADMIT_POLICY,
+} sshnpd_admit_result;
 
 /**
- * @brief How the daemon admits a notification of the given kind: one naming no
- * request is ignored before any authorization, a manager's is accepted, and
- * anyone else's goes to the policy service when one is configured and the
- * sender is known, and is rejected otherwise.
+ * @brief Decides a notification of the given kind from from: one naming no
+ * request is ignored before any authorization (IGNORE); a manager's is
+ * admitted (MANAGER); anyone else's goes to policy_gate when a policy service
+ * is configured (POLICY, DENY, or THROTTLED for the gate's DROP) and is
+ * rejected otherwise (REJECT). decision is filled as policy_gate fills it.
  */
-enum sshnpd_admission sshnpd_admission_of(enum notification_key kind, bool from_manager, bool policy_configured,
-                                          bool has_sender);
+sshnpd_admit_result sshnpd_admit(const sshnpd_params *params, enum notification_key kind, const char *from,
+                                 policy_cache *cache, policy_throttle *throttle, int64_t (*now_ms)(void),
+                                 policy_check_fn check, void *check_ctx, sshnpd_policy_decision *decision);
 
 // Utility functions that act on global state
 int lock_atclient(void);
