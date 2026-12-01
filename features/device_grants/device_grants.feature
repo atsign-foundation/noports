@@ -8,10 +8,11 @@ Feature: Device grants named for the device
   "sshnp".
 
   Threats:
-  - Impersonation and forgery between devices on one Atsign are what this
-    closes, for each device whose siblings are all narrow (scenarios 2, 3,
-    5, 15, 18). The primary enrollment and any wide enrollment on the Atsign
-    still reach every device's keys: they already hold more.
+  - Impersonation and forgery: a narrow enrollment holds no grant that
+    covers another device's keys, so no sibling can act for a device whose
+    siblings on its Atsign are all narrow (scenarios 2, 3, 5, 15, 18). The
+    primary enrollment and any wide enrollment on the Atsign still reach
+    every device's keys: they already hold more.
   - Replay: nothing new. Auth checks keep AtRpc's request ids and request
     lock, which the new answering half keys by asker, namespace and id; the
     relay takes the first logging message per session, as today.
