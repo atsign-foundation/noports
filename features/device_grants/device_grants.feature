@@ -9,14 +9,14 @@ Feature: Device grants named for the device
 
   Threats:
   - Impersonation and forgery between devices on one Atsign are what this
-    closes, for each device whose siblings are all narrow (scenarios 5, 13,
-    14, 18). The primary enrollment and any wide enrollment on the Atsign
+    closes, for each device whose siblings are all narrow (scenarios 2, 3,
+    5, 15, 18). The primary enrollment and any wide enrollment on the Atsign
     still reach every device's keys: they already hold more.
   - Replay: nothing new. Auth checks keep AtRpc's request ids and request
     lock, which the new answering half keys by asker, namespace and id; the
     relay takes the first logging message per session, as today.
-  - Denial of service: scenarios 10, 12, 15, 16, 17.
-  - Races: scenarios 9, 11, 12, 21.
+  - Denial of service: scenarios 9, 12, 13, 16, 17.
+  - Races: scenarios 8, 11, 12, 21.
 
   # Enrolment
 
