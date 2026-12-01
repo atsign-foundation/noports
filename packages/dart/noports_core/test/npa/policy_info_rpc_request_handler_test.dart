@@ -67,14 +67,19 @@ void main() {
     onEvent: onEvent ?? (e) async => events.add(e),
   );
 
-  AtRpcReq requestAbout(String daemonAtsign) => AtRpcReq(
+  AtRpcReq requestAbout(
+    String daemonAtsign, {
+    String device = 'dev1',
+    String? arrivedUnder,
+  }) => AtRpcReq(
     reqId: 1,
     payload: NPAAuthCheckRequest(
       daemonAtsign: daemonAtsign,
-      daemonDeviceName: 'dev1',
+      daemonDeviceName: device,
       daemonDeviceGroupName: 'group1',
       clientAtsign: '@client',
     ).toJson(),
+    arrivedUnder: arrivedUnder,
   );
 
   NPAAuthCheckResponse answerIn(AtRpcResp resp) =>
@@ -137,6 +142,47 @@ void main() {
         expect(events.single['message'], 'A daemon may ask only about itself');
         expect(events.single['fromAtsign'], '@other');
         expect(events.single['daemonAtsign'], daemon);
+      },
+    );
+
+    test(
+      'a device asking under its namespace about another device is logged as'
+      ' requestRefused',
+      () async {
+        final h = handlerFor(() => fail('the policy check must not run'));
+
+        final resp = await h.handleRequest(
+          requestAbout(daemon, device: 'valve', arrivedUnder: 'pump.sshnp'),
+          daemon,
+        );
+
+        expect(answerIn(resp).authorized, isFalse);
+        expect(events, hasLength(1));
+        expect(events.single['event'], 'requestRefused');
+        expect(events.single['message'], 'A device may ask only about itself');
+        expect(events.single['daemonDeviceName'], 'valve');
+      },
+    );
+
+    test(
+      'a device asking under its namespace about itself, in another case, is'
+      ' answered',
+      () async {
+        final h = handlerFor(
+          () async => NPAAuthCheckResponse(
+            authorized: true,
+            message: 'ok',
+            permitOpen: ['localhost:22'],
+          ),
+        );
+
+        final resp = await h.handleRequest(
+          requestAbout(daemon, device: 'PUMP', arrivedUnder: 'Pump.sshnp'),
+          daemon,
+        );
+
+        expect(answerIn(resp).authorized, isTrue);
+        expect(events.single['event'], 'clientAdmitted');
       },
     );
 

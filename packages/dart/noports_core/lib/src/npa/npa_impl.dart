@@ -164,34 +164,44 @@ class NPAImpl
 
   late final AtRpc _policyInfoRpcServer;
 
+  /// The answering half for auth checks a daemon names for its device,
+  /// one label beneath [DefaultArgs.namespace].
+  late final AtRpc _deviceAuthCheckServer;
+
   void _startPolicyInfoRpcServer() {
-    _policyInfoRpcServer = AtRpc(
-      atClient: atClient,
-      baseNameSpace: DefaultArgs.namespace,
-      domainNameSpace: 'auth_checks',
-      callbacks: PolicyInfoRpcRequestHandler(
-        policyAtsign: policyAtsign,
-        namespace: DefaultArgs.namespace,
-        handler: handler,
-        atClient: atClient,
-        onEvent: sendEvent,
-      ),
-      allowList: _DaemonsWithRules(handler),
-      allowAll: false,
-      isClient: false,
-      isServer: true,
-      enableRequestMutex: true,
-    );
+    _policyInfoRpcServer = _authCheckServer(serveAskersBeneath: false);
+    _deviceAuthCheckServer = _authCheckServer(serveAskersBeneath: true);
 
     _policyInfoRpcServer.start();
+    _deviceAuthCheckServer.start();
 
     logger.info(
       'Listening for requests at'
       ' ${_policyInfoRpcServer.domainNameSpace}'
       '.${_policyInfoRpcServer.rpcsNameSpace}'
-      '.${_policyInfoRpcServer.baseNameSpace}',
+      '.${_policyInfoRpcServer.baseNameSpace}'
+      ' and one device label beneath it',
     );
   }
+
+  AtRpc _authCheckServer({required bool serveAskersBeneath}) => AtRpc(
+        atClient: atClient,
+        baseNameSpace: DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        callbacks: PolicyInfoRpcRequestHandler(
+          policyAtsign: policyAtsign,
+          namespace: DefaultArgs.namespace,
+          handler: handler,
+          atClient: atClient,
+          onEvent: sendEvent,
+        ),
+        allowList: _DaemonsWithRules(handler),
+        allowAll: false,
+        isClient: false,
+        isServer: true,
+        enableRequestMutex: true,
+        serveAskersBeneath: serveAskersBeneath,
+      );
 }
 
 class PolicyInfoRpcRequestHandler
@@ -240,6 +250,11 @@ class PolicyInfoRpcRequestHandler
     );
     final Atsign sender = fromAtSign.toAtsign();
     final bool aboutItself = sender == authCheckRequest.daemonAtsign.toAtsign();
+    final String? arrivedUnder = request.arrivedUnder?.toLowerCase();
+    final bool aboutItsDevice = arrivedUnder == null ||
+        arrivedUnder ==
+            '${authCheckRequest.daemonDeviceName}.$namespace'.toLowerCase();
+    final bool refused = !aboutItself || !aboutItsDevice;
     NPAAuthCheckResponse answer;
     String? failure;
     if (!aboutItself) {
@@ -250,6 +265,16 @@ class PolicyInfoRpcRequestHandler
       answer = NPAAuthCheckResponse(
         authorized: false,
         message: 'A daemon may ask only about itself',
+        permitOpen: [],
+      );
+    } else if (!aboutItsDevice) {
+      logger.warning(
+        'Refusing a check from $fromAtSign under $arrivedUnder'
+        ' about device ${authCheckRequest.daemonDeviceName}',
+      );
+      answer = NPAAuthCheckResponse(
+        authorized: false,
+        message: 'A device may ask only about itself',
         permitOpen: [],
       );
     } else {
@@ -273,7 +298,7 @@ class PolicyInfoRpcRequestHandler
 
     await _sendEvent(() {
       final String? error = failure;
-      if (!aboutItself) {
+      if (refused) {
         return PolicyEvent.requestRefused(
           policyAtsign: policyAtsign,
           fromAtsign: sender,

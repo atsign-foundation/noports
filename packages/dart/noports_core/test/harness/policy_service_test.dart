@@ -312,6 +312,115 @@ void main() {
     });
   });
 
+  group('Given a policy service on the new release', () {
+    const policy = '@policy';
+    const daemon = '@daemon';
+
+    final logs = _CapturingLoggingHandler();
+    late LoggingHandler previousHandler;
+    late NoPortsHarness harness;
+    late _Rules rules;
+
+    setUpAll(() {
+      previousHandler = AtSignLogger.defaultLoggingHandler;
+      AtSignLogger.defaultLoggingHandler = logs;
+    });
+
+    tearDownAll(() => AtSignLogger.defaultLoggingHandler = previousHandler);
+
+    setUp(() async {
+      logs.records.clear();
+      harness = NoPortsHarness.create(atSigns: {policy, daemon});
+      rules = _Rules({daemon.toAtsign()});
+      await NPAImpl(
+        atClient:
+            await harness.openClient(policy, namespace: DefaultArgs.namespace),
+        homeDirectory: harness.home.path,
+        handler: rules,
+        eventLoggingAtsign: null,
+      ).run();
+    });
+
+    /// [daemon] asks [policy] whether `@alice` may use the device [named],
+    /// as an enrollment holding only [device]'s grants when [narrow], asking
+    /// beneath its device's namespace, or else as its wide first enrollment.
+    Future<Map<String, dynamic>> askAs({
+      required String device,
+      String? named,
+      required bool narrow,
+    }) async {
+      final client = await harness.openClient(
+        daemon,
+        namespace: DefaultArgs.namespace,
+        enrollment: narrow
+            ? harness.server[daemon].enroll(
+                appName: 'noports',
+                deviceName: device,
+                namespaces: {
+                  '$device.sshnp': 'rw',
+                  '$device.devices.policy.sshnp': 'rw',
+                  '$device.sessions.relays.sshnp': 'rw',
+                },
+              )
+            : null,
+      );
+      final rpc = AtRpcClient(
+        serverAtsign: policy,
+        atClient: client,
+        baseNameSpace:
+            narrow ? '$device.${DefaultArgs.namespace}' : DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        answererNameSpace: narrow ? DefaultArgs.namespace : null,
+      );
+      return rpc.call(NPAAuthCheckRequest(
+        daemonAtsign: daemon,
+        daemonDeviceName: named ?? device,
+        daemonDeviceGroupName: 'default',
+        clientAtsign: '@alice',
+      ).toJson()).timeout(const Duration(seconds: 5));
+    }
+
+    /// The keys of the auth check answers [policy] has sent [to].
+    List<String> answersTo(String to) => [
+          for (final n in harness.server[to].received)
+            if (n.from == policy && n.key.contains('.auth_checks.')) n.key,
+        ];
+
+    test('14 The policy service answers both shapes', () async {
+      final fromPump = await askAs(device: 'pump', narrow: true);
+      final fromWide = await askAs(device: 'valve', narrow: false);
+
+      expect(fromPump['authorized'], isTrue);
+      expect(fromWide['authorized'], isTrue);
+      final answers = answersTo(daemon);
+      expect(
+        answers.where((k) => k.endsWith('.auth_checks.__rpcs.pump.sshnp$policy')),
+        isNotEmpty,
+        reason: 'pump is answered under pump.sshnp',
+      );
+      expect(
+        answers.where((k) => k.endsWith('.auth_checks.__rpcs.sshnp$policy')),
+        isNotEmpty,
+        reason: 'the wide daemon is answered under sshnp',
+      );
+      expect(rules.checked.map((r) => r.daemonDeviceName), ['pump', 'valve']);
+    });
+
+    test(
+        '15 The policy service refuses a device-named check for another'
+        ' device', () async {
+      final answer = await askAs(device: 'pump', named: 'valve', narrow: true);
+
+      expect(answer['authorized'], isFalse);
+      expect(rules.checked, isEmpty, reason: 'no rule is consulted');
+      expect(
+        logs.records.where((r) =>
+            r.level == Level.WARNING && r.message.contains('device valve')),
+        isNotEmpty,
+      );
+    });
+  });
+
   group(
       'Given an npp policy service @policy whose rules hold a different number'
       ' of each kind', () {

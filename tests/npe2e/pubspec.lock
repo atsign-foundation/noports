@@ -62,10 +62,10 @@ packages:
     dependency: transitive
     description:
       name: at_auth
-      sha256: cbbff946b361b553a77c038dc0be4456eeaf7babdce6a9fb9b789e172d3ad22a
+      sha256: d23b7a75970c6c45e08f10312fc6fa185232a02f5dec875e550fea6184d0c5cc
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.0"
+    version: "4.1.0-rc.2"
   at_base2e15:
     dependency: transitive
     description:
@@ -78,18 +78,18 @@ packages:
     dependency: transitive
     description:
       name: at_chops
-      sha256: afe75e99e9ace79d1f90a67d48e6b682a934f96db76ab84c245dc0ca0b4fc3f4
+      sha256: d2f5926e9532e9b9ea142f65ef47357bc66c7977e42cfef384dafb15e89b7faf
       url: "https://pub.dev"
     source: hosted
-    version: "3.7.1"
+    version: "3.8.0-rc.1"
   at_client:
     dependency: "direct main"
     description:
       name: at_client
-      sha256: "04ba05bc3eba40718b3d03999921751d8b833754b48cbfeed607656cb5460691"
+      sha256: "971d8288c6df7894ebcd86945c5e27ba9adf5362d677e759dff3f94e1e78194d"
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.0"
+    version: "4.1.0-rc.2"
   at_client_cli:
     dependency: "direct main"
     description:
@@ -102,18 +102,18 @@ packages:
     dependency: transitive
     description:
       name: at_commons
-      sha256: "107f04c2b777d0763f4fe2ed88c7f61db5df99d58c322a0db2ee1315779500b0"
+      sha256: fccb2b053b4064bc308d1d8d2212e2131c1fe85746ecda10097dc23432afdc12
       url: "https://pub.dev"
     source: hosted
-    version: "5.25.0"
+    version: "5.26.0"
   at_lookup:
     dependency: transitive
     description:
       name: at_lookup
-      sha256: a72ba90ed219e964fbf987abe2e14c111bbc7e09f6c3e922b5774cace2adb509
+      sha256: "4f274ec00f545d177c286b3fa4de19c9d66c3f53fbd2a3dec13a72b923ebfe60"
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.0"
+    version: "4.1.0-rc.1"
   at_persistence_secondary_server:
     dependency: transitive
     description:

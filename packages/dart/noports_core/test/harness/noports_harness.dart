@@ -97,7 +97,9 @@ class NoPortsHarness {
       )
         ..namespace = namespace
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..fetchOfflineNotifications = false
+        ..atClientParticulars = (AtClientParticulars()
+          ..appName = 'noports_harness'),
       storage: InMemoryAtClientStorage(atSign: atSign),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,
