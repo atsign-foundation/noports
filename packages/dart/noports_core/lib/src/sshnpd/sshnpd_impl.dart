@@ -120,6 +120,16 @@ class SshnpdImpl
 
   static const String commandToSend = 'sshd';
 
+  static const Set<String> _requestTypes = {
+    'privatekey',
+    'sshpublickey',
+    'sshd',
+    'ping',
+    'ssh_request',
+    'npt_request',
+    'relay_latency_request',
+  };
+
   AuthChecker? authChecker;
 
   late final Map<String, dynamic> pingResponse;
@@ -504,6 +514,15 @@ class SshnpdImpl
           // keys to lower case when received
           .toLowerCase();
 
+      // NOTE: only a type the switch below handles names a request.
+      if (!_requestTypes.contains(messageType)) {
+        logger.warning(
+          'Ignoring $messageType from ${notification.from},'
+          ' which names no request this daemon handles',
+        );
+        return;
+      }
+
       NPAAuthCheckResponse auth = await authCheck(notification);
       if (!auth.authorized) {
         // TODO IF $someConditions apply then send a 'nice' error
@@ -572,11 +591,6 @@ class SshnpdImpl
           logger.info('$messageType received from ${notification.from}');
           await _handleRelayLatencyCheckRequest(notification);
           break;
-
-        default:
-          logger.warning(
-            'unknown "$messageType" request received from ${notification.from}',
-          );
       }
     } catch (e, st) {
       logger.shout(
