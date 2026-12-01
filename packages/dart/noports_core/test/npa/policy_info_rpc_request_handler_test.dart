@@ -142,6 +142,7 @@ void main() {
         expect(events.single['message'], 'A daemon may ask only about itself');
         expect(events.single['fromAtsign'], '@other');
         expect(events.single['daemonAtsign'], daemon);
+        expect(events.single.containsKey('arrivedUnder'), isFalse);
       },
     );
 
@@ -152,7 +153,7 @@ void main() {
         final h = handlerFor(() => fail('the policy check must not run'));
 
         final resp = await h.handleRequest(
-          requestAbout(daemon, device: 'valve', arrivedUnder: 'pump.sshnp'),
+          requestAbout(daemon, device: 'valve', arrivedUnder: 'Pump.sshnp'),
           daemon,
         );
 
@@ -161,6 +162,7 @@ void main() {
         expect(events.single['event'], 'requestRefused');
         expect(events.single['message'], 'A device may ask only about itself');
         expect(events.single['daemonDeviceName'], 'valve');
+        expect(events.single['arrivedUnder'], 'pump.sshnp');
       },
     );
 

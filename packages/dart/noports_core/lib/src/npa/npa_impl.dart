@@ -377,6 +377,7 @@ class PolicyInfoRpcRequestHandler
           fromAtsign: sender,
           request: authCheckRequest,
           response: answer,
+          arrivedUnder: arrivedUnder,
         );
       } else if (error != null) {
         return PolicyEvent.policyCheckFailed(

@@ -216,12 +216,14 @@ abstract class PolicyEvent {
   /// name about a different device, so the request was refused without a
   /// policy check and no client was evaluated. `fromAtsign` is the daemon
   /// that asked; `daemonAtsign` and `daemonDeviceName` are what it asked
-  /// about.
+  /// about. `arrivedUnder`, present only for a request asked under a device's
+  /// name, is the namespace it was asked under, folded.
   static Map<String, dynamic> requestRefused({
     required Atsign policyAtsign,
     required Atsign fromAtsign,
     required NPAAuthCheckRequest request,
     required NPAAuthCheckResponse response,
+    String? arrivedUnder,
   }) => {
     ..._policyCheckFields(
       PolicyEventType.requestRefused,
@@ -230,6 +232,7 @@ abstract class PolicyEvent {
       request,
     ),
     "message": response.message,
+    if (arrivedUnder != null) "arrivedUnder": arrivedUnder,
   };
 
   /// The policy service has loaded its rules and is answering checks.
