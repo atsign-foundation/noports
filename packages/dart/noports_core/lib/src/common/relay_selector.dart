@@ -7,6 +7,7 @@ import 'package:at_client/at_client_mixins.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/relay_latency_checker.dart';
 
 class RelaySelector with AtClientBindings {
@@ -25,6 +26,53 @@ class RelaySelector with AtClientBindings {
   /// Override in tests to avoid real TCP connections.
   @visibleForTesting
   final Future<Map<String, int>> Function(Map<String, dynamic>) latencyMeasurer;
+
+  /// The relay namespaces each relay this selector asked listed in its
+  /// discover answer, as [Srvd.namespacesFrom] reads them.
+  final Map<Atsign, List<String>> advertisedNamespaces = {};
+
+  /// How long [namespaceFor] waits to read this client's own grants.
+  @visibleForTesting
+  Duration ownGrantsTimeout = const Duration(seconds: 10);
+
+  /// The relay namespace to request a session from [relay] in:
+  /// [Srvd.sshnpNamespace] when its discover answer listed it and this
+  /// client's own grants let it send and receive its relay messages there,
+  /// else [Srvd.namespace].
+  Future<String> namespaceFor(String relay) async {
+    final listed = advertisedNamespaces[relay.toAtsign()] ?? const <String>[];
+    if (!listed.contains(Srvd.sshnpNamespace)) return Srvd.namespace;
+    return await _grantsCover(Srvd.sshnpNamespace)
+        ? Srvd.sshnpNamespace
+        : Srvd.namespace;
+  }
+
+  /// Whether this client's own grants let it send its port request and auth
+  /// modes in relay namespace [namespace] and receive the relay's answers;
+  /// false when they can't be read.
+  Future<bool> _grantsCover(String namespace) async {
+    final Map<String, String>? grants;
+    try {
+      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
+    } catch (e) {
+      logger.warning(
+        'Using ${Srvd.namespace}: this client\'s grants could not be read ($e)',
+      );
+      return false;
+    }
+    final bool covers = writesAll(grants, [
+          '$device.request_ports.$namespace',
+          '$device.auth_modes.$namespace',
+        ]) &&
+        readsAll(grants, ['session.$namespace', 'nack.session.$namespace']);
+    if (!covers) {
+      logger.info(
+        'Using ${Srvd.namespace}: this client\'s grants do not cover its relay'
+        ' messages in $namespace',
+      );
+    }
+    return covers;
+  }
 
   RelaySelector({
     required this.atClient,
@@ -187,9 +235,26 @@ class RelaySelector with AtClientBindings {
       if (!completer.isCompleted &&
           notification.from == rvAtSign &&
           notification.value != null) {
-        final discoverResponse = jsonDecode(notification.value!);
-        completer.complete(discoverResponse);
         subscription.cancel();
+        Object? discoverResponse;
+        try {
+          discoverResponse = jsonDecode(notification.value!);
+        } on FormatException {
+          discoverResponse = null;
+        }
+        if (discoverResponse is! Map<String, dynamic>) {
+          completer.completeError(
+            FormatException(
+              'The discover answer from $rvAtSign is not a JSON object',
+            ),
+          );
+          return;
+        }
+        final List<String>? listed = Srvd.namespacesFrom(
+          discoverResponse.remove('namespaces'),
+        );
+        if (listed != null) advertisedNamespaces[rvAtSign] = listed;
+        completer.complete(discoverResponse);
       }
     });
 
@@ -205,7 +270,7 @@ class RelaySelector with AtClientBindings {
         ..namespaceAware = false);
 
     Map<String, dynamic> discoverItems = {
-      'items': ['ipaddr', 'port'],
+      'items': ['ipaddr', 'port', 'namespaces'],
     };
     await notify(
       atKey,

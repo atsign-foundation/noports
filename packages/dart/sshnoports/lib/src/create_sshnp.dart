@@ -46,7 +46,13 @@ Future<Sshnp> createSshnp(
     }
 
     final bestRv = await rvSelector.selectBestRelay(rvAtSigns: rvAtSigns);
-    params = SshnpParams.merge(params, SshnpPartialParams(srvdAtSign: bestRv));
+    params = SshnpParams.merge(
+      params,
+      SshnpPartialParams(
+        srvdAtSign: bestRv,
+        relayNamespace: await rvSelector.namespaceFor(bestRv),
+      ),
+    );
   }
 
   switch (sshClient) {

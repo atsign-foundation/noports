@@ -104,7 +104,7 @@ void main() {
       ).thenAnswer((i) {
         final regex = i.namedArguments[Symbol('regex')];
         switch (regex) {
-          case '\\.sshrvd@':
+          case '\\.(?:sshrvd|relays\\.sshnp)@':
             print(
               '.subscribe mock handler returning streamController.stream for regex $regex',
             );
@@ -174,7 +174,7 @@ void main() {
             ..notificationStatusEnum = NotificationStatusEnum.delivered;
         });
 
-        // run() makes two subscribe calls: the relay's own `\.sshrvd@` regex
+        // run() makes two subscribe calls: the relay's own relay-namespace regex
         // and a public-key-change listener with a different regex. Non-broadcast
         // streams can only be listened to once, so each subscribe call needs
         // its own stream. We only care about the sshrvd one; the rest get empty.
@@ -185,7 +185,7 @@ void main() {
           ),
         ).thenAnswer((i) {
           final regex = i.namedArguments[Symbol('regex')];
-          if (regex == '\\.sshrvd@') {
+          if (regex == '\\.(?:sshrvd|relays\\.sshnp)@') {
             return sshrvdStream.stream;
           }
           return const Stream<AtNotification>.empty();

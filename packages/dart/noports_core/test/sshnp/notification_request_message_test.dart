@@ -29,6 +29,7 @@ void main() {
         relayAuthAesKey: null,
         twinKeys: false,
         relayAtsign: null,
+        relayNamespaces: null,
       ).toJson();
     });
 
@@ -48,6 +49,26 @@ void main() {
           reason: 'accepted "$sessionId"',
         );
       }
+    });
+
+    test('it writes the relay namespaces under "relayNamespaces"', () {
+      final json = SshnpSessionRequest.fromJson({
+        ...validJson,
+        'relayNamespaces': ['sshrvd', 'relays.sshnp'],
+      }).toJson();
+      expect(json['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
+    });
+
+    test('it reads only relay namespaces, folded, and none when absent', () {
+      expect(
+        SshnpSessionRequest.fromJson({
+          ...validJson,
+          'relayNamespaces': ['RELAYS.SSHNP', 'other', 3, 'sshrvd'],
+        }).relayNamespaces,
+        ['sshrvd', 'relays.sshnp'],
+      );
+      expect(validJson.containsKey('relayNamespaces'), isFalse);
+      expect(SshnpSessionRequest.fromJson(validJson).relayNamespaces, isNull);
     });
   });
 
@@ -72,6 +93,7 @@ void main() {
         timeout: const Duration(seconds: 30),
         twinKeys: false,
         relayAtsign: null,
+        relayNamespaces: null,
       ).toJson();
     });
 
@@ -91,6 +113,26 @@ void main() {
           reason: 'accepted "$sessionId"',
         );
       }
+    });
+
+    test('it writes the relay namespaces under "relayNamespaces"', () {
+      final json = NptSessionRequest.fromJson({
+        ...validJson,
+        'relayNamespaces': ['sshrvd', 'relays.sshnp'],
+      }).toJson();
+      expect(json['relayNamespaces'], ['sshrvd', 'relays.sshnp']);
+    });
+
+    test('it reads only relay namespaces, folded, and none when absent', () {
+      expect(
+        NptSessionRequest.fromJson({
+          ...validJson,
+          'relayNamespaces': ['RELAYS.SSHNP', 'other', 3, 'sshrvd'],
+        }).relayNamespaces,
+        ['sshrvd', 'relays.sshnp'],
+      );
+      expect(validJson.containsKey('relayNamespaces'), isFalse);
+      expect(NptSessionRequest.fromJson(validJson).relayNamespaces, isNull);
     });
   });
 }

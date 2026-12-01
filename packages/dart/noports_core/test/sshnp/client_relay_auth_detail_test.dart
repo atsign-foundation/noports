@@ -61,6 +61,9 @@ class _ChannelSession implements ClientDriver {
   String get device => channel.params.device;
 
   @override
+  String get relayNamespace => channel.params.relayNamespace;
+
+  @override
   String get daemonRequestKey => 'no daemon request';
 
   @override

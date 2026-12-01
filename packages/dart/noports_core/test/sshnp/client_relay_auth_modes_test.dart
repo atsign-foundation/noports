@@ -398,6 +398,27 @@ void main() {
     }
   });
 
+  test('A caller sends auth_modes in the relay namespace it asked for ports '
+      'in', () async {
+    for (final make in clients) {
+      final w = newWorld();
+      w.records[pingRecordKeyOf()] = pingRecord(escr: true);
+      final c = make(w, relayNamespace: 'relays.sshnp');
+      final outcome = c.start();
+
+      await w.answerRelay(c, applied: false, autoDetects: true);
+      await w.answerPing(c, pingResponse(escr: true));
+      await w.daemonRequest(c);
+
+      expect(
+        [for (final p in w.sentTo('.auth_modes.')) p.atKey.toString()],
+        ['$relayAtSign:$deviceName.auth_modes.relays.sshnp$clientAtSign'],
+        reason: '${c.name} sends auth_modes in relays.sshnp',
+      );
+      await w.finish(c, outcome);
+    }
+  });
+
   test("The ping response is recorded on the client's own atServer", () async {
     for (final make in clients) {
       final w = newWorld();
