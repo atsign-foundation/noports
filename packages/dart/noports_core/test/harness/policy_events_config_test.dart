@@ -83,6 +83,7 @@ void main() {
     const events = '@events';
 
     late NoPortsHarness harness;
+    late NPAImpl npa;
 
     setUp(() async {
       harness = NoPortsHarness.create(
@@ -102,7 +103,7 @@ void main() {
         atSigns: [policy.toAtsign()],
         namespace: DefaultArgs.eventLoggingNamespace,
       );
-      final npa = NPAImpl(
+      npa = NPAImpl(
         atClient: await harness.openClient(
           policy,
           namespace: DefaultArgs.namespace,
@@ -116,12 +117,13 @@ void main() {
 
     /// [from] sends [policy] a heartbeat named [name], by default as its
     /// device [device] does when its grants are named for it, asking for an
-    /// events config when [needsConfig].
+    /// events config when [needsConfig], or holding [value] when given.
     Future<void> reportFrom(
       String device, {
       required bool needsConfig,
       String from = daemon,
       String? name,
+      String? value,
     }) async {
       final atClient = await harness.openClient(
         from,
@@ -132,10 +134,12 @@ void main() {
           AtKey.fromString(
             '$policy:${name ?? 'report.$device.devices.policy.sshnp'}$from',
           ),
-          value: jsonEncode({
-            'devicename': device,
-            if (needsConfig) 'needEventLoggingConfig': true,
-          }),
+          value:
+              value ??
+              jsonEncode({
+                'devicename': device,
+                if (needsConfig) 'needEventLoggingConfig': true,
+              }),
         ),
         waitForFinalDeliveryStatus: false,
         checkForFinalDeliveryStatus: false,
@@ -211,7 +215,13 @@ void main() {
 
     test('a report from an Atsign with no rules gets no config', () async {
       await reportFrom('pump', needsConfig: true, from: other);
+      await reportFrom('valve', needsConfig: true);
 
+      expect(
+        sharesIn('events.logging.valve.sshnp'),
+        1,
+        reason: 'the report after it was served',
+      );
       expect(sharesIn('events.logging.pump.sshnp', to: other), 0);
       expect(sharesIn(DefaultArgs.eventLoggingNamespace, to: other), 0);
     });
@@ -224,40 +234,54 @@ void main() {
       expect(sharesIn('events.logging.pump.sshnp', to: second), 1);
     });
 
-    test(
-      'a report whose key and Atsigns are not folded gets its config',
-      () async {
-        harness.server[policy].receiveAsIs(
-          FakeNotification(
-            id: 'a-report-not-folded',
-            from: '@Daemon',
-            to: '@Policy',
-            key: '@Policy:REPORT.Pump.devices.policy.sshnp@Daemon',
-            value: jsonEncode({
-              'devicename': 'Pump',
-              'needEventLoggingConfig': true,
-            }),
-            operation: 'update',
-            messageType: 'key',
-            isEncrypted: false,
-            metadata: null,
-          ),
-        );
-        await Future.delayed(const Duration(milliseconds: 500));
+    test('a report whose key and Atsigns are not in canonical form gets its'
+        ' config', () async {
+      harness.server[policy].receiveAsIs(
+        FakeNotification(
+          id: 'a-report-not-canonical',
+          from: '@Daemon',
+          to: '@Policy',
+          key: '@Po.licy:REPORT.Pump.devices.policy.sshnp@Dae.mon',
+          value: jsonEncode({
+            'devicename': 'Pump',
+            'needEventLoggingConfig': true,
+          }),
+          operation: 'update',
+          messageType: 'key',
+          isEncrypted: false,
+          metadata: null,
+        ),
+      );
+      await Future.delayed(const Duration(milliseconds: 500));
 
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+    });
+
+    test(
+      'a share that fails is logged, and tried again on the next report',
+      () async {
+        final Level level = npa.logger.logger.level;
+        addTearDown(() => npa.logger.logger.level = level);
+        npa.logger.logger.level = Level.INFO;
+        harness.server[daemon].unreachable = true;
+        await reportFrom('pump', needsConfig: true);
+        expect(sharesIn('events.logging.pump.sshnp'), 0);
+        expect(
+          logs.records.where(
+            (r) =>
+                r.level == Level.WARNING &&
+                r.message.contains(
+                  'Failed to share the events config for device pump',
+                ),
+          ),
+          hasLength(1),
+        );
+
+        harness.server[daemon].unreachable = false;
+        await reportFrom('pump', needsConfig: true);
         expect(sharesIn('events.logging.pump.sshnp'), 1);
       },
     );
-
-    test('a share that fails is tried again on the next report', () async {
-      harness.server[daemon].unreachable = true;
-      await reportFrom('pump', needsConfig: true);
-      expect(sharesIn('events.logging.pump.sshnp'), 0);
-
-      harness.server[daemon].unreachable = false;
-      await reportFrom('pump', needsConfig: true);
-      expect(sharesIn('events.logging.pump.sshnp'), 1);
-    });
 
     test(
       'a report naming a device the pattern refuses gets no config',
@@ -265,11 +289,48 @@ void main() {
         await reportFrom('a' * 37, needsConfig: true);
 
         expect(
+          sharesIn(DefaultArgs.eventLoggingNamespace),
+          1,
+          reason: 'the report reached the policy service',
+        );
+        expect(
           harness.server[policy].writes.where(
             (k) => k.contains('.events.logging.a'),
           ),
           isEmpty,
         );
+      },
+    );
+
+    test('a report whose value is not JSON gets no config', () async {
+      await reportFrom('pump', needsConfig: true, value: 'this is not json');
+      await reportFrom('valve', needsConfig: true);
+
+      expect(sharesIn('events.logging.pump.sshnp'), 0);
+      expect(
+        sharesIn('events.logging.valve.sshnp'),
+        1,
+        reason: 'the report after it was served',
+      );
+    });
+  });
+
+  group('Given a policy service built with its defaults', () {
+    test(
+      'it shares an events config with at most 1,000 devices per Atsign',
+      () async {
+        final harness = NoPortsHarness.create(atSigns: {'@policy'});
+        final npa = NPAImpl(
+          atClient: await harness.openClient(
+            '@policy',
+            namespace: DefaultArgs.namespace,
+          ),
+          homeDirectory: harness.home.path,
+          handler: _Rules({}),
+          eventLoggingAtsign: null,
+        );
+
+        expect(npa.deviceConfigsPerAtsign, 1000);
       },
     );
   });
@@ -291,7 +352,7 @@ void main() {
         handler: _Rules({daemon.toAtsign()}),
         eventLoggingAtsign: null,
       );
-      final Level? level = npa.logger.logger.level;
+      final Level level = npa.logger.logger.level;
       addTearDown(() => npa.logger.logger.level = level);
       npa.logger.logger.level = Level.INFO;
       await npa.run();

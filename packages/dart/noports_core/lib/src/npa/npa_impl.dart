@@ -151,31 +151,30 @@ class NPAImpl
           }
         }
 
-        final String? device = _deviceAskingForEventsConfig(n);
-        if (elc != null &&
-            device != null &&
-            handler.hasRulesFor(n.from.toAtsign())) {
-          await _shareDeviceEventsConfig(n.from.toAtsign(), device);
+        if (elc != null && handler.hasRulesFor(n.from.toAtsign())) {
+          final String? device = _deviceAskingForEventsConfig(n);
+          if (device != null) {
+            await _shareDeviceEventsConfig(n.from.toAtsign(), device);
+          }
         }
       },
     );
   }
+
+  static final RegExp _deviceReport = RegExp(
+    '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
+    '\\.${DefaultArgs.namespace}\$',
+  );
 
   /// The device a heartbeat [n] names, when it is a device-named report,
   /// `report.<device>.devices.policy.sshnp`, asking for an events config;
   /// null otherwise.
   String? _deviceAskingForEventsConfig(AtNotification n) {
     var name = n.key.toLowerCase();
-    final recipient = '${n.to.toLowerCase()}:';
-    if (name.startsWith(recipient)) name = name.substring(recipient.length);
-    final sender = n.from.toLowerCase();
-    if (name.endsWith(sender)) {
-      name = name.substring(0, name.length - sender.length);
-    }
-    final match = RegExp(
-      '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
-      '\\.${DefaultArgs.namespace}\$',
-    ).firstMatch(name);
+    name = name.substring(name.indexOf(':') + 1);
+    final int at = name.lastIndexOf('@');
+    if (at >= 0) name = name.substring(0, at);
+    final match = _deviceReport.firstMatch(name);
     if (match == null) return null;
     try {
       final Object? heartbeat = jsonDecode(n.value!);
@@ -347,8 +346,8 @@ class PolicyInfoRpcRequestHandler
       );
     } else if (!aboutItsDevice) {
       logger.warning(
-        'Refusing a check from $fromAtSign under $arrivedUnder'
-        ' about device ${authCheckRequest.daemonDeviceName}',
+        'Refusing a check from $fromAtSign under ${jsonEncode(arrivedUnder)}'
+        ' about device ${jsonEncode(authCheckRequest.daemonDeviceName)}',
       );
       answer = NPAAuthCheckResponse(
         authorized: false,
