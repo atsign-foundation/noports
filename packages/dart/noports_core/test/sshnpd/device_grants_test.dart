@@ -1,4 +1,5 @@
 import 'package:at_client/at_client.dart';
+import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
@@ -72,28 +73,52 @@ void main() {
     test(
       '13 A daemon sends no auth check for a message that is not a request',
       () async {
-        for (final (from, key) in [
+        daemon.logger.logger.level = Level.ALL;
+        final records = <LogRecord>[];
+        final sub = daemon.logger.logger.onRecord.listen(records.add);
+        addTearDown(sub.cancel);
+        final keys = [
           ('@p', '@d:ack.1.auth_checks.__rpcs.pump.sshnp@p'),
           ('@c', '@d:ack.1.auth_checks.__rpcs.pump.sshnp@c'),
           ('@c', '@d:x.ping.pump.sshnp@c'),
           ('@c', '@d:pump.sshnp@c'),
-        ]) {
+          ('@c', '@d:.pump.sshnp@c'),
+          ('@c', '@d:heartbeat.pump.sshnp@c'),
+        ];
+        for (final (from, key) in keys) {
           await daemon.clientRequestNotificationHandler(
             notification(from, key),
           );
           expect(checker.asked, isEmpty, reason: key);
         }
+        expect(
+          records.where(
+            (r) =>
+                r.level == Level.WARNING &&
+                r.message.contains('names no request this daemon handles'),
+          ),
+          hasLength(keys.length),
+        );
       },
     );
 
-    test(
-      'a request from a caller who is not a manager gets an auth check',
-      () async {
+    test('every request type the daemon handles from a caller who is not a'
+        ' manager gets an auth check', () async {
+      const types = [
+        'privatekey',
+        'sshpublickey',
+        'sshd',
+        'ping',
+        'ssh_request',
+        'npt_request',
+        'relay_latency_request',
+      ];
+      for (final type in types) {
         await daemon.clientRequestNotificationHandler(
-          notification('@c', '@d:ping.pump.sshnp@c'),
+          notification('@c', '@d:$type.pump.sshnp@c'),
         );
-        expect(checker.asked, ['@c']);
-      },
-    );
+      }
+      expect(checker.asked, List.filled(types.length, '@c'));
+    });
   });
 }
