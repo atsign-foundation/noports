@@ -34,7 +34,7 @@ class NPAImpl
 
   AtEventConfig? elc;
 
-  final Set<String> _sharedElcWith = {};
+  final Set<Atsign> _sharedElcWith = {};
 
   /// The most devices of one Atsign this service shares a per-device events
   /// config with, per run of the service.
@@ -131,32 +131,28 @@ class NPAImpl
 
     subscribe(regex: r'.*\.devices\.policy\.sshnp', shouldDecrypt: true).listen(
       (AtNotification n) async {
-        if (n.value == null) return;
+        if (n.value == null || elc == null) return;
+        final Atsign from = n.from.toAtsign();
+        if (!handler.hasRulesFor(from)) return;
 
-        if (elc != null &&
-            !_sharedElcWith.contains(n.from) &&
-            handler.hasRulesFor(n.from.toAtsign())) {
+        if (_sharedElcWith.add(from)) {
           try {
-            logger.info('Sharing event logging config with ${n.from}');
+            logger.info('Sharing event logging config with $from');
             await shareEventLoggingConfigWithAtsigns(
               config: elc!,
-              atSigns: [n.from.toAtsign()],
+              atSigns: [from],
               namespace: DefaultArgs.eventLoggingNamespace,
             );
-            _sharedElcWith.add(n.from);
           } catch (e) {
+            _sharedElcWith.remove(from);
             logger.warning(
-              'Failed to share event logging config with ${n.from}: $e',
+              'Failed to share event logging config with $from: $e',
             );
           }
         }
 
-        if (elc != null && handler.hasRulesFor(n.from.toAtsign())) {
-          final String? device = _deviceAskingForEventsConfig(n);
-          if (device != null) {
-            await _shareDeviceEventsConfig(n.from.toAtsign(), device);
-          }
-        }
+        final String? device = _deviceAskingForEventsConfig(n);
+        if (device != null) await _shareDeviceEventsConfig(from, device);
       },
     );
   }

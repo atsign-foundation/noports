@@ -237,6 +237,7 @@ void main() {
 
     test('a report whose key and Atsigns are not in canonical form gets its'
         ' config', () async {
+      await reportFrom('meter', needsConfig: false);
       harness.server[policy].receiveAsIs(
         FakeNotification(
           id: 'a-report-not-canonical',
@@ -256,6 +257,11 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 500));
 
       expect(sharesIn('events.logging.pump.sshnp'), 1);
+      expect(
+        sharesIn(DefaultArgs.eventLoggingNamespace),
+        1,
+        reason: 'the Atsign-wide config is shared once per Atsign',
+      );
     });
 
     test(
@@ -281,6 +287,11 @@ void main() {
         harness.server[daemon].unreachable = false;
         await reportFrom('pump', needsConfig: true);
         expect(sharesIn('events.logging.pump.sshnp'), 1);
+        expect(
+          sharesIn(DefaultArgs.eventLoggingNamespace),
+          1,
+          reason: 'the Atsign-wide config is tried again too',
+        );
       },
     );
 
@@ -452,6 +463,11 @@ void main() {
       expect(
         npa.namespaces.where((n) => n == 'events.logging.pump.sshnp'),
         hasLength(1),
+      );
+      expect(
+        npa.namespaces.where((n) => n == DefaultArgs.eventLoggingNamespace),
+        hasLength(1),
+        reason: 'the Atsign-wide config is shared once too',
       );
     });
   });
