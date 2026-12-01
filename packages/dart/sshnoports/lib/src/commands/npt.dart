@@ -20,6 +20,10 @@ const String _description =
     'NoPorts TCP client: opens an encrypted TCP tunnel to a service on a'
     ' remote device which has no open ports.';
 
+/// Where, in the home directory, --local-socket puts a socket given by name
+/// alone. Kept short as socket paths are limited to about 100 bytes.
+const String localSocketDirName = '.noports/links';
+
 /// Runs npt with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   const int keepAliveDefaultTimeoutHours = 24;
@@ -110,9 +114,26 @@ Future<void> main(List<String> args) async {
         'remote-port',
         abbr: 'p',
         aliases: ['rp'],
-        mandatory: true,
-        help: 'The remote port required.'
+        help: 'The remote port required, unless --remote-socket is supplied.'
             ' Alias: --rp',
+      );
+      parser.addOption(
+        'remote-socket',
+        aliases: ['rs'],
+        help: '(Linux and macOS daemons only) Absolute path of a unix socket'
+            ' on the device to connect to, instead of --remote-host and'
+            ' --remote-port. The daemon must list it in its --permit-open'
+            ' as unix:<path>.'
+            ' Alias: --rs',
+      );
+      parser.addOption(
+        'local-socket',
+        aliases: ['ls'],
+        help: '(Linux and macOS only) Listen on a unix socket at this path,'
+            ' instead of on --local-host and --local-port. The socket is'
+            ' created accessible only to you. A bare name, such as'
+            ' pg-reporting.sock, is created in ~/$localSocketDirName'
+            ' Alias: --ls',
       );
       parser.addOption(
         'remote-host',
@@ -333,8 +354,37 @@ Future<void> main(List<String> args) async {
         throw ArgumentError(e.toString());
       }
 
-      int remotePort = int.parse(parsedArgs['remote-port']);
-      String remoteHost = parsedArgs['remote-host'];
+      int remotePort;
+      String remoteHost;
+      final String? remoteSocket = parsedArgs['remote-socket'];
+      if (remoteSocket != null) {
+        if (parsedArgs.wasParsed('remote-port') ||
+            parsedArgs.wasParsed('remote-host')) {
+          throw ArgumentError('--remote-socket may not be combined with'
+              ' --remote-host or --remote-port');
+        }
+        remoteHost = UnixSocket.hostFor(remoteSocket);
+        remotePort = 0;
+      } else {
+        if (parsedArgs['remote-port'] == null) {
+          throw ArgumentError(
+              'One of --remote-port and --remote-socket is required');
+        }
+        remotePort = int.parse(parsedArgs['remote-port']);
+        remoteHost = parsedArgs['remote-host'];
+      }
+      String? localSocket = parsedArgs['local-socket'];
+      if (localSocket != null) {
+        if (parsedArgs.wasParsed('local-port') ||
+            parsedArgs.wasParsed('local-host')) {
+          throw ArgumentError('--local-socket may not be combined with'
+              ' --local-host or --local-port');
+        }
+        if (!localSocket.contains('/')) {
+          localSocket = '$homeDirectory/$localSocketDirName/$localSocket';
+        }
+        UnixSocket.validatePath(localSocket);
+      }
       String device = parsedArgs['device'];
       String rootDomain = parsedArgs['root-server'] ?? 'root.atsign.org';
       perSessionStorage = parsedArgs['per-session-storage'];
@@ -456,7 +506,9 @@ Future<void> main(List<String> args) async {
       String? resolvedLocalHost;
       String?
           originalLocalHost; // Keep track of the original hostname for display
-      if (localHost != null) {
+      if (localSocket != null) {
+        resolvedLocalHost = UnixSocket.hostFor(localSocket);
+      } else if (localHost != null) {
         originalLocalHost = localHost; // Store the original hostname
         final resolvedAddress = await HostValidator.resolveHost(localHost,
             addressType: addressType);
@@ -492,7 +544,7 @@ Future<void> main(List<String> args) async {
         }
       }
 
-      if (localHost == null || resolvedLocalHost == null) {
+      if (resolvedLocalHost == null) {
         final addressTypeStr = addressType == InternetAddressType.IPv4
             ? ' (IPv4 only)'
             : addressType == InternetAddressType.IPv6
@@ -561,16 +613,25 @@ Future<void> main(List<String> args) async {
           final actualLocalPort = await npt.run();
           params.localPort = actualLocalPort;
 
-          // Show detailed binding address with original hostname and resolved IP
-          String resolvedIP = params.localHost!; // This is now the resolved IP
-          String hostDisplay = originalLocalHost ??
-              resolvedIP; // Use original hostname if available
+          if (localSocket != null) {
+            logProgress('npt is listening on unix socket $localSocket');
 
-          logProgress(
-              'npt is listening on $hostDisplay:$actualLocalPort ($resolvedIP:$actualLocalPort)');
+            if (!inline) {
+              stdout.writeln(localSocket);
+            }
+          } else {
+            // Show detailed binding address with original hostname and resolved IP
+            String resolvedIP =
+                params.localHost!; // This is now the resolved IP
+            String hostDisplay = originalLocalHost ??
+                resolvedIP; // Use original hostname if available
 
-          if (!inline) {
-            stdout.writeln('$actualLocalPort');
+            logProgress(
+                'npt is listening on $hostDisplay:$actualLocalPort ($resolvedIP:$actualLocalPort)');
+
+            if (!inline) {
+              stdout.writeln('$actualLocalPort');
+            }
           }
         } on TimeoutException catch (e) {
           logProgress(e.toString());

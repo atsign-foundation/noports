@@ -11,6 +11,7 @@ import 'package:mutex/mutex.dart';
 import 'package:noports_core/srv.dart';
 import 'package:noports_core/sshnp.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:socket_connector/socket_connector.dart';
 import 'package:at_commons/at_commons.dart' as at_commons;
 
@@ -160,21 +161,25 @@ class SrvImplExec implements Srv<Process> {
     );
     await p.stdin.close();
     Completer rvPortBound = Completer();
-    p.stdout.listen((List<int> l) {
-      var allLines = utf8.decode(l).trim();
-      for (String s in allLines.split('\n')) {
-        logger.info('rv stdout | $s');
-        if (s.contains(Srv.startedString) && !rvPortBound.isCompleted) {
-          rvPortBound.complete();
-        } else if (s.contains(Srv.completedWithExceptionString)) {
-          if (!rvPortBound.isCompleted) {
-            rvPortBound.completeError(s);
+    p.stdout.listen(
+      (List<int> l) {
+        var allLines = utf8.decode(l).trim();
+        for (String s in allLines.split('\n')) {
+          logger.info('rv stdout | $s');
+          if (s.contains(Srv.startedString) && !rvPortBound.isCompleted) {
+            rvPortBound.complete();
+          } else if (s.contains(Srv.completedWithExceptionString)) {
+            if (!rvPortBound.isCompleted) {
+              rvPortBound.completeError(s);
+            }
           }
         }
-      }
-    }, onError: (e) {}, onDone: () {
-      if (!_exited.isCompleted) _exited.complete();
-    });
+      },
+      onError: (e) {},
+      onDone: () {
+        if (!_exited.isCompleted) _exited.complete();
+      },
+    );
     p.stderr.listen(
       (List<int> l) {
         var allLines = utf8.decode(l).trim();
@@ -561,8 +566,8 @@ class SrvImplDart implements Srv<SocketConnector> {
   }) async {
     // client side
     InternetAddress localAddress = await resolveRequestedLocalHost();
-    SocketConnector sc = await SocketConnector.serverToSocket(
-      portA: localPort,
+    SocketConnector sc = await _bindLocal(
+      portA: _localPort,
       addressA: localAddress,
       addressB: relayAddress,
       portB: streamingPort,
@@ -720,8 +725,8 @@ class SrvImplDart implements Srv<SocketConnector> {
       },
     );
     InternetAddress localAddress = await resolveRequestedLocalHost();
-    socketConnector = await SocketConnector.serverToSocket(
-      portA: localPort,
+    socketConnector = await _bindLocal(
+      portA: _localPort,
       addressA: localAddress,
       addressB: relayAddress,
       portB: streamingPort,
@@ -840,8 +845,8 @@ class SrvImplDart implements Srv<SocketConnector> {
       ' calling SocketConnector.serverToSocket',
     );
     InternetAddress localAddress = await resolveRequestedLocalHost();
-    socketConnector = await SocketConnector.serverToSocket(
-      portA: localPort,
+    socketConnector = await _bindLocal(
+      portA: _localPort,
       addressA: localAddress,
       addressB: relayAddress,
       portB: streamingPort,
@@ -1031,7 +1036,7 @@ class SrvImplDart implements Srv<SocketConnector> {
     );
 
     try {
-      sideASocketActual = await Socket.connect(localAddress, localPort);
+      sideASocketActual = await _connectLocal(localAddress);
       sideA = Side(sideASocketActual, true);
       if (aesC2D != null && ivC2D != null) {
         if (aesD2C == null) {
@@ -1346,7 +1351,63 @@ class SrvImplDart implements Srv<SocketConnector> {
     );
   }
 
+  /// Whether the local end is a unix socket rather than a TCP host and port
+  bool get _localIsUnix => UnixSocket.isUnixHost(localHost);
+
+  /// The port of the local end; a unix socket has none
+  int get _localPort => _localIsUnix ? 0 : localPort;
+
+  /// Client side: [SocketConnector.serverToSocket], which when the local end
+  /// is a unix socket readies its path beforehand and makes the socket
+  /// owner-only once bound.
+  Future<SocketConnector> _bindLocal({
+    required int portA,
+    required InternetAddress addressA,
+    required InternetAddress addressB,
+    required int portB,
+    required bool verbose,
+    required IOSink logger,
+    required bool multi,
+    required Duration timeout,
+    required Future<void> Function(Side, Side) beforeJoining,
+  }) async {
+    if (_localIsUnix) {
+      await UnixSocket.prepareEntry(addressA.address, warn: this.logger.shout);
+    }
+    final SocketConnector sc = await SocketConnector.serverToSocket(
+      portA: portA,
+      addressA: addressA,
+      addressB: addressB,
+      portB: portB,
+      verbose: verbose,
+      logger: logger,
+      multi: multi,
+      timeout: timeout,
+      beforeJoining: beforeJoining,
+    );
+    if (_localIsUnix) {
+      try {
+        UnixSocket.restrictEntry(addressA.address);
+      } catch (_) {
+        sc.close();
+        rethrow;
+      }
+    }
+    return sc;
+  }
+
+  /// Daemon side: connects to the local end
+  Future<Socket> _connectLocal(InternetAddress localAddress) {
+    if (_localIsUnix) {
+      return UnixSocket.connectExit(localAddress.address);
+    }
+    return Socket.connect(localAddress, localPort);
+  }
+
   Future<InternetAddress> resolveRequestedLocalHost() async {
+    if (_localIsUnix) {
+      return UnixSocket.address(UnixSocket.pathOf(localHost!));
+    }
     String hostToLookup = localHost ?? 'localhost';
     logger.info(
       'Resolving local host: $hostToLookup (localHost field = $localHost)',
@@ -1379,7 +1440,7 @@ class SrvImplDart implements Srv<SocketConnector> {
         ' Connecting to $localAddress:$localPort',
       );
     }
-    Socket sideASocket = await Socket.connect(localAddress, localPort);
+    Socket sideASocket = await _connectLocal(localAddress);
     Side sideA = Side(sideASocket, true);
     // One connection per call to this function, so it's safe to construct
     // the transformer pair here rather than hoisting it.

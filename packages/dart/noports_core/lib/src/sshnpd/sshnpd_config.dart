@@ -139,6 +139,9 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
           'Comma separated-list of host:port to which the daemon will permit'
           ' a connection from an authorized client. Hosts may be dns names or'
           ' ip addresses.'
+          ' A unix socket (Linux and macOS only) is permitted by listing it'
+          ' as unix:<path>, where <path> is its exact, absolute path with'
+          ' no symlinks in it; wildcards never match a unix socket.'
           ' Alias: --po',
       group: accessControlGroup,
     ),
