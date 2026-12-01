@@ -549,7 +549,7 @@ class SshnpdImpl
           messageType,
         );
         if (!mutexAcquired) {
-          return; // Another sshnpd instance will handle this request
+          return;
         }
       }
 
@@ -652,7 +652,8 @@ class SshnpdImpl
 
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
   /// Returns true if mutex was acquired (this instance should handle the request),
-  /// false if another instance already acquired the mutex (this instance should ignore the request),
+  /// false if another instance already acquired the mutex (this instance should ignore the request)
+  /// or the atServer refused the lock as unauthorized,
   /// and true when the mutex could not be taken for any other reason.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
@@ -690,6 +691,12 @@ class SshnpdImpl
         '; acquired mutex $mutexKey',
       );
       return true;
+    } on UnAuthorizedException catch (err) {
+      logger.shout(
+        'Will not handle $notificationKey request from ${notification.from}'
+        '; the atServer refused its session mutex as unauthorized: $err',
+      );
+      return false;
     } catch (err) {
       logger.warning(
         'Will handle $notificationKey request from ${notification.from}'

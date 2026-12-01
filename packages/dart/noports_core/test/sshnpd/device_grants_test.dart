@@ -1,13 +1,23 @@
+import 'dart:convert';
+
 import 'package:at_client/at_client.dart';
+// ignore: implementation_imports
+import 'package:at_client/src/client/remote_secondary.dart';
+import 'package:at_commons/at_builders.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:test/test.dart';
+import 'package:uuid/uuid.dart';
 
 class MockAtClient extends Mock implements AtClient {}
 
 class MockAtNotification extends Mock implements AtNotification {}
+
+class MockRemoteSecondary extends Mock implements RemoteSecondary {}
+
+class FakeVerbBuilder extends Fake implements VerbBuilder {}
 
 /// Records each auth check a daemon asks for, and refuses it.
 class RecordingAuthChecker implements AuthChecker {
@@ -30,6 +40,10 @@ void main() {
   late MockAtClient atClient;
   late RecordingAuthChecker checker;
   late SshnpdImpl daemon;
+
+  setUpAll(() {
+    registerFallbackValue(FakeVerbBuilder());
+  });
 
   setUp(() {
     atClient = MockAtClient();
@@ -130,4 +144,58 @@ void main() {
       expect(checker.asked, List.filled(types.length, '@c'));
     });
   });
+
+  group(
+    'Given a daemon whose session-mutex write is refused as unauthorised',
+    () {
+      late List<LogRecord> records;
+
+      setUp(() {
+        final remote = MockRemoteSecondary();
+        when(() => atClient.getRemoteSecondary()).thenReturn(remote);
+        when(() => remote.executeVerb(any())).thenThrow(
+          AtExceptionUtils.get(
+            'AT0009',
+            'Enrollment Id: e1 is not authorized for update operation'
+                ' on the key: s1.session_mutexes.sshnp@d',
+          ),
+        );
+        records = [];
+        daemon.logger.logger.level = Level.ALL;
+        final sub = daemon.logger.logger.onRecord.listen(records.add);
+        addTearDown(sub.cancel);
+      });
+
+      test(
+        '12 A narrow daemon never handles a session without its lock',
+        () async {
+          final request = MockAtNotification();
+          when(() => request.from).thenReturn('@c');
+          when(() => request.value).thenReturn(
+            jsonEncode({
+              'payload': {'sessionId': Uuid().v4(), 'direct': true},
+              'signature': 'test-signature',
+              'hashingAlgo': 'sha256',
+              'signingAlgo': 'rsa2048',
+            }),
+          );
+
+          expect(
+            await daemon.tryAcquireSessionMutex(request, 'npt_request'),
+            isFalse,
+          );
+          expect(
+            records.where(
+              (r) =>
+                  r.level == Level.SHOUT &&
+                  r.message.contains(
+                    'refused its session mutex as unauthorized',
+                  ),
+            ),
+            hasLength(1),
+          );
+        },
+      );
+    },
+  );
 }

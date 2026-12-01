@@ -47,12 +47,14 @@ Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) ar
 
 ### Error Handling
 - If the session ID can't be extracted, or isn't a UUID, the request is refused and logged at warning, before the mutex is attempted
+- If the atServer refuses the lock record as unauthorized, because the daemon's enrollment doesn't cover the mutex key, the request isn't handled and the refusal is logged at shout
 - If the mutex can't be taken for any other reason, such as an atServer older than p3.13.0, which doesn't accept `:nc`, the request proceeds and the failure is logged at warning
-- Only a lock record that already exists makes an instance ignore the request
+- Only a lock record that already exists, or that refusal, makes an instance ignore the request
 
 ### Logging
 - Successful mutex acquisition: `😎 Will handle {type} request from {client}; acquired mutex {key}`
 - Failed mutex acquisition: `🤷‍♂️ Will not handle {type} request from {client}; did not acquire session mutex (another sshnpd instance will handle this)`
+- Mutex refused as unauthorized: `Will not handle {type} request from {client}; the atServer refused its session mutex as unauthorized: {error}`
 - Mutex not taken for another reason: `Will handle {type} request from {client} without a session mutex, which could not be taken: {error}`
 - Refused request: `Refusing {type} request {notification id} from {client}: its sessionId is missing or not a UUID`
 
