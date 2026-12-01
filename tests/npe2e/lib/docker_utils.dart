@@ -77,6 +77,54 @@ Future<(String, String)> _captureProcessOutput(final Process process) async {
   return (stdoutBuf.toString(), stderrBuf.toString());
 }
 
+/// The pauses before the second and third attempts at building an image.
+const List<Duration> imageBuildPauses = [
+  Duration(seconds: 20),
+  Duration(seconds: 60),
+];
+
+/// Runs [build] until it exits 0, at most once more than there are [pauses],
+/// waiting each pause in turn between attempts. Each failed attempt prints
+/// its last [tailLines] lines of output; when the last attempt fails, this
+/// throws.
+Future<void> buildImageWithRetries(
+  final String imageName,
+  final Future<Process> Function() build, {
+  final List<Duration> pauses = imageBuildPauses,
+  final int tailLines = 200,
+}) async {
+  final int attempts = pauses.length + 1;
+  for (int attempt = 1;; attempt++) {
+    final Process process = await build();
+    final (String stdout, String stderr) = await _captureProcessOutput(process);
+    final int exitCode = await process.exitCode;
+    if (exitCode == 0) {
+      if (attempt > 1) {
+        print('Built docker image $imageName on attempt $attempt of $attempts');
+      }
+      return;
+    }
+    print(
+      'Building docker image $imageName failed on attempt $attempt of'
+      ' $attempts (exit $exitCode); its output ends:\n'
+      '${_lastLines('$stdout$stderr', tailLines)}',
+    );
+    if (attempt == attempts) {
+      throw Exception(
+        'Failed to build docker image $imageName after $attempts attempts.'
+        ' Exit code: $exitCode',
+      );
+    }
+    await Future.delayed(pauses[attempt - 1]);
+  }
+}
+
+/// The last [count] lines of [text].
+String _lastLines(final String text, final int count) {
+  final List<String> lines = text.trimRight().split('\n');
+  return lines.skip(lines.length > count ? lines.length - count : 0).join('\n');
+}
+
 Future<DockerImage> ensureDockerImageVersion({
   required final NoPortsVersion daemonVersion,
   final bool skipBuildCurrent = false,
@@ -85,18 +133,7 @@ Future<DockerImage> ensureDockerImageVersion({
 
   if (dockerImage.tag == 'current') {
     if (!skipBuildCurrent) {
-      final Process buildProcess = await dockerImage.build(quiet: true);
-      final (String buildStdout, String buildStderr) =
-          await _captureProcessOutput(buildProcess);
-      final int buildExitCode = await buildProcess.exitCode;
-      if (buildExitCode != 0) {
-        throw Exception(
-          'Failed to build docker image ${dockerImage.fullImageName}.'
-          ' Exit code: $buildExitCode'
-          '\nstdout:\n$buildStdout'
-          '\nstderr:\n$buildStderr',
-        );
-      }
+      await buildImageWithRetries(dockerImage.fullImageName, dockerImage.build);
     }
   } else {
     final Process pullProcess = await dockerImage.pull(quiet: true);
@@ -111,19 +148,7 @@ Future<DockerImage> ensureDockerImageVersion({
         '\npull stdout:\n$pullStdout'
         '\npull stderr:\n$pullStderr',
       );
-      final Process buildProcess = await dockerImage.build(quiet: true);
-      final (String buildStdout, String buildStderr) =
-          await _captureProcessOutput(buildProcess);
-      final int buildExitCode = await buildProcess.exitCode;
-      if (buildExitCode != 0) {
-        throw Exception(
-          'Failed to build docker image ${dockerImage.fullImageName}'
-          ' after pull also failed.'
-          ' Build exit code: $buildExitCode'
-          '\nbuild stdout:\n$buildStdout'
-          '\nbuild stderr:\n$buildStderr',
-        );
-      }
+      await buildImageWithRetries(dockerImage.fullImageName, dockerImage.build);
     }
   }
 

@@ -113,9 +113,7 @@ class DockerImage {
     if (forceOverwriteCache) {
       args.add('--no-cache');
     }
-    if (quiet) {
-      args.add('--quiet');
-    }
+    args.add(quiet ? '--quiet' : '--progress=plain');
     if (imageType == DockerImageType.release) {
       args.add('--build-arg');
       args.add('release=$tag');

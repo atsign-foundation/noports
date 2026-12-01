@@ -97,6 +97,14 @@ the test rather than re-awaiting a settled future, and so nothing starts before
 its concurrency slot opens. Runners keep `batchSize` tests in flight, stagger
 starts by 1s, and retry on either a timeout or a failed status.
 
+**An image build is tried three times, and each failure is printed.**
+`buildImageWithRetries` (`lib/docker_utils.dart`) builds with
+`--progress=plain`, waits 20 s and then 60 s between attempts, and prints the
+end of each failed attempt's output, so a build that passes on a later attempt
+still shows why the earlier one failed; the third failure fails the pack. The C
+image's build fetches its dependencies from GitHub while cmake configures, and
+CMake's download step does not retry an HTTP error.
+
 ## Not done yet
 
 - **Retry exhaustion on timeout aborts the whole pack.** All three runners
