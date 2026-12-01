@@ -126,6 +126,9 @@ Future<void> main(List<String> args) async {
         stderr.writeln('\nStack Trace: $stackTrace');
       }
       exitProgram(exitCode: 1);
+    } on AtKeysUnusableException {
+      // NOTE CLIBase.init has already said why on stderr
+      exitProgram(exitCode: 1);
     } catch (error, stackTrace) {
       stderr.writeln('\nError : $error');
       stderr.writeln('\nStack Trace: $stackTrace');

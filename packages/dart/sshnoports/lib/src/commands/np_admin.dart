@@ -101,6 +101,9 @@ Future<void> main(List<String> args) async {
         formatCliHelp(description: _description, optionsUsage: parser.usage));
     stderr.writeln(e.message);
     exit(1);
+  } on AtKeysUnusableException {
+    // NOTE CLIBase.fromCommandLineArgs has already said why on stderr
+    exit(1);
   } catch (err) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
