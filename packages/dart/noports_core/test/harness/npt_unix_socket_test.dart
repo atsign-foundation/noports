@@ -97,7 +97,10 @@ void main() {
       final harness = NoPortsHarness.create();
       await startUnixEchoServer(exitPath);
       await harness.startRelay();
-      await harness.startDaemon(permitOpen: [UnixSocket.hostFor(exitPath)]);
+      await harness.startDaemon(
+        permitOpen: [UnixSocket.hostFor(exitPath)],
+        unixSockets: true,
+      );
       final npt = await nptTo(
         harness,
         remoteHost: UnixSocket.hostFor(exitPath),
@@ -131,7 +134,10 @@ void main() {
       final harness = NoPortsHarness.create();
       await startUnixEchoServer(exitPath);
       await harness.startRelay();
-      await harness.startDaemon(permitOpen: [UnixSocket.hostFor(exitPath)]);
+      await harness.startDaemon(
+        permitOpen: [UnixSocket.hostFor(exitPath)],
+        unixSockets: true,
+      );
       final npt = await nptTo(
         harness,
         remoteHost: UnixSocket.hostFor(exitPath),
@@ -260,10 +266,14 @@ void main() {
     Future<void> expectRefused({
       required String requestedPath,
       required List<String> permitOpen,
+      bool unixSockets = true,
     }) async {
       final harness = NoPortsHarness.create();
       await harness.startRelay();
-      await harness.startDaemon(permitOpen: permitOpen);
+      await harness.startDaemon(
+        permitOpen: permitOpen,
+        unixSockets: unixSockets,
+      );
       final npt = await nptTo(
         harness,
         remoteHost: UnixSocket.hostFor(requestedPath),
@@ -282,6 +292,21 @@ void main() {
         ),
       );
     }
+
+    test(
+      'which is listed, when it was not started with unix sockets on',
+      () async {
+        final dir = tempDir();
+        final exitPath = '${dir.path}/exit.sock';
+        await startUnixEchoServer(exitPath);
+
+        await expectRefused(
+          requestedPath: exitPath,
+          permitOpen: [UnixSocket.hostFor(exitPath)],
+          unixSockets: false,
+        );
+      },
+    );
 
     test('which permit-open covers only by wildcard', () async {
       final dir = tempDir();

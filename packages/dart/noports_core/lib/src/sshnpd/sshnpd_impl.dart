@@ -109,6 +109,9 @@ class SshnpdImpl
   @override
   final bool requireEnrollmentSignature;
 
+  @override
+  final bool unixSockets;
+
   /// How this daemon looks up the `_apsk` records clients sign requests with.
   final PublicLookup publicLookup;
 
@@ -182,6 +185,7 @@ class SshnpdImpl
     required this.strict,
     required this.clientKeyCheckInterval,
     required this.requireEnrollmentSignature,
+    this.unixSockets = false,
     PublicLookup? publicLookup,
   }) : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
        sshPublicKeyPermissions = _permissionsLeavingOutFrom(
@@ -299,6 +303,7 @@ class SshnpdImpl
         strict: p.strict,
         clientKeyCheckInterval: Duration(seconds: p.clientKeyCheckSecs),
         requireEnrollmentSignature: p.requireEnrollmentSignature,
+        unixSockets: p.unixSockets,
         notifPreProcessor: notifPreProcessor,
       );
 
@@ -1034,6 +1039,13 @@ class SshnpdImpl
   }) {
     if (req is NptSessionRequest) {
       if (UnixSocket.isUnixHost(req.requestedHost)) {
+        if (!unixSockets) {
+          logger.warning(
+            'unix socket denied: ${req.requestedHost} :'
+            ' this daemon was not started with --unix-sockets',
+          );
+          return false;
+        }
         // Exact path only: no wildcard in the daemon's list permits a unix
         // socket
         return UnixSocket.permittedExitPath(
@@ -1127,10 +1139,9 @@ class SshnpdImpl
     // may run through symlinks, points at by the time we connect.
     String exitHost = req.requestedHost;
     if (UnixSocket.isUnixHost(exitHost)) {
-      final String? exitPath = UnixSocket.permittedExitPath(
-        permitOpen,
-        exitHost,
-      );
+      final String? exitPath = unixSockets
+          ? UnixSocket.permittedExitPath(permitOpen, exitHost)
+          : null;
       if (exitPath == null) {
         throw Exception('$exitHost is not permitted');
       }
