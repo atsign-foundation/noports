@@ -171,47 +171,139 @@ void main() {
     });
   });
 
-  group('Given NoPorts Desktop watching its policy logs', () {
-    AtNotification heartbeat(String key, String devicename) =>
-        AtNotification.empty()
-          ..from = '@pumps'
-          ..to = '@policy'
-          ..key = '@policy:$key@pumps'
-          ..value = jsonEncode({
-            'devicename': devicename,
-            'deviceGroupName': 'labs',
-            'allowedServices': ['localhost:22'],
-          });
-
-    testWidgets("26 NoPorts Desktop names a heartbeat's device from its key", (
-      tester,
-    ) async {
-      final appLog = await _pumpAppLog(tester);
-      await service.startGlobalMonitoring();
-
-      for (final n in [
-        heartbeat('report.pump.devices.policy.sshnp', 'Pump'),
-        heartbeat('report.pump.devices.policy.sshnp', 'valve'),
-        heartbeat('Pump.devices.policy.sshnp', 'valve'),
-        heartbeat('report.pump.devices.policy.sshnp', 'valve')..value = '{',
-      ]) {
-        expect(notifications.deliver(n), isTrue, reason: n.key);
-      }
-
-      expect(service.logs.map((e) => e.deviceName), [
-        'pump',
-        'pump',
-        'pump',
-        'pump',
-      ]);
-      final mismatches = appLog.logs
-          .map((e) => '${e.loggable}')
-          .where((l) => l.contains('in its payload'));
-      expect(mismatches, hasLength(1), reason: 'once for @pumps and pump');
-      expect(
-        mismatches.single,
-        allOf(contains('@pumps'), contains('pump'), contains('valve')),
-      );
+  AtNotification heartbeat(
+    String key,
+    String devicename, {
+    String from = '@d',
+  }) => AtNotification.empty()
+    ..from = from
+    ..to = '@policy'
+    ..key = '@policy:$key$from'
+    ..value = jsonEncode({
+      'devicename': devicename,
+      'deviceGroupName': 'labs',
+      'allowedServices': ['localhost:22'],
     });
+
+  Iterable<String> mismatchLines(LogsCubit appLog) => appLog.logs
+      .map((e) => '${e.loggable}')
+      .where((l) => l.contains('in its payload'));
+
+  const report = 'report.pump.devices.policy.sshnp';
+
+  final watching = <String, Future<void> Function(PolicyLogMonitorService)>{
+    'all devices': (s) => s.startGlobalMonitoring(),
+    'devices pump and valve': (s) => s.startMonitoring(['pump', 'valve']),
+  };
+
+  watching.forEach((devices, start) {
+    group('Given NoPorts Desktop watching the policy logs of $devices', () {
+      testWidgets("26 NoPorts Desktop names a heartbeat's device from its key", (
+        tester,
+      ) async {
+        final appLog = await _pumpAppLog(tester);
+        await start(service);
+
+        for (final n in [
+          heartbeat(report, 'Pump'),
+          heartbeat(report, 'valve'),
+          heartbeat('Pump.devices.policy.sshnp', 'valve'),
+          heartbeat(report, 'valve')..value = '{',
+          heartbeat('report.valve.devices.policy.sshnp', 'pump'),
+          heartbeat(report, 'valve', from: '@e'),
+        ]) {
+          expect(notifications.deliver(n), isTrue, reason: n.key);
+        }
+        expect(
+          notifications.deliver(
+            heartbeat('pump.devices.policy.sshnp.valve.sshnp', 'pump'),
+          ),
+          isFalse,
+          reason: 'a key with labels after devices.policy.sshnp is no heartbeat',
+        );
+
+        expect(
+          service.logs.map((e) => e.deviceName),
+          ['pump', 'valve', 'pump', 'pump', 'pump', 'pump'],
+          reason: 'newest first',
+        );
+        expect(
+          mismatchLines(appLog),
+          [
+            '[WARNING] A heartbeat from @d for device "pump" names device'
+                ' "valve" in its payload; showing "pump", as its key names',
+            '[WARNING] A heartbeat from @d for device "valve" names device'
+                ' "pump" in its payload; showing "valve", as its key names',
+            '[WARNING] A heartbeat from @e for device "pump" names device'
+                ' "valve" in its payload; showing "pump", as its key names',
+          ],
+          reason: 'once for each Atsign and device',
+        );
+      });
+    });
+  });
+
+  group('Given NoPorts Desktop watching the policy logs of device pump', () {
+    testWidgets(
+      'when a heartbeat comes from a device whose name only ends in pump, then'
+      ' it is not shown',
+      (tester) async {
+        await _pumpAppLog(tester);
+        await service.startMonitoring(['pump']);
+
+        expect(
+          notifications.deliver(
+            heartbeat('report.xpump.devices.policy.sshnp', 'xpump'),
+          ),
+          isFalse,
+        );
+        expect(
+          notifications.deliver(heartbeat(report, 'pump')),
+          isTrue,
+          reason: 'control: pump itself is shown',
+        );
+      },
+    );
+  });
+
+  group('Given NoPorts Desktop watching the policy logs of all devices', () {
+    testWidgets(
+      "when a heartbeat's key names no device, then its log entry names none,"
+      ' whatever its payload says',
+      (tester) async {
+        final appLog = await _pumpAppLog(tester);
+        await service.startGlobalMonitoring();
+
+        expect(
+          notifications.deliver(heartbeat('.devices.policy.sshnp', 'valve')),
+          isTrue,
+          reason: 'the subscription takes the key',
+        );
+
+        expect(service.logs.single.deviceName, '');
+        expect(mismatchLines(appLog), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'when another monitor service starts, then it reports a mismatch the'
+      ' first one has reported',
+      (tester) async {
+        final appLog = await _pumpAppLog(tester);
+        final otherNotifications = _Notifications();
+        final otherClient = MockAtClient();
+        when(otherClient.getCurrentAtSign()).thenReturn('@policy');
+        when(otherClient.notificationService).thenReturn(otherNotifications);
+        final other = PolicyLogMonitorService.withAtClient(otherClient);
+        addTearDown(other.stopMonitoring);
+        await service.startGlobalMonitoring();
+        await other.startGlobalMonitoring();
+
+        expect(notifications.deliver(heartbeat(report, 'valve')), isTrue);
+        expect(otherNotifications.deliver(heartbeat(report, 'valve')), isTrue);
+
+        expect(mismatchLines(appLog), hasLength(2));
+      },
+    );
   });
 }

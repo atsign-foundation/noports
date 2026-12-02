@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'package:at_client_flutter/at_client_flutter.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:noports_core/npa.dart'
-    show NPAAuthCheckRequest, NPAAuthCheckResponse, heartbeatDeviceName;
+    show
+        HeartbeatDeviceMismatches,
+        NPAAuthCheckRequest,
+        NPAAuthCheckResponse,
+        heartbeatDeviceName;
 import 'package:npt_flutter/app.dart';
 
 class PolicyLogEntry {
@@ -17,6 +21,10 @@ class PolicyLogEntry {
   final String allowedServices;
   final String? policyPayload;
 
+  /// The device a heartbeat's payload names, which is not shown:
+  /// [deviceName] is the one its key names.
+  final String? payloadDeviceName;
+
   PolicyLogEntry({
     required this.timestamp,
     required this.fromAtsign,
@@ -26,22 +34,8 @@ class PolicyLogEntry {
     required this.deviceGroup,
     required this.allowedServices,
     this.policyPayload,
+    this.payloadDeviceName,
   });
-
-  static final Set<(Atsign, String)> _loggedPayloadDevices = {};
-
-  /// Logs, once for each daemon atSign and device, a heartbeat from [from]
-  /// whose payload names [claimed], a device other than [device], the one its
-  /// key names.
-  static void _logPayloadDevice(String from, String? device, Object? claimed) {
-    if (device == null || '${claimed ?? ''}'.toLowerCase() == device) return;
-    if (!_loggedPayloadDevices.add((from.toAtsign(), device))) return;
-    App.log(
-      '[WARNING] A heartbeat from $from for device $device names device'
-              ' "$claimed" in its payload; showing $device, as its key names'
-          .loggable,
-    );
-  }
 
   /// Whether [notification] is a policy service's record of a decision,
   /// rather than a daemon's heartbeat.
@@ -58,6 +52,7 @@ class PolicyLogEntry {
     String allowedServices = '';
     String type = 'heartbeat';
     String? policyPayload;
+    String? payloadDeviceName;
 
     if (isPolicyLog(notification)) {
       type = 'policy request';
@@ -96,13 +91,11 @@ class PolicyLogEntry {
         }
       }
     } else {
-      final String? keyDevice = heartbeatDeviceName(notification.key);
-      deviceName = keyDevice ?? '';
+      deviceName = heartbeatDeviceName(notification.key) ?? '';
       if (notification.value != null && notification.value!.isNotEmpty) {
         try {
           final Map<String, dynamic> data = jsonDecode(notification.value!);
-          deviceName = keyDevice ?? data['devicename'] ?? 'unknown';
-          _logPayloadDevice(notification.from, keyDevice, data['devicename']);
+          payloadDeviceName = data['devicename']?.toString();
           deviceGroup = data['deviceGroupName'] ?? '';
           if (data['allowedServices'] != null &&
               data['allowedServices'] is List) {
@@ -130,9 +123,20 @@ class PolicyLogEntry {
       deviceGroup: deviceGroup,
       allowedServices: allowedServices,
       policyPayload: policyPayload,
+      payloadDeviceName: payloadDeviceName,
     );
   }
 }
+
+/// [device] as a pattern matching it in any case, for a subscription regex.
+String _anyCase(String device) => device
+    .split('')
+    .map(
+      (c) => c.toLowerCase() == c.toUpperCase()
+          ? RegExp.escape(c)
+          : '[${c.toLowerCase()}${c.toUpperCase()}]',
+    )
+    .join();
 
 class PolicyLogMonitorService {
   static PolicyLogMonitorService? _instance;
@@ -141,6 +145,7 @@ class PolicyLogMonitorService {
   final StreamController<PolicyLogEntry> _logStreamController =
       StreamController<PolicyLogEntry>.broadcast();
   final List<PolicyLogEntry> _logs = [];
+  final HeartbeatDeviceMismatches _mismatches = HeartbeatDeviceMismatches();
   bool _isMonitoring = false;
 
   static PolicyLogMonitorService getInstance() {
@@ -174,7 +179,10 @@ class PolicyLogMonitorService {
       final AtClient atClient = _client;
 
       final deviceRegexParts = deviceNames
-          .map((device) => '$device\\.devices\\.policy\\.sshnp')
+          .map(
+            (device) =>
+                '(?:^|[.:])${_anyCase(device)}\\.devices\\.policy\\.sshnp@',
+          )
           .toList();
       final deviceRegex = deviceRegexParts.isNotEmpty
           ? '(${deviceRegexParts.join('|')})'
@@ -227,7 +235,7 @@ class PolicyLogMonitorService {
     try {
       final AtClient atClient = _client;
 
-      const deviceRegex = r'[^:]*\.devices\.policy\.sshnp';
+      const deviceRegex = r'[^:]*\.devices\.policy\.sshnp@';
       const policyLogRegex = 'logs\\.policy\\.sshnp';
 
       const monitorRegex = '($deviceRegex|$policyLogRegex)';
@@ -281,6 +289,12 @@ class PolicyLogMonitorService {
       return;
     }
     final logEntry = PolicyLogEntry.fromNotification(notification);
+    final String? mismatch = _mismatches.report(
+      notification.from,
+      heartbeatDeviceName(notification.key),
+      logEntry.payloadDeviceName,
+    );
+    if (mismatch != null) App.log('[WARNING] $mismatch'.loggable);
     _logs.insert(0, logEntry);
 
     if (_logs.length > 100) {
