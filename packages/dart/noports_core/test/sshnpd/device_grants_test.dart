@@ -110,7 +110,16 @@ void main() {
                 r.level == Level.WARNING &&
                 r.message.contains('names no request this daemon handles'),
           ),
-          hasLength(keys.length),
+          hasLength(keys.length - 1),
+        );
+        expect(
+          records.where(
+            (r) =>
+                r.level == Level.FINER &&
+                r.message.contains('from @p to the listener it is for'),
+          ),
+          hasLength(1),
+          reason: "the policy service's answer is left to the policy check",
         );
       },
     );
@@ -187,7 +196,8 @@ void main() {
           records.where(
             (r) =>
                 r.level == Level.SHOUT &&
-                r.message.contains('refused its session mutex as unauthorized'),
+                r.message.contains('refused its session mutex') &&
+                r.message.contains('as unauthorized'),
           ),
           hasLength(1),
         );

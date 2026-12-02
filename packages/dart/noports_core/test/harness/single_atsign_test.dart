@@ -45,10 +45,15 @@ void main() {
     late _Policy rules;
 
     /// The keys of the notifications [a] has received, with ids, numbers and
-    /// the event topic replaced by placeholders.
+    /// the event topic and the daemon's device-named topic replaced by
+    /// placeholders.
     List<String> receivedKeys() => [
           for (final n in harness.server[a].received)
             n.key
+                .replaceAll(
+                  deviceEventTopic(elc.topic, NoPortsHarness.device),
+                  '<device topic>',
+                )
                 .replaceAll(elc.topic, '<topic>')
                 .replaceAll(
                   RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
@@ -60,13 +65,13 @@ void main() {
 
     /// What [a] receives when the daemon starts: its heartbeat to the policy
     /// service.
-    const startUp = ['@a:harness.devices.policy.sshnp@a'];
+    const startUp = ['@a:report.harness.devices.policy.sshnp@a'];
 
     /// The daemon's check with the policy service, and the policy log entry.
     const policyCheck = [
-      '@a:request.<n>.auth_checks.__rpcs.sshnp@a',
-      '@a:ack.<n>.auth_checks.__rpcs.sshnp@a',
-      '@a:success.<n>.auth_checks.__rpcs.sshnp@a',
+      '@a:request.<n>.auth_checks.__rpcs.harness.sshnp@a',
+      '@a:ack.<n>.auth_checks.__rpcs.harness.sshnp@a',
+      '@a:success.<n>.auth_checks.__rpcs.harness.sshnp@a',
       '@a:<n>.logs.policy.sshnp@a',
       '@a:<topic>@a',
     ];
@@ -81,8 +86,9 @@ void main() {
           if (!cached) ...policyCheck,
           '@a:npt_request.harness.sshnp@a',
           '@a:<id>.harness.sshnp@a',
-          '@a:logging.<id>.sessions.sshrvd@a',
-          for (var i = 0; i < 5; i++) '@a:<topic>@a',
+          '@a:logging.<id>.harness.sessions.relays.sshnp@a',
+          for (var i = 0; i < 3; i++) '@a:<device topic>@a',
+          for (var i = 0; i < 2; i++) '@a:<topic>@a',
         ];
 
     /// The number of times the event-logging config shared with [a] has been

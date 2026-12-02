@@ -649,11 +649,17 @@ void main() {
       await start(inline: false);
       final sessionId = Uuid().v4();
       final pid = await session(sessionId);
-      await harness.daemon!.atClient.delete(
-        AtKey.fromString('$sessionId.session_mutexes.${DefaultArgs.namespace}'
-            '${NoPortsHarness.daemonAtSign}'),
-        deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
-      );
+      for (final lock in [
+        '$sessionId.session_mutexes.${NoPortsHarness.device}'
+            '.${DefaultArgs.namespace}',
+        '$sessionId.session_mutexes.${DefaultArgs.namespace}',
+      ]) {
+        await harness.daemon!.atClient.delete(
+          AtKey.fromString('$lock${NoPortsHarness.daemonAtSign}'),
+          deleteRequestOptions: DeleteRequestOptions()
+            ..useRemoteAtServer = true,
+        );
+      }
 
       expect(
         await replyTo(

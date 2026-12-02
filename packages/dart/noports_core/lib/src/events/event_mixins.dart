@@ -134,7 +134,8 @@ mixin AtEventLogger on AtClientBindings {
 
   /// [atSign] `@alice` and [namespace] `events.logging.sshnp` and our atSign
   /// being `@bob` will result in the config being fetched from
-  /// `@bob:config.events.logging.sshnp@alice`
+  /// `@bob:config.events.logging.sshnp@alice`. Throws
+  /// [AtKeyNotFoundException] when [atSign] has shared none there.
   Future<AtEventConfig> getEventLoggingConfig({
     required Atsign atSign,
     required String namespace,
@@ -142,6 +143,7 @@ mixin AtEventLogger on AtClientBindings {
     Atsign myAtsign = atClient.getCurrentAtSign()!.toAtsign();
     AtKey key = AtKey.fromString('$myAtsign:config.$namespace$atSign');
     AtValue v = await atClient.get(key, getRequestOptions: _gro);
+    if (v.value == null) throw AtKeyNotFoundException('$key has no value');
     return AtEventConfig.fromJson(jsonDecode(v.value));
   }
 
@@ -330,6 +332,15 @@ class AtEventEnvelope {
 enum CompressionScheme { none, zlib }
 
 enum EncodingScheme { base64, base2e15 }
+
+/// The topic [device] names itself in: [topic] with the device's name before
+/// its last label, as `<rand>.events.logging.<device>.sshnp`. A topic of one
+/// label has no device-named form and is returned as it is.
+String deviceEventTopic(String topic, String device) {
+  final int lastDot = topic.lastIndexOf('.');
+  if (lastDot < 1) return topic;
+  return '${topic.substring(0, lastDot)}.$device${topic.substring(lastDot)}';
+}
 
 /// The pattern an event key matches, in any case, when it is sent on [elc]'s
 /// topic, or on the topic a device names itself in, the topic with the

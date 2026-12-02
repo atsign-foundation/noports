@@ -181,14 +181,18 @@ void main() {
               nptRequest(sessionId), 'npt_request'),
           isTrue,
         );
-        final lock = verify(() => remote.executeVerb(captureAny()))
+        final locks = verify(() => remote.executeVerb(captureAny()))
             .captured
-            .single as UpdateVerbBuilder;
-        expect(lock.atKey.toString(),
-            '$sessionId.session_mutexes.sshnp@testdevice');
-        expect(lock.atKey.metadata.immutable, isTrue);
-        expect(lock.atKey.metadata.ttl, 30000);
-        expect(lock.noCommit, isTrue);
+            .cast<UpdateVerbBuilder>();
+        expect(locks.map((l) => l.atKey.toString()), [
+          '$sessionId.session_mutexes.testdevice.sshnp@testdevice',
+          '$sessionId.session_mutexes.sshnp@testdevice',
+        ]);
+        for (final lock in locks) {
+          expect(lock.atKey.metadata.immutable, isTrue);
+          expect(lock.atKey.metadata.ttl, 30000);
+          expect(lock.noCommit, isTrue);
+        }
         verifyNever(() => mockAtClient.put(any(), any(),
             putRequestOptions: any(named: 'putRequestOptions')));
       });
@@ -227,8 +231,8 @@ void main() {
         expect(
           records.where((r) =>
               r.level == Level.WARNING &&
-              r.message.contains('without a session mutex')),
-          hasLength(1),
+              r.message.contains('without session mutex')),
+          hasLength(2),
         );
       });
     });
