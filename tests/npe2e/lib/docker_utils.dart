@@ -48,13 +48,17 @@ List<String> hostGatewayAddHostArgs() {
   return args;
 }
 
+/// A C release's tag, such as `c1.2.1`.
+final RegExp _cRelease = RegExp(r'^c\d+\.\d+\.\d+$');
+
 DockerImage dockerImageForVersion(final NoPortsVersion version) {
   final Language language = version.language;
   final String versionTag = version.version;
 
   if (versionTag == 'current') {
     return DockerImage.current(language: language);
-  } else if (versionTag.startsWith('v')) {
+  } else if (versionTag.startsWith('v') ||
+      (language == Language.c && _cRelease.hasMatch(versionTag))) {
     return DockerImage.release(language: language, version: versionTag);
   } else {
     return DockerImage.branch(language: language, branch: versionTag);

@@ -114,6 +114,7 @@ Future<void> main(List<String> args) async {
       rootDomain: nppParams.rootDomain,
       atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       namespace: nppParams.baseNamespace,
+      appName: 'atsc.npp',
       storagePath: nppParams.storagePath,
     );
   } catch (err) {

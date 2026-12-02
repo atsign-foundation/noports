@@ -156,7 +156,8 @@ Feature: A device's enrollment covers only its own keys
     Given a policy service with event logging
     When "report.pump.devices.policy.sshnp" asks for an event logging config
     Then it shares "config.events.logging.pump.sshnp" with "@d"
-    And it shares at most 1,000 device names per Atsign
+    And it shares at most 1,000 device names per Atsign, per run of the
+      policy service
     And the shared "config.events.logging.sshnp" stays as today
 
   # Relay

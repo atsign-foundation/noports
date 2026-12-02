@@ -117,6 +117,7 @@ Future<void> main(List<String> args) async {
         atKeysFilePath: p.atKeysFilePath,
         passPhrase: p.passPhrase,
         namespace: Srvd.namespace,
+        appName: 'atsc.srvd',
         rootDomain: p.rootDomain,
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),

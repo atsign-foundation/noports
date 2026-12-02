@@ -7,6 +7,7 @@ import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
 import 'package:logging/logging.dart';
+import 'package:meta/meta.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
@@ -33,7 +34,18 @@ class NPAImpl
 
   AtEventConfig? elc;
 
-  final Set<String> _sharedElcWith = {};
+  final Set<Atsign> _sharedElcWith = {};
+
+  /// The most devices of one Atsign this service shares a per-device events
+  /// config with, per run of the service.
+  final int deviceConfigsPerAtsign;
+
+  /// The devices, by Atsign, this service has shared a per-device events
+  /// config with.
+  final Map<Atsign, Set<String>> _sharedDeviceElcWith = {};
+
+  /// The Atsigns whose device limit has been logged.
+  final Set<Atsign> _deviceLimitLogged = {};
 
   @override
   final NPARequestHandler handler;
@@ -44,6 +56,7 @@ class NPAImpl
     required this.homeDirectory,
     required this.handler,
     required this.eventLoggingAtsign,
+    @visibleForTesting this.deviceConfigsPerAtsign = 1000,
   }) {
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
@@ -118,27 +131,87 @@ class NPAImpl
 
     subscribe(regex: r'.*\.devices\.policy\.sshnp', shouldDecrypt: true).listen(
       (AtNotification n) async {
-        if (n.value == null) return;
+        if (n.value == null || elc == null) return;
+        final Atsign from = n.from.toAtsign();
+        if (!handler.hasRulesFor(from)) return;
 
-        if (elc != null &&
-            !_sharedElcWith.contains(n.from) &&
-            handler.hasRulesFor(n.from.toAtsign())) {
+        if (_sharedElcWith.add(from)) {
           try {
-            logger.info('Sharing event logging config with ${n.from}');
+            logger.info('Sharing event logging config with $from');
             await shareEventLoggingConfigWithAtsigns(
               config: elc!,
-              atSigns: [n.from.toAtsign()],
+              atSigns: [from],
               namespace: DefaultArgs.eventLoggingNamespace,
             );
-            _sharedElcWith.add(n.from);
           } catch (e) {
+            _sharedElcWith.remove(from);
             logger.warning(
-              'Failed to share event logging config with ${n.from}: $e',
+              'Failed to share event logging config with $from: $e',
             );
           }
         }
+
+        final String? device = _deviceAskingForEventsConfig(n);
+        if (device != null) await _shareDeviceEventsConfig(from, device);
       },
     );
+  }
+
+  static final RegExp _deviceReport = RegExp(
+    '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
+    '\\.${DefaultArgs.namespace}\$',
+  );
+
+  /// The device a heartbeat [n] names, when it is a device-named report,
+  /// `report.<device>.devices.policy.sshnp`, asking for an events config;
+  /// null otherwise.
+  String? _deviceAskingForEventsConfig(AtNotification n) {
+    var name = n.key.toLowerCase();
+    name = name.substring(name.indexOf(':') + 1);
+    final int at = name.lastIndexOf('@');
+    if (at >= 0) name = name.substring(0, at);
+    final match = _deviceReport.firstMatch(name);
+    if (match == null) return null;
+    try {
+      final Object? heartbeat = jsonDecode(n.value!);
+      return heartbeat is Map && heartbeat['needEventLoggingConfig'] == true
+          ? match.group(1)
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Shares the events config with [atSign] for [device] alone, once, while
+  /// [atSign] has fewer than [deviceConfigsPerAtsign] such shares.
+  Future<void> _shareDeviceEventsConfig(Atsign atSign, String device) async {
+    final shared = _sharedDeviceElcWith.putIfAbsent(atSign, () => {});
+    if (shared.contains(device)) return;
+    if (shared.length >= deviceConfigsPerAtsign) {
+      if (_deviceLimitLogged.add(atSign)) {
+        logger.shout(
+          'Not sharing an events config for device $device with $atSign:'
+          ' it has one for $deviceConfigsPerAtsign devices, the most shared'
+          ' with one Atsign',
+        );
+      }
+      return;
+    }
+    shared.add(device);
+    try {
+      logger.info('Sharing the events config for device $device with $atSign');
+      await shareEventLoggingConfigWithAtsigns(
+        config: elc!,
+        atSigns: [atSign],
+        namespace: DefaultArgs.deviceEventLoggingNamespace(device),
+      );
+    } catch (e) {
+      shared.remove(device);
+      logger.warning(
+        'Failed to share the events config for device $device'
+        ' with $atSign: $e',
+      );
+    }
   }
 
   @override
@@ -164,34 +237,44 @@ class NPAImpl
 
   late final AtRpc _policyInfoRpcServer;
 
+  /// The answering half for auth checks a daemon names for its device,
+  /// one label beneath [DefaultArgs.namespace].
+  late final AtRpc _deviceAuthCheckServer;
+
   void _startPolicyInfoRpcServer() {
-    _policyInfoRpcServer = AtRpc(
-      atClient: atClient,
-      baseNameSpace: DefaultArgs.namespace,
-      domainNameSpace: 'auth_checks',
-      callbacks: PolicyInfoRpcRequestHandler(
-        policyAtsign: policyAtsign,
-        namespace: DefaultArgs.namespace,
-        handler: handler,
-        atClient: atClient,
-        onEvent: sendEvent,
-      ),
-      allowList: _DaemonsWithRules(handler),
-      allowAll: false,
-      isClient: false,
-      isServer: true,
-      enableRequestMutex: true,
-    );
+    _policyInfoRpcServer = _authCheckServer(serveAskersBeneath: false);
+    _deviceAuthCheckServer = _authCheckServer(serveAskersBeneath: true);
 
     _policyInfoRpcServer.start();
+    _deviceAuthCheckServer.start();
 
     logger.info(
       'Listening for requests at'
       ' ${_policyInfoRpcServer.domainNameSpace}'
       '.${_policyInfoRpcServer.rpcsNameSpace}'
-      '.${_policyInfoRpcServer.baseNameSpace}',
+      '.${_policyInfoRpcServer.baseNameSpace}'
+      ' and one device label beneath it',
     );
   }
+
+  AtRpc _authCheckServer({required bool serveAskersBeneath}) => AtRpc(
+        atClient: atClient,
+        baseNameSpace: DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        callbacks: PolicyInfoRpcRequestHandler(
+          policyAtsign: policyAtsign,
+          namespace: DefaultArgs.namespace,
+          handler: handler,
+          atClient: atClient,
+          onEvent: sendEvent,
+        ),
+        allowList: _DaemonsWithRules(handler),
+        allowAll: false,
+        isClient: false,
+        isServer: true,
+        enableRequestMutex: true,
+        serveAskersBeneath: serveAskersBeneath,
+      );
 }
 
 class PolicyInfoRpcRequestHandler
@@ -240,6 +323,11 @@ class PolicyInfoRpcRequestHandler
     );
     final Atsign sender = fromAtSign.toAtsign();
     final bool aboutItself = sender == authCheckRequest.daemonAtsign.toAtsign();
+    final String? arrivedUnder = request.arrivedUnder?.toLowerCase();
+    final bool aboutItsDevice = arrivedUnder == null ||
+        arrivedUnder ==
+            '${authCheckRequest.daemonDeviceName}.$namespace'.toLowerCase();
+    final bool refused = !aboutItself || !aboutItsDevice;
     NPAAuthCheckResponse answer;
     String? failure;
     if (!aboutItself) {
@@ -250,6 +338,16 @@ class PolicyInfoRpcRequestHandler
       answer = NPAAuthCheckResponse(
         authorized: false,
         message: 'A daemon may ask only about itself',
+        permitOpen: [],
+      );
+    } else if (!aboutItsDevice) {
+      logger.warning(
+        'Refusing a check from $fromAtSign under ${jsonEncode(arrivedUnder)}'
+        ' about device ${jsonEncode(authCheckRequest.daemonDeviceName)}',
+      );
+      answer = NPAAuthCheckResponse(
+        authorized: false,
+        message: 'A device may ask only about itself',
         permitOpen: [],
       );
     } else {
@@ -273,12 +371,13 @@ class PolicyInfoRpcRequestHandler
 
     await _sendEvent(() {
       final String? error = failure;
-      if (!aboutItself) {
+      if (refused) {
         return PolicyEvent.requestRefused(
           policyAtsign: policyAtsign,
           fromAtsign: sender,
           request: authCheckRequest,
           response: answer,
+          arrivedUnder: arrivedUnder,
         );
       } else if (error != null) {
         return PolicyEvent.policyCheckFailed(

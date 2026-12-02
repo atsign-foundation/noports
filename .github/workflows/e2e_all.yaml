@@ -202,9 +202,9 @@ jobs:
       matrix:
         include:
           - daemon: dart
-            daemon_versions: "d:current"
+            daemon_versions: "d:v5.18.2,d:v5.20.0,d:current"
           - daemon: c
-            daemon_versions: "c:current"
+            daemon_versions: "c:c1.2.1,c:current"
 
     steps:
       - name: Checkout

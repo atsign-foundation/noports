@@ -28,18 +28,14 @@ class ActivateFlows {
           secondaryAddressFinder: CacheableSecondaryAddressFinder(
               preference.rootDomain, preference.rootPort));
 
-  /// The enrollment submitted earlier from [keys] for [app] on [device] and
-  /// not yet decided, or null when there is none.
+  /// The enrollment submitted earlier from [keys] and not yet decided,
+  /// whatever app and device it was filed under, or null when there is none.
   Future<PendingEnrollment?> resumeEnrollment(
     Atsign atsign, {
-    required String app,
-    required String device,
     required WrittenAtKeysIo keys,
     required AtClientPreference preference,
   }) =>
       atsign.resumeEnrollment(
-          app: app,
-          device: device,
           keys: keys,
           preference: preference,
           lookUps: secureSocketLookUps(),
@@ -119,7 +115,8 @@ class Activate {
 
   AtClientPreference _preference() => AtClientPreference()
     ..rootDomain = _params.rootDomain
-    ..namespace = _params.appName;
+    ..namespace = _params.appName
+    ..atClientParticulars = (AtClientParticulars()..appName = 'atsc.noports');
 
   /// The atSign's store under `~/.atsign/at_onboarding_cli/storage`, which
   /// the client closes when it stops.
@@ -159,10 +156,10 @@ class Activate {
   }
 
   /// Enrolls a new device using APKAM enrollment, writing its keys to the
-  /// keyfile once the atSign's owner approves. An enrollment an earlier run
-  /// submitted from the same keyfile for this app and device is waited on
-  /// again rather than repeated. The client the approval opens is stopped at
-  /// once.
+  /// keyfile once the atSign's owner approves. A pending enrollment an
+  /// earlier run submitted from the same keyfile is waited on again rather
+  /// than repeated, whatever app and device it was filed under. The client
+  /// the approval opens is stopped at once.
   ///
   /// Requires [_params.otp] and [_params.device] to be set.
   /// Optionally uses [_params.atKeysFilePath] if provided.
@@ -176,10 +173,7 @@ class Activate {
     }
     final preference = _preference();
     var pending = await _flows.resumeEnrollment(_params.atsign,
-        app: _params.appName,
-        device: _params.deviceName!,
-        keys: _keys(),
-        preference: preference);
+        keys: _keys(), preference: preference);
     if (pending != null) {
       logger.info('Resuming enrollment ${pending.enrollmentId}, submitted '
           'earlier from this keyfile');

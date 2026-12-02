@@ -5,7 +5,7 @@ import 'package:noports_core/npa.dart';
 import 'package:sshnoports/npa_bootstrapper.dart' as bootstrapper;
 
 void main(List<String> args) async {
-  await bootstrapper.run(CLI(), args);
+  await bootstrapper.run(CLI(), args, appName: 'npa_cli');
 }
 
 class CLI implements NPARequestHandler {
