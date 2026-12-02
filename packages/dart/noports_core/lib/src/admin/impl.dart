@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
+import 'package:noports_core/src/npa/heartbeat_device.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 
 class PolicyServiceWithAtClient extends PolicyServiceInMem
@@ -14,6 +15,24 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
   final AtClient atClient;
 
   PolicyServiceWithAtClient({required this.atClient});
+
+  final Set<(Atsign, String)> _warnedPayloadDevices = {};
+
+  /// Logs, once for each daemon atSign and device, a heartbeat from [from]
+  /// whose [payload] names a device other than [device], the one its key
+  /// names.
+  void _warnOnPayloadDevice(String from, String? device, dynamic payload) {
+    if (device == null) return;
+    final claimed = '${payload['devicename'] ?? ''}'.toLowerCase();
+    if (claimed == device || !_warnedPayloadDevices.add((from.toAtsign(), device))) {
+      return;
+    }
+    logger.warning(
+      'A heartbeat from $from for device $device names device'
+      ' "${payload['devicename']}" in its payload; showing $device, as its key'
+      ' names',
+    );
+  }
 
   @override
   Future<void> init() async {
@@ -56,6 +75,8 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
         e['timestamp'] = n.epochMillis;
         e['daemon'] = n.from;
         e['payload'] = v;
+        e['device'] = heartbeatDeviceName(n.key);
+        _warnOnPayloadDevice(n.from, e['device'], v);
         await onDaemonEvent(jsonEncode(e));
       } catch (e) {
         logger.warning(
@@ -211,7 +232,7 @@ class PolicyServiceInMem implements PolicyService {
       'timestamp': de['timestamp'],
       'type': 'DaemonHeartbeat',
       'daemon': de['daemon'],
-      'deviceName': de['payload']['devicename'],
+      'deviceName': de['device'] ?? de['payload']['devicename'],
       'deviceGroupName': de['payload']['deviceGroupName'],
     };
     esc.add(jsonEncode(e));

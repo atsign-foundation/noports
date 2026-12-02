@@ -67,10 +67,11 @@ void main() {
           value: value,
         );
 
-    AtNotification heartbeat(String? value, {String from = '@daemon'}) =>
+    AtNotification heartbeat(String? value,
+            {String from = '@daemon', String key = 'dev1.devices.policy.sshnp'}) =>
         AtNotification(
           'heartbeat',
-          '$policy:dev1.devices.policy.sshnp$from',
+          '$policy:$key$from',
           from,
           policy,
           3,
@@ -236,6 +237,33 @@ void main() {
       expect(events, hasLength(1));
       expect(events.single['type'], 'DaemonHeartbeat');
       expect(events.single['daemon'], '@daemon');
+      expect(uncaught, isEmpty);
+    });
+
+    test("25 np_admin names a heartbeat's device from its key", () async {
+      store.logger.logger.level = Level.ALL;
+      final warnings = <String>[];
+      final sub = store.logger.logger.onRecord
+          .where((r) => r.level == Level.WARNING)
+          .listen((r) => warnings.add(r.message));
+      addTearDown(sub.cancel);
+      final valve = jsonEncode({'devicename': 'valve', 'deviceGroupName': ''});
+
+      await deliver(
+        heartbeat(
+          jsonEncode({'devicename': 'Pump', 'deviceGroupName': ''}),
+          key: 'report.pump.devices.policy.sshnp',
+        ),
+      );
+      await deliver(heartbeat(valve, key: 'report.pump.devices.policy.sshnp'));
+      await deliver(heartbeat(valve, key: 'Pump.devices.policy.sshnp'));
+
+      expect(events.map((e) => e['deviceName']), ['pump', 'pump', 'pump']);
+      expect(warnings, hasLength(1), reason: 'once for @daemon and pump');
+      expect(
+        warnings.single,
+        allOf(contains('@daemon'), contains('pump'), contains('valve')),
+      );
       expect(uncaught, isEmpty);
     });
   });
