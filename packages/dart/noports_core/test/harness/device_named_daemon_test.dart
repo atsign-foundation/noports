@@ -732,6 +732,57 @@ void main() {
       expect(result.message, 'first');
     }, timeout: long);
 
+    test('an answer from the client\'s own Atsign, to either ask, decides'
+        ' nothing', () async {
+      final clientClient = await harness.openClient(
+        client,
+        namespace: DefaultArgs.namespace,
+      );
+      bool decided = false;
+      final check = sshnpd
+          .authCheck(
+            AtNotification.empty()
+              ..from = client
+              ..to = daemon,
+          )
+          .whenComplete(() => decided = true);
+      await bothAsked();
+      final first = idOf(asks[0]);
+      final second = idOf(asks[1]);
+
+      await answer(
+        clientClient,
+        first,
+        'harness.sshnp',
+        authorized: true,
+        message: 'forged',
+      );
+      await answer(
+        clientClient,
+        second,
+        'sshnp',
+        authorized: true,
+        message: 'forged',
+      );
+      await Future.delayed(const Duration(seconds: 1));
+      expect(
+        decided,
+        isFalse,
+        reason: 'the client\'s own answer decides nothing',
+      );
+
+      await answer(
+        policyClient,
+        first,
+        'harness.sshnp',
+        authorized: false,
+        message: 'policy',
+      );
+      final result = await check;
+      expect(result.authorized, isFalse);
+      expect(result.message, 'policy');
+    }, timeout: long);
+
     test('33 A daemon whose second ask is refused, or whose asks both go'
         ' unanswered, refuses the client', () async {
       final records = logsOf(sshnpd);
