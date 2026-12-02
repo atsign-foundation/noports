@@ -24,8 +24,9 @@ Feature: The enrollment dialog keeps a request until it is decided or the user a
   a wait that every restart would otherwise resume; Cancel is always offered
   while waiting.
   Forgery and impersonation: only the atServer's answer for this enrollment
-  or a confirmed Cancel removes the request's keys; the dialog signs in only
-  with a client opened on its own request's approval.
+  or a confirmed Cancel removes the request's keys; the dialog resumes
+  whichever request the keychain holds: only NoPorts writes that keychain
+  entry, and anyone who could put a request there already holds the keychain.
 
   Scenario: Leaving the waiting screen keeps the request
     Given the dialog waiting for approval of request e1
@@ -49,9 +50,9 @@ Feature: The enrollment dialog keeps a request until it is decided or the user a
     Then that client is stopped, nothing is signed in, and the approved keys stay for the next sign-in
 
   Scenario: A restart resumes the wait
-    Given the keychain holds e1, sent from this device for NoPorts and awaiting approval
+    Given the keychain holds e1, awaiting approval, whatever app and device it was filed under
     When the dialog opens for that atSign
-    Then it waits on e1, asked for under the app and the device name e1 was filed under, without asking for an OTP, and sends no new request
+    Then it waits on e1 without asking for an OTP, and sends no new request
 
   Scenario: Cancel asks first
     Given the dialog waiting for approval of e1

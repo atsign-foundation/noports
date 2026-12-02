@@ -1118,24 +1118,16 @@ void main() {
     }
 
     testWidgets('A restart resumes the wait:'
-        ' when the keychain holds a request this device sent, then the'
-        ' dialog waits on it without asking for an OTP, and sends no new'
-        ' request', (tester) async {
+        ' when the keychain holds a request awaiting approval, whatever app'
+        ' and device it was filed under, then the dialog waits on it without'
+        ' asking for an OTP, and sends no new request', (tester) async {
       await _pumpApp(tester);
-      final pending = _Pending();
+      final pending = _Pending()
+        ..app = 'another_app'
+        ..device = 'anothermachine';
       final flows = _Flows(pending);
       await _open(tester, pending, _Keychain(), flows: flows, waiting: false);
 
-      expect(
-        flows.resumedApp,
-        'noports',
-        reason: 'resume asks for the app the request was filed under',
-      );
-      expect(
-        flows.resumedDevice,
-        'testdevice',
-        reason: 'resume asks for the device name the request was filed under',
-      );
       expect(
         find.byKey(const Key('activating')),
         findsOneWidget,
@@ -1241,6 +1233,12 @@ class _Pending extends Fake implements PendingEnrollment {
 
   @override
   String get enrollmentId => 'e1';
+
+  @override
+  String app = 'noports';
+
+  @override
+  String device = 'testdevice';
 
   @override
   Future<AtClient> client(
@@ -1396,13 +1394,8 @@ class _Flows extends Fake implements AtsignFlows {
     return onOpen();
   }
 
-  /// The app and the device name the lookup for a request to resume asked
-  /// for.
-  String? resumedApp;
-  String? resumedDevice;
-
-  /// Records [app] and [device], and answers the keychain's one pending
-  /// request whatever they say, as `resumeEnrollment` does.
+  /// Answers the keychain's one pending request whatever [app] and [device]
+  /// say, as `resumeEnrollment` does.
   @override
   Future<PendingEnrollment?> resumeEnrollment(
     String atSign, {
@@ -1412,8 +1405,6 @@ class _Flows extends Fake implements AtsignFlows {
     required AtClientPreference preference,
     AtLookUpFactory? lookUps,
   }) {
-    resumedApp = app;
-    resumedDevice = device;
     return resumed ?? Future.value(pending);
   }
 }
