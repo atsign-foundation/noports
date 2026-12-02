@@ -288,8 +288,9 @@ int noports_policy_give_up_reason(char *out, size_t out_len, const char *first_n
                   second_ns);
 }
 
-bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {
-  return pending && noports_atsign_equals(from, policy_atsign);
+bool noports_policy_resend_after_decrypt_failure(bool pending, bool asked_again, const char *from,
+                                                 const char *policy_atsign) {
+  return pending && !asked_again && noports_atsign_equals(from, policy_atsign);
 }
 
 bool noports_reconnect_after_decrypt_failure(int64_t last_ms, int64_t now_ms) {

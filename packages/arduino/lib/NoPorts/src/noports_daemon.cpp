@@ -1709,20 +1709,15 @@ void NoPortsDaemon::_handleDecryptFailure(void *msg) {
     _decrypt_reconnect_at_ms = _now_ms();
     _reconnectWorker();
   }
-  if (noports_policy_resend_after_decrypt_failure(_policy_pending.in_use, from,
+  if (noports_policy_resend_after_decrypt_failure(_policy_pending.in_use, _policy_pending.asked_again, from,
                                                   _config.policy_atsign)) {
     // NOTE @policy answers each request id once, so a re-send needs a fresh one
-    const bool second = _policy_pending.second_req_id != 0;
-    const char *ns = second || !_policy_device_ns ? NOPORTS_NS : _policy_device_ns;
+    const char *ns = _policy_device_ns ? _policy_device_ns : NOPORTS_NS;
     const uint32_t req_id = _next_policy_req_id();
     NOPORTS_LOGI(TAG, "Policy RPC: re-sending the ask under __rpcs.%s (reqId=%lu)", ns,
                  (unsigned long)req_id);
     if (_sendPolicyAsk(_policy_pending.requesting_atsign, ns, req_id)) {
-      if (second) {
-        _policy_pending.second_req_id = req_id;
-      } else {
-        _policy_pending.first_req_id = req_id;
-      }
+      _policy_pending.first_req_id = req_id;
     }
   }
 }

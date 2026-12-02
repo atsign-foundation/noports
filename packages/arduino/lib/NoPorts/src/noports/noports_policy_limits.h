@@ -189,10 +189,11 @@ int noports_policy_give_up_reason(char *out, size_t out_len, const char *first_n
 
 /**
  * @brief Whether a notification from `from` that couldn't be decrypted should
- * have the pending policy check sent again: only when one is pending and
- * `from` is the policy atSign.
+ * have the pending policy check's first ask sent again: only when one is
+ * pending, it has not yet asked again, and `from` is the policy atSign.
  */
-bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign);
+bool noports_policy_resend_after_decrypt_failure(bool pending, bool asked_again, const char *from,
+                                                 const char *policy_atsign);
 
 // How long after reconnecting the worker for a decrypt failure before another
 // decrypt failure may reconnect it again

@@ -245,15 +245,19 @@ static void test_size_cap(void) {
 }
 
 static void test_decrypt_failure(void) {
-  check(!noports_policy_resend_after_decrypt_failure(true, "@carol", "@policy"),
+  check(!noports_policy_resend_after_decrypt_failure(true, false, "@carol", "@policy"),
         "when @carol sends a notification the daemon can't decrypt, then the daemon doesn't send its pending policy "
         "check again");
-  check(noports_policy_resend_after_decrypt_failure(true, "@policy", "@policy"),
+  check(noports_policy_resend_after_decrypt_failure(true, false, "@policy", "@policy"),
         "when @policy's answer can't be decrypted, then the daemon sends its pending policy check again");
-  check(!noports_policy_resend_after_decrypt_failure(false, "@policy", "@policy"),
+  check(!noports_policy_resend_after_decrypt_failure(false, false, "@policy", "@policy"),
         "with no policy check pending, the daemon sends nothing");
-  check(!noports_policy_resend_after_decrypt_failure(true, NULL, "@policy"),
+  check(!noports_policy_resend_after_decrypt_failure(true, false, NULL, "@policy"),
         "a notification with no sender sends nothing");
+  check(noports_policy_resend_after_decrypt_failure(true, false, "@policy", "@policy"),
+        S33 ": while only the first ask is out, a decrypt failure from the policy Atsign sends the first ask again");
+  check(!noports_policy_resend_after_decrypt_failure(true, true, "@policy", "@policy"),
+        S33 ": once two asks are out, the second sent or refused, a decrypt failure sends no third");
 }
 
 static void test_reconnect_after_decrypt_failure(void) {
