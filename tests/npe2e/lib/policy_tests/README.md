@@ -25,7 +25,7 @@ policy atSign until its run has ended. Every npp test administers
 `--npp-atsign` and every npp_atserver test `--npp-atserver-atsign`, so each
 flow runs one test at a time.
 
-The flow waits 15 seconds after each rule change, which is also how long every
+The flow waits 20 seconds after each rule change, which is also the longest any
 daemon reuses a policy decision, so each stage gets a fresh check.
 
 ## General Test Flow
