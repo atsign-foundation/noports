@@ -868,6 +868,45 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a daemon for "harness" whose enrollment holds no namespace it'
+      ' can ask under', () {
+    test('a daemon that could not send an ask says so when it refuses the'
+        ' client', () async {
+      final harness = newHarness();
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        enrollment: enrollment(harness, const {
+          'harness.devices.policy.sshnp': 'rw',
+        }),
+      );
+      final records = logsOf(sshnpd);
+      final result = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      expect(result.authorized, isFalse);
+      expect(
+        result.message,
+        'No answer came from $policy under __rpcs.sshnp within 15 s;'
+        ' could not ask $policy under __rpcs.harness.sshnp',
+      );
+      expect(
+        records.where(
+          (r) =>
+              r.level == Level.WARNING &&
+              r.message.contains(
+                'Could not ask $policy under __rpcs.harness.sshnp, request ',
+              ),
+        ),
+        hasLength(1),
+      );
+    }, timeout: long);
+  });
+
   group('Given a daemon for "harness" and a policy service on a release'
       ' before this one, with event logging, and no policy service on this'
       ' release has shared "config.events.logging.harness.sshnp" with the'

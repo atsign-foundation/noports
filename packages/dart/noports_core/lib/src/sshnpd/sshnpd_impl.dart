@@ -2530,13 +2530,21 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     final completer = Completer<NPAAuthCheckResponse>();
     final AtRpcReq first = AtRpcReq.create(payload);
     final List<int> ids = [first.reqId];
+    final AtRpc? deviceRpc = _deviceRpc;
+    final List<String> askedUnder = [
+      deviceRpc == null ? _todayUnder : _deviceUnder,
+    ];
+    final Set<String> couldNotAsk = {};
+    Future<void> send(AtRpc rpc, AtRpcReq request, String under) async {
+      if (!await _send(rpc, request, under)) couldNotAsk.add(under);
+    }
+
     completerMap[first.reqId] = completer;
     Timer(sharedFor, () {
       _checks.remove(clientAtsign);
       ids.forEach(completerMap.remove);
     });
 
-    final AtRpc? deviceRpc = _deviceRpc;
     final Timer? reAsk = deviceRpc == null
         ? null
         : Timer(reAskAfter, () {
@@ -2549,15 +2557,12 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
             final AtRpcReq second = AtRpcReq.create(payload);
             ids.add(second.reqId);
             completerMap[second.reqId] = completer;
-            unawaited(_send(_rpc, second, _todayUnder));
+            askedUnder.add(_todayUnder);
+            unawaited(send(_rpc, second, _todayUnder));
           });
     final Timer giveUp = Timer(giveUpAfter, () {
       if (completer.isCompleted) return;
-      final String message = deviceRpc == null
-          ? 'No answer came from $_policy under $_todayUnder'
-                ' within ${giveUpAfter.inSeconds} s'
-          : 'No answer came from $_policy under $_deviceUnder, nor under'
-                ' $_todayUnder, within ${giveUpAfter.inSeconds} s';
+      final String message = _giveUpMessage(askedUnder, couldNotAsk);
       sshnpd.logger.warning('Refusing $clientAtsign: $message');
       completer.complete(
         NPAAuthCheckResponse(
@@ -2574,26 +2579,46 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       }),
     );
 
-    unawaited(
-      _send(
-        deviceRpc ?? _rpc,
-        first,
-        deviceRpc == null ? _todayUnder : _deviceUnder,
-      ),
-    );
+    unawaited(send(deviceRpc ?? _rpc, first, askedUnder.first));
     return completer.future;
   }
 
-  Future<void> _send(AtRpc rpc, AtRpcReq request, String under) async {
+  /// Why a check with no decision is refused, naming the namespaces it asked
+  /// under, in [askedUnder], apart from those it [couldNotAsk] under.
+  String _giveUpMessage(List<String> askedUnder, Set<String> couldNotAsk) {
+    final List<String> asked = [
+      for (final under in askedUnder)
+        if (!couldNotAsk.contains(under)) under,
+    ];
+    final List<String> notAsked = [
+      for (final under in askedUnder)
+        if (couldNotAsk.contains(under)) under,
+    ];
+    return [
+      if (asked.isNotEmpty)
+        'No answer came from $_policy under ${asked.join(', nor under ')}'
+            '${asked.length > 1 ? ',' : ''}'
+            ' within ${giveUpAfter.inSeconds} s',
+      if (notAsked.isNotEmpty)
+        '${asked.isEmpty ? 'Could' : 'could'} not ask $_policy under'
+            ' ${notAsked.join(' or ')}',
+    ].join('; ');
+  }
+
+  /// Sends [request] to the policy service under [under]; false when it
+  /// could not be sent.
+  Future<bool> _send(AtRpc rpc, AtRpcReq request, String under) async {
     sshnpd.logger.info(
       'Asking $_policy under $under, request ${request.reqId}: $request',
     );
     try {
       await rpc.sendRequest(toAtSign: _policy, request: request);
+      return true;
     } catch (e) {
       sshnpd.logger.warning(
         'Could not ask $_policy under $under, request ${request.reqId}: $e',
       );
+      return false;
     }
   }
 
