@@ -91,7 +91,9 @@ mixin AtEventListener on AtClientBindings {
   /// Each event on [elc]'s topic, or on the topic a device names itself in,
   /// as a JSON object, with a `sender` field naming the atSign that sent it
   /// and, for a device-named topic, a `device` field naming the device,
-  /// folded; payloads that aren't JSON objects are skipped.
+  /// folded, in place of any the payload carried. On [elc]'s own topic a
+  /// payload's `device` is passed on as its sender wrote it. Payloads that
+  /// aren't JSON objects are skipped.
   Stream<String> getJsonStream(AtEventConfig elc) async* {
     final RegExp topics = eventTopicsPattern(elc);
     logger.info('Subscribing to ${topics.pattern}');
