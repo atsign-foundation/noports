@@ -81,9 +81,10 @@ const Set<String> reservedDeviceNames = {
   'heartbeat',
 };
 
-/// The rule [device], compared folded, breaks as a device name that enrolling
-/// refuses, or null when it breaks none. A daemon whose device name breaks
-/// one leaves its device name out of the names of its keys.
+/// The rule [device], compared folded, breaks as a device name that cannot
+/// name a namespace of its own, or null when it breaks none. A daemon whose
+/// device name breaks one leaves its device name out of the names of its
+/// keys.
 String? reservedDeviceNameRule(String device) {
   final folded = device.toLowerCase();
   if (folded.contains('.')) return 'a device name may not hold a "."';

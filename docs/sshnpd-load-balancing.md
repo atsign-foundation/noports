@@ -20,7 +20,7 @@ For each session-based request, a daemon takes two mutex keys, in this order:
 {sessionId}.session_mutexes.{device}.sshnp{deviceAtSign}
 {sessionId}.session_mutexes.sshnp{deviceAtSign}
 ```
-The first is named for the device, so an enrollment that covers only the device's own namespace can take it. The second is the one daemons took before they named a lock for their device, so taking it as well keeps an instance on an earlier release from handling the same session. A daemon whose device name enrolling refuses (a name with a dot, a leading `__`, or one of `policy`, `__rpcs`, `logging`, `relays`, `session_mutexes`, `profiles`, `cached_pks`, `policy_v2`, `heartbeat`) takes only the second.
+The first is named for the device, so an enrollment that covers only the device's own namespace can take it. The second is the one daemons took before they named a lock for their device, so taking it as well keeps an instance on an earlier release from handling the same session. A daemon whose device name cannot name a namespace of its own (a name with a dot, a leading `__`, or one of `policy`, `__rpcs`, `logging`, `relays`, `session_mutexes`, `profiles`, `cached_pks`, `policy_v2`, `heartbeat`) takes only the second.
 
 ### Mutex Acquisition
 1. When sshnpd receives a session-based notification (`ssh_request`, `npt_request`, or legacy `sshd`), it takes at_client's server mutex (`tryAcquireServerMutex`) on each key in turn: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
