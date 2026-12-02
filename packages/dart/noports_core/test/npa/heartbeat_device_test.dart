@@ -53,6 +53,21 @@ void main() {
       );
     });
 
+    test('when a dot in its shape is another character, then the shape does'
+        ' not match there', () {
+      expect(
+        heartbeatDeviceName('@p:reportxpump.devices.policy.sshnp@d'),
+        'reportxpump',
+      );
+      expect(heartbeatDeviceName('@p:pumpxdevices.policy.sshnp@d'), isNull);
+      expect(heartbeatDeviceName('@p:pump.devicesxpolicy.sshnp@d'), isNull);
+      expect(heartbeatDeviceName('@p:pump.devices.policyxsshnp@d'), isNull);
+    });
+
+    test('when an owner follows another owner, then it names none', () {
+      expect(heartbeatDeviceName('@p:pump.devices.policy.sshnp@d@e'), isNull);
+    });
+
     test('when its label is not a valid device name, then it names none', () {
       expect(heartbeatDeviceName('@p:p.devices.policy.sshnp@d'), isNull);
       expect(
