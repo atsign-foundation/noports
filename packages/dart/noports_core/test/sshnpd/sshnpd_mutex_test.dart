@@ -234,6 +234,14 @@ void main() {
               r.message.contains('without session mutex')),
           hasLength(2),
         );
+        expect(
+          records
+              .where((r) =>
+                  r.level == Level.INFO &&
+                  r.message.contains('Will handle npt_request request'))
+              .map((r) => r.message),
+          [endsWith('request from @client without a session mutex')],
+        );
       });
     });
 

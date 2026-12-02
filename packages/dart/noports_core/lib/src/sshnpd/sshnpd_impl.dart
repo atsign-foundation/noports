@@ -759,9 +759,12 @@ class SshnpdImpl
         );
       }
     }
+    final String locks = held.isEmpty
+        ? ' without a session mutex'
+        : '; acquired mutex ${held.join(' and ')}';
     logger.info(
       '😎 Will handle $notificationKey request from ${notification.from}'
-      '; acquired mutex ${held.join(' and ')}',
+      '$locks',
     );
     return true;
   }
