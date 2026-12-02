@@ -99,17 +99,20 @@ Feature: A device's enrollment covers only its own keys
   - Races: scenarios 11, 12, 21, 30, 31, 34. A narrow daemon and a replica
     on an older release share no lock, since the first cannot write today's
     and the second does not take the device's, so both may handle one
-    session, as replicas did before session locks; the device's operator
-    runs both. Each replica asks its own policy check before the lock, and
-    a check's wait ends inside the lock's 30 seconds, so a slower replica
-    still finds the lock held. The second ask races the answer to the
-    first: whichever answer comes first decides, and both come from the
-    policy Atsign. A report that comes while an events config share is under
-    way finds that share's time already set, so one share serves both; a
-    share that fails puts the earlier time back, so the next report tries
-    again. An events config expires 24 hours after it is shared and is
-    shared again after 12, which leaves room for the two atServers' clocks
-    to differ (scenario 32).
+    session, and in that case the session fails, as it did between replicas
+    before session locks; the device's operator runs both. A lock that
+    cannot be taken for any other reason does not stop the daemon handling
+    the session; where the atServer or the connection is down the response
+    cannot be sent either, and the client gives up after 25 seconds. Each
+    replica asks its own policy check before the lock, and a check's wait
+    ends inside the lock's 30 seconds, so a slower replica still finds the
+    lock held. The second ask races the answer to the first: whichever
+    answer comes first decides, and both come from the policy Atsign. A
+    report that comes while an events config share is under way finds that
+    share's time already set, so one share serves both; a share that fails
+    puts the earlier time back, so the next report tries again. An events
+    config expires 24 hours after it is shared and is shared again after 12,
+    which leaves room for the two atServers' clocks to differ (scenario 32).
 
   # Enrolling a device
 
@@ -201,7 +204,7 @@ Feature: A device's enrollment covers only its own keys
     Then exactly one of them handles it
 
   @race @dos
-  Scenario: 12 A daemon never handles a session without holding its device's lock
+  Scenario: 12 A daemon whose enrollment cannot write its device's lock declines the session
     Given a daemon for "pump" whose enrollment cannot write
       "<sid>.session_mutexes.pump.sshnp"
     When a session request arrives

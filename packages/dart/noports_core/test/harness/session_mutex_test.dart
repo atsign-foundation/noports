@@ -291,7 +291,8 @@ void main() {
   group('Given a daemon for "${NoPortsHarness.device}" whose enrollment cannot'
       ' write its device\'s session lock', () {
     test(
-      '12 A daemon never handles a session without holding its device\'s lock',
+      '12 A daemon whose enrollment cannot write its device\'s lock declines'
+      ' the session',
       () async {
         final harness = NoPortsHarness.create();
         final daemon = daemonOn(
