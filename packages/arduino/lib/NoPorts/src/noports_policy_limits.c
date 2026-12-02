@@ -1,4 +1,6 @@
 #include "noports/noports_policy_limits.h"
+#include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -199,8 +201,91 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
   return true;
 }
 
-bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms) {
-  return now_ms - progress_ms > NOPORTS_POLICY_WAIT_MS || now_ms - started_ms > NOPORTS_POLICY_WAIT_CAP_MS;
+static const char *const key_labels[] = {
+    "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
+};
+
+bool noports_device_has_own_namespace(const char *device_name) {
+  if (device_name == NULL || device_name[0] == '\0' || strchr(device_name, '.') != NULL ||
+      strncmp(device_name, "__", 2) == 0) {
+    return false;
+  }
+  for (size_t i = 0; i < sizeof(key_labels) / sizeof(key_labels[0]); i++) {
+    const char *a = device_name;
+    const char *b = key_labels[i];
+    while (*a != '\0' && tolower((unsigned char)*a) == *b) {
+      a++;
+      b++;
+    }
+    if (*a == '\0' && *b == '\0') {
+      return false;
+    }
+  }
+  return true;
+}
+
+int noports_device_namespace(char *out, size_t out_len, const char *device_name, const char *ns) {
+  if (device_name == NULL || ns == NULL) {
+    return -1;
+  }
+  size_t needed = strlen(device_name) + 1 + strlen(ns);
+  if (out != NULL && out_len > 0) {
+    size_t o = 0;
+    for (const char *p = device_name; *p != '\0' && o + 1 < out_len; p++) {
+      out[o++] = (char)tolower((unsigned char)*p);
+    }
+    if (o + 1 < out_len) {
+      out[o++] = '.';
+    }
+    for (const char *p = ns; *p != '\0' && o + 1 < out_len; p++) {
+      out[o++] = *p;
+    }
+    out[o] = '\0';
+  }
+  return (int)needed;
+}
+
+noports_policy_step noports_policy_step_at(int64_t started_ms, int64_t now_ms, bool may_ask_again) {
+  if (now_ms - started_ms >= NOPORTS_POLICY_WAIT_MS) {
+    return NOPORTS_POLICY_GIVE_UP;
+  }
+  if (may_ask_again && now_ms - started_ms >= NOPORTS_POLICY_REASK_MS) {
+    return NOPORTS_POLICY_ASK_AGAIN;
+  }
+  return NOPORTS_POLICY_WAITING;
+}
+
+noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
+                                               uint32_t first_id, uint32_t second_id) {
+  if (!noports_atsign_equals(from, policy_atsign)) {
+    return NOPORTS_POLICY_ANSWER_NOT_POLICY;
+  }
+  if (req_id == 0) {
+    return NOPORTS_POLICY_ANSWER_UNKNOWN_ID;
+  }
+  if (req_id == first_id) {
+    return NOPORTS_POLICY_ANSWER_FIRST;
+  }
+  if (req_id == second_id) {
+    return NOPORTS_POLICY_ANSWER_SECOND;
+  }
+  return NOPORTS_POLICY_ANSWER_UNKNOWN_ID;
+}
+
+int noports_policy_give_up_reason(char *out, size_t out_len, const char *first_ns, const char *second_ns,
+                                  bool second_sent) {
+  if (first_ns == NULL) {
+    return -1;
+  }
+  if (second_ns == NULL) {
+    return snprintf(out, out_len, "no answer came under __rpcs.%s", first_ns);
+  }
+  if (!second_sent) {
+    return snprintf(out, out_len, "no answer came under __rpcs.%s, and it could not ask under __rpcs.%s", first_ns,
+                    second_ns);
+  }
+  return snprintf(out, out_len, "no answer came under __rpcs.%s, and none came under __rpcs.%s either", first_ns,
+                  second_ns);
 }
 
 bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {

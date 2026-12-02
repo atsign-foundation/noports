@@ -1,6 +1,6 @@
 // Given a daemon in policy mode, with policy service @policy and authorised
-// client @alice: its decision cache, sender cooldown, policy-wait cap and
-// reaction to a notification it can't decrypt
+// client @alice: its decision cache, sender cooldown, its two asks and when it
+// gives up, and its reaction to a notification it can't decrypt
 #include "noports/noports_policy_limits.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,15 +110,96 @@ static void test_cooldown_forgets_least_recent(void) {
   check(oldest && !newest, "when the cooldown table is full, then the sender active longest ago is forgotten");
 }
 
-static void test_wait_cap(void) {
-  check(!noports_policy_wait_over(0, 0, NOPORTS_POLICY_WAIT_MS) &&
-            noports_policy_wait_over(0, 0, NOPORTS_POLICY_WAIT_MS + 1),
-        "a check with no progress stops waiting after 10 seconds");
-  check(!noports_policy_wait_over(0, 8000, 8000 + NOPORTS_POLICY_WAIT_MS),
-        "an ack moves the deadline on by 10 seconds");
-  check(noports_policy_wait_over(0, 25000, NOPORTS_POLICY_WAIT_CAP_MS + 1),
-        "when @policy keeps acknowledging a check without deciding, then the daemon denies it no later than 30 "
-        "seconds after first asking");
+#define S16 "16 A daemon whose policy check has no decision after 5 seconds asks again under today's key name"
+#define S29 "29 A daemon whose device name enrolling refuses keeps today's key names"
+#define S33 "33 A daemon whose second ask is refused, or whose asks both go unanswered, refuses the client"
+#define S34 "34 The first answer to either ask decides a policy check"
+
+static void test_refused_device_names(void) {
+  const char *refused[] = {"policy",     "__rpcs",    "logging", "relays",  "session_mutexes", "profiles",
+                           "cached_pks", "policy_v2", "heartbeat", "Relays", "POLICY",         "HeartBeat",
+                           "a.b",        "pump.",     ".pump",   "__e",     "__",              "__Pump"};
+  for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+    char what[256];
+    snprintf(what, sizeof(what), S29 ": %s asks only under sshnp", refused[i]);
+    check(!noports_device_has_own_namespace(refused[i]), what);
+  }
+  const char *own[] = {"pump", "valve", "Pump", "relayss", "policy2", "my_policy", "_e", "e__", "heartbeats"};
+  for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+    char what[256];
+    snprintf(what, sizeof(what), S29 ": %s asks under its own namespace", own[i]);
+    check(noports_device_has_own_namespace(own[i]), what);
+  }
+  for (int64_t t = 0; t <= 15000; t += 100) {
+    if (noports_policy_step_at(0, t, false) == NOPORTS_POLICY_ASK_AGAIN) {
+      check(false, S29 ": a check under sshnp alone never asks again");
+      return;
+    }
+  }
+  check(noports_policy_step_at(0, 14999, false) == NOPORTS_POLICY_WAITING &&
+            noports_policy_step_at(0, 15000, false) == NOPORTS_POLICY_GIVE_UP,
+        S29 ": a check under sshnp alone never asks again, and gives up 15 seconds after its ask");
+  char reason[160];
+  noports_policy_give_up_reason(reason, sizeof(reason), "sshnp", NULL, false);
+  check(strcmp(reason, "no answer came under __rpcs.sshnp") == 0,
+        S29 ": its refusal says no answer came under __rpcs.sshnp");
+}
+
+static void test_reask(void) {
+  char ns[32];
+  int n = noports_device_namespace(ns, sizeof(ns), "Pump", "sshnp");
+  check(n == (int)strlen("pump.sshnp") && strcmp(ns, "pump.sshnp") == 0,
+        S16 ": the first ask is under pump.sshnp, lower-cased, so the answer to it is too");
+  check(noports_device_namespace(NULL, 0, "pump", "sshnp") == (int)strlen("pump.sshnp") &&
+            noports_device_namespace(ns, sizeof(ns), NULL, "sshnp") == -1,
+        S16 ": the namespace's length can be asked for first, and a missing device name is refused");
+  check(noports_policy_step_at(1000, 5999, true) == NOPORTS_POLICY_WAITING,
+        S16 ": before 5 seconds the daemon waits");
+  check(noports_policy_step_at(1000, 6000, true) == NOPORTS_POLICY_ASK_AGAIN,
+        S16 ": 5 seconds after the first ask, with no decision, it asks again");
+  check(noports_policy_answer_of("@policy", "@policy", 8, 7, 8) == NOPORTS_POLICY_ANSWER_SECOND,
+        S16 ": the policy service's answer to the second ask decides the request");
+}
+
+static void test_give_up(void) {
+  check(noports_policy_step_at(1000, 15999, false) == NOPORTS_POLICY_WAITING &&
+            noports_policy_step_at(1000, 16000, false) == NOPORTS_POLICY_GIVE_UP,
+        S33 ": the daemon refuses the request 15 seconds after its first ask");
+  bool asked_a_third_time = false;
+  for (int64_t t = 5000; t <= 20000; t += 100) {
+    asked_a_third_time = asked_a_third_time || noports_policy_step_at(0, t, false) == NOPORTS_POLICY_ASK_AGAIN;
+  }
+  check(!asked_a_third_time, S33 ": once it has asked again it asks no third time");
+  check(noports_policy_step_at(0, 15000, true) == NOPORTS_POLICY_GIVE_UP,
+        S33 ": a check that reaches 15 seconds without asking again gives up rather than ask");
+  char reason[160];
+  noports_policy_give_up_reason(reason, sizeof(reason), "pump.sshnp", "sshnp", false);
+  check(strcmp(reason, "no answer came under __rpcs.pump.sshnp, and it could not ask under __rpcs.sshnp") == 0,
+        S33 ": when the second ask was refused, it logs that no answer came under __rpcs.pump.sshnp and that it "
+            "could not ask under __rpcs.sshnp");
+  noports_policy_give_up_reason(reason, sizeof(reason), "pump.sshnp", "sshnp", true);
+  check(strcmp(reason, "no answer came under __rpcs.pump.sshnp, and none came under __rpcs.sshnp either") == 0,
+        S33 ": when both asks went unanswered, it logs that no answer came under __rpcs.pump.sshnp, and none "
+            "came under __rpcs.sshnp either");
+}
+
+static void test_first_answer_decides(void) {
+  check(noports_policy_answer_of("@policy", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_FIRST &&
+            noports_policy_answer_of("@policy", "@policy", 8, 7, 8) == NOPORTS_POLICY_ANSWER_SECOND,
+        S34 ": an answer from the policy Atsign to either ask is taken");
+  check(noports_policy_answer_of("@policy", "@policy", 8, 0, 0) == NOPORTS_POLICY_ANSWER_UNKNOWN_ID,
+        S34 ": once the first answer has decided and the check is gone, the answer to the second ask is ignored");
+  check(noports_policy_answer_of("@mallory", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+            noports_policy_answer_of("@mallory", "@policy", 8, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+            noports_policy_answer_of(NULL, "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY,
+        S34 ": an answer from any Atsign but the policy Atsign decides nothing");
+  check(noports_policy_answer_of("@Policy", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_FIRST,
+        S34 ": the policy Atsign is recognised in any case");
+  check(noports_policy_answer_of("@policy", "@policy", 9, 7, 8) == NOPORTS_POLICY_ANSWER_UNKNOWN_ID &&
+            noports_policy_answer_of("@policy", "@policy", 6, 7, 0) == NOPORTS_POLICY_ANSWER_UNKNOWN_ID,
+        S34 ": an answer naming a request id that is neither of the check's two decides nothing");
+  check(noports_policy_answer_of("@policy", "@policy", 0, 7, 0) == NOPORTS_POLICY_ANSWER_UNKNOWN_ID,
+        S34 ": an answer naming request id 0 does not match a second ask not yet sent");
 }
 
 static void test_oldest_dropped_when_full(void) {
@@ -210,7 +291,10 @@ int main(void) {
   test_asks_again_after_ttl();
   test_cooldown();
   test_cooldown_forgets_least_recent();
-  test_wait_cap();
+  test_refused_device_names();
+  test_reask();
+  test_give_up();
+  test_first_answer_decides();
   test_oldest_dropped_when_full();
   test_size_zero();
   test_size_cap();
