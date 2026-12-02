@@ -2,7 +2,7 @@
 
 ## Overview
 
-NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-2432S028R board.
+NoPorts daemon with touchscreen UI for **CYD (Cheap Yellow Display)** style ESP32-S3 boards.
 
 ### Features
 
@@ -18,8 +18,6 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
 
 ### Hardware Support
 
-- **ESP32-2432S028R** (CYD) - standard version with micro-USB
-- **ESP32-2432S028Rv2** (CYD2USB) - newer version with micro-USB + USB-C
 - **Freenove FNK0104** (ESP32-S3, 2.8" IPS, FT6336U capacitive touch) -
   `cyd2usb_s3`
 - **Elecrow CrowPanel Advance 7.0-HMI** (ESP32-S3-N16R8, 7" 800x480 IPS, GT911
@@ -28,6 +26,18 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
   reset are I2C commands to the board's companion MCU, not GPIOs; boards older
   than V1.3 need `-DCROWPANEL_ADVANCE_REV=120` (V1.2) and V1.0 is not
   supported.
+
+#### No longer supported: the original CYD
+
+The **ESP32-2432S028R** (CYD) and **ESP32-2432S028Rv2** (CYD2USB) are no longer
+supported. They are original ESP32 boards with 4 MB of flash and no PSRAM, and
+the firmware only just fitted their RAM. The atDirectory and atServers are
+moving to TLS 1.3 only
+([at_server#2896](https://github.com/atsign-foundation/at_server/issues/2896)),
+which needs arduino-esp32 3.x and Mbed TLS 3.6. That stack leaves less free
+RAM, and the S3 boards make room by keeping their TLS buffers in PSRAM, which
+these boards do not have. The `cyd` and `cyd2usb` environments remain in
+`platformio.ini` for reference and have not been run on the new platform.
 
 ## Memory Optimization
 
@@ -51,12 +61,6 @@ See [MIGRATION.md](MIGRATION.md) for full details on the memory optimization wor
 ### Compile and Upload
 
 ```bash
-# For standard CYD (micro-USB)
-pio run -e cyd -t upload
-
-# For CYD2USB (micro-USB + USB-C)
-pio run -e cyd2usb -t upload
-
 # For Freenove FNK0104 (ESP32-S3, native USB)
 pio run -e cyd2usb_s3 -t upload
 
