@@ -693,7 +693,8 @@ class SshnpdImpl
   /// false if another instance already holds one (this instance should ignore the request)
   /// or the atServer refused the first lock as unauthorized,
   /// and true when a lock could not be taken for any other reason, or when
-  /// the atServer refused the second, older lock to a device-named daemon.
+  /// the atServer refused the second lock, the one named for no device, to a
+  /// device-named daemon.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
     AtNotification notification,
@@ -729,7 +730,7 @@ class SshnpdImpl
         );
         if (lease == null) {
           logger.info(
-            '🤷‍♂️ Will not handle $notificationKey request from ${notification.from}'
+            '🤷 Will not handle $notificationKey request from ${notification.from}'
             '; did not acquire session mutex $mutexKey (another sshnpd instance will handle this)',
           );
           return false;
@@ -2518,7 +2519,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
 
   String get _deviceUnder => '__rpcs.${sshnpd.device}.${DefaultArgs.namespace}';
 
-  static const String _todayUnder = '__rpcs.${DefaultArgs.namespace}';
+  static const String _sharedUnder = '__rpcs.${DefaultArgs.namespace}';
 
   @override
   Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign}) =>
@@ -2536,7 +2537,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     final List<int> ids = [first.reqId];
     final AtRpc? deviceRpc = _deviceRpc;
     final List<String> askedUnder = [
-      deviceRpc == null ? _todayUnder : _deviceUnder,
+      deviceRpc == null ? _sharedUnder : _deviceUnder,
     ];
     final Set<String> couldNotAsk = {};
     Future<void> send(AtRpc rpc, AtRpcReq request, String under) async {
@@ -2556,13 +2557,13 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
             sshnpd.logger.warning(
               'No decision from $_policy under $_deviceUnder after'
               ' ${reAskAfter.inSeconds} s on whether $clientAtsign may'
-              ' connect; asking again under $_todayUnder',
+              ' connect; asking again under $_sharedUnder',
             );
             final AtRpcReq second = AtRpcReq.create(payload);
             ids.add(second.reqId);
             completerMap[second.reqId] = completer;
-            askedUnder.add(_todayUnder);
-            unawaited(send(_rpc, second, _todayUnder));
+            askedUnder.add(_sharedUnder);
+            unawaited(send(_rpc, second, _sharedUnder));
           });
     final Timer giveUp = Timer(giveUpAfter, () {
       if (completer.isCompleted) return;

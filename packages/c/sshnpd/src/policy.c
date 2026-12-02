@@ -214,7 +214,7 @@ int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t r
 }
 
 int policy_report_atkey(atclient_atkey *key, const sshnpd_params *params) {
-  if (sshnpd_device_keeps_today_names(params->device)) {
+  if (sshnpd_device_uses_shared_names(params->device)) {
     return create_shared_key(key, params, "%s.devices.policy", params->device);
   }
   return create_shared_key(key, params, "report.%s.devices.policy", params->device);
@@ -283,7 +283,7 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
                      sshnpd_policy_decision *decision) {
   memset(decision, 0, sizeof(*decision));
 
-  const bool device_named = !sshnpd_device_keeps_today_names(params->device);
+  const bool device_named = !sshnpd_device_uses_shared_names(params->device);
   int64_t req_ids[2];
   size_t asks = 0;
   req_ids[asks] = io->new_req_id();

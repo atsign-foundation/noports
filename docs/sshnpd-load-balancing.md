@@ -56,7 +56,7 @@ Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) ar
 
 ### Logging
 - Successful mutex acquisition: `😎 Will handle {type} request from {client}; acquired mutex {key} and {key}`
-- Failed mutex acquisition: `🤷‍♂️ Will not handle {type} request from {client}; did not acquire session mutex {key} (another sshnpd instance will handle this)`
+- Failed mutex acquisition: `🤷 Will not handle {type} request from {client}; did not acquire session mutex {key} (another sshnpd instance will handle this)`
 - First mutex refused as unauthorized: `Will not handle {type} request from {client}; the atServer refused its session mutex {key} as unauthorized: {error}`
 - Second mutex refused as unauthorized: `Taking the session mutex for device {device} alone: the atServer refuses {key} to this daemon's enrollment as unauthorized`
 - Mutex not taken for another reason: `Will handle {type} request from {client} without session mutex {key}, which could not be taken: {error}`

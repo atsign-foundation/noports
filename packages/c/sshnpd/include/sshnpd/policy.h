@@ -53,7 +53,8 @@ typedef struct {
  *
  * Asks under the device's name, and when no decision has come
  * POLICY_ASK_AGAIN_MS later asks once more, with a new request id, under
- * today's name; a device that keeps today's names asks only there, once. The
+ * the name every device shares; a device that uses the shared names asks
+ * only there, once. The
  * first success, nack or error from the policy service for either request id
  * decides; an ack is logged and changes nothing. Fails closed: with no
  * decision POLICY_WAIT_MS after the first ask, or on a malformed answer, the
@@ -77,7 +78,7 @@ int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t r
 /**
  * @brief Fill key, for the caller to free, with the key the device reports to
  * the policy service as: 'report.<device>.devices.policy.sshnp', or
- * '<device>.devices.policy.sshnp' for a device that keeps today's names.
+ * '<device>.devices.policy.sshnp' for a device that uses the shared names.
  *
  * @return int 0 on success
  */

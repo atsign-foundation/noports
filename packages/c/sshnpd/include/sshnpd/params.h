@@ -57,11 +57,11 @@ typedef struct {
 void apply_default_values_to_sshnpd_params(sshnpd_params *params);
 
 /**
- * @brief Whether a daemon for device keeps the key names every daemon used
- * before its keys carried the device's name: true when the name, compared
+ * @brief Whether a daemon for device leaves the device's name out of its key
+ * names and uses the names every device shares: true when the name, compared
  * lower-cased, holds a '.', starts with "__", or is a label other keys use.
  */
-bool sshnpd_device_keeps_today_names(const char *device);
+bool sshnpd_device_uses_shared_names(const char *device);
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv);
 
 #endif

@@ -180,7 +180,7 @@ static void test_device_named_keys(void) {
   check(report && ask, "7 A narrow daemon uses key names that carry its device's name");
 }
 
-static void test_asks_again_under_today_name(void) {
+static void test_asks_again_under_shared_name(void) {
   fake_init();
   fake_answer(5500, "@p", "success", "", FIRST_REQ_ID + 1, "success", true);
   check_outcome outcome = run_check("pump");
@@ -270,21 +270,21 @@ static void test_first_ask_unsent(void) {
         "when the first ask cannot be sent, then the check fails at once");
 }
 
-static void test_keeps_today_names(void) {
+static void test_uses_shared_names(void) {
   const char *keeps[] = {"a.b",      "__e",        "__rpcs",    "policy",
                          "POLICY",   "logging",    "relays",    "session_mutexes",
                          "profiles", "cached_pks", "policy_v2", "heartbeat"};
   const char *named[] = {"pump", "default", "policyx", "_e", "e__", "relay", "heartbeats", "policy_v3"};
   bool predicate = true;
   for (size_t i = 0; i < sizeof(keeps) / sizeof(keeps[0]); i++) {
-    if (!sshnpd_device_keeps_today_names(keeps[i])) {
-      printf("  %s does not keep today's names\n", keeps[i]);
+    if (!sshnpd_device_uses_shared_names(keeps[i])) {
+      printf("  %s does not use the shared names\n", keeps[i]);
       predicate = false;
     }
   }
   for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
-    if (sshnpd_device_keeps_today_names(named[i])) {
-      printf("  %s keeps today's names\n", named[i]);
+    if (sshnpd_device_uses_shared_names(named[i])) {
+      printf("  %s uses the shared names\n", named[i]);
       predicate = false;
     }
   }
@@ -314,11 +314,11 @@ static void test_keeps_today_names(void) {
 
 int main(void) {
   test_device_named_keys();
-  test_asks_again_under_today_name();
+  test_asks_again_under_shared_name();
   test_first_answer_decides();
   test_refuses_when_unanswered();
   test_first_ask_unsent();
-  test_keeps_today_names();
+  test_uses_shared_names();
   if (failures > 0) {
     printf("%d check(s) failed\n", failures);
     return 1;

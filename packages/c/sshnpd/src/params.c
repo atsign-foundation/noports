@@ -66,7 +66,7 @@ static const char *const labels_other_keys_use[] = {
     "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
 };
 
-bool sshnpd_device_keeps_today_names(const char *device) {
+bool sshnpd_device_uses_shared_names(const char *device) {
   if (strchr(device, '.') != NULL || strncmp(device, "__", 2) == 0) {
     return true;
   }
