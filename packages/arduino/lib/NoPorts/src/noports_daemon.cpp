@@ -21,6 +21,7 @@
 
 #include "noports/noports_daemon.h"
 #include "noports/noports_log.h"
+#include "noports/noports_monitor_filter.h"
 #include <ctype.h>
 #include <stdarg.h>
 #include <sys/time.h>     // gettimeofday() for the policy reqId seed
@@ -58,10 +59,6 @@ extern "C" {
 // DRAM behind megabytes of PSRAM.
 static inline unsigned _internal_free() { return (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
 static inline unsigned _internal_largest() { return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL); }
-
-// Policy-service RPC settings (used in loop(), _startMonitor(), and helpers)
-#define NOPORTS_POLICY_DOMAIN_NS   "auth_checks"
-// ATCLIENT_RPC_NS_RPCS ("__rpcs") is defined in atclient/rpc.h
 
 // Milliseconds since boot; unlike millis() it never wraps
 static int64_t _now_ms() { return esp_timer_get_time() / 1000; }
@@ -987,40 +984,24 @@ bool NoPortsDaemon::_authenticate() {
 // ============================================================================
 
 bool NoPortsDaemon::_startMonitor() {
-  // Build monitor regex.
-  //
-  // The atProtocol monitor command does a substring match against notification
-  // keys — it does NOT interpret '|' as regex alternation.
-  //
-  //   Manager-only mode:
-  //     Inbound NoPorts requests:  "@device:npt_request.<id>.device.sshnp@client"
-  //     → anchor: ".sshnp@"
-  //
-  //   Policy mode:
-  //     Same inbound NoPorts requests plus policy-service RPC responses.
-  //     The Dart AtRpc server sets namespaceAware=false on response keys, so
-  //     the response key received has NO namespace suffix:
-  //       "@device:success.<id>.auth_checks.__rpcs@policy"
-  //     This does NOT contain ".sshnp@".
-  //
-  //     Solution: in policy mode send "monitor\r\n" (no filter) by using an
-  //     empty regex string.  atclient_monitor_start("") → "monitor\r\n"
-  //     which delivers ALL notifications addressed to this atsign.  Since
-  //     the device is a dedicated IoT node the traffic is minimal, so the
-  //     broader filter is safe.
-  //
   const bool policy_mode = (_config.policy_atsign && _config.policy_atsign[0] != '\0');
-  const char *regex = policy_mode ? "" : "." NOPORTS_NS "@";
-  _monitor_regex = (char *)malloc(strlen(regex) + 1);
+  const int regex_len = noports_monitor_filter(nullptr, 0, _config.device_name, NOPORTS_NS,
+                                               policy_mode);
+  if (regex_len < 0) {
+    _setError("Failed to build monitor regex");
+    return false;
+  }
+  _monitor_regex = (char *)malloc((size_t)regex_len + 1);
   if (!_monitor_regex) {
     _setError("Failed to allocate monitor regex");
     return false;
   }
-  strcpy(_monitor_regex, regex);
+  noports_monitor_filter(_monitor_regex, (size_t)regex_len + 1, _config.device_name, NOPORTS_NS,
+                         policy_mode);
 
   NOPORTS_LOGI(TAG, "Starting monitor with regex: '%s' (%s)",
                _monitor_regex,
-               policy_mode ? "policy mode — no filter" : "manager mode");
+               policy_mode ? "policy mode" : "manager mode");
 
   int res = atclient_monitor_start((atclient *)_monitor_ctx, _monitor_regex);
   if (res != 0) {
