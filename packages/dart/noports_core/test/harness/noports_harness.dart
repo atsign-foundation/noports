@@ -59,8 +59,8 @@ class NoPortsHarness {
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
 
-  /// The public records the daemon has asked for over HTTP.
-  late final FakeHttpSurface daemonHttp;
+  /// The public records the last daemon started has asked for over HTTP.
+  late FakeHttpSurface daemonHttp;
 
   /// A [DirectPublicLookup] for [atClient] that finds every atSign on
   /// [surface], with each lookup giving up after [timeout].

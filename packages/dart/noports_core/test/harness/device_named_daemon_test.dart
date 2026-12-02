@@ -407,6 +407,83 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a wide replica and a replica enrolled "sshnp:r" of the daemon'
+      ' for "harness"', () {
+    test('12 A daemon whose enrollment cannot write its device\'s lock'
+        ' declines the session', () async {
+      final harness = newHarness();
+      await harness.startRelay();
+      final echo = await startEchoServer();
+      final replicas = [
+        for (final grants in [
+          wide,
+          const {'sshnp': 'r', 'sshrvd': 'rw'},
+        ])
+          await harness.startDaemon(
+            permitOpen: ['127.0.0.1:${echo.port}'],
+            enrollment: enrollment(harness, grants),
+          ),
+      ];
+      final logs = [for (final replica in replicas) logsOf(replica)];
+      final clientAtClient = await harness.openClient(
+        client,
+        namespace: DefaultArgs.namespace,
+      );
+
+      for (var i = 0; i < 3; i++) {
+        final npt = Npt.create(
+          params: NptParams(
+            clientAtSign: client,
+            sshnpdAtSign: daemon,
+            srvdAtSign: relay,
+            remoteHost: '127.0.0.1',
+            remotePort: echo.port,
+            device: NoPortsHarness.device,
+            localPort: 0,
+            localHost: '127.0.0.1',
+            inline: true,
+            timeout: const Duration(seconds: 30),
+          ),
+          atClient: clientAtClient,
+        );
+        addTearDown(npt.close);
+        final socket = await Socket.connect(
+          InternetAddress.loopbackIPv4,
+          await npt.run(),
+        );
+        addTearDown(socket.destroy);
+        final echoed = Completer<String>();
+        socket.listen((bytes) {
+          if (!echoed.isCompleted) echoed.complete(utf8.decode(bytes));
+        });
+        socket.write('session $i');
+        expect(
+          await echoed.future.timeout(const Duration(seconds: 10)),
+          'session $i',
+        );
+      }
+      await Future.delayed(const Duration(seconds: 2));
+
+      int connectors(List<LogRecord> records) =>
+          records.where((r) => r.message.contains('Started rv')).length;
+      expect(connectors(logs[0]), 3);
+      expect(
+        connectors(logs[1]),
+        0,
+        reason: 'the read-only replica starts no relay connector',
+      );
+      expect(
+        logs[1].where(
+          (r) =>
+              r.level == Level.SHOUT &&
+              r.message.contains('refused its session mutex') &&
+              r.message.contains('as unauthorized'),
+        ),
+        hasLength(3),
+      );
+    }, timeout: long);
+  });
+
   group('Given a narrow daemon run with managers and no policy service', () {
     test(
       '6 A narrow daemon with no policy service needs only its first namespace',
