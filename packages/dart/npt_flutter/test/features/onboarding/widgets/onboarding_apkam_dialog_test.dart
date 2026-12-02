@@ -1126,8 +1126,20 @@ void main() {
         ..app = 'another_app'
         ..device = 'anothermachine';
       final flows = _Flows(pending);
-      await _open(tester, pending, _Keychain(), flows: flows, waiting: false);
+      await _open(
+        tester,
+        pending,
+        _Keychain(),
+        flows: flows,
+        deviceName: () async => throw StateError('no device name to read'),
+        waiting: false,
+      );
 
+      expect(
+        [flows.resumedApp, flows.resumedDevice],
+        [null, null],
+        reason: 'the lookup asks for whichever request the keychain holds',
+      );
       expect(
         find.byKey(const Key('activating')),
         findsOneWidget,
@@ -1394,8 +1406,13 @@ class _Flows extends Fake implements AtsignFlows {
     return onOpen();
   }
 
-  /// Answers the keychain's one pending request whatever [app] and [device]
-  /// say, as `resumeEnrollment` does.
+  /// The app and the device name the lookup for a request to resume asked
+  /// for, or `unasked` until it is made.
+  String? resumedApp = 'unasked';
+  String? resumedDevice = 'unasked';
+
+  /// Records [app] and [device], and answers the keychain's one pending
+  /// request whatever they say, as `resumeEnrollment` does.
   @override
   Future<PendingEnrollment?> resumeEnrollment(
     String atSign, {
@@ -1405,6 +1422,8 @@ class _Flows extends Fake implements AtsignFlows {
     required AtClientPreference preference,
     AtLookUpFactory? lookUps,
   }) {
+    resumedApp = app;
+    resumedDevice = device;
     return resumed ?? Future.value(pending);
   }
 }
@@ -1550,13 +1569,15 @@ class _Dialog {
   NoPortsOnboardingResult? result;
 }
 
-/// Opens the dialog on [pending], with its keys in [keychain] and its verbs
-/// in [flows], and returns once it is [waiting] for the decision.
+/// Opens the dialog on [pending], with its keys in [keychain], its verbs in
+/// [flows] and the platform's device name from [deviceName], and returns once
+/// it is [waiting] for the decision.
 Future<_Dialog> _open(
   WidgetTester tester,
   _Pending pending,
   _Keychain keychain, {
   _Flows? flows,
+  Future<String> Function()? deviceName,
   bool waiting = true,
 }) async {
   final dialog = _Dialog();
@@ -1570,7 +1591,7 @@ Future<_Dialog> _open(
         // ignore: deprecated_member_use
         atClientPreference: AtClientPreference()..hiveStoragePath = 'unused',
         flows: flows ?? _Flows(pending),
-        deviceName: () async => 'test device',
+        deviceName: deviceName ?? () async => 'test device',
         keychain: keychain,
       ),
     ).then((result) {
