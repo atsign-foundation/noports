@@ -260,6 +260,42 @@ void main() {
       ]);
     }, timeout: long);
 
+    test('a daemon logs nothing at warning about its policy service\'s'
+        ' answers and config share', () async {
+      final records = <LogRecord>[];
+      final rootLevel = AtSignLogger.root_level;
+      final handler = AtSignLogger.defaultLoggingHandler;
+      addTearDown(() {
+        AtSignLogger.root_level = rootLevel;
+        AtSignLogger.defaultLoggingHandler = handler;
+      });
+      AtSignLogger.root_level = 'info';
+      AtSignLogger.defaultLoggingHandler = _Capturing(records);
+      final harness = newHarness();
+      await startPolicyService(harness);
+      await harness.startRelay();
+      final echo = await startEchoServer();
+      await startPolicedDaemon(harness, echo.port, wide);
+
+      await runSession(harness, echo.port);
+      await until(() => sent(harness, to: events).isNotEmpty);
+
+      expect(
+        records.where(
+          (r) => r.message.contains('Fetched event logging config'),
+        ),
+        isNotEmpty,
+        reason: 'the daemon\'s own records are captured',
+      );
+      expect(
+        records
+            .where((r) => r.level >= Level.WARNING)
+            .map((r) => r.message)
+            .where((m) => m.contains('names no request this daemon handles')),
+        isEmpty,
+      );
+    }, timeout: long);
+
     test(
       '7 A narrow daemon uses key names that carry its device\'s name',
       () async {

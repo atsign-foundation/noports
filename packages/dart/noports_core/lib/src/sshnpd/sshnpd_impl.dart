@@ -620,9 +620,10 @@ class SshnpdImpl
   bool _isOwnTraffic(AtNotification notification, String messageType) {
     final Atsign? from = canonicalAtsign(notification.from);
     if (from == null) return false;
-    if (policyManagerAtsign != null && from == policyManagerAtsign) {
-      return messageType.endsWith('.auth_checks.__rpcs') ||
-          messageType == 'config.events.logging';
+    if (from == policyManagerAtsign &&
+        (messageType.endsWith('.auth_checks.__rpcs') ||
+            messageType == 'config.events.logging')) {
+      return true;
     }
     return from == deviceAtsign && messageType.endsWith('.events.logging');
   }
@@ -2158,6 +2159,9 @@ class SshnpdImpl
     switch (messageType) {
       case 'config':
         await handlePolicyConfigNotification(notification);
+        break;
+      case 'report' when canonicalAtsign(notification.from) == deviceAtsign:
+        logger.finer('Leaving this daemon\'s own report to its policy service');
         break;
       default:
         logger.warning(

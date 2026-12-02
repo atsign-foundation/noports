@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart';
 import 'package:noports_core/events.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/npt.dart';
@@ -30,6 +32,16 @@ class _Policy implements NPARequestHandler {
         message: allow ? 'allowed' : 'denied',
         permitOpen: allow ? permitOpen : [],
       );
+}
+
+/// Keeps every log record it is handed.
+class _Capturing implements LoggingHandler {
+  _Capturing(this.records);
+
+  final List<LogRecord> records;
+
+  @override
+  void call(LogRecord record) => records.add(record);
 }
 
 void main() {
@@ -275,6 +287,43 @@ void main() {
         containsAll(['requested', 'connected']),
       );
       expect(harness.server.unhandled, isEmpty);
+    });
+
+    test(
+        'when a session runs, then the daemon logs nothing at warning about'
+        ' its own report or events', () async {
+      final records = <LogRecord>[];
+      final rootLevel = AtSignLogger.root_level;
+      final handler = AtSignLogger.defaultLoggingHandler;
+      addTearDown(() {
+        AtSignLogger.root_level = rootLevel;
+        AtSignLogger.defaultLoggingHandler = handler;
+      });
+      AtSignLogger.root_level = 'info';
+      AtSignLogger.defaultLoggingHandler = _Capturing(records);
+
+      await startDaemon();
+      final session = await npt();
+      expect(await roundTrip(await session.run(), 'one atSign'), 'one atSign');
+      await session.close();
+      await settles();
+
+      expect(
+        records.where((r) => r.message.contains('report received from $a')),
+        isNotEmpty,
+        reason: 'the daemon saw its own report',
+      );
+      expect(
+        records
+            .where((r) => r.level >= Level.WARNING)
+            .map((r) => r.message)
+            .where(
+              (m) =>
+                  m.contains('.events.logging from $a, which names no') ||
+                  m.contains('unknown "report" message'),
+            ),
+        isEmpty,
+      );
     });
 
     test(
