@@ -86,16 +86,13 @@ class DockerImage {
     return dockerProcess;
   }
 
-  Future<Process> build({
-    final bool forceOverwriteCache = false,
-    final bool quiet = false,
-  }) async {
+  Future<Process> build({final bool forceOverwriteCache = false}) async {
     if (!(await File(dockerfile).exists())) {
       throw Exception('Dockerfile does not exist: $dockerfile');
     }
     return startCommand(
       'docker',
-      buildArgs(forceOverwriteCache: forceOverwriteCache, quiet: quiet),
+      buildArgs(forceOverwriteCache: forceOverwriteCache),
     );
   }
 
@@ -107,10 +104,7 @@ class DockerImage {
 
   /// The `docker build` arguments for this image, with this directory as the
   /// build context.
-  List<String> buildArgs({
-    final bool forceOverwriteCache = false,
-    final bool quiet = false,
-  }) => [
+  List<String> buildArgs({final bool forceOverwriteCache = false}) => [
     'build',
     '-f',
     dockerfile,
@@ -119,7 +113,7 @@ class DockerImage {
     '--target',
     'runtime',
     if (forceOverwriteCache) '--no-cache',
-    if (quiet) '--quiet',
+    '--progress=plain',
     if (imageType == DockerImageType.release) ...[
       '--build-arg',
       'release=$releaseBuildArg',
