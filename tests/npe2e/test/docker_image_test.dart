@@ -43,6 +43,28 @@ void main() {
       }
     });
 
+    test('a relay promotion is the srvd image it published, by digest', () {
+      final image = dockerImageForVersion(
+        NoPortsVersion.fromLanguageVersionString('d:r5.17.0'),
+      );
+
+      expect(image.imageType, DockerImageType.promoted);
+      expect(
+        image.fullImageName,
+        'atsigncompany/srvd@${promotedSrvdDigests['r5.17.0']}',
+      );
+      expect(image.srvdPath, '/usr/local/at/srvd');
+    });
+
+    test('a relay promotion with no recorded digest is refused', () {
+      expect(
+        () => dockerImageForVersion(
+          NoPortsVersion.fromLanguageVersionString('d:r9.9.9'),
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('current is built from this checkout', () {
       expect(
         dockerImageForVersion(

@@ -7,7 +7,15 @@ enum DockerImageType {
   release, // "v5.9.4", "v5.11.3", "c0.0.1"
   branch, // "trunk", *commithash*
   current, // represents the current code on the machine (latest)
+  promoted, // "r5.17.0": the srvd image a relay promotion published
 }
+
+/// The digest of the `atsigncompany/srvd` image each relay promotion tag
+/// published, so a run pulls exactly what the production relays run.
+const Map<String, String> promotedSrvdDigests = {
+  'r5.17.0':
+      'sha256:fc43234bbc253d0646e5f35cecb7e2988f210659cb87a63812dde644076d4dd4',
+};
 
 class DockerImage {
   final Language language;
@@ -47,6 +55,19 @@ class DockerImage {
     );
   }
 
+  /// The srvd image published by the relay promotion [tag], such as
+  /// `r5.17.0`, pulled by digest. It holds srvd only.
+  factory DockerImage.promoted({required final String tag}) {
+    if (!promotedSrvdDigests.containsKey(tag)) {
+      throw ArgumentError('no srvd digest recorded for promotion $tag');
+    }
+    return DockerImage._(
+      language: Language.dart,
+      imageType: DockerImageType.promoted,
+      tag: tag,
+    );
+  }
+
   factory DockerImage.branch({
     required final Language language,
     required final String branch, // branch name like "trunk" or a commit hash
@@ -63,6 +84,11 @@ class DockerImage {
   String get releaseBuildArg => language == Language.c && tag.startsWith('c')
       ? tag.substring(1)
       : tag;
+
+  /// Where srvd is installed in this image.
+  String get srvdPath => imageType == DockerImageType.promoted
+      ? '/usr/local/at/srvd'
+      : '/usr/local/bin/srvd';
 
   Future<bool> existsOnMachine() async {
     const String executable = 'docker';
@@ -131,5 +157,8 @@ String _getFullImageName({
   required final DockerImageType imageType,
   required final String tag,
 }) {
+  if (imageType == DockerImageType.promoted) {
+    return 'atsigncompany/srvd@${promotedSrvdDigests[tag]}';
+  }
   return 'atsigncompany/noports_npe2e_${language.name}:$tag';
 }

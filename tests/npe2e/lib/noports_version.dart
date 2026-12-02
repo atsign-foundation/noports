@@ -23,7 +23,9 @@ class NoPortsVersion {
 
   // returns '5.9.4', 'current', 'trunk', '0.0.1'
   String getCleanVersionString() {
-    if (version.startsWith('v') || version.startsWith('c')) {
+    if (version.startsWith('v') ||
+        version.startsWith('c') ||
+        version.startsWith('r')) {
       return version.substring(1);
     }
     return version;

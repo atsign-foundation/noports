@@ -215,10 +215,11 @@ List<Future<RelayTestResult> Function()> runNptRelayCaseTests({
     for (final RelayDaemonTarget daemonTarget in environment.daemonTargets) {
       for (final RelayVersionPair relayPair in environment.relayPairs) {
         if (!_hasCurrentVersion(
-          clientVersion,
-          daemonTarget.daemonVersion,
-          relayPair.relayVersion,
-        )) {
+              clientVersion,
+              daemonTarget.daemonVersion,
+              relayPair.relayVersion,
+            ) &&
+            !_isPromotedRelay(context, relayPair.relayVersion)) {
           continue;
         }
         if (!_supportsRelayCase(
@@ -255,6 +256,12 @@ bool _hasCurrentVersion(
   return clientVersion.version == 'current' ||
       daemonVersion.version == 'current' ||
       relayVersion.version == 'current';
+}
+
+bool _isPromotedRelay(RelayTestsContext context, NoPortsVersion relayVersion) {
+  return _dockerImageForVersion(context: context, version: relayVersion)
+          .imageType ==
+      DockerImageType.promoted;
 }
 
 List<_RelayStartPlan> _relayStartPlans({
@@ -656,7 +663,7 @@ Future<DockerInstance> _startSelfRelay({
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(relayApkamKeysFile.path)}';
   final List<String> srvdArgs = [
-    '/usr/local/bin/srvd',
+    dockerImage.srvdPath,
     '-a',
     relayAtsign,
     '-k',
