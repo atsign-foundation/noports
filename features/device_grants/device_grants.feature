@@ -143,8 +143,9 @@ Feature: A device's enrollment covers only its own keys
   Scenario: 6 A narrow daemon with no policy service needs only its first namespace
     Given "pump" enrolled narrow, and run with managers but no policy service
     When a manager starts a session
-    Then the session runs, and every key the atServer accepts from the daemon
-      ends ".pump.sshnp"
+    Then the session runs, and every key the atServer accepts from the daemon,
+      other than the Atsign Protocol's own shared and public keys, ends
+      ".pump.sshnp"
 
   Scenario: 7 A narrow daemon uses key names that carry its device's name
     Given "pump" enrolled narrow, with a policy service and event logging

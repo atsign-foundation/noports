@@ -75,7 +75,7 @@ void main() {
   };
 
   /// The keys of the notifications [to]'s atServer holds from [daemon].
-  /// The atProtocol's own shared-key notifications are left out.
+  /// The Atsign Protocol's own shared-key notifications are left out.
   List<String> sent(NoPortsHarness harness, {required String to}) => [
     for (final n in harness.server[to].received)
       if (n.from == daemon && !n.key.contains(':shared_key@')) n.key,
@@ -394,8 +394,6 @@ void main() {
           for (final to in [client, relay])
             ...sent(harness, to: to).skip(sentBefore[to]!),
         ];
-        // NOTE: the atProtocol's own keys, which every enrollment writes
-        // whatever its namespaces, are not the daemon's.
         final noports = accepted
             .where((k) => !k.contains('shared_key') && !k.contains('publickey'))
             .toList();
