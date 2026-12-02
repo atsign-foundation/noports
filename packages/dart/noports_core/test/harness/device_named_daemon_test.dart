@@ -543,6 +543,53 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a wide daemon for "harness" whose policy service on the new'
+      ' release grants every check', () {
+    test('a client\'s policy decision serves its checks for 20 seconds from'
+        ' its ask, and a later check asks again', () async {
+      final harness = newHarness();
+      await startPolicyService(harness);
+      final echo = await startEchoServer();
+      final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
+      List<String> asks() => sent(
+        harness,
+        to: policy,
+      ).where((k) => k.contains(':request.')).toList();
+      Future<NPAAuthCheckResponse> check() => sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      Future<void> at(Duration since, DateTime started) =>
+          Future.delayed(since - DateTime.now().difference(started));
+
+      final started = DateTime.now();
+      expect((await check()).authorized, isTrue);
+      expect(asks(), hasLength(1));
+
+      await at(const Duration(seconds: 17), started);
+      expect((await check()).authorized, isTrue);
+      expect(
+        asks(),
+        hasLength(1),
+        reason: 'a check within 20 s of the ask shares its decision',
+      );
+
+      await at(const Duration(seconds: 21), started);
+      expect(
+        (sshnpd.authChecker as dynamic).completerMap,
+        isEmpty,
+        reason: 'the end of the window forgets its asks',
+      );
+      expect((await check()).authorized, isTrue);
+      expect(
+        asks(),
+        hasLength(2),
+        reason: 'a check after the window asks the policy service again',
+      );
+    }, timeout: long);
+  });
+
   group('Given a daemon for "harness" that asks a policy service which has'
       ' decided neither ask', () {
     late NoPortsHarness harness;
