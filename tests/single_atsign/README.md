@@ -134,9 +134,9 @@ session ends 30 seconds after it starts, or when its last connection closes if
 that is later, so run `curl` within those 30 seconds.
 
 To compare with the counts in step 6, open a second session the same way about
-20 seconds after the first ends. Sessions less than 15 seconds apart bring
+20 seconds after the first ends. Sessions less than 20 seconds apart bring
 fewer notifications, since the daemon reuses the policy service's answer for
-15 seconds.
+20 seconds.
 
 ## 6. Read the result
 

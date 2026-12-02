@@ -46,7 +46,9 @@ As an alternative to defining a list of managers a policy manager can be used, a
 sshnpd ... -p @alice_policy ...
 ```
 
-The policy manager needs rules for this daemon's atSign. A policy service doesn't answer a daemon it has no rules for, so each of that daemon's checks waits about 10 seconds and is then denied.
+The policy manager needs rules for this daemon's atSign. A policy service doesn't answer a daemon it has no rules for, so each of that daemon's checks waits 15 seconds and is then denied.
+
+The daemon asks under a key named for its device. Upgrade the policy service before the daemon: a policy service on an earlier release does not read that key, so the daemon asks again under today's key 5 seconds later, and each check takes 5 seconds longer.
 
 ### 3. -d, --device
 

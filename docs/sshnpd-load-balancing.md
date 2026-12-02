@@ -15,15 +15,17 @@ A session-based mutex mechanism similar to the one used in srvd.dart has been im
 ## How It Works
 
 ### Mutex Key Generation
-For each session-based request, a mutex key is generated using the pattern:
+For each session-based request, a daemon takes two mutex keys, in this order:
 ```
-{sessionId}.session_mutexes.{namespace}{deviceAtSign}
+{sessionId}.session_mutexes.{device}.sshnp{deviceAtSign}
+{sessionId}.session_mutexes.sshnp{deviceAtSign}
 ```
+The first is named for the device, so an enrollment that covers only the device's own namespace can take it. The second is the one daemons took before they named a lock for their device, so taking it as well keeps an instance on an earlier release from handling the same session. A daemon whose device name enrolling refuses (a name with a dot, a leading `__`, or one of `policy`, `__rpcs`, `logging`, `relays`, `session_mutexes`, `profiles`, `cached_pks`, `policy_v2`, `heartbeat`) takes only the second.
 
 ### Mutex Acquisition
-1. When sshnpd receives a session-based notification (`ssh_request`, `npt_request`, or legacy `sshd`), it takes at_client's server mutex (`tryAcquireServerMutex`) on that key: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
-2. The first sshnpd instance to create the record acquires the mutex and processes the request
-3. Other instances find the record already there and ignore the request. Daemons from earlier releases write the same immutable record, so a group of daemons on mixed releases still lets only one instance handle each session
+1. When sshnpd receives a session-based notification (`ssh_request`, `npt_request`, or legacy `sshd`), it takes at_client's server mutex (`tryAcquireServerMutex`) on each key in turn: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
+2. The first sshnpd instance to create the records acquires the mutex and processes the request
+3. Other instances find a record already there and ignore the request. Daemons from earlier releases write the same immutable record under the second key, so a group of daemons on mixed releases still lets only one instance handle each session. An instance whose enrollment covers only its device's namespace cannot write the second key, so it and an instance on a release before device-named locks share no lock: run every instance of a device on this release before enrolling one of them for its device alone
 4. The mutex key has a TTL of 30 seconds to prevent stale locks
 
 ### Session ID Extraction
@@ -47,15 +49,17 @@ Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) ar
 
 ### Error Handling
 - If the session ID can't be extracted, or isn't a UUID, the request is refused and logged at warning, before the mutex is attempted
-- If the atServer refuses the lock record as unauthorized, because the daemon's enrollment doesn't cover the mutex key, the request isn't handled and the refusal is logged at shout
-- If the mutex can't be taken for any other reason, such as an atServer older than p3.13.0, which doesn't accept `:nc`, the request proceeds and the failure is logged at warning
-- Only a lock record that already exists, or that refusal, makes an instance ignore the request
+- If the atServer refuses the first lock record as unauthorized, because the daemon's enrollment doesn't cover it, the request isn't handled and the refusal is logged at shout
+- If the atServer refuses the second lock record as unauthorized, as it does an enrollment that covers only the device's namespace, the request is handled under the first lock alone, and that is logged at info once for each run of the daemon
+- If a lock can't be taken for any other reason, such as an atServer older than p3.13.0, which doesn't accept `:nc`, the request proceeds and the failure is logged at warning
+- Only a lock record that already exists, or a refusal of the first lock, makes an instance ignore the request
 
 ### Logging
-- Successful mutex acquisition: `😎 Will handle {type} request from {client}; acquired mutex {key}`
-- Failed mutex acquisition: `🤷‍♂️ Will not handle {type} request from {client}; did not acquire session mutex (another sshnpd instance will handle this)`
-- Mutex refused as unauthorized: `Will not handle {type} request from {client}; the atServer refused its session mutex as unauthorized: {error}`
-- Mutex not taken for another reason: `Will handle {type} request from {client} without a session mutex, which could not be taken: {error}`
+- Successful mutex acquisition: `😎 Will handle {type} request from {client}; acquired mutex {key} and {key}`
+- Failed mutex acquisition: `🤷‍♂️ Will not handle {type} request from {client}; did not acquire session mutex {key} (another sshnpd instance will handle this)`
+- First mutex refused as unauthorized: `Will not handle {type} request from {client}; the atServer refused its session mutex {key} as unauthorized: {error}`
+- Second mutex refused as unauthorized: `Taking the session mutex for device {device} alone: the atServer refuses {key} to this daemon's enrollment as unauthorized`
+- Mutex not taken for another reason: `Will handle {type} request from {client} without session mutex {key}, which could not be taken: {error}`
 - Refused request: `Refusing {type} request {notification id} from {client}: its sessionId is missing or not a UUID`
 
 ## Benefits
