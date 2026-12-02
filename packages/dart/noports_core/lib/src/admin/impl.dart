@@ -16,8 +16,6 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
 
   PolicyServiceWithAtClient({required this.atClient});
 
-  final HeartbeatDeviceMismatches _mismatches = HeartbeatDeviceMismatches();
-
   @override
   Future<void> init() async {
     await super.init();
@@ -60,11 +58,6 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
         e['daemon'] = n.from;
         e['payload'] = v;
         e['device'] = heartbeatDeviceName(n.key);
-        if (hasRulesFor(n.from.toAtsign())) {
-          final String? mismatch =
-              _mismatches.report(n.from, e['device'], v['devicename']);
-          if (mismatch != null) logger.warning(mismatch);
-        }
         await onDaemonEvent(jsonEncode(e));
       } catch (e) {
         logger.warning(

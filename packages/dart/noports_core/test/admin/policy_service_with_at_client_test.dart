@@ -241,13 +241,6 @@ void main() {
     });
 
     test("25 np_admin names a heartbeat's device from its key", () async {
-      await deliver(groupChange('7', admins('7')));
-      store.logger.logger.level = Level.ALL;
-      final warnings = <String>[];
-      final sub = store.logger.logger.onRecord
-          .where((r) => r.level == Level.WARNING)
-          .listen((r) => warnings.add(r.message));
-      addTearDown(sub.cancel);
       String names(String device) =>
           jsonEncode({'devicename': device, 'deviceGroupName': ''});
       const report = 'report.pump.devices.policy.sshnp';
@@ -258,22 +251,10 @@ void main() {
       await deliver(
         heartbeat(names('pump'), key: 'report.valve.devices.policy.sshnp'),
       );
-      await deliver(heartbeat(names('valve'), key: report, from: '@stranger'));
 
       expect(
         events.map((e) => e['deviceName']),
-        ['pump', 'pump', 'pump', 'valve', 'pump'],
-      );
-      expect(
-        warnings,
-        [
-          'A heartbeat from @daemon for device "pump" names device "valve" in'
-              ' its payload; showing "pump", as its key names',
-          'A heartbeat from @daemon for device "valve" names device "pump" in'
-              ' its payload; showing "valve", as its key names',
-        ],
-        reason: 'once for @daemon and each device; none for @stranger, which'
-            ' has no rules',
+        ['pump', 'pump', 'pump', 'valve'],
       );
       expect(uncaught, isEmpty);
     });

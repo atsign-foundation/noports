@@ -19,25 +19,24 @@ void main() {
       expect(heartbeatDeviceName('@p:Pump.devices.policy.SSHNP@d'), 'pump');
     });
 
-    test(
-      'when labels come before the device, then only the last one names it',
-      () {
-        expect(
-          heartbeatDeviceName('@p:a.b.pump.devices.policy.sshnp@d'),
-          'pump',
-        );
-      },
-    );
+    test('when labels other than report come before the device, then it names'
+        ' none', () {
+      expect(heartbeatDeviceName('@p:a.b.pump.devices.policy.sshnp@d'), isNull);
+      expect(
+        heartbeatDeviceName('@p:x.report.pump.devices.policy.sshnp@d'),
+        isNull,
+      );
+    });
 
     test(
-      'when another device\'s heartbeat key is spelt inside it, then only the'
-      ' final one names the device',
+      'when another device\'s heartbeat key is spelt inside it, then it names'
+      ' none',
       () {
         expect(
           heartbeatDeviceName(
             '@p:valve.devices.policy.sshnp.pump.devices.policy.sshnp@d',
           ),
-          'pump',
+          isNull,
         );
       },
     );
@@ -53,87 +52,19 @@ void main() {
         isNull,
       );
     });
-  });
 
-  group('Given HeartbeatDeviceMismatches', () {
-    test('when payloads name other devices, then each sender Atsign and device'
-        ' is reported once', () {
-      final mismatches = HeartbeatDeviceMismatches();
-
-      final reports = [
-        mismatches.report('@d', 'pump', 'valve'),
-        mismatches.report('@D', 'pump', 'gate'),
-        mismatches.report('@d', 'valve', 'pump'),
-        mismatches.report('@e', 'pump', 'valve'),
-        mismatches.report('@e', 'pump', 'valve'),
-      ];
-
-      expect(reports.map((r) => r != null), [true, false, true, true, false]);
+    test('when its label is not a valid device name, then it names none', () {
+      expect(heartbeatDeviceName('@p:p.devices.policy.sshnp@d'), isNull);
       expect(
-        reports.first,
-        'A heartbeat from @d for device "pump" names device "valve" in its'
-        ' payload; showing "pump", as its key names',
+        heartbeatDeviceName('@p:${'p' * 37}.devices.policy.sshnp@d'),
+        isNull,
       );
-    });
-
-    test('when a payload names the same device in another case, or none, or the'
-        ' key names none, then nothing is reported', () {
-      final mismatches = HeartbeatDeviceMismatches();
-
-      expect(mismatches.report('@d', 'pump', 'Pump'), isNull);
-      expect(mismatches.report('@d', 'pump', null), isNull);
-      expect(mismatches.report('@d', 'pump', ''), isNull);
-      expect(mismatches.report('@d', null, 'valve'), isNull);
+      expect(heartbeatDeviceName('@p:pu mp.devices.policy.sshnp@d'), isNull);
       expect(
-        mismatches.report('@d', 'pump', 'valve'),
-        isNotNull,
-        reason: 'control: none of those was remembered',
+        heartbeatDeviceName('@p:${'p' * 36}.devices.policy.sshnp@d'),
+        'p' * 36,
+        reason: 'control: 36 characters is a valid device name',
       );
-    });
-
-    test('when a payload\'s name holds control or invisible characters or is'
-        ' long, then the line quotes it on one line and clips it', () {
-      final mismatches = HeartbeatDeviceMismatches();
-
-      final String line = mismatches.report(
-        '@d',
-        'pump',
-        'x"\n2026-12-02 WARNING \u001b[31m\u202e${'y' * 60}',
-      )!;
-
-      expect(line, isNot(contains('\n')));
-      expect(line, isNot(contains('\u001b')));
-      expect(line, isNot(contains('\u202e')));
-      expect(
-        line,
-        contains(
-          r'names device "x\"\n2026-12-02 WARNING \u001b[31m\u202eyyyyyy',
-        ),
-      );
-      expect(line, contains('yyy..." in its payload'));
-    });
-
-    test('when its limit of pairs is reported, then it reports once that it has'
-        ' stopped, and nothing after', () {
-      final mismatches = HeartbeatDeviceMismatches(limit: 2);
-
-      final reports = [
-        for (final device in ['a1', 'a2', 'a3', 'a4'])
-          mismatches.report('@d', device, 'valve'),
-        mismatches.report('@d', 'a1', 'valve'),
-      ];
-
-      expect(reports.take(2), everyElement(startsWith('A heartbeat from')));
-      expect(
-        reports[2],
-        'Not reporting further heartbeats whose payload names another'
-        ' device: 2 Atsign and device pairs are reported already',
-      );
-      expect(reports.skip(3), everyElement(isNull));
-    });
-
-    test('when no limit is given, then it remembers 1,000 pairs', () {
-      expect(HeartbeatDeviceMismatches().limit, 1000);
     });
   });
 }
