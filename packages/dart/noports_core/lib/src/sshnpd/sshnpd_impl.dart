@@ -708,24 +708,15 @@ class SshnpdImpl
     }
 
     final String atSign = atClient.getCurrentAtSign()!;
-    final List<AtKey> mutexKeys;
-    try {
-      mutexKeys = [
-        if (deviceNamed)
-          AtKey.fromString(
-            '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
-          ),
+    final List<AtKey> mutexKeys = [
+      if (deviceNamed)
         AtKey.fromString(
-          '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+          '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
         ),
-      ];
-    } catch (err) {
-      logger.warning(
-        'Will handle $notificationKey request from ${notification.from}'
-        ' without a session mutex, which could not be named: $err',
-      );
-      return true;
-    }
+      AtKey.fromString(
+        '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+      ),
+    ];
     final List<AtKey> held = [];
     for (int i = 0; i < mutexKeys.length; i++) {
       final AtKey mutexKey = mutexKeys[i];
