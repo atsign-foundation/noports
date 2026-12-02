@@ -170,4 +170,48 @@ void main() {
       });
     });
   });
+
+  group('Given NoPorts Desktop watching its policy logs', () {
+    AtNotification heartbeat(String key, String devicename) =>
+        AtNotification.empty()
+          ..from = '@pumps'
+          ..to = '@policy'
+          ..key = '@policy:$key@pumps'
+          ..value = jsonEncode({
+            'devicename': devicename,
+            'deviceGroupName': 'labs',
+            'allowedServices': ['localhost:22'],
+          });
+
+    testWidgets("26 NoPorts Desktop names a heartbeat's device from its key", (
+      tester,
+    ) async {
+      final appLog = await _pumpAppLog(tester);
+      await service.startGlobalMonitoring();
+
+      for (final n in [
+        heartbeat('report.pump.devices.policy.sshnp', 'Pump'),
+        heartbeat('report.pump.devices.policy.sshnp', 'valve'),
+        heartbeat('Pump.devices.policy.sshnp', 'valve'),
+        heartbeat('report.pump.devices.policy.sshnp', 'valve')..value = '{',
+      ]) {
+        expect(notifications.deliver(n), isTrue, reason: n.key);
+      }
+
+      expect(service.logs.map((e) => e.deviceName), [
+        'pump',
+        'pump',
+        'pump',
+        'pump',
+      ]);
+      final mismatches = appLog.logs
+          .map((e) => '${e.loggable}')
+          .where((l) => l.contains('in its payload'));
+      expect(mismatches, hasLength(1), reason: 'once for @pumps and pump');
+      expect(
+        mismatches.single,
+        allOf(contains('@pumps'), contains('pump'), contains('valve')),
+      );
+    });
+  });
 }

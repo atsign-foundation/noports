@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:at_client_flutter/at_client_flutter.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:noports_core/npa.dart'
-    show NPAAuthCheckRequest, NPAAuthCheckResponse;
+    show NPAAuthCheckRequest, NPAAuthCheckResponse, heartbeatDeviceName;
 import 'package:npt_flutter/app.dart';
 
 class PolicyLogEntry {
@@ -27,6 +27,21 @@ class PolicyLogEntry {
     required this.allowedServices,
     this.policyPayload,
   });
+
+  static final Set<(Atsign, String)> _loggedPayloadDevices = {};
+
+  /// Logs, once for each daemon atSign and device, a heartbeat from [from]
+  /// whose payload names [claimed], a device other than [device], the one its
+  /// key names.
+  static void _logPayloadDevice(String from, String? device, Object? claimed) {
+    if (device == null || '${claimed ?? ''}'.toLowerCase() == device) return;
+    if (!_loggedPayloadDevices.add((from.toAtsign(), device))) return;
+    App.log(
+      '[WARNING] A heartbeat from $from for device $device names device'
+              ' "$claimed" in its payload; showing $device, as its key names'
+          .loggable,
+    );
+  }
 
   /// Whether [notification] is a policy service's record of a decision,
   /// rather than a daemon's heartbeat.
@@ -81,10 +96,13 @@ class PolicyLogEntry {
         }
       }
     } else {
+      final String? keyDevice = heartbeatDeviceName(notification.key);
+      deviceName = keyDevice ?? '';
       if (notification.value != null && notification.value!.isNotEmpty) {
         try {
           final Map<String, dynamic> data = jsonDecode(notification.value!);
-          deviceName = data['devicename'] ?? 'unknown';
+          deviceName = keyDevice ?? data['devicename'] ?? 'unknown';
+          _logPayloadDevice(notification.from, keyDevice, data['devicename']);
           deviceGroup = data['deviceGroupName'] ?? '';
           if (data['allowedServices'] != null &&
               data['allowedServices'] is List) {
@@ -98,11 +116,6 @@ class PolicyLogEntry {
             '[ERROR] PolicyLogEntry.fromNotification: Failed to parse device log payload: $e'
                 .loggable,
           );
-          final keyParts = notification.key.split(':');
-          if (keyParts.length > 1) {
-            final devicePart = keyParts[1].split('.devices.policy.sshnp')[0];
-            deviceName = devicePart;
-          }
           allowedServices = 'Parse error: ${e.toString()}';
         }
       }
