@@ -25,7 +25,7 @@ Feature: A device's enrollment covers only its own keys
   - Replay: nothing new. Policy checks keep their request ids and request
     lock, now kept apart by who asked, the namespace and the id; the relay
     takes only the first logging config for a session, as today.
-  - Denial of service: scenarios 9, 12, 13, 16, 17.
+  - Denial of service: scenarios 9, 12, 13, 16, 17, 25, 26.
   - Races: scenarios 8, 11, 12, 21. A relay lists only "sshrvd" until it has
     read its own enrollment, so for a session asked for in that window a
     narrow daemon is told "sshrvd" alone (scenario 23).
@@ -224,20 +224,23 @@ Feature: A device's enrollment covers only its own keys
 
   # Heartbeat readers
 
-  @forgery
+  @forgery @dos
   Scenario: 25 np_admin names a heartbeat's device from its key
     Given np_admin's policy service
     When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
       or as "Pump.devices.policy.sshnp", whatever device its payload names
     Then its daemon event names the device "pump"
     And when the payload names another device, it logs a warning naming
-      both, once for that Atsign and device
+      both, once for that Atsign and device, for an Atsign it has rules for
+      and up to 1,000 Atsign and device pairs, then logs once that it has
+      stopped
 
-  @forgery
+  @forgery @dos
   Scenario: 26 NoPorts Desktop names a heartbeat's device from its key
     Given NoPorts Desktop watching its policy logs
     When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
       or as "Pump.devices.policy.sshnp", whatever device its payload names
     Then its log entry names the device "pump"
     And when the payload names another device, it logs that, naming both,
-      once for that Atsign and device
+      once for that Atsign and device, up to 1,000 Atsign and device pairs,
+      then logs once that it has stopped
