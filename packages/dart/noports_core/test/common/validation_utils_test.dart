@@ -57,4 +57,54 @@ void main() {
       );
     });
   });
+
+  group('reservedDeviceNameRule', () {
+    test('a name with a dot breaks the rule against dots', () {
+      expect(reservedDeviceNameRule('a.b'), contains('"."'));
+    });
+
+    test('a name starting "__" breaks the rule against a leading "__"', () {
+      for (final name in ['__e', '__rpcs', '__x', '__']) {
+        expect(reservedDeviceNameRule(name), contains('"__"'), reason: name);
+      }
+    });
+
+    test('each label NoPorts keys use is refused, in any case', () {
+      for (final name in [
+        'policy',
+        'logging',
+        'relays',
+        'session_mutexes',
+        'profiles',
+        'cached_pks',
+        'policy_v2',
+        'heartbeat',
+        'RELAYS',
+        'Policy',
+      ]) {
+        expect(
+          reservedDeviceNameRule(name),
+          contains('"${name.toLowerCase()}"'),
+          reason: name,
+        );
+      }
+    });
+
+    test('any other name breaks no rule', () {
+      for (final name in [
+        'pump',
+        'valve',
+        'relay',
+        'policies',
+        'mypolicy',
+        '_x',
+        'a_b',
+        'a__b',
+        'harness',
+        'default',
+      ]) {
+        expect(reservedDeviceNameRule(name), isNull, reason: name);
+      }
+    });
+  });
 }
