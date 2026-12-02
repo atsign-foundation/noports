@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define LOGGER_TAG "sshnpd - params"
 #define default_permitopen "localhost:22,localhost:3389"
@@ -59,6 +60,22 @@ static int append_sshpublickey_permissions(struct argparse *self, const struct a
     part = comma != NULL ? comma + 1 : NULL;
   }
   return 0;
+}
+
+static const char *const labels_other_keys_use[] = {
+    "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
+};
+
+bool sshnpd_device_keeps_today_names(const char *device) {
+  if (strchr(device, '.') != NULL || strncmp(device, "__", 2) == 0) {
+    return true;
+  }
+  for (size_t i = 0; i < sizeof(labels_other_keys_use) / sizeof(labels_other_keys_use[0]); i++) {
+    if (strcasecmp(device, labels_other_keys_use[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
