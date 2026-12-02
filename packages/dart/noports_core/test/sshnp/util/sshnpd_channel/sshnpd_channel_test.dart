@@ -6,6 +6,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/src/client/remote_secondary.dart';
 import 'package:at_commons/at_builders.dart';
 import 'package:at_utils/at_logger.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/src/common/features.dart';
 import 'package:noports_core/sshnp_foundation.dart';
@@ -402,6 +403,23 @@ void main() {
           reason: "a stranger's heartbeat neither answers nor fails the ping",
         );
         expect(uncaught, isEmpty, reason: 'no error escapes the ping');
+      });
+    });
+    group('Given a client on the new release, and a daemon that does not'
+        ' respond', () {
+      test("35 A client waits 25 seconds for a daemon's response", () {
+        fakeAsync((async) {
+          var reported = false;
+          stubbedSshnpdChannel.waitForDaemonResponse().then(
+            (_) => reported = true,
+          );
+
+          async.elapse(const Duration(milliseconds: 24999));
+          expect(reported, isFalse);
+          async.elapse(const Duration(milliseconds: 1));
+          expect(reported, isTrue);
+          expect(stubbedSshnpdChannel.sshnpdAck, SshnpdAck.notAcknowledged);
+        });
       });
     });
     group('handleSshnpdResponses', () {
