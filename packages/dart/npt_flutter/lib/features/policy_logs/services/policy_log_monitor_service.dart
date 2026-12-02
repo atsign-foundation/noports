@@ -4,11 +4,7 @@ import 'dart:convert';
 import 'package:at_client_flutter/at_client_flutter.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:noports_core/npa.dart'
-    show
-        HeartbeatDeviceMismatches,
-        NPAAuthCheckRequest,
-        NPAAuthCheckResponse,
-        heartbeatDeviceName;
+    show NPAAuthCheckRequest, NPAAuthCheckResponse, heartbeatDeviceName;
 import 'package:npt_flutter/app.dart';
 
 class PolicyLogEntry {
@@ -21,10 +17,6 @@ class PolicyLogEntry {
   final String allowedServices;
   final String? policyPayload;
 
-  /// The device a heartbeat's payload names, which is not shown:
-  /// [deviceName] is the one its key names.
-  final String? payloadDeviceName;
-
   PolicyLogEntry({
     required this.timestamp,
     required this.fromAtsign,
@@ -34,7 +26,6 @@ class PolicyLogEntry {
     required this.deviceGroup,
     required this.allowedServices,
     this.policyPayload,
-    this.payloadDeviceName,
   });
 
   /// Whether [notification] is a policy service's record of a decision,
@@ -52,7 +43,6 @@ class PolicyLogEntry {
     String allowedServices = '';
     String type = 'heartbeat';
     String? policyPayload;
-    String? payloadDeviceName;
 
     if (isPolicyLog(notification)) {
       type = 'policy request';
@@ -95,7 +85,6 @@ class PolicyLogEntry {
       if (notification.value != null && notification.value!.isNotEmpty) {
         try {
           final Map<String, dynamic> data = jsonDecode(notification.value!);
-          payloadDeviceName = data['devicename']?.toString();
           deviceGroup = data['deviceGroupName'] ?? '';
           if (data['allowedServices'] != null &&
               data['allowedServices'] is List) {
@@ -123,20 +112,9 @@ class PolicyLogEntry {
       deviceGroup: deviceGroup,
       allowedServices: allowedServices,
       policyPayload: policyPayload,
-      payloadDeviceName: payloadDeviceName,
     );
   }
 }
-
-/// [device] as a pattern matching it in any case, for a subscription regex.
-String _anyCase(String device) => device
-    .split('')
-    .map(
-      (c) => c.toLowerCase() == c.toUpperCase()
-          ? RegExp.escape(c)
-          : '[${c.toLowerCase()}${c.toUpperCase()}]',
-    )
-    .join();
 
 class PolicyLogMonitorService {
   static PolicyLogMonitorService? _instance;
@@ -145,7 +123,6 @@ class PolicyLogMonitorService {
   final StreamController<PolicyLogEntry> _logStreamController =
       StreamController<PolicyLogEntry>.broadcast();
   final List<PolicyLogEntry> _logs = [];
-  final HeartbeatDeviceMismatches _mismatches = HeartbeatDeviceMismatches();
   bool _isMonitoring = false;
 
   static PolicyLogMonitorService getInstance() {
@@ -179,10 +156,7 @@ class PolicyLogMonitorService {
       final AtClient atClient = _client;
 
       final deviceRegexParts = deviceNames
-          .map(
-            (device) =>
-                '(?:^|[.:])${_anyCase(device)}\\.devices\\.policy\\.sshnp@',
-          )
+          .map((device) => '$device\\.devices\\.policy\\.sshnp')
           .toList();
       final deviceRegex = deviceRegexParts.isNotEmpty
           ? '(${deviceRegexParts.join('|')})'
@@ -289,12 +263,6 @@ class PolicyLogMonitorService {
       return;
     }
     final logEntry = PolicyLogEntry.fromNotification(notification);
-    final String? mismatch = _mismatches.report(
-      notification.from,
-      heartbeatDeviceName(notification.key),
-      logEntry.payloadDeviceName,
-    );
-    if (mismatch != null) App.log('[WARNING] $mismatch'.loggable);
     _logs.insert(0, logEntry);
 
     if (_logs.length > 100) {
