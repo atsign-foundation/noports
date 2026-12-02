@@ -71,7 +71,9 @@ Feature: A device's enrollment covers only its own keys
     ask can decide after the second is sent; it comes from the same policy
     Atsign, which decides either way. An answer to an earlier check names an
     id the daemon has forgotten, as today. The relay takes only the first
-    logging config for a session, as today.
+    logging config for a session, as today. A replayed report makes the
+    policy service share an events config again at most once every 12
+    hours for each Atsign and device.
   - Denial of service: any Atsign can send a daemon a request and cause a
     policy check, as today. A check that has no decision after 5 seconds
     sends one more ask, and never a third, and gives up 15 seconds after
@@ -88,7 +90,12 @@ Feature: A device's enrollment covers only its own keys
     15. Nothing bounds how many different Atsigns ask, as today. A narrow
     daemon makes one refused lock write for each session, logged once
     (scenario 31), and one refused ask for each check that has no decision
-    after 5 seconds. Scenarios 12, 13, 16, 17, 33.
+    after 5 seconds. Scenarios 12, 13, 16, 17, 33. The policy service
+    shares an events config only on a report from an Atsign it has rules
+    for, again at most once every 12 hours for each Atsign and device, and
+    for at most 1,000 devices per Atsign (scenario 17), so its writes are
+    bounded by the Atsigns it has rules for, times their devices, times two
+    a day.
   - Races: scenarios 11, 12, 21, 30, 31, 34. A narrow daemon and a replica
     on an older release share no lock, since the first cannot write today's
     and the second does not take the device's, so both may handle one
@@ -97,7 +104,12 @@ Feature: A device's enrollment covers only its own keys
     a check's wait ends inside the lock's 30 seconds, so a slower replica
     still finds the lock held. The second ask races the answer to the
     first: whichever answer comes first decides, and both come from the
-    policy Atsign.
+    policy Atsign. A report that comes while an events config share is under
+    way finds that share's time already set, so one share serves both; a
+    share that fails puts the earlier time back, so the next report tries
+    again. An events config expires 24 hours after it is shared and is
+    shared again after 12, which leaves room for the two atServers' clocks
+    to differ (scenario 32).
 
   # Enrolling a device
 
@@ -342,7 +354,9 @@ Feature: A device's enrollment covers only its own keys
   Scenario: 32 A daemon behind an older policy service sends no events
     Given a daemon for "pump" on the new release
     And a policy service on a release before this one, with event logging
-    When the daemon's report asks for an event logging config
+    And no policy service on this release has shared
+      "config.events.logging.pump.sshnp" with the daemon in the last 24 hours
+    When the daemon starts, and its report asks for an event logging config
     Then the policy service shares only "config.events.logging.sshnp"
     And the daemon, finding no "config.events.logging.pump.sshnp", sends no
       events and no logging config to any relay, and says once, at info,

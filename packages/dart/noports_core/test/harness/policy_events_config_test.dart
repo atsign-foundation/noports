@@ -48,6 +48,7 @@ class _GatedShares extends NPAImpl {
     required AtEventConfig config,
     required List<Atsign> atSigns,
     required String namespace,
+    Duration? ttl,
   }) async {
     namespaces.add(namespace);
     await gate.future;
@@ -84,8 +85,10 @@ void main() {
 
     late NoPortsHarness harness;
     late NPAImpl npa;
+    late DateTime now;
 
     setUp(() async {
+      now = DateTime.utc(2026, 12, 2, 9);
       harness = NoPortsHarness.create(
         atSigns: {policy, daemon, other, second, events},
       );
@@ -112,6 +115,7 @@ void main() {
         handler: _Rules({daemon.toAtsign(), second.toAtsign()}),
         eventLoggingAtsign: events.toAtsign(),
         deviceConfigsPerAtsign: 2,
+        now: () => now,
       );
       await npa.run();
     });
@@ -216,6 +220,73 @@ void main() {
         ),
         hasLength(2),
         reason: 'each Atsign that reaches its limit is logged once',
+      );
+    });
+
+    test('both events configs it shares expire after 24 hours', () async {
+      await reportFrom('pump', needsConfig: true);
+
+      for (final namespace in [
+        DefaultArgs.eventLoggingNamespace,
+        'events.logging.pump.sshnp',
+      ]) {
+        final record = harness.server[policy].recordAt(
+          '$daemon:config.$namespace$policy',
+        );
+        expect(record, isNotNull, reason: namespace);
+        expect(record!.metadata['ttl'], 24 * 60 * 60 * 1000, reason: namespace);
+        expect(record.metadata['ttr'], -1, reason: namespace);
+      }
+    });
+
+    test('a report shares each config again once its last share is more than'
+        ' 12 hours old, and not before', () async {
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 1);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      now = now.add(const Duration(hours: 12));
+      await reportFrom('pump', needsConfig: true);
+      expect(
+        sharesIn(DefaultArgs.eventLoggingNamespace),
+        1,
+        reason: 'exactly 12 hours is not more than 12',
+      );
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      now = now.add(const Duration(milliseconds: 1));
+      await reportFrom('pump', needsConfig: false);
+      expect(
+        sharesIn(DefaultArgs.eventLoggingNamespace),
+        2,
+        reason: 'any report renews a share more than 12 hours old',
+      );
+      expect(sharesIn('events.logging.pump.sshnp'), 2);
+      expect(
+        sharesIn('events.logging.meter.sshnp'),
+        0,
+        reason: 'a device never shared still needs a report that asks',
+      );
+
+      now = now.add(const Duration(hours: 1));
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 2);
+      expect(sharesIn('events.logging.pump.sshnp'), 2);
+    });
+
+    test('a device shared again does not count toward the device limit',
+        () async {
+      await reportFrom('pump', needsConfig: true);
+      await reportFrom('valve', needsConfig: true);
+      now = now.add(const Duration(hours: 13));
+      await reportFrom('pump', needsConfig: false);
+
+      expect(sharesIn('events.logging.pump.sshnp'), 2);
+      expect(
+        logs.records.where(
+          (r) => r.message.contains('Not sharing an events config'),
+        ),
+        isEmpty,
       );
     });
 

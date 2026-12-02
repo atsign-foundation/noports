@@ -771,17 +771,24 @@ void main() {
   });
 
   group('Given a daemon for "harness" and a policy service on a release'
-      ' before this one, with event logging', () {
-    test(
-      '32 A daemon behind an older policy service sends no events',
-      () async {
-        final harness = newHarness();
-        final listener = AtEventListenerService(
-          atClient: await harness.openClient(
-            policy,
-            namespace: DefaultArgs.namespace,
-          ),
-        );
+      ' before this one, with event logging, and no policy service on this'
+      ' release has shared "config.events.logging.harness.sshnp" with the'
+      ' daemon within its ttl', () {
+    /// [policy] shares an events config with [daemon] in each of
+    /// [namespaces], as a policy service does, the last expiring after
+    /// [ttl].
+    Future<void> share(
+      NoPortsHarness harness,
+      List<String> namespaces, {
+      required Duration ttl,
+    }) async {
+      final listener = AtEventListenerService(
+        atClient: await harness.openClient(
+          policy,
+          namespace: DefaultArgs.namespace,
+        ),
+      );
+      for (final namespace in namespaces) {
         await listener.shareEventLoggingConfigWithAtsigns(
           config: AtEventConfig(
             atSign: events.toAtsign(),
@@ -789,8 +796,37 @@ void main() {
             ttln: 60000,
           ),
           atSigns: [daemon.toAtsign()],
-          namespace: DefaultArgs.eventLoggingNamespace,
+          namespace: namespace,
+          ttl: namespace == namespaces.last ? ttl : null,
         );
+      }
+    }
+
+    test('a daemon still finds a device config this release shared within its'
+        ' ttl', () async {
+      final harness = newHarness();
+      await share(harness, [
+        DefaultArgs.eventLoggingNamespace,
+        DefaultArgs.deviceEventLoggingNamespace(NoPortsHarness.device),
+      ], ttl: const Duration(minutes: 1));
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        policyAtSign: policy,
+        enrollment: enrollment(harness, wide),
+      );
+      await until(() => sshnpd.elc != null);
+      expect(sshnpd.elc, isNotNull);
+    }, timeout: long);
+
+    test(
+      '32 A daemon behind an older policy service sends no events',
+      () async {
+        final harness = newHarness();
+        await share(harness, [
+          DefaultArgs.eventLoggingNamespace,
+          DefaultArgs.deviceEventLoggingNamespace(NoPortsHarness.device),
+        ], ttl: const Duration(seconds: 1));
+        await Future.delayed(const Duration(seconds: 2));
         await harness.startRelay();
         final echo = await startEchoServer();
         final records = <LogRecord>[];

@@ -69,17 +69,20 @@ mixin AtEventListener on AtClientBindings {
   }
 
   /// namespace like `events.logging.sshnp` will result in the config being
-  /// shared as `@bob:config.events.logging.sshnp@alice` etc
+  /// shared as `@bob:config.events.logging.sshnp@alice` etc, expiring after
+  /// [ttl] when given, and the recipient's cached copy with it.
   Future<void> shareEventLoggingConfigWithAtsigns({
     required AtEventConfig config,
     required List<Atsign> atSigns,
     required String namespace,
+    Duration? ttl,
   }) async {
     for (final theirAtsign in atSigns) {
       logger.info('Sharing EventLoggingConfig $config with $theirAtsign');
       AtKey key = AtKey.fromString('$theirAtsign:config.$namespace$myAtsign')
         ..metadata.ttr = -1
         ..metadata.ccd = true;
+      if (ttl != null) key.metadata.ttl = ttl.inMilliseconds;
       await atClient.put(
         key,
         jsonEncode(config.toJson()),
