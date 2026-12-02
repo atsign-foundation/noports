@@ -31,18 +31,21 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 <!-- pyml disable-num-lines 5 md013-->
 | Device | Chip | Connectivity | UI | Package |
 |---|---|---|---|---|
-| **CYD** (ESP32-2432S028R / v2) | ESP32 | WiFi | 2.8" touchscreen | `NoPorts_CYD` |
 | **Freenove FNK0104** (CYD S3) | ESP32-S3 | WiFi | 2.8" touchscreen | `NoPorts_CYD` |
 | **Elecrow CrowPanel Advance 7.0** | ESP32-S3 | WiFi | 7" 800x480 touchscreen | `NoPorts_CYD` |
 | **M5Stack Unit PoE-P4** | ESP32-P4 | Fast Ethernet (10/100) + PoE | Web UI | `NoPorts_PoE` |
 
 ### CYD — Cheap Yellow Display
 
-The
-[ESP32-2432S028R](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display)
-is an inexpensive (~$15) ESP32 board with a built-in 2.8" ILI9341 TFT
-touchscreen. It provides a full onboard UI for WiFi setup, atSign enrollment,
-and a live dashboard showing tunnel activity and system stats.
+The Freenove FNK0104 is an ESP32-S3 take on the
+[Cheap Yellow Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display):
+an inexpensive board with a built-in 2.8" TFT touchscreen. It provides a full
+onboard UI for WiFi setup, atSign enrollment, and a live dashboard showing
+tunnel activity and system stats.
+
+The original CYD (ESP32-2432S028R and its v2: ESP32, 4 MB flash, no PSRAM) is
+no longer supported. TLS 1.3 needs more RAM than those boards have; see the
+[NoPorts_CYD README](packages/NoPorts_CYD/README.md).
 
 ### M5Stack Unit PoE-P4
 
@@ -87,7 +90,7 @@ noports/packages/arduino/
 <!-- pyml disable-num-lines 4 md013-->
 | Package | Target hardware | Description |
 |---|---|---|
-| **[NoPorts_CYD](packages/NoPorts_CYD/)** | ESP32-2432S028R, ESP32-S3 CYD variants, Elecrow CrowPanel Advance 7.0 | Touchscreen UI — WiFi setup, enrollment, live dashboard. |
+| **[NoPorts_CYD](packages/NoPorts_CYD/)** | Freenove FNK0104 (ESP32-S3 CYD), Elecrow CrowPanel Advance 7.0 | Touchscreen UI — WiFi setup, enrollment, live dashboard. |
 | **[NoPorts_PoE](packages/NoPorts_PoE/)** | M5Stack Unit PoE-P4 (ESP32-P4) | Headless daemon with web UI. Connects over Fast Ethernet (10/100), powered by PoE. |
 
 ---

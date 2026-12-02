@@ -56,6 +56,8 @@ WORKDIR /build
 # ---------------------------------------------------------------------------
 COPY packages/NoPorts_PoE/platformio.ini      packages/NoPorts_PoE/platformio.ini
 COPY packages/NoPorts_PoE/partitions_16mb.csv packages/NoPorts_PoE/partitions_16mb.csv
+# The post-build check platformio.ini names (extra_scripts)
+COPY tools/check_tls13.py tools/check_tls13.py
 
 # Stub so lib_extra_dirs (../../lib) resolves during pkg install without
 # copying the full library yet (keeps this expensive layer cached).
