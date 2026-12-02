@@ -1401,8 +1401,8 @@ class _Flows extends Fake implements AtsignFlows {
   String? resumedApp;
   String? resumedDevice;
 
-  /// Finds nothing when [app] or [device] is given and differs from the name
-  /// e1 is filed under in [_pendingKeys], as `resumeEnrollment` matches them.
+  /// Records [app] and [device], and answers the keychain's one pending
+  /// request whatever they say, as `resumeEnrollment` does.
   @override
   Future<PendingEnrollment?> resumeEnrollment(
     String atSign, {
@@ -1414,11 +1414,6 @@ class _Flows extends Fake implements AtsignFlows {
   }) {
     resumedApp = app;
     resumedDevice = device;
-    final filed = _pendingKeys().enrollmentInfo('e1');
-    if ((app != null && app != filed?.appName) ||
-        (device != null && device != filed?.deviceName)) {
-      return Future.value(null);
-    }
     return resumed ?? Future.value(pending);
   }
 }

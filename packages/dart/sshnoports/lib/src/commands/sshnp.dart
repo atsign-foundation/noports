@@ -177,6 +177,7 @@ Future<void> main(List<String> args) async {
           rootDomain: params.rootDomain,
           storagePath: storageDir!.path,
           namespace: DefaultArgs.namespace,
+          appName: 'atsc.sshnp',
           atServiceFactory: ServiceFactoryWithNoOpSyncService(),
         ),
         sshClient:

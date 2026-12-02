@@ -12,6 +12,7 @@ import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/utils.dart';
 
 // local packages
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/print_version.dart';
 
 const String _description =
@@ -90,7 +91,12 @@ Future<void> main(List<String> args) async {
           .split(',')
           .map((s) => s.toAtsign())
           .toList();
-      CLIBase cliBase = await CLIBase.fromCommandLineArgs(args, parser: parser);
+      CLIBase cliBase = await CLIBase.fromCommandLineArgs(
+        args,
+        parser: parser,
+        preference: AtClientPreference()
+          ..atClientParticulars = cliParticulars('atsc.npevents'),
+      );
 
       AtEventListenerService svc =
           AtEventListenerService(atClient: cliBase.atClient);
@@ -119,6 +125,9 @@ Future<void> main(List<String> args) async {
       if (verboseLogging) {
         stderr.writeln('\nStack Trace: $stackTrace');
       }
+      exitProgram(exitCode: 1);
+    } on AtKeysUnusableException {
+      // NOTE CLIBase.init has already said why on stderr
       exitProgram(exitCode: 1);
     } catch (error, stackTrace) {
       stderr.writeln('\nError : $error');

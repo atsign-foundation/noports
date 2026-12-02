@@ -89,7 +89,7 @@ Future<AtClient> _openSharerClient({
   final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
   final AtClientPreference preference = AtClientPreference()
     ..namespace = _primingNamespace
-    ..fetchOfflineNotifications = false
+    ..notificationReplay = const NotificationReplay.connect()
     ..rootDomain = parsedRootDomain.rootDomain
     ..rootPort = parsedRootDomain.rootPort;
   final String keysFilePath = path.join(
@@ -108,7 +108,7 @@ Future<AtClient> _openSharerClient({
             storagePath: storageDirectory.path,
             closedByClient: true,
           ),
-          lookUps: lookUpsFor(preference.rootDomain),
+          lookUps: secureSocketLookUps(),
           secondaryAddressFinder: CacheableSecondaryAddressFinder(
             preference.rootDomain,
             preference.rootPort,
