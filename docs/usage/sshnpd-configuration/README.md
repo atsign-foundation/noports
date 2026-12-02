@@ -50,6 +50,8 @@ The policy manager needs rules for this daemon's atSign. A policy service doesn'
 
 The daemon asks under a key named for its device. Upgrade the policy service before the daemon: a policy service on an earlier release does not read that key, so the daemon asks again under today's key 5 seconds later, and each check takes 5 seconds longer.
 
+A policy service with event logging shares its events config with the daemon, and the daemon sends events only once it has one. Each config the policy service shares expires after 24 hours, and the policy service shares it again when the daemon reports in and its last share is more than 12 hours old. So a daemon started more than 24 hours after a policy service on this release last shared its config, for example after the policy service went back to an earlier release, finds none and sends no events. A daemon that already holds a config keeps it until it restarts.
+
 ### 3. -d, --device
 
 The device name. This is used to associate multiple devices with the same atSign. By default the value is `default` so unless you want that as the device name you will need to include this parameter. For example:
