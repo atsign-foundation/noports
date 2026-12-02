@@ -46,11 +46,11 @@ As an alternative to defining a list of managers a policy manager can be used, a
 sshnpd ... -p @alice_policy ...
 ```
 
-The policy manager needs rules for this daemon's atSign. A policy service doesn't answer a daemon it has no rules for, so each of that daemon's checks waits 15 seconds and is then denied.
+The policy manager needs rules for this daemon's Atsign. A policy service doesn't answer a daemon it has no rules for, so each of that daemon's checks waits 15 seconds and is then denied.
 
-The daemon asks under a key named for its device. Upgrade the policy service before the daemon: a policy service on an earlier release does not read that key, so the daemon asks again under today's key 5 seconds later, and each check takes 5 seconds longer.
+The daemon asks under a key named for its device. Upgrade the policy service before the daemon: a policy service on an earlier release does not read that key, so the daemon asks again 5 seconds later under the key every device shares, and each check takes 5 seconds longer.
 
-A policy service with event logging shares its events config with the daemon, and the daemon sends events only once it has one. Each config the policy service shares expires after 24 hours, and the policy service shares it again when the daemon reports in and its last share is more than 12 hours old. So a daemon started more than 24 hours after a policy service on this release last shared its config, for example after the policy service went back to an earlier release, finds none and sends no events. A daemon that already holds a config keeps it until it restarts.
+A policy service with event logging shares its events config with the daemon, and the daemon sends events only once it has one. Each config the policy service shares expires after 24 hours, and the policy service shares it again when the daemon reports in and its last share is more than 12 hours old. So a daemon started more than 24 hours after its policy service last shared a config, for example after the policy service went back to an earlier release, finds none and sends no events. A daemon that already holds a config keeps it until it restarts.
 
 ### 3. -d, --device
 
