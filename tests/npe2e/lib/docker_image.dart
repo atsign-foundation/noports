@@ -80,14 +80,11 @@ class DockerImage {
     return dockerProcess;
   }
 
-  Future<Process> build({
-    final bool forceOverwriteCache = false,
-    final bool quiet = false,
-  }) async {
+  Future<Process> build({final bool forceOverwriteCache = false}) async {
     // sudo docker build \
     //  -f $dockerfile \
     //  -t $tag \
-    //  --quiet \
+    //  --progress=plain \
     //  ?--no-cache \
     //  ?--build-arg release=v5.9.4 \
     // --target runtime \
@@ -113,9 +110,7 @@ class DockerImage {
     if (forceOverwriteCache) {
       args.add('--no-cache');
     }
-    if (quiet) {
-      args.add('--quiet');
-    }
+    args.add('--progress=plain');
     if (imageType == DockerImageType.release) {
       args.add('--build-arg');
       args.add('release=$tag');
