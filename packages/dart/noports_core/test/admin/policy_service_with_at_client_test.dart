@@ -241,29 +241,55 @@ void main() {
     });
 
     test("25 np_admin names a heartbeat's device from its key", () async {
+      await deliver(groupChange('7', admins('7')));
       store.logger.logger.level = Level.ALL;
       final warnings = <String>[];
       final sub = store.logger.logger.onRecord
           .where((r) => r.level == Level.WARNING)
           .listen((r) => warnings.add(r.message));
       addTearDown(sub.cancel);
-      final valve = jsonEncode({'devicename': 'valve', 'deviceGroupName': ''});
+      String names(String device) =>
+          jsonEncode({'devicename': device, 'deviceGroupName': ''});
+      const report = 'report.pump.devices.policy.sshnp';
 
+      await deliver(heartbeat(names('Pump'), key: report));
+      await deliver(heartbeat(names('valve'), key: report));
+      await deliver(heartbeat(names('valve'), key: 'Pump.devices.policy.sshnp'));
+      await deliver(
+        heartbeat(names('pump'), key: 'report.valve.devices.policy.sshnp'),
+      );
+      await deliver(heartbeat(names('valve'), key: report, from: '@stranger'));
+
+      expect(
+        events.map((e) => e['deviceName']),
+        ['pump', 'pump', 'pump', 'valve', 'pump'],
+      );
+      expect(
+        warnings,
+        [
+          'A heartbeat from @daemon for device "pump" names device "valve" in'
+              ' its payload; showing "pump", as its key names',
+          'A heartbeat from @daemon for device "valve" names device "pump" in'
+              ' its payload; showing "valve", as its key names',
+        ],
+        reason: 'once for @daemon and each device; none for @stranger, which'
+            ' has no rules',
+      );
+      expect(uncaught, isEmpty);
+    });
+
+    test(
+        "when a heartbeat's key names no device, then its daemon event names"
+        ' none, whatever its payload says', () async {
       await deliver(
         heartbeat(
-          jsonEncode({'devicename': 'Pump', 'deviceGroupName': ''}),
-          key: 'report.pump.devices.policy.sshnp',
+          jsonEncode({'devicename': 'valve', 'deviceGroupName': ''}),
+          key: '.devices.policy.sshnp',
         ),
       );
-      await deliver(heartbeat(valve, key: 'report.pump.devices.policy.sshnp'));
-      await deliver(heartbeat(valve, key: 'Pump.devices.policy.sshnp'));
 
-      expect(events.map((e) => e['deviceName']), ['pump', 'pump', 'pump']);
-      expect(warnings, hasLength(1), reason: 'once for @daemon and pump');
-      expect(
-        warnings.single,
-        allOf(contains('@daemon'), contains('pump'), contains('valve')),
-      );
+      expect(events, hasLength(1), reason: 'the subscription took the key');
+      expect(events.single['deviceName'], isNull);
       expect(uncaught, isEmpty);
     });
   });
