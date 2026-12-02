@@ -157,6 +157,22 @@ void main() {
         );
       }
 
+      testWidgets('a device-named report whose value cannot be read shows its'
+          ' device\'s name', (tester) async {
+        await _pumpAppLog(tester);
+
+        final entry = PolicyLogEntry.fromNotification(
+          AtNotification.empty()
+            ..from = '@lab'
+            ..to = '@policy'
+            ..key = '@policy:report.lab01.devices.policy.sshnp@lab'
+            ..value = 'not json',
+        );
+
+        expect(entry.deviceName, 'lab01');
+        expect(entry.allowedServices, startsWith('Parse error'));
+      });
+
       testWidgets('P3: a heartbeat shows with its sender', (tester) async {
         await _pumpAppLog(tester);
         await start(service);

@@ -101,7 +101,9 @@ class PolicyLogEntry {
           final keyParts = notification.key.split(':');
           if (keyParts.length > 1) {
             final devicePart = keyParts[1].split('.devices.policy.sshnp')[0];
-            deviceName = devicePart;
+            deviceName = devicePart.startsWith('report.')
+                ? devicePart.substring('report.'.length)
+                : devicePart;
           }
           allowedServices = 'Parse error: ${e.toString()}';
         }
