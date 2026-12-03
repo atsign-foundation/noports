@@ -197,23 +197,26 @@ Future<void> _cannotAnswerForAnother(_NarrowRig rig) async {
   final String client = rig.context.clientAtsign;
   final String other = '${rig.device}_other';
 
-  Future<String?> refusalOf(AtClient sender, String to, String name) async {
+  Future<NotificationResult> notify(AtClient sender, String to, String name) {
     final List<String> parts = name.split('.');
+    return sender.notificationService.notify(
+      NotificationParams.forUpdate(
+        AtKey()
+          ..key = parts.first
+          ..namespace = parts.skip(1).join('.')
+          ..sharedBy = sender.getCurrentAtSign()
+          ..sharedWith = to
+          ..metadata = (Metadata()..ttl = 10000),
+        value: 'scenario 5',
+      ),
+      checkForFinalDeliveryStatus: false,
+      waitForFinalDeliveryStatus: false,
+    );
+  }
+
+  Future<String?> refusalOf(AtClient sender, String to, String name) async {
     try {
-      final NotificationResult result = await sender.notificationService.notify(
-        NotificationParams.forUpdate(
-          AtKey()
-            ..key = parts.first
-            ..namespace = parts.skip(1).join('.')
-            ..sharedBy = sender.getCurrentAtSign()
-            ..sharedWith = to
-            ..metadata = (Metadata()..ttl = 10000),
-          value: 'scenario 5',
-        ),
-        checkForFinalDeliveryStatus: false,
-        waitForFinalDeliveryStatus: false,
-      );
-      return result.atClientException?.toString();
+      return (await notify(sender, to, name)).atClientException?.toString();
     } on AtException catch (e) {
       return e.toString();
     }
@@ -242,14 +245,17 @@ Future<void> _cannotAnswerForAnother(_NarrowRig rig) async {
   final AtClient sender = await rig.openClient(client);
   final String daemon = rig.context.daemonAtsign;
   final RegExp own = RegExp('npt_request\\.${rig.device}\\.sshnp');
-  Future<void> give(String name) async {
-    final String? refusal = await refusalOf(sender, daemon, name);
-    if (refusal != null) throw StateError('$client could not send $name');
+  Future<String> give(String name) async {
+    final NotificationResult result = await notify(sender, daemon, name);
+    if (result.atClientException != null) {
+      throw StateError('$client could not send $name');
+    }
+    return result.notificationID;
   }
 
   await give('npt_request.${rig.device}.sshnp');
   await _waitForKey(given, own, 'the first npt_request for ${rig.device}');
-  await give('npt_request.$other.sshnp');
+  final String otherId = await give('npt_request.$other.sshnp');
   await give('npt_request.${rig.device}.sshnp');
   final int before = given.where(own.hasMatch).length;
   final Stopwatch waited = Stopwatch()..start();
@@ -263,6 +269,22 @@ Future<void> _cannotAnswerForAnother(_NarrowRig rig) async {
     );
   }
   _expectNoKey(given, 'npt_request.$other.sshnp', 'the narrow enrollment');
+
+  rig.stage = '$daemon\'s atServer holds npt_request.$other.sshnp';
+  final AtClient wide = await rig.openClient(daemon);
+  final Stopwatch fetching = Stopwatch()..start();
+  AtNotification held = await wide.notificationService.fetch(otherId);
+  while (!held.key.contains('npt_request.$other.sshnp') &&
+      fetching.elapsed < const Duration(seconds: 30)) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+    held = await wide.notificationService.fetch(otherId);
+  }
+  if (!held.key.contains('npt_request.$other.sshnp')) {
+    throw StateError(
+      '$daemon\'s atServer does not hold notification $otherId, '
+      'npt_request.$other.sshnp: ${held.status}',
+    );
+  }
 }
 
 Future<void> _refusesAnotherDevice(_NarrowRig rig) async {
