@@ -25,6 +25,8 @@ String getApkamKeysFilePath({
   );
 }
 
+/// Enrols an APKAM keyfile for [atsign] with access to [namespaces], and
+/// approves it.
 Future<File> setUpApkamKeyForAtsign({
   required final ClientBinary atActivateClientBinary,
   required final String atsign,
@@ -33,6 +35,7 @@ Future<File> setUpApkamKeyForAtsign({
   required final Directory apkamKeysDirectory,
   required final String testRunId,
   required final String apkamApp,
+  final String namespaces = 'sshnp:rw,sshrvd:rw',
 }) async {
   await _validateApkamSetupInputs(
     atActivateClientBinary: atActivateClientBinary,
@@ -116,7 +119,7 @@ Future<File> setUpApkamKeyForAtsign({
       '-r',
       rootDomain,
       '-n',
-      'sshnp:rw,sshrvd:rw',
+      namespaces,
     ],
     stdoutLogFile: File('$apkamKeysPath.enroll.stdout.log'),
     stderrLogFile: File('$apkamKeysPath.enroll.stderr.log'),

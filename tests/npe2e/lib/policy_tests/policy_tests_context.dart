@@ -11,6 +11,13 @@ class PolicyTestsContext {
   final Directory nppLogsDirectory;
   final Directory nppAtServerLogsDirectory;
   final Map<String, File> apkamKeys;
+
+  /// The device a narrow daemon runs as: its enrollment holds only the
+  /// namespaces named for this device.
+  final String narrowDeviceName;
+
+  /// The daemon Atsign's keyfile for [narrowDeviceName]'s narrow enrollment.
+  final File narrowDaemonApkamKeysFile;
   final List<ClientBinary> clientBinaries;
   final List<DockerImage> dockerImages;
   final String clientAtsign;
@@ -35,6 +42,8 @@ class PolicyTestsContext {
     required this.nppLogsDirectory,
     required this.nppAtServerLogsDirectory,
     required this.apkamKeys,
+    required this.narrowDeviceName,
+    required this.narrowDaemonApkamKeysFile,
     required this.clientBinaries,
     required this.dockerImages,
     required this.clientAtsign,

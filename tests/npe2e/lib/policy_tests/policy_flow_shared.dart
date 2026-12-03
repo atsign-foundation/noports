@@ -735,6 +735,18 @@ String getPolicyFlowDeviceName({
       '_${daemonVersion.language.name[0]}$daemonVersionPart';
 }
 
+/// The APKAM `which` of the daemon Atsign's narrow enrollment.
+const String narrowDaemonApkamWhich = 'daemon_narrow';
+
+/// The device the run's narrow daemon runs as.
+String getNarrowDeviceName(String testRunId) =>
+    '${_deviceNamePart(testRunId, maxLength: 8)}_narrow';
+
+/// The namespaces a narrow enrollment for [device] holds.
+String narrowDeviceNamespaces(String device) =>
+    '$device.sshnp:rw,$device.devices.policy.sshnp:rw,'
+    '$device.sessions.relays.sshnp:rw';
+
 String _deviceNamePart(String value, {int maxLength = 6}) {
   final cleaned = value == 'current'
       ? 'c'
@@ -754,6 +766,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
   required String policyLabel,
   required String policyManagerAtsign,
   required String deviceName,
+  File? apkamKeysFile,
 }) async {
   final DockerImage dockerImage = context.dockerImages.firstWhere(
     (image) =>
@@ -763,7 +776,8 @@ Future<DockerInstance> startPolicyFlowDaemon({
       'Docker image for language ${daemonVersion.language.name} and version ${daemonVersion.version} not found in dockerImages list',
     ),
   );
-  final File daemonApkamKeysFile = context.apkamKeys[context.daemonAtsign]!;
+  final File daemonApkamKeysFile =
+      apkamKeysFile ?? context.apkamKeys[context.daemonAtsign]!;
   final String daemonAtsignContainerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(daemonApkamKeysFile.path)}';
 
