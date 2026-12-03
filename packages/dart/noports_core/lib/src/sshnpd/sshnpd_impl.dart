@@ -720,7 +720,7 @@ class SshnpdImpl
               'Timed out waiting for authorizer response$_noAnswerUnder',
             ),
           );
-    } catch (e) {
+    } on Exception catch (e) {
       return _denied('Could not ask the authorizer: $e');
     }
   }

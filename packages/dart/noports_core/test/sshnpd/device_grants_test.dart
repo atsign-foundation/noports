@@ -255,7 +255,7 @@ void main() {
       'a daemon denies a request when it cannot ask its policy service',
       () async {
         final causes = [
-          StateError('send failed'),
+          AtClientException.message('send failed'),
           TimeoutException('notify timed out'),
         ];
         for (final cause in causes) {
@@ -299,6 +299,35 @@ void main() {
         verifyNever(notifyCall);
       },
     );
+
+    test('when its policy check fails with an Error, then the daemon ignores'
+        ' the request and logs the error with its stack trace', () async {
+      final daemon = buildDaemon(ThrowingAuthChecker(StateError('a bug')));
+      final records = <LogRecord>[];
+      final sub = daemon.logger.logger.onRecord.listen(records.add);
+      addTearDown(sub.cancel);
+
+      await daemon.clientRequestNotificationHandler(
+        notification('@c', '@d:ping.pump.sshnp@c'),
+      );
+
+      expect(
+        records.where(
+          (r) => r.message.contains('Could not ask the authorizer'),
+        ),
+        isEmpty,
+        reason: 'an Error is not taken for a failure to ask',
+      );
+      expect(
+        records.where((r) => r.message.contains('Unexpected exception')),
+        hasLength(1),
+      );
+      expect(
+        records.where((r) => r.message.startsWith('Stack Trace:')),
+        hasLength(1),
+      );
+      verifyNever(notifyCall);
+    });
 
     test('a daemon denies a request when its policy service does not answer'
         ' within 10 seconds', () {
