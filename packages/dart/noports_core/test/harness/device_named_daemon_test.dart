@@ -1195,16 +1195,12 @@ void main() {
       expect(result.authorized, isFalse);
       expect(
         result.message,
-        anyOf(
-          'Timed out waiting for authorizer response: no answer came from'
-          ' $policy under __rpcs.sshnp',
-          allOf(
-            startsWith('Could not ask the authorizer: '),
-            contains('is not authorized to notify key: $policy:request.'),
-            contains('.auth_checks.__rpcs.sshnp$daemon'),
-          ),
+        allOf(
+          startsWith('Could not ask the authorizer: '),
+          contains('is not authorized to notify key: $policy:request.'),
+          contains('.auth_checks.__rpcs.sshnp$daemon'),
         ),
-        reason: 'the denial names __rpcs.sshnp as where it asked',
+        reason: 'the denial names __rpcs.sshnp as where it could not ask',
       );
       expect(
         sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
