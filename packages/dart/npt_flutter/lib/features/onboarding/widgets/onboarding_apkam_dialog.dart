@@ -119,16 +119,14 @@ class OnboardingApkamDialogState extends State<OnboardingApkamDialog> {
     return (await widget.deviceName()).replaceAll(regExp, '');
   }
 
-  /// Picks up an enrollment this device submitted and never completed, whose
-  /// keys are still in the keychain, and waits for it; otherwise asks for an
-  /// OTP.
+  /// Picks up the enrollment request the keychain holds for this atSign,
+  /// whatever app and device it was filed under, and waits for it; otherwise
+  /// asks for an OTP.
   Future<void> init() async {
     PendingEnrollment? pending;
     try {
       pending = await widget.flows.resumeEnrollment(
         atsign,
-        app: Constants.namespace,
-        device: await _enrollmentDeviceName(),
         keys: KeychainAtKeysIo(keychainStorage: _keychain),
         preference: atClientPreference,
       );

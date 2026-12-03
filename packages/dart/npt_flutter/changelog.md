@@ -61,6 +61,7 @@
   elsewhere: the Requests list and its badge are read again from the Atsign
   Server when the window regains focus, and keep what they showed if a read
   fails.
+- FIX: Policy logs take a heartbeat's device name from its key.
 
 ## 1.9.6+33
 
