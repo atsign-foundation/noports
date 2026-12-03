@@ -75,9 +75,10 @@ Feature: A device's enrollment covers only its own keys
     policy service share an events config again at most once every 12
     hours for each Atsign and device.
   - Denial of service: any Atsign can send a daemon a request and cause a
-    policy check, as today. A check that has no decision after 5 seconds
-    sends one more ask, and never a third, and gives up 15 seconds after
-    its first ask, where today it gives up after 10 (scenario 33). In the C
+    policy check, as today. A device-named daemon's check that has no
+    decision after 5 seconds sends one more ask, and never a third; every
+    check gives up 15 seconds after its first ask, where today it gives up
+    after 10 (scenario 33). In the C
     and Arduino daemons an acknowledgement no longer extends the wait; today
     it does, to 30 seconds at most. So a stranger's request to a daemon
     whose policy service is silent holds the C daemon, which handles
