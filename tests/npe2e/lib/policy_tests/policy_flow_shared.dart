@@ -24,7 +24,7 @@ const String policyDeviceGroupName = '__none__';
 const String policySshPermitOpen = 'localhost:22';
 const String policyWrongPortPermitOpen = 'localhost:222';
 const String policyDaemonDeniedPermitOpen = 'localhost:2233';
-const Duration policyStageWait = Duration(seconds: 20);
+const Duration policyStageWait = Duration(seconds: 15);
 const Duration policyNptRetryWait = Duration(seconds: 2);
 const int policyNptMaxAttempts = 3;
 const Duration policyAdminRpcTimeout = Duration(seconds: 20);
@@ -763,6 +763,9 @@ String _deviceNamePart(String value, {int maxLength = 6}) {
   return cleaned.substring(0, maxLength).toLowerCase();
 }
 
+/// Starts a daemon on [daemonVersion] for [deviceName], passing
+/// `--narrow-enrollment` when [narrowEnrollment], which only the C daemon on
+/// this release takes.
 Future<DockerInstance> startPolicyFlowDaemon({
   required PolicyTestsContext context,
   required Transcript transcript,
@@ -774,6 +777,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
   required String deviceName,
   File? apkamKeysFile,
   String? managerAtsigns,
+  bool narrowEnrollment = false,
 }) async {
   final DockerImage dockerImage = context.dockerImages.firstWhere(
     (image) =>
@@ -796,6 +800,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
       '-k $daemonAtsignContainerKeyFilePath '
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '
+      '${narrowEnrollment ? '--narrow-enrollment ' : ''}'
       '--permit-open "$policySshPermitOpen" '
       '-v -s -u';
 

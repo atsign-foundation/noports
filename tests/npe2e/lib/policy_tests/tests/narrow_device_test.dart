@@ -40,30 +40,30 @@ const String scenario12 =
     "12 A daemon whose enrollment cannot write its device's lock declines the "
     'session';
 const String scenario29 =
-    "29 A daemon whose device name enrolling refuses keeps today's key names";
+    '29 A daemon whose device name enrolling refuses never names a key or a '
+    'lock for its device';
 const String scenario30 =
     '30 Two wide daemons for one device, one on an older release, handle a '
     'session once';
 const String scenario27 =
     '27 An events receiver older than the new release records none of a '
-    "daemon's events";
+    "narrow daemon's events";
+const String scenario16 =
+    '16 A narrow daemon behind an older policy service refuses its clients, '
+    'and says why';
 const String scenario33 =
-    '33 A daemon whose second ask is refused, or whose asks both go '
-    'unanswered, refuses the client';
+    '33 A narrow device whose daemon takes its enrollment as wide is refused '
+    'by its atServer';
 
 /// A device name enrolling refuses, so its daemon names keys as today's do.
 const String reservedDeviceName = 'policy';
 
-/// The first release that ships npevents.
-final NoPortsVersion _firstNpeventsRelease = NoPortsVersion(
+/// The release before this one whose daemon (30), policy service (16) and
+/// events receiver (27) the narrow-device cases run; it takes session locks
+/// and ships npevents.
+final NoPortsVersion narrowDeviceOlderRelease = NoPortsVersion(
   language: Language.dart,
-  version: 'v5.14.0',
-);
-
-/// The first release whose daemon takes a session lock.
-final NoPortsVersion _firstLockingRelease = NoPortsVersion(
-  language: Language.dart,
-  version: 'v5.13.0',
+  version: 'v5.20.0',
 );
 
 final NoPortsVersion _current = NoPortsVersion(
@@ -71,11 +71,10 @@ final NoPortsVersion _current = NoPortsVersion(
   version: 'current',
 );
 
-/// The narrow-device cases: scenario 14 for each daemon on this release, and
-/// scenarios 11, 12, 15, 17, 24 and 29 with the Dart daemon on this release.
-/// Scenarios 30, 33 and 27 also need an older Dart release that takes session
-/// locks among [daemonVersions], whose daemon (30), policy service (33) or
-/// events receiver (27, from v5.14.0) they run. Each needs a client on this
+/// The narrow-device cases: scenario 14 for each daemon on this release,
+/// scenario 33 with the C daemon on this release, and scenarios 11, 12, 15,
+/// 16, 17, 24, 27, 29 and 30 with the Dart daemon on this release, the last
+/// three with [narrowDeviceOlderRelease]. Each needs a client on this
 /// release; 17, 24, 27 and 29 use the npp_atserver Atsign as their events
 /// receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
@@ -121,10 +120,13 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
     );
   }
 
-  final NoPortsVersion? older = _olderLockingDart(daemonVersions);
+  final NoPortsVersion older = narrowDeviceOlderRelease;
   for (final NoPortsVersion daemonVersion in daemonVersions) {
     if (daemonVersion.version != 'current') continue;
     add(scenario14, 's14', daemonVersion, _answersItsOwnCheck);
+    if (daemonVersion.language == Language.c) {
+      add(scenario33, 's33', daemonVersion, _wideTakenNarrowIsRefused);
+    }
     if (daemonVersion.language != Language.dart) continue;
     add(scenario15, 's15', daemonVersion, _refusesAnotherDevice);
     add(scenario17, 's17', daemonVersion, _sharesDeviceEventsConfig);
@@ -132,7 +134,6 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
     add(scenario11, 's11', daemonVersion, _wideAndNarrowHandleOnce);
     add(scenario12, 's12', daemonVersion, _declinesWithoutItsLock);
     add(scenario29, 's29', daemonVersion, _reservedNameKeepsTodaysKeys);
-    if (older == null) continue;
     add(
       scenario30,
       's30',
@@ -140,12 +141,11 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
       (rig) => _currentAndOlderHandleOnce(rig, older),
     );
     add(
-      scenario33,
-      's33',
+      scenario16,
+      's16',
       daemonVersion,
-      (rig) => _refusesWhenNeitherAskIsAnswered(rig, older),
+      (rig) => _olderPolicyServiceRefuses(rig, older),
     );
-    if (!versionIsAtLeast(older, _firstNpeventsRelease)) continue;
     add(
       scenario27,
       's27',
@@ -156,21 +156,14 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
   return cases;
 }
 
-/// The newest Dart release among [versions], other than this one, that takes
-/// session locks; null when there is none.
-NoPortsVersion? _olderLockingDart(List<NoPortsVersion> versions) {
-  NoPortsVersion? newest;
-  for (final NoPortsVersion v in versions) {
-    if (v.language != Language.dart || v.version == 'current') continue;
-    try {
-      if (!versionIsAtLeast(v, _firstLockingRelease)) continue;
-      if (newest == null || versionIsLessThan(newest, v)) newest = v;
-    } on FormatException {
-      continue;
-    }
-  }
-  return newest;
-}
+/// The Docker images the narrow-device cases need beyond [daemonVersions]:
+/// [narrowDeviceOlderRelease], when any case runs a daemon on this release.
+List<NoPortsVersion> narrowDeviceImageVersions(
+  List<NoPortsVersion> daemonVersions,
+) => [
+  if (daemonVersions.any((v) => v.version == 'current'))
+    narrowDeviceOlderRelease,
+];
 
 Future<void> _answersItsOwnCheck(_NarrowRig rig) async {
   await rig.startNpp(eventLogging: false);
@@ -180,16 +173,12 @@ Future<void> _answersItsOwnCheck(_NarrowRig rig) async {
 
   rig.stage = 'daemon asked under its device';
   final String logs = await _logsOf(daemon);
-  final String deviceAsk = 'under __rpcs.${rig.device}.sshnp';
-  _expectLine(logs, deviceAsk, 'the daemon asks under its device');
-  for (final String reAsk in ['No decision', 'again under __rpcs.sshnp']) {
-    if (logs.contains(reAsk)) {
-      throw StateError(
-        'the policy service answered under ${rig.device}.sshnp, so the '
-        'daemon should not have asked again, but its log has "$reAsk"',
-      );
-    }
-  }
+  _expectLine(
+    logs,
+    'under __rpcs.${rig.device}.sshnp ',
+    'the daemon asks under its device',
+  );
+  _expectNoLine(logs, 'under __rpcs.sshnp ', 'the ask');
 }
 
 Future<void> _refusesAnotherDevice(_NarrowRig rig) async {
@@ -292,9 +281,7 @@ Future<void> _olderReceiverRecordsNone(
   await rig.startNpp(eventLogging: true);
   await rig.allowSsh();
   final String daemonAtsign = rig.context.daemonAtsign;
-  final DockerInstance daemon = await rig.startDaemon(
-    keys: rig.context.apkamKeys[daemonAtsign]!,
-  );
+  final DockerInstance daemon = await rig.startDaemon();
   await rig.expectDeviceEventsConfig(daemon);
   await rig.expectSession(daemon);
 
@@ -309,7 +296,7 @@ Future<void> _olderReceiverRecordsNone(
     events,
     RegExp(
       '^${RegExp.escape(rig.context.nppAtServerAtsign)}:[a-z0-9]+'
-      '\\.events\\.logging\\.(${RegExp.escape(rig.device)}\\.)?sshnp'
+      '\\.events\\.logging\\.${RegExp.escape(rig.device)}\\.sshnp'
       '${RegExp.escape(daemonAtsign)}\$',
     ),
     'an event from $daemonAtsign',
@@ -430,7 +417,7 @@ Future<void> _reservedNameKeepsTodaysKeys(_NarrowRig rig) async {
   rig.stage = 'daemon asked under today\'s name';
   final String logs = await _logsOf(daemon);
   final String npp = rig.context.nppAtsign;
-  _expectLine(logs, 'Asking $npp under __rpcs.sshnp,', 'the ask');
+  _expectLine(logs, 'at $npp under __rpcs.sshnp :', 'the ask');
   _expectNoLine(logs, 'under __rpcs.$device.sshnp', 'the ask');
 
   rig.stage = 'daemon took today\'s lock';
@@ -483,7 +470,7 @@ Future<void> _reservedNameKeepsTodaysKeys(_NarrowRig rig) async {
   );
 }
 
-Future<void> _refusesWhenNeitherAskIsAnswered(
+Future<void> _olderPolicyServiceRefuses(
   _NarrowRig rig,
   NoPortsVersion older,
 ) async {
@@ -496,51 +483,64 @@ Future<void> _refusesWhenNeitherAskIsAnswered(
   final String client = rig.context.clientAtsign;
   final String npp = rig.context.nppAtsign;
   final String deviceUnder = '__rpcs.${rig.device}.sshnp';
-  const String sharedUnder = '__rpcs.sshnp';
+  final String refused = 'from $client, which is not authorized: ';
   await _waitForLine(
     daemon,
-    (line) => line.contains('Refusing $client: '),
+    (line) => line.contains(refused),
     'the daemon refusing $client',
   );
   final String logs = await _logsOf(daemon);
-  _expectLine(logs, 'from $client, which is not authorized', 'the refusal');
-  final String firstAsk = _expectLine(
+  final String ask = _expectLine(
     logs,
-    'Asking $npp under $deviceUnder,',
-    'the first ask',
-  );
-  _expectLine(
-    logs,
-    'No decision from $npp under $deviceUnder after 5 s',
-    'the second ask',
+    'at $npp under $deviceUnder :',
+    'the ask',
   );
   final String refusal = _expectLine(
     logs,
-    'Refusing $client: No answer came from $npp under $deviceUnder',
+    '$refused'
+        'Timed out waiting for authorizer response: no answer came from $npp '
+        'under $deviceUnder',
     'the refusal',
   );
-  if (!refusal.contains('could not ask $npp under $sharedUnder') &&
-      !refusal.contains('nor under $sharedUnder')) {
+  final Duration after = _loggedAt(refusal).difference(_loggedAt(ask));
+  if (after < const Duration(milliseconds: 9500) ||
+      after > const Duration(seconds: 11)) {
     throw StateError(
-      'the refusal names neither a refused nor an unanswered ask under '
-      '$sharedUnder: $refusal',
-    );
-  }
-  final Duration after = _loggedAt(refusal).difference(_loggedAt(firstAsk));
-  if (after < const Duration(milliseconds: 14500) ||
-      after > const Duration(seconds: 16)) {
-    throw StateError(
-      'expected the refusal 15 s after the first ask, it came after '
+      'expected the refusal 10 s after the ask, it came after '
       '${after.inMilliseconds} ms',
     );
   }
   final int asks = logs
       .split('\n')
-      .where((line) => line.contains('Asking $npp under '))
+      .where((line) => line.contains('Sending auth check request'))
       .length;
-  if (asks != 2) {
-    throw StateError('expected two asks, one under each name; found $asks');
+  if (asks != 1) {
+    throw StateError('expected one ask, under $deviceUnder; found $asks');
   }
+}
+
+Future<void> _wideTakenNarrowIsRefused(_NarrowRig rig) async {
+  await rig.startNpp(eventLogging: false);
+  await rig.allowSsh();
+  final DockerInstance daemon = await rig.startDaemon(narrowEnrollment: false);
+  await rig.expectSession(daemon, expectSuccess: false);
+
+  rig.stage = 'daemon refused the client';
+  final String client = rig.context.clientAtsign;
+  final String npp = rig.context.nppAtsign;
+  const String sharedUnder = '__rpcs.sshnp';
+  final String couldNotAsk =
+      'Could not ask policy service $npp about $client under $sharedUnder '
+      '- denying $client';
+  await _waitForLine(
+    daemon,
+    (line) => line.contains(couldNotAsk),
+    'the daemon denying $client, naming $sharedUnder',
+  );
+  final String logs = await _logsOf(daemon);
+  _expectLine(logs, 'taken as wide, without --narrow-enrollment', 'the start');
+  _expectNoLine(logs, 'under __rpcs.${rig.device}.sshnp', 'the ask');
+  _expectNoLine(logs, 'Sent auth check for $client', 'the ask');
 }
 
 /// One narrow-device case: the containers it starts, and the stage it has
@@ -761,7 +761,9 @@ class _NarrowRig {
 
   /// Starts a daemon for [deviceName], or this rig's device: on [version],
   /// or this case's, with [keys], or the narrow keyfile, asking the policy
-  /// service when [policy], and accepting [managers] without asking.
+  /// service when [policy], and accepting [managers] without asking. A C
+  /// daemon on this release given the narrow keyfile is told its enrollment
+  /// is narrow unless [narrowEnrollment] is false.
   Future<DockerInstance> startDaemon({
     String? name,
     NoPortsVersion? version,
@@ -769,12 +771,14 @@ class _NarrowRig {
     String? deviceName,
     bool policy = true,
     String? managers,
+    bool narrowEnrollment = true,
   }) async {
     stage = 'daemon startup${name == null ? '' : ' ($name)'}';
+    final NoPortsVersion v = version ?? daemonVersion;
     final DockerInstance daemon = await startPolicyFlowDaemon(
       context: context,
       transcript: transcript,
-      daemonVersion: version ?? daemonVersion,
+      daemonVersion: v,
       policyVersion: _current,
       clientVersion: _current,
       policyLabel: 'narrow_$label${name == null ? '' : '_$name'}',
@@ -782,6 +786,11 @@ class _NarrowRig {
       managerAtsigns: managers,
       deviceName: deviceName ?? device,
       apkamKeysFile: keys ?? context.narrowDaemonApkamKeysFile,
+      narrowEnrollment:
+          narrowEnrollment &&
+          keys == null &&
+          v.language == Language.c &&
+          v.version == 'current',
     );
     _containers.add(daemon);
     return daemon;

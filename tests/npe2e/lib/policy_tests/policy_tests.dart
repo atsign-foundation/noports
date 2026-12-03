@@ -207,7 +207,12 @@ Future<void> _policyTests(
   // 5. Set up Flow 2
   final Future<List<DockerImage>> dockerImagesFuture =
       ensureDockerImagesVersionBuiltParallel(
-        versions: [...daemonVersions, ...nppVersions, ...nppAtServerVersions],
+        versions: [
+          ...daemonVersions,
+          ...nppVersions,
+          ...nppAtServerVersions,
+          ...narrowDeviceImageVersions(daemonVersions),
+        ],
       );
 
   // 6. Run Flow 1 and Flow 2 in parallel
