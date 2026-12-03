@@ -25,7 +25,9 @@ client, daemon and relay build of every result.
 - **pqActive keys**: `--pq-client-atsign` and `--pq-daemon-atsign`, enrolled
   with `--posture pqActive`, open ESCR sessions through the production relay
   and the branch relay, normal and `--443`. Each relay's log must show both
-  sides verified with ESCR.
+  sides verified with ESCR. `--prime-shared-keys` leaves this pair out: one
+  daemon runs on its atSign, and a pqActive sharer cannot seal to the
+  priming namespace.
 - **Isolation**: every container's command is checked before it starts, and
   refused if it names an atDirectory other than `--root-domain`, or an atSign
   the run did not enroll. The production atDirectory is refused as
