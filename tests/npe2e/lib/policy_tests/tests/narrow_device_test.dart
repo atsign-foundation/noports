@@ -44,12 +44,21 @@ const String scenario29 =
 const String scenario30 =
     '30 Two wide daemons for one device, one on an older release, handle a '
     'session once';
+const String scenario27 =
+    '27 An events receiver older than the new release records none of a '
+    "daemon's events";
 const String scenario33 =
     '33 A daemon whose second ask is refused, or whose asks both go '
     'unanswered, refuses the client';
 
 /// A device name enrolling refuses, so its daemon names keys as today's do.
 const String reservedDeviceName = 'policy';
+
+/// The first release that ships npevents.
+final NoPortsVersion _firstNpeventsRelease = NoPortsVersion(
+  language: Language.dart,
+  version: 'v5.14.0',
+);
 
 /// The first release whose daemon takes a session lock.
 final NoPortsVersion _firstLockingRelease = NoPortsVersion(
@@ -64,10 +73,11 @@ final NoPortsVersion _current = NoPortsVersion(
 
 /// The narrow-device cases: scenario 14 for each daemon on this release, and
 /// scenarios 11, 12, 15, 17, 24 and 29 with the Dart daemon on this release.
-/// Scenarios 30 and 33 also need an older Dart release that takes session
-/// locks among [daemonVersions], whose daemon (30) or policy service (33)
-/// they run. Each needs a client on this release; 17, 24 and 29 use the
-/// npp_atserver Atsign as their events receiver.
+/// Scenarios 30, 33 and 27 also need an older Dart release that takes session
+/// locks among [daemonVersions], whose daemon (30), policy service (33) or
+/// events receiver (27, from v5.14.0) they run. Each needs a client on this
+/// release; 17, 24, 27 and 29 use the npp_atserver Atsign as their events
+/// receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
   required final PolicyTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -134,6 +144,13 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
       's33',
       daemonVersion,
       (rig) => _refusesWhenNeitherAskIsAnswered(rig, older),
+    );
+    if (!versionIsAtLeast(older, _firstNpeventsRelease)) continue;
+    add(
+      scenario27,
+      's27',
+      daemonVersion,
+      (rig) => _olderReceiverRecordsNone(rig, older),
     );
   }
   return cases;
@@ -261,6 +278,51 @@ Future<void> _recordsDeviceEvents(_NarrowRig rig) async {
     (line) => line.contains(relaySender),
     'an event from ${rig.context.relayAtsign}',
   );
+}
+
+Future<void> _olderReceiverRecordsNone(
+  _NarrowRig rig,
+  NoPortsVersion older,
+) async {
+  final DockerInstance receiver = await rig.startEventsReceiver(version: older);
+  final List<String> events = rig.watchKeys(
+    await rig.openClient(rig.context.nppAtServerAtsign),
+    r'events\.logging',
+  );
+  await rig.startNpp(eventLogging: true);
+  await rig.allowSsh();
+  final String daemonAtsign = rig.context.daemonAtsign;
+  final DockerInstance daemon = await rig.startDaemon(
+    keys: rig.context.apkamKeys[daemonAtsign]!,
+  );
+  await rig.expectDeviceEventsConfig(daemon);
+  await rig.expectSession(daemon);
+
+  rig.stage = 'the older receiver records the relay';
+  await _waitForLine(
+    receiver,
+    (line) => line.contains('"sender":"${rig.context.relayAtsign}"'),
+    'an event from ${rig.context.relayAtsign}',
+  );
+  rig.stage = 'the daemon sent an event';
+  await _waitForKey(
+    events,
+    RegExp(
+      '^${RegExp.escape(rig.context.nppAtServerAtsign)}:[a-z0-9]+'
+      '\\.events\\.logging\\.(${RegExp.escape(rig.device)}\\.)?sshnp'
+      '${RegExp.escape(daemonAtsign)}\$',
+    ),
+    'an event from $daemonAtsign',
+  );
+  await Future<void>.delayed(const Duration(seconds: 5));
+  rig.stage = 'the older receiver records none of the daemon';
+  _expectNoLine(
+    await _logsOf(receiver),
+    '"sender":"$daemonAtsign"',
+    'the older receiver',
+  );
+  rig.stage = 'the daemon sent its events under its device';
+  _expectNoKey(events, '.events.logging.sshnp$daemonAtsign', 'an event');
 }
 
 Future<void> _wideAndNarrowHandleOnce(_NarrowRig rig) async {
@@ -514,8 +576,6 @@ class _NarrowRig {
 
   String get _eventsAtsign => context.nppAtServerAtsign;
 
-  DockerImage get _currentImage => _imageFor(_current);
-
   DockerImage _imageFor(NoPortsVersion version) =>
       context.dockerImages.firstWhere(
         (image) =>
@@ -562,13 +622,13 @@ class _NarrowRig {
         failure: failure,
       );
 
-  Future<DockerInstance> startEventsReceiver() async {
+  Future<DockerInstance> startEventsReceiver({NoPortsVersion? version}) async {
     stage = 'events receiver startup';
     final File keys = context.apkamKeys[_eventsAtsign]!;
     final String containerKeys =
         '/atsign/.atsign/keys/${path.basename(keys.path)}';
     final DockerInstance receiver = await runDockerInstance(
-      dockerImage: _currentImage,
+      dockerImage: _imageFor(version ?? _current),
       testRunId: context.testRunId,
       logsDirectory: context.nppLogsDirectory,
       uniqueIdentifier: '_npevents_$label',
