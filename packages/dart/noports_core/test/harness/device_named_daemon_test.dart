@@ -906,8 +906,8 @@ void main() {
   group('Given a wide daemon for "harness" whose atServer refuses its policy'
       ' asks', () {
     test('a daemon denies at once, naming the cause, a second request from'
-        ' the same client within 15 seconds of a failed send, and does not'
-        ' send again', () async {
+        ' the same client within 15 seconds of its first request, and does'
+        ' not send again', () async {
       final harness = newHarness();
       final enrolled = enrollment(harness, {...wide});
       final sshnpd = await harness.startDaemon(
@@ -917,8 +917,20 @@ void main() {
         enrollment: enrolled,
       );
       expect(sshnpd.narrow, isFalse);
+      expect(
+        (sshnpd.authChecker as dynamic).rpc.answererNameSpace,
+        isNull,
+        reason: 'a wide daemon\'s checker names no answerer namespace',
+      );
       enrolled.namespaces['sshnp'] = 'r';
-      final records = logsOf(sshnpd);
+      int asks() => [
+        for (final c in harness.server.connections)
+          if (c.enrollment == enrolled)
+            for (final command in c.commands)
+              if (command.startsWith('notify:') &&
+                  command.contains('.auth_checks.'))
+                command,
+      ].length;
       Future<NPAAuthCheckResponse> check() => sshnpd.authCheck(
         AtNotification.empty()
           ..from = client
@@ -936,21 +948,19 @@ void main() {
         ),
         reason: 'the failed send is the cause, not a timeout',
       );
+      final asked = asks();
+      expect(asked, isPositive, reason: 'the refused asks reached the atServer');
 
       final second = Stopwatch()..start();
       final again = await check();
       second.stop();
+      expect(asks(), asked, reason: 'nothing is sent again');
       expect(again.authorized, isFalse);
       expect(again.message, first.message, reason: 'it names the same cause');
       expect(
         second.elapsed,
         lessThan(const Duration(seconds: 1)),
         reason: 'the second request is denied at once',
-      );
-      expect(
-        records.where((r) => r.message.contains('Sending auth check request')),
-        hasLength(1),
-        reason: 'nothing is sent again',
       );
     }, timeout: long);
   });
