@@ -15,8 +15,11 @@ dart run tests/npe2e/bin/policy_tests.dart \
 ```
 
 `--daemon-versions` picks the daemons the flow runs against: `d:current` by
-default, `c:current` for the C daemon built from this checkout. CI runs the
-flow once with each.
+default, `c:current` for the C daemon built from this checkout.
+`--client-versions` picks the clients: `d:current` by default, or a release
+such as `d:v5.20.0`. CI runs the flow against released and current Dart and C
+daemons, one job per daemon version, and two more jobs run the client from the
+highest full `v` release against the current Dart and C daemons.
 
 `--batch-size` caps how many tests run at once, but tests that administer the
 same policy atSign run one at a time whatever it says, since each one's setup
