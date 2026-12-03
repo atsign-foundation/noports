@@ -41,10 +41,21 @@ typedef struct {
   // Waits at most timeout_ms for a notification; 0 when one came, its sender,
   // key and decrypted value staying valid until the next read
   int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
+  // Sets how long the next reads wait, in ms
+  void (*set_read_timeout)(void *ctx, int timeout_ms);
   int64_t (*now_ms)(void);
   int64_t (*new_req_id)(void);
   void *ctx;
 } policy_check_io;
+
+/**
+ * @brief Point from, key and value at message's notification when it is one
+ * with all three, for as long as message lives.
+ *
+ * @return true when message is such a notification
+ */
+bool policy_monitor_notification(const atclient_monitor_message *message, const char **from, const char **key,
+                                 const char **value);
 
 /**
  * @brief Ask the policy service whether client_atsign may connect, and wait
@@ -54,7 +65,9 @@ typedef struct {
  * from the policy service for the ask's request id decides; an ack restarts
  * the wait. Fails closed: with no decision POLICY_WAIT_MS after the last
  * progress, or POLICY_WAIT_CAP_MS after the ask, the decision is
- * unauthorized.
+ * unauthorized. Each read waits the time left, at least POLICY_READ_MIN_MS
+ * and at most MONITOR_READ_TIMEOUT_MS; once the reads end the wait is
+ * MONITOR_READ_TIMEOUT_MS again.
  *
  * @return int 0 once decided or given up, non-zero when the ask could not be
  * sent

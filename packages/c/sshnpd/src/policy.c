@@ -331,10 +331,15 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     if (now >= deadline) {
       break;
     }
+    int64_t wait = deadline - now < POLICY_READ_MIN_MS ? POLICY_READ_MIN_MS : deadline - now;
+    if (wait > MONITOR_READ_TIMEOUT_MS) {
+      wait = MONITOR_READ_TIMEOUT_MS;
+    }
+    io->set_read_timeout(io->ctx, (int)wait);
     const char *from = NULL;
     const char *key = NULL;
     const char *value = NULL;
-    if (io->read(io->ctx, deadline - now, &from, &key, &value) != 0) {
+    if (io->read(io->ctx, wait, &from, &key, &value) != 0) {
       continue; // let the deadline decide; the main loop repairs the monitor
     }
     char resp_type[16] = "";
@@ -347,6 +352,7 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
         last_progress = io->now_ms();
         continue;
       }
+      io->set_read_timeout(io->ctx, MONITOR_READ_TIMEOUT_MS);
       return 0; // definite decision (success / nack / error)
     }
     if (atsign_equals(from, params->policy)) {
@@ -360,6 +366,7 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     }
   }
 
+  io->set_read_timeout(io->ctx, MONITOR_READ_TIMEOUT_MS);
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
                "No answer came from policy service %s under __rpcs.%s%s%s - denying %s\n", params->policy, device_ns,
                dot, SSHNP_NS, client_atsign);
@@ -380,29 +387,36 @@ static int monitor_send(void *ctx, int64_t req_id) {
   return send_auth_check_request(io->worker, io->params, io->client_atsign, req_id);
 }
 
-static int monitor_read(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value) {
-  monitor_check_io *io = ctx;
-  atclient_monitor_message_free(&io->message);
-  atclient_monitor_message_init(&io->message);
-  if (timeout_ms < POLICY_READ_MIN_MS) {
-    timeout_ms = POLICY_READ_MIN_MS;
+bool policy_monitor_notification(const atclient_monitor_message *message, const char **from, const char **key,
+                                 const char **value) {
+  if (message->type != ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION) {
+    return false;
   }
-  atclient_monitor_set_read_timeout(io->monitor,
-                                    timeout_ms < MONITOR_READ_TIMEOUT_MS ? (int)timeout_ms : MONITOR_READ_TIMEOUT_MS);
-  if (atclient_monitor_read(io->monitor, io->worker, &io->message, NULL) != 0) {
-    return 1; // let the deadline decide; the main loop repairs the monitor
-  }
-  atclient_atnotification *notification = io->message.notification;
-  if (io->message.type != ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION ||
-      !atclient_atnotification_is_key_initialized(notification) ||
+  atclient_atnotification *notification = message->notification;
+  if (!atclient_atnotification_is_key_initialized(notification) ||
       !atclient_atnotification_is_from_initialized(notification) ||
       !atclient_atnotification_is_decrypted_value_initialized(notification)) {
-    return 1;
+    return false;
   }
   *from = notification->from;
   *key = notification->key;
   *value = notification->decrypted_value;
-  return 0;
+  return true;
+}
+
+static int monitor_read(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value) {
+  (void)timeout_ms;
+  monitor_check_io *io = ctx;
+  atclient_monitor_message_free(&io->message);
+  atclient_monitor_message_init(&io->message);
+  if (atclient_monitor_read(io->monitor, io->worker, &io->message, NULL) != 0) {
+    return 1; // let the deadline decide; the main loop repairs the monitor
+  }
+  return policy_monitor_notification(&io->message, from, key, value) ? 0 : 1;
+}
+
+static void monitor_set_read_timeout(void *ctx, int timeout_ms) {
+  atclient_monitor_set_read_timeout(((monitor_check_io *)ctx)->monitor, timeout_ms);
 }
 
 static int64_t new_req_id(void) {
@@ -415,11 +429,14 @@ int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *
                       sshnpd_policy_decision *decision) {
   monitor_check_io ctx = {.worker = worker, .monitor = monitor, .params = params, .client_atsign = client_atsign};
   atclient_monitor_message_init(&ctx.message);
-  policy_check_io io = {
-      .send = monitor_send, .read = monitor_read, .now_ms = policy_now_millis, .new_req_id = new_req_id, .ctx = &ctx};
+  policy_check_io io = {.send = monitor_send,
+                        .read = monitor_read,
+                        .set_read_timeout = monitor_set_read_timeout,
+                        .now_ms = policy_now_millis,
+                        .new_req_id = new_req_id,
+                        .ctx = &ctx};
   int ret = policy_run_check(&io, params, client_atsign, decision);
   atclient_monitor_message_free(&ctx.message);
-  atclient_monitor_set_read_timeout(monitor, MONITOR_READ_TIMEOUT_MS);
   return ret;
 }
 

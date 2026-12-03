@@ -1,7 +1,10 @@
 // Given daemon @d with policy service @p, and client @c asking: the policy
 // check's ask, the answers it takes and when it gives up
 #include <atclient/atkey.h>
+#include <atclient/atnotification.h>
+#include <atclient/monitor.h>
 #include <atlogger/atlogger.h>
+#include <sshnpd/daemon.h>
 #include <sshnpd/params.h>
 #include <sshnpd/policy.h>
 #include <sshnpd/policy_limits.h>
@@ -23,6 +26,7 @@ static void check(bool ok, const char *what) {
 #define MAX_SENDS 4
 #define MAX_ANSWERS 4
 #define MAX_READS 1000
+#define MAX_TIMEOUTS 1000
 #define FIRST_REQ_ID 1001
 
 typedef struct {
@@ -43,6 +47,8 @@ typedef struct {
   size_t answers_len;
   size_t answers_read;
   int reads;
+  int timeouts[MAX_TIMEOUTS];
+  int timeouts_len;
 } fake_policy;
 
 static fake_policy fake;
@@ -87,6 +93,13 @@ static int fake_read(void *ctx, int64_t timeout_ms, const char **from, const cha
   }
   fake.now += timeout_ms;
   return 1;
+}
+
+static void fake_set_read_timeout(void *ctx, int timeout_ms) {
+  (void)ctx;
+  if (fake.timeouts_len < MAX_TIMEOUTS) {
+    fake.timeouts[fake.timeouts_len++] = timeout_ms;
+  }
 }
 
 static void fake_init(void) {
@@ -149,8 +162,12 @@ static void params_for(sshnpd_params *params, const char *device, bool narrow) {
 static check_outcome run_check(const char *device, bool narrow) {
   sshnpd_params params;
   params_for(&params, device, narrow);
-  policy_check_io io = {
-      .send = fake_send, .read = fake_read, .now_ms = fake_now, .new_req_id = fake_req_id, .ctx = &params};
+  policy_check_io io = {.send = fake_send,
+                        .read = fake_read,
+                        .set_read_timeout = fake_set_read_timeout,
+                        .now_ms = fake_now,
+                        .new_req_id = fake_req_id,
+                        .ctx = &params};
 
   log_begin();
   sshnpd_policy_decision decision;
@@ -409,6 +426,129 @@ static void test_uses_shared_names(void) {
         "29 A daemon whose device name enrolling refuses never names a key or a lock for its device");
 }
 
+// Whether the check's read timeouts were, in order, the count given
+static bool timeouts_are(int count, const int *expected) {
+  bool ok = fake.timeouts_len == count;
+  for (int i = 0; ok && i < count; i++) {
+    ok = fake.timeouts[i] == expected[i];
+  }
+  if (!ok) {
+    printf("  read timeouts:");
+    for (int i = 0; i < fake.timeouts_len; i++) {
+      printf(" %d", fake.timeouts[i]);
+    }
+    printf("\n");
+  }
+  return ok;
+}
+
+static void test_read_timeouts(void) {
+  fake_init();
+  fake_answer(9600, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
+  run_check("pump", true);
+  const int unanswered[] = {5000, 5000, 1000, MONITOR_READ_TIMEOUT_MS};
+  bool short_last = timeouts_are(4, unanswered);
+
+  fake_init();
+  fake_answer(9000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  fake_answer(18000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  fake_answer(27000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  run_check("pump", true);
+  const int capped[] = {5000, 5000, 5000, 5000, 5000, 5000, 3000, MONITOR_READ_TIMEOUT_MS};
+  bool time_left = timeouts_are(8, capped);
+
+  fake_init();
+  fake_answer(500, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
+  run_check("pump", true);
+  const int decided[] = {5000, MONITOR_READ_TIMEOUT_MS};
+  bool restored = timeouts_are(2, decided);
+
+  check(short_last && time_left && restored,
+        "when a check reads, then each read waits the time left, at least 1 second and at most 5, and the "
+        "monitor's own wait is restored after the last");
+}
+
+static void test_monitor_notification(void) {
+  atclient_atnotification *n = malloc(sizeof(*n));
+  atclient_atnotification_init(n);
+  atclient_monitor_message message;
+  atclient_monitor_message_init(&message);
+  message.type = ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION;
+  message.notification = n;
+  const char *from = NULL;
+  const char *key = NULL;
+  const char *value = NULL;
+
+  bool needs_key = true, needs_from = true, needs_value = true;
+  atclient_atnotification_set_from(n, "@p");
+  atclient_atnotification_set_decrypted_value(n, "{}");
+  needs_key = !policy_monitor_notification(&message, &from, &key, &value);
+  atclient_atnotification_set_key(n, "@d:success.1.auth_checks.__rpcs.sshnp@p");
+  atclient_atnotification_unset_from(n);
+  needs_from = !policy_monitor_notification(&message, &from, &key, &value);
+  atclient_atnotification_set_from(n, "@p");
+  atclient_atnotification_unset_decrypted_value(n);
+  needs_value = !policy_monitor_notification(&message, &from, &key, &value);
+  atclient_atnotification_set_decrypted_value(n, "{}");
+  bool taken = policy_monitor_notification(&message, &from, &key, &value) && strcmp(from, "@p") == 0 &&
+               strcmp(key, "@d:success.1.auth_checks.__rpcs.sshnp@p") == 0 && strcmp(value, "{}") == 0;
+  message.type = ATCLIENT_MONITOR_MESSAGE_TYPE_DATA_RESPONSE;
+  bool needs_notification = !policy_monitor_notification(&message, &from, &key, &value);
+  message.type = ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION;
+  atclient_monitor_message_free(&message);
+
+  check(needs_key && needs_from && needs_value && taken && needs_notification,
+        "when the monitor gives a policy check a message, then only a notification with a key, a sender and a "
+        "decrypted value is read");
+}
+
+static void test_answer_names_the_rpc(void) {
+  fake_init();
+  fake_answer(500, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
+  snprintf(fake.answers[0].key, sizeof(fake.answers[0].key), "@d:success.%lld.other.pump.sshnp@p",
+           (long long)FIRST_REQ_ID);
+  check_outcome outcome = run_check("pump", true);
+  check(outcome.result == 0 && !outcome.authorized && fake.answers_read == 1 && fake.now == POLICY_WAIT_MS,
+        "when the policy Atsign's answer for the check's id is not an auth_checks rpc, then it decides nothing");
+}
+
+static void test_logs_while_waiting(void) {
+  fake_init();
+  fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
+  fake_answer(2000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
+  run_check("pump", true);
+  bool stranger_warned = logged("WARN", "Dropping notification @d:success.1001.auth_checks.__rpcs.pump.sshnp@other");
+  bool stale_quiet = not_logged("1000.auth_checks");
+
+  sshnpd_params params;
+  params_for(&params, "pump", true);
+  params.policy = NULL;
+  log_key_names(&params);
+  bool no_service_quiet = not_logged("The enrollment is");
+
+  check(stranger_warned && stale_quiet && no_service_quiet,
+        "when a check waits, then a stranger's message is dropped at warning, and a daemon with no policy "
+        "service logs no key names");
+}
+
+static bool private_and_encrypted(int made, atclient_atkey *key) {
+  bool ok = made == 0 && !key->metadata.is_public && key->metadata.is_encrypted;
+  atclient_atkey_free(key);
+  return ok;
+}
+
+static void test_keys_are_private(void) {
+  bool all = true;
+  for (int narrow = 0; narrow <= 1; narrow++) {
+    sshnpd_params params;
+    params_for(&params, "pump", narrow);
+    atclient_atkey key;
+    all = all && private_and_encrypted(policy_ask_atkey(&key, &params, 42), &key) &&
+          private_and_encrypted(policy_report_atkey(&key, &params), &key);
+  }
+  check(all, "a policy check's ask and the device report are shared with the policy Atsign alone, encrypted");
+}
+
 int main(void) {
   test_device_named_keys();
   test_narrow_only_when_told();
@@ -418,6 +558,11 @@ int main(void) {
   test_wide_ask_refused();
   test_hint_only_where_the_option_helps();
   test_uses_shared_names();
+  test_read_timeouts();
+  test_monitor_notification();
+  test_answer_names_the_rpc();
+  test_logs_while_waiting();
+  test_keys_are_private();
   if (failures > 0) {
     printf("%d check(s) failed\n", failures);
     return 1;
