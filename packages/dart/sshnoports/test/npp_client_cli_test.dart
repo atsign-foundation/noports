@@ -32,7 +32,23 @@ class UnsentNppClient extends Fake implements NppClient {
 void main() {
   group('Given the npp_client CLI connected to a policy service', () {
     test('npp_client reports a request it could not send', () async {
-      for (final option in ['3', '4', '5', '6', '7', '8']) {
+      for (final option in [
+        '3',
+        '4',
+        '5',
+        '6',
+        '7',
+        '8',
+        '11',
+        '13',
+        '14',
+        '15',
+        '16',
+        '17',
+        '18',
+        '19',
+        '20',
+      ]) {
         final printed = <String>[];
         await expectLater(
           runZoned(
