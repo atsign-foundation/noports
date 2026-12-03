@@ -1017,8 +1017,8 @@ Future<DockerInstance> _startSelfRelay({
   final File relayApkamKeysFile = context.apkamKeys[relayAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(relayApkamKeysFile.path)}';
-  // NOTE the production image's own entrypoint is srvd, so it takes the
-  // flags alone, as the production hosts give them.
+  // NOTE the image atsigncompany/srvd:latest names has srvd as its
+  // entrypoint, so it takes the flags alone.
   final List<String> command = [
     if (!production) '/usr/local/bin/srvd',
     '-a',

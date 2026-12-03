@@ -18,9 +18,9 @@ client, daemon and relay build of every result.
      `srvd --443`;
   5. normal to 443: `npt -r <relay>` to `srvd --443`.
 - **The production relay**: the `atsigncompany/srvd` image named by
-  `--production-relay-digest`, pulled by digest and never built, run with
-  flags only as the production hosts run it, under `--production-relay-atsigns`
-  and given `--root-domain`. Branch Dart and C daemons, the released daemon and
+  `--production-relay-digest` (the image `atsigncompany/srvd:latest` names),
+  pulled by digest and never built, and run with flags only, since srvd is its
+  entrypoint, under `--production-relay-atsigns` and given `--root-domain`. Branch Dart and C daemons, the released daemon and
   client (`--released-version`), and `sshnp -x` reach each other through it.
 - **pqActive keys**: `--pq-client-atsign` and `--pq-daemon-atsign`, enrolled
   with `--posture pqActive`, open ESCR sessions through the production relay

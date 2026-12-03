@@ -9,7 +9,7 @@ enum DockerImageType {
   release, // "v5.9.4", "v5.11.3", "c0.0.1"
   branch, // "trunk", *commithash*
   current, // represents the current code on the machine (latest)
-  production, // the srvd image the production relay hosts run, by digest
+  production, // the srvd image atsigncompany/srvd:latest names, by digest
 }
 
 class DockerImage {
@@ -50,7 +50,7 @@ class DockerImage {
     );
   }
 
-  /// The srvd image the production relay hosts run, named by its [digest].
+  /// The srvd image `atsigncompany/srvd:latest` names, by its [digest].
   /// It holds srvd only and is never built here.
   factory DockerImage.production({required final String digest}) {
     if (!imageDigestPattern.hasMatch(digest)) {

@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-/// The repository the production relay hosts pull srvd from.
+/// The repository of the production relay's srvd image.
 const String productionRelayRepository = 'atsigncompany/srvd';
 
-/// The tag the production relay hosts follow.
+/// The tag that names the production relay's srvd image.
 const String productionRelayTag = 'latest';
 
 /// The tag a relay promotion moves beside [productionRelayTag].
