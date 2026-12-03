@@ -295,6 +295,34 @@ static void test_reconnect_backoff(void) {
         "long the atServer has been unreachable");
 }
 
+static void test_answers_under_its_own_namespace(void) {
+  const char *own[] = {"@d:success.7.auth_checks.__rpcs.valve.sshnp@p", "@d:ACK.7.auth_checks.__rpcs.VALVE.sshnp@p"};
+  const char *others[] = {"@d:success.7.auth_checks.__rpcs.pump.sshnp@p",
+                          "@d:success.7.auth_checks.__rpcs.pumps.sshnp@p",
+                          "@d:success.7.auth_checks.__rpcs.sshnp@p",
+                          "@d:success.7.auth_checks.__rpcs.valve.sshnp.pump.sshnp@p",
+                          "@d:success.7.auth_checks.__rpcs@p",
+                          "@d:success.auth_checks.__rpcs.valve.sshnp@p",
+                          "@d:request.7.auth_checks.__rpcs.valve.sshnp@p"};
+  bool ok = !noports_policy_is_answer_key(NULL, "valve.sshnp");
+  for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+    if (!noports_policy_is_answer_key(own[i], "valve.sshnp")) {
+      printf("  not taken: %s\n", own[i]);
+      ok = false;
+    }
+  }
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    if (noports_policy_is_answer_key(others[i], "valve.sshnp")) {
+      printf("  taken: %s\n", others[i]);
+      ok = false;
+    }
+  }
+  bool wide = noports_policy_is_answer_key("@d:nack.7.auth_checks.__rpcs.sshnp@p", "sshnp") &&
+              !noports_policy_is_answer_key("@d:nack.7.auth_checks.__rpcs.sshnp.pump.sshnp@p", "sshnp");
+  check(ok && wide, "when the policy Atsign answers a check under a namespace other than the one it asked in, "
+                    "then the answer decides nothing");
+}
+
 int main(void) {
   test_reuse_within_ttl();
   test_denial_reused();
@@ -307,6 +335,7 @@ int main(void) {
   test_refused_device_names();
   test_wide_ask_refused();
   test_answers_to_its_own_id();
+  test_answers_under_its_own_namespace();
   test_oldest_dropped_when_full();
   test_size_zero();
   test_size_cap();

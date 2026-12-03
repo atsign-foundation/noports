@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static const char *const reserved_characters = "!*'`();:&=+$,/?#[]{}";
 
@@ -249,6 +250,28 @@ int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_n
     snprintf(out + o, out_len - o, ".sshnp");
   }
   return (int)needed;
+}
+
+bool noports_policy_is_answer_key(const char *key, const char *ns) {
+  static const char *const types[] = {"ack.", "nack.", "success.", "error."};
+  static const char infix[] = ".auth_checks.__rpcs.";
+  const char *at = key != NULL ? strrchr(key, '@') : NULL;
+  if (at == NULL || ns == NULL) {
+    return false;
+  }
+  const char *colon = strchr(key, ':');
+  const char *p = colon != NULL && colon < at ? colon + 1 : key;
+  size_t type_len = 0;
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]) && type_len == 0; i++) {
+    type_len = strncasecmp(p, types[i], strlen(types[i])) == 0 ? strlen(types[i]) : 0;
+  }
+  const char *digits = p + type_len;
+  for (p = digits; type_len > 0 && p < at && isdigit((unsigned char)*p); p++) {
+  }
+  const size_t infix_len = sizeof(infix) - 1;
+  const size_t ns_len = strlen(ns);
+  return p > digits && (size_t)(at - p) == infix_len + ns_len && strncasecmp(p, infix, infix_len) == 0 &&
+         strncasecmp(p + infix_len, ns, ns_len) == 0;
 }
 
 int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {

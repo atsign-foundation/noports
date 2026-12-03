@@ -163,6 +163,13 @@ bool noports_policy_names_device(const char *device_name, bool narrow_enrollment
 int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment);
 
 /**
+ * @brief Whether key answers a policy check asked under "__rpcs.<ns>": a
+ * "<ack|nack|success|error>.<req_id>.auth_checks.__rpcs.<ns>@<atsign>" key,
+ * compared folded.
+ */
+bool noports_policy_is_answer_key(const char *key, const char *ns);
+
+/**
  * @brief Write the line a daemon logs at start, saying whether it takes its
  * enrollment as narrow or wide and where its policy checks ask, to out,
  * snprintf-style.

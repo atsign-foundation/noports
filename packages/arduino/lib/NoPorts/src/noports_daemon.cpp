@@ -1239,17 +1239,9 @@ void NoPortsDaemon::_handleNotification(void *msg) {
   // -----------------------------------------------------------------------
   if (_config.policy_atsign && _config.policy_atsign[0] != '\0' &&
       message->notification->key &&
-      (atclient_rpc_is_response_key(message->notification->key,
-                                    NOPORTS_NS, NOPORTS_POLICY_DOMAIN_NS) ||
-       (_policy_ns && atclient_rpc_is_response_key(message->notification->key,
-                                                   _policy_ns, NOPORTS_POLICY_DOMAIN_NS)))) {
-    // SECURITY: only the configured policy atSign may answer auth-check RPCs.
-    // atclient_rpc_is_response_key matches on the namespace pattern ONLY — it
-    // does not bind the response to a sender.  The reqId is a predictable
-    // per-boot counter, so without this check any atSign could forge a
-    // "success" response (authorized=true, permitOpen=["*:*"]) that matches an
-    // in-flight reqId and bypass the policy decision entirely.  The atServer
-    // attests notification->from, so a spoofed sender cannot pass this gate.
+      _policy_ns && noports_policy_is_answer_key(message->notification->key, _policy_ns)) {
+    // NOTE: only the policy atSign, which the atServer attests as the sender,
+    // may answer a policy check.
     if (!_atsign_equals(message->notification->from, _config.policy_atsign)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response-shaped notification from "
                         "non-policy atSign '%s' (expected '%s')",
