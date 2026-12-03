@@ -251,5 +251,25 @@ void main() {
         expect(service.logs.single.deviceName, '');
       },
     );
+
+    testWidgets(
+      "when a heartbeat's payload cannot be read and its key names no valid"
+      ' device, then its log entry names none',
+      (tester) async {
+        await _pumpAppLog(tester);
+        await service.startGlobalMonitoring();
+
+        expect(
+          notifications.deliver(
+            heartbeat('report.x.devices.policy.sshnp', 'valve')..value = '{',
+          ),
+          isTrue,
+          reason: 'the subscription takes the key',
+        );
+
+        expect(service.logs.single.allowedServices, startsWith('Parse error'));
+        expect(service.logs.single.deviceName, '');
+      },
+    );
   });
 }
