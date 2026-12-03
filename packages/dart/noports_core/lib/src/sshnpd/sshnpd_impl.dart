@@ -716,6 +716,12 @@ class SshnpdImpl
           message: 'Timed out waiting for authorizer response$_noAnswerUnder',
           permitOpen: [],
         );
+      } catch (e) {
+        resp = NPAAuthCheckResponse(
+          authorized: false,
+          message: 'Could not ask the authorizer: $e',
+          permitOpen: [],
+        );
       }
 
       return resp;

@@ -19,6 +19,10 @@ class MockRemoteSecondary extends Mock implements RemoteSecondary {}
 
 class FakeVerbBuilder extends Fake implements VerbBuilder {}
 
+class MockNotificationService extends Mock implements NotificationService {}
+
+class FakeNotificationParams extends Fake implements NotificationParams {}
+
 /// Records each auth check a daemon asks for, and refuses it.
 class RecordingAuthChecker implements AuthChecker {
   final List<String> asked = [];
@@ -36,27 +40,36 @@ class RecordingAuthChecker implements AuthChecker {
   }
 }
 
+/// Fails each auth check the way a policy request that could not be sent does.
+class ThrowingAuthChecker implements AuthChecker {
+  @override
+  Future<NPAAuthCheckResponse> mayConnect({
+    required String clientAtsign,
+  }) async {
+    throw StateError('send failed');
+  }
+}
+
 void main() {
   late MockAtClient atClient;
+  late MockNotificationService notificationService;
   late RecordingAuthChecker checker;
   late SshnpdImpl daemon;
 
   setUpAll(() {
     registerFallbackValue(FakeVerbBuilder());
+    registerFallbackValue(FakeNotificationParams());
   });
 
-  setUp(() {
-    atClient = MockAtClient();
-    when(() => atClient.getCurrentAtSign()).thenReturn('@d');
-    checker = RecordingAuthChecker();
-    daemon = SshnpdImpl(
+  SshnpdImpl buildDaemon(AuthChecker authChecker) {
+    return SshnpdImpl(
       atClient: atClient,
       username: 'testuser',
       homeDirectory: '/home/testuser',
       device: 'pump',
       managerAtsigns: ['@manager'],
       policyManagerAtsign: '@p'.toAtsign(),
-      authChecker: checker,
+      authChecker: authChecker,
       sshClient: SupportedSshClient.openssh,
       makeDeviceInfoVisible: false,
       addSshPublicKeys: false,
@@ -71,6 +84,24 @@ void main() {
       clientKeyCheckInterval: Duration.zero,
       requireEnrollmentSignature: false,
     );
+  }
+
+  Future<NotificationResult> notifyCall() => notificationService.notify(
+    any(),
+    checkForFinalDeliveryStatus: any(named: 'checkForFinalDeliveryStatus'),
+    waitForFinalDeliveryStatus: any(named: 'waitForFinalDeliveryStatus'),
+    onSuccess: any(named: 'onSuccess'),
+    onError: any(named: 'onError'),
+  );
+
+  setUp(() {
+    atClient = MockAtClient();
+    when(() => atClient.getCurrentAtSign()).thenReturn('@d');
+    notificationService = MockNotificationService();
+    when(() => atClient.notificationService).thenReturn(notificationService);
+    when(notifyCall).thenAnswer((_) async => NotificationResult());
+    checker = RecordingAuthChecker();
+    daemon = buildDaemon(checker);
   });
 
   AtNotification notification(String from, String key) {
@@ -204,4 +235,52 @@ void main() {
       });
     },
   );
+
+  group('Given a daemon with a policy service, and a client that is not a'
+      ' manager', () {
+    test(
+      'a daemon denies a request when it cannot ask its policy service',
+      () async {
+        final daemon = buildDaemon(ThrowingAuthChecker());
+        daemon.logger.logger.level = Level.ALL;
+        final records = <LogRecord>[];
+        final sub = daemon.logger.logger.onRecord.listen(records.add);
+        addTearDown(sub.cancel);
+
+        await daemon.clientRequestNotificationHandler(
+          notification('@c', '@d:ping.pump.sshnp@c'),
+        );
+
+        final denials = records.where(
+          (r) => r.message.contains('Ignoring ping from @c'),
+        );
+        expect(denials, hasLength(1), reason: 'the request is denied');
+        expect(denials.single.level, Level.SHOUT);
+        expect(
+          denials.single.message,
+          contains(
+            'which is not authorized:'
+            ' Could not ask the authorizer: Bad state: send failed',
+          ),
+        );
+        expect(
+          records.where(
+            (r) =>
+                r.message.contains('Unexpected exception') ||
+                r.message.contains('Stack Trace'),
+          ),
+          isEmpty,
+          reason: 'the failure is a denial, not an unexpected exception',
+        );
+        verifyNever(notifyCall);
+      },
+    );
+
+    test('a manager\'s ping is answered with a notify', () async {
+      await daemon.clientRequestNotificationHandler(
+        notification('@manager', '@d:ping.pump.sshnp@manager'),
+      );
+      verify(notifyCall).called(1);
+    });
+  });
 }
