@@ -328,13 +328,16 @@ Future<void> _validateApkamSetupInputs({
   }
 }
 
-/// `--posture` for a client or daemon enrollment, from `NPE2E_APKAM_POSTURE`,
-/// so a run can hold the post-quantum keyfiles `at_activate` mints on request;
-/// relays keep the default.
+/// `--posture` for a client or daemon enrollment, from
+/// `NPE2E_APKAM_POSTURE_CLIENT` or `NPE2E_APKAM_POSTURE_DAEMON`, else
+/// `NPE2E_APKAM_POSTURE`, so a run can hold the post-quantum keyfiles
+/// `at_activate` mints on request; relays keep the default.
 List<String> _postureArgs(String which) {
-  final String? posture = Platform.environment['NPE2E_APKAM_POSTURE'];
+  if (which != 'client' && which != 'daemon') return const [];
+  final Map<String, String> env = Platform.environment;
+  final String? posture =
+      env['NPE2E_APKAM_POSTURE_${which.toUpperCase()}'] ??
+      env['NPE2E_APKAM_POSTURE'];
   if (posture == null || posture.isEmpty) return const [];
-  return which == 'client' || which == 'daemon'
-      ? ['--posture', posture]
-      : const [];
+  return ['--posture', posture];
 }

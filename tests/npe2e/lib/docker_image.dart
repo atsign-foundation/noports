@@ -11,10 +11,15 @@ enum DockerImageType {
 }
 
 /// The digest of the `atsigncompany/srvd` image each relay promotion tag
-/// published, so a run pulls exactly what the production relays run.
+/// (`r5.17.0`) or promotion candidate (`canary-v5.20.0`) published, so a run
+/// pulls exactly that image.
 const Map<String, String> promotedSrvdDigests = {
   'r5.17.0':
       'sha256:fc43234bbc253d0646e5f35cecb7e2988f210659cb87a63812dde644076d4dd4',
+  'canary-v5.18.2':
+      'sha256:e141a5e09b6721947ad0920b1533c0f07273233494434daa048309cf2f1118cd',
+  'canary-v5.20.0':
+      'sha256:44d35bf75775406afd5ad7acbab90f68de0fd85191669cbd6f38faba6d633ae1',
 };
 
 class DockerImage {

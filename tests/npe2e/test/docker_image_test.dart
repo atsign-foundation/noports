@@ -56,6 +56,20 @@ void main() {
       expect(image.srvdPath, '/usr/local/at/srvd');
     });
 
+    test('a promotion candidate is its canary srvd image, by digest', () {
+      final version = NoPortsVersion.fromLanguageVersionString(
+        'd:canary-v5.20.0',
+      );
+      final image = dockerImageForVersion(version);
+
+      expect(image.imageType, DockerImageType.promoted);
+      expect(
+        image.fullImageName,
+        'atsigncompany/srvd@${promotedSrvdDigests['canary-v5.20.0']}',
+      );
+      expect(version.getCleanVersionString(), '5.20.0');
+    });
+
     test('a relay promotion with no recorded digest is refused', () {
       expect(
         () => dockerImageForVersion(

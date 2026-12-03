@@ -51,8 +51,9 @@ List<String> hostGatewayAddHostArgs() {
 /// A C release's tag, such as `c1.2.1`.
 final RegExp _cRelease = RegExp(r'^c\d+\.\d+\.\d+$');
 
-/// A relay promotion's tag, such as `r5.17.0`.
-final RegExp _relayPromotion = RegExp(r'^r\d+\.\d+\.\d+$');
+/// A relay promotion's tag, such as `r5.17.0`, or a promotion candidate's,
+/// such as `canary-v5.20.0`.
+final RegExp _relayPromotion = RegExp(r'^(r|canary-v)\d+\.\d+\.\d+$');
 
 DockerImage dockerImageForVersion(final NoPortsVersion version) {
   final Language language = version.language;

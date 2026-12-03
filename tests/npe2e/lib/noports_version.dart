@@ -23,6 +23,9 @@ class NoPortsVersion {
 
   // returns '5.9.4', 'current', 'trunk', '0.0.1'
   String getCleanVersionString() {
+    if (version.startsWith('canary-v')) {
+      return version.substring('canary-v'.length);
+    }
     if (version.startsWith('v') ||
         version.startsWith('c') ||
         version.startsWith('r')) {
