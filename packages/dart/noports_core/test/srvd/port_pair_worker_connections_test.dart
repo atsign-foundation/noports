@@ -213,12 +213,18 @@ void main() {
     client.add(List<int>.filled(sent, 7));
     await client.close();
     final DateTime giveUp = DateTime.now().add(const Duration(seconds: 5));
-    while (worker.connector!.connections.isNotEmpty &&
-        DateTime.now().isBefore(giveUp)) {
+    // Either it is ending, its device side draining, or (with the tunnel's
+    // half-close) it is still open, relaying the device's answer to the
+    // client that has finished sending: either way it is waiting on its
+    // device, and ending the session must cut that short.
+    bool waitingOnDevice() =>
+        worker.connector!.connections.isEmpty ||
+        worker.connector!.connections.every((c) => c.sideA.readEnded);
+    while (!waitingOnDevice() && DateTime.now().isBefore(giveUp)) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    expect(worker.connector!.connections, isEmpty,
-        reason: 'the connection is ending, its device side still draining');
+    expect(waitingOnDevice(), isTrue,
+        reason: 'the client has finished; the connection waits on its device');
     expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
         reason: 'the control: nothing has closed it yet');
 

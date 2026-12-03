@@ -66,3 +66,12 @@ enum RelayAuthMode {
 /// The relay auth mode of each side of a session, as a session request names
 /// them in its `relayAuthModes`.
 typedef RelayAuthModesBySide = ({RelayAuthMode sideA, RelayAuthMode sideB});
+
+/// How long a tunnelled connection stays open with nothing relayed once one
+/// end has finished sending, at every hop: client, relay and daemon.
+///
+/// A client which shuts down the write half of its socket once its request
+/// is sent is still relayed the answer. Without this each hop closed the
+/// connection as soon as either end finished, and the answer was lost unless
+/// it had already arrived (socket_connector issue 47).
+const Duration tunnelHalfCloseTimeout = Duration(minutes: 2);

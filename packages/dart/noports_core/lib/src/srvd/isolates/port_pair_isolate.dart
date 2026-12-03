@@ -144,6 +144,7 @@ class PortPairWorker extends RelayWorker {
       timeout: connectorTimeout,
       authTimeout: authTimeout,
       closeFlushTimeout: closeFlushTimeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
 
     tracker = ConnectionTracker(

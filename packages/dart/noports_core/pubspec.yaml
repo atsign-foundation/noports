@@ -37,6 +37,11 @@ dependencies:
 
 dependency_overrides:
   pointycastle: ^4.0.0
+  # NOTE: the half-close fix, socket_connector issue 47, ahead of its release
+  socket_connector:
+    git:
+      url: https://github.com/atsign-foundation/socket_connector.git
+      ref: 183dd4b4e869ffafdcd02c42a1a2e9bf55e9efff
 
 dev_dependencies:
   # NOTE build_runner 2.16.1 does not compile against analyzer 14.5.0
