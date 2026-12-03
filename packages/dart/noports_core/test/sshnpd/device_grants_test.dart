@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:at_client/at_client.dart';
 // ignore: implementation_imports
 import 'package:at_client/src/client/remote_secondary.dart';
 import 'package:at_commons/at_builders.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/npa.dart';
@@ -42,12 +44,23 @@ class RecordingAuthChecker implements AuthChecker {
 
 /// Fails each auth check the way a policy request that could not be sent does.
 class ThrowingAuthChecker implements AuthChecker {
+  final Object error;
+
+  ThrowingAuthChecker(this.error);
+
   @override
   Future<NPAAuthCheckResponse> mayConnect({
     required String clientAtsign,
   }) async {
-    throw StateError('send failed');
+    throw error;
   }
+}
+
+/// Never answers an auth check.
+class SilentAuthChecker implements AuthChecker {
+  @override
+  Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign}) =>
+      Completer<NPAAuthCheckResponse>().future;
 }
 
 void main() {
@@ -241,40 +254,83 @@ void main() {
     test(
       'a daemon denies a request when it cannot ask its policy service',
       () async {
-        final daemon = buildDaemon(ThrowingAuthChecker());
-        daemon.logger.logger.level = Level.ALL;
-        final records = <LogRecord>[];
-        final sub = daemon.logger.logger.onRecord.listen(records.add);
-        addTearDown(sub.cancel);
+        final causes = [
+          StateError('send failed'),
+          TimeoutException('notify timed out'),
+        ];
+        for (final cause in causes) {
+          final daemon = buildDaemon(ThrowingAuthChecker(cause));
+          daemon.logger.logger.level = Level.ALL;
+          final records = <LogRecord>[];
+          final sub = daemon.logger.logger.onRecord.listen(records.add);
 
-        await daemon.clientRequestNotificationHandler(
-          notification('@c', '@d:ping.pump.sshnp@c'),
-        );
+          await daemon.clientRequestNotificationHandler(
+            notification('@c', '@d:ping.pump.sshnp@c'),
+          );
+          await sub.cancel();
 
-        final denials = records.where(
-          (r) => r.message.contains('Ignoring ping from @c'),
-        );
-        expect(denials, hasLength(1), reason: 'the request is denied');
-        expect(denials.single.level, Level.SHOUT);
-        expect(
-          denials.single.message,
-          contains(
-            'which is not authorized:'
-            ' Could not ask the authorizer: Bad state: send failed',
-          ),
-        );
-        expect(
-          records.where(
-            (r) =>
-                r.message.contains('Unexpected exception') ||
-                r.message.contains('Stack Trace'),
-          ),
-          isEmpty,
-          reason: 'the failure is a denial, not an unexpected exception',
-        );
+          final denials = records.where(
+            (r) => r.message.contains('Ignoring ping from @c'),
+          );
+          expect(
+            denials,
+            hasLength(1),
+            reason: '$cause: the request is denied',
+          );
+          expect(denials.single.level, Level.SHOUT);
+          expect(
+            denials.single.message,
+            contains(
+              'which is not authorized: Could not ask the authorizer: $cause',
+            ),
+          );
+          expect(
+            records.where(
+              (r) =>
+                  r.message.contains('Unexpected exception') ||
+                  r.message.contains('Stack Trace'),
+            ),
+            isEmpty,
+            reason:
+                '$cause: the failure is a denial, not an unexpected'
+                ' exception',
+          );
+        }
         verifyNever(notifyCall);
       },
     );
+
+    test('a daemon denies a request when its policy service does not answer'
+        ' within 10 seconds', () {
+      fakeAsync((async) {
+        final daemon = buildDaemon(SilentAuthChecker());
+        final records = <LogRecord>[];
+        final sub = daemon.logger.logger.onRecord.listen(records.add);
+        var handled = false;
+        daemon
+            .clientRequestNotificationHandler(
+              notification('@c', '@d:ping.pump.sshnp@c'),
+            )
+            .then((_) => handled = true);
+        async.elapse(const Duration(seconds: 9));
+        expect(handled, isFalse, reason: 'the daemon waits 10 seconds');
+        async.elapse(const Duration(seconds: 2));
+        expect(handled, isTrue, reason: 'the daemon stops waiting');
+        sub.cancel();
+        expect(
+          records.where(
+            (r) =>
+                r.level == Level.SHOUT &&
+                r.message.contains(
+                  'Ignoring ping from @c, which is not authorized:'
+                  ' Timed out waiting for authorizer response',
+                ),
+          ),
+          hasLength(1),
+        );
+      });
+      verifyNever(notifyCall);
+    });
 
     test('a manager\'s ping is answered with a notify', () async {
       await daemon.clientRequestNotificationHandler(

@@ -709,13 +709,15 @@ class SshnpdImpl
         );
         resp = await authChecker!
             .mayConnect(clientAtsign: clientAtsign)
-            .timeout(const Duration(seconds: authTimeoutSeconds));
-      } on TimeoutException {
-        resp = NPAAuthCheckResponse(
-          authorized: false,
-          message: 'Timed out waiting for authorizer response$_noAnswerUnder',
-          permitOpen: [],
-        );
+            .timeout(
+              const Duration(seconds: authTimeoutSeconds),
+              onTimeout: () => NPAAuthCheckResponse(
+                authorized: false,
+                message:
+                    'Timed out waiting for authorizer response$_noAnswerUnder',
+                permitOpen: [],
+              ),
+            );
       } catch (e) {
         resp = NPAAuthCheckResponse(
           authorized: false,
