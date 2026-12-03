@@ -44,12 +44,37 @@ void main() {
     });
 
     test('current is built from this checkout', () {
-      expect(
-        dockerImageForVersion(
-          NoPortsVersion.fromLanguageVersionString('c:current'),
-        ).imageType,
-        DockerImageType.current,
+      final image = dockerImageForVersion(
+        NoPortsVersion.fromLanguageVersionString('c:current'),
       );
+
+      expect(image.imageType, DockerImageType.current);
+      expect(image.tag, 'current');
+      expect(
+        image.fullImageName,
+        'atsigncompany/noports_npe2e_c:${currentImageTag()}',
+      );
+    });
+  });
+
+  group('currentImageTag', () {
+    test('is current when the variable is unset or empty', () {
+      expect(currentImageTag({}), 'current');
+      expect(currentImageTag({currentImageTagVariable: ''}), 'current');
+    });
+
+    test('is the variable when it is set', () {
+      expect(currentImageTag({currentImageTagVariable: 'run-a1'}), 'run-a1');
+    });
+
+    test('refuses a value Docker cannot use as a tag', () {
+      for (final String value in ['a:b', '-a', 'a/b', 'x' * 129]) {
+        expect(
+          () => currentImageTag({currentImageTagVariable: value}),
+          throwsArgumentError,
+          reason: value,
+        );
+      }
     });
   });
 }

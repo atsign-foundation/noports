@@ -100,6 +100,9 @@ int default_values_test() {
   if (params->client_key_check_secs != 10 || params->require_enrollment_signature) {
     ret = 1;
   }
+  if (params->narrow_enrollment) {
+    ret = 1;
+  }
 
   free(params);
   return ret;

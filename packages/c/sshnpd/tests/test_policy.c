@@ -132,6 +132,10 @@ static void test_is_policy_service_message(void) {
   n.key = "@ssh_1:success.1787795933474969.auth_checks.__rpcs.sshnp@wisefrog";
   check(policy_is_policy_service_message(&n, &params), "rpc response from policy atsign is policy traffic");
 
+  n.key = "@ssh_1:success.1787795933474969.auth_checks.__rpcs.mailbox.sshnp@wisefrog";
+  check(policy_is_policy_service_message(&n, &params),
+        "rpc response under the device's name from policy atsign is policy traffic");
+
   // The same key shapes from anyone else are NOT policy traffic
   n.from = "@mallory";
   check(!policy_is_policy_service_message(&n, &params), "rpc-shaped key from another atsign is not policy traffic");

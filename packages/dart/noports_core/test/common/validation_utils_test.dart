@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
@@ -55,6 +57,86 @@ void main() {
           isA<ArgumentError>().having((e) => e.name, 'name', 'sessionId'),
         ),
       );
+    });
+  });
+
+  group('reservedDeviceNameRule', () {
+    test(
+      'the label list is the one scenario 29 of the device grants spec names',
+      () {
+        final List<String> lines = File(
+          '../../../features/device_grants/device_grants.feature',
+        ).readAsLinesSync();
+        final int start = lines.indexWhere(
+          (l) => l.startsWith('  Scenario: 29 '),
+        );
+        expect(start, isNot(-1), reason: 'the spec has no scenario 29');
+        final int end = lines.indexWhere(
+          (l) => l.startsWith('    And '),
+          start,
+        );
+        expect(end, isNot(-1), reason: 'scenario 29 has no And step');
+        final String given = lines.sublist(start + 1, end).join(' ');
+        expect(given, contains('one of'), reason: 'scenario 29 has no list');
+        final Set<String> spec = RegExp(r'"([^"]+)"')
+            .allMatches(given.substring(given.indexOf('one of')))
+            .map((m) => m.group(1)!)
+            .toSet();
+        expect(spec, isNotEmpty, reason: 'scenario 29 names no labels');
+        expect(
+          reservedDeviceNames,
+          spec,
+          reason: 'reservedDeviceNames differs from scenario 29',
+        );
+      },
+    );
+
+    test('a name with a dot breaks the rule against dots', () {
+      expect(reservedDeviceNameRule('a.b'), contains('"."'));
+    });
+
+    test('a name starting "__" breaks the rule against a leading "__"', () {
+      for (final name in ['__e', '__rpcs', '__x', '__']) {
+        expect(reservedDeviceNameRule(name), contains('"__"'), reason: name);
+      }
+    });
+
+    test('each label NoPorts keys use is refused, in any case', () {
+      for (final name in [
+        'policy',
+        'logging',
+        'relays',
+        'session_mutexes',
+        'profiles',
+        'cached_pks',
+        'policy_v2',
+        'heartbeat',
+        'RELAYS',
+        'Policy',
+      ]) {
+        expect(
+          reservedDeviceNameRule(name),
+          contains('"${name.toLowerCase()}"'),
+          reason: name,
+        );
+      }
+    });
+
+    test('any other name breaks no rule', () {
+      for (final name in [
+        'pump',
+        'valve',
+        'relay',
+        'policies',
+        'mypolicy',
+        '_x',
+        'a_b',
+        'a__b',
+        'harness',
+        'default',
+      ]) {
+        expect(reservedDeviceNameRule(name), isNull, reason: name);
+      }
     });
   });
 }

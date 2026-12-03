@@ -84,7 +84,7 @@ static void reap_children(void) {
 
 static int check_with_policy_service(void *ctx, const char *client_atsign, sshnpd_policy_decision *decision) {
   (void)ctx;
-  return policy_auth_check(&worker, &monitor_ctx, &params, client_atsign, decision);
+  return policy_auth_check(&worker, &monitor_ctx, &params, client_atsign, policy_now_millis, decision);
 }
 
 static void log_unadmitted(sshnpd_admit_result admit, const char *key, const char *from) {

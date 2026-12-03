@@ -919,7 +919,6 @@ class SrvdImpl
       portA,
       portB,
       sessionParams,
-      servedNamespaces: servedNamespaces,
     );
 
     logger.shout(

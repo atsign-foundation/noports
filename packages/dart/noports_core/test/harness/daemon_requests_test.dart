@@ -66,7 +66,6 @@ void main() {
         timeout: const Duration(seconds: 5),
         twinKeys: false,
         relayAtsign: null,
-        relayNamespaces: null,
       ).toJson();
 
   /// A well-formed direct ssh request for [sessionId]. A daemon that accepts
@@ -84,7 +83,6 @@ void main() {
         encryptRvdTraffic: false,
         twinKeys: false,
         relayAtsign: null,
-        relayNamespaces: null,
       ).toJson();
 
   /// Sends [envelope] to the daemon as [client]'s request of type [type].

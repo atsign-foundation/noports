@@ -126,10 +126,35 @@ String _getDockerfilesPath() {
   return 'tests/npe2e/tools/dockerfiles';
 }
 
+/// The environment variable naming the Docker tag that `current` images are
+/// built and run under.
+const String currentImageTagVariable = 'NPE2E_CURRENT_IMAGE_TAG';
+
+final RegExp _dockerTag = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$');
+
+/// The Docker tag for `current` images: [currentImageTagVariable] from
+/// [environment], or `current` when it is unset or empty.
+String currentImageTag([final Map<String, String>? environment]) {
+  final String? value =
+      (environment ?? Platform.environment)[currentImageTagVariable];
+  if (value == null || value.isEmpty) return 'current';
+  if (!_dockerTag.hasMatch(value)) {
+    throw ArgumentError.value(
+      value,
+      currentImageTagVariable,
+      'is not a valid Docker tag',
+    );
+  }
+  return value;
+}
+
 String _getFullImageName({
   required final Language language,
   required final DockerImageType imageType,
   required final String tag,
 }) {
-  return 'atsigncompany/noports_npe2e_${language.name}:$tag';
+  final String imageTag = imageType == DockerImageType.current
+      ? currentImageTag()
+      : tag;
+  return 'atsigncompany/noports_npe2e_${language.name}:$imageTag';
 }

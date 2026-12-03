@@ -274,6 +274,9 @@ private:
 
   // Policy-service RPC — single in-flight pending slot
   NoPortsPolicyPending _policy_pending;
+  // The namespace policy checks ask under, as noports_policy_ask_namespace
+  // names it
+  char *_policy_ns;
 
   // Per-sender cooldown table (LRU) used to throttle requests.
   // Ping and NPT are tracked separately so the normal client sequence

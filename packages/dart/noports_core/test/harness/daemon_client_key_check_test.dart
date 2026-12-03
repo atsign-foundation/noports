@@ -272,7 +272,6 @@ void main() {
         timeout: const Duration(seconds: 5),
         twinKeys: false,
         relayAtsign: null,
-        relayNamespaces: null,
       ).toJson();
 
   /// The daemon's reply about [sessionId] once alice has sent it [envelope]
@@ -318,7 +317,6 @@ void main() {
         clientEphemeralPKType: EncryptionKeyType.rsa2048.name,
         twinKeys: false,
         relayAtsign: null,
-        relayNamespaces: null,
       ).toJson();
 
   const startFailed = 'Failed to start up the daemon side';
@@ -649,11 +647,17 @@ void main() {
       await start(inline: false);
       final sessionId = Uuid().v4();
       final pid = await session(sessionId);
-      await harness.daemon!.atClient.delete(
-        AtKey.fromString('$sessionId.session_mutexes.${DefaultArgs.namespace}'
-            '${NoPortsHarness.daemonAtSign}'),
-        deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
-      );
+      for (final lock in [
+        '$sessionId.session_mutexes.${NoPortsHarness.device}'
+            '.${DefaultArgs.namespace}',
+        '$sessionId.session_mutexes.${DefaultArgs.namespace}',
+      ]) {
+        await harness.daemon!.atClient.delete(
+          AtKey.fromString('$lock${NoPortsHarness.daemonAtSign}'),
+          deleteRequestOptions: DeleteRequestOptions()
+            ..useRemoteAtServer = true,
+        );
+      }
 
       expect(
         await replyTo(
