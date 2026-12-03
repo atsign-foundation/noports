@@ -145,6 +145,21 @@ void main() {
       }
     });
 
+    test('a topic whose only dot comes first has no device-named form', () {
+      expect(deviceEventTopic('.sshnp', 'pump'), '.sshnp');
+      final pattern = eventTopicsPattern(AtEventConfig(
+        atSign: '@events'.toAtsign(),
+        topic: '.sshnp',
+        ttln: 60000,
+      ));
+      expect(pattern.hasMatch('@events:.sshnp@daemon'), isTrue);
+      expect(
+        pattern.firstMatch('@events:.pump.sshnp@daemon')?.groupCount,
+        0,
+        reason: 'no group names a device',
+      );
+    });
+
     test('a topic of one label has no device-named form', () async {
       final oneLabel = AtEventConfig(
         atSign: '@events'.toAtsign(),
