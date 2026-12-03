@@ -7,6 +7,9 @@
 #include <ETH.h>
 #include "led.h"
 #endif
+#ifdef NOPORTS_TEST_WIFI_AP
+#include <WiFi.h>
+#endif
 
 extern "C" {
 #include "atauth.h"

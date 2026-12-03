@@ -23,6 +23,7 @@ env:
   INIS: >-
     packages/arduino/packages/NoPorts_PoE/platformio.ini
     packages/arduino/packages/NoPorts_CYD/platformio.ini
+    packages/arduino/packages/NoPorts/platformio.ini
   UPSTREAM: pioarduino/platform-espressif32
 
 jobs:

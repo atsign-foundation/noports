@@ -62,7 +62,7 @@ project's `platformio.ini`:
 
 ```ini
 [env:esp32dev]
-platform = espressif32
+platform = https://github.com/pioarduino/.../platform-espressif32.zip
 board = esp32dev
 framework = arduino
 board_build.filesystem = littlefs
@@ -70,9 +70,17 @@ monitor_speed = 115200
 build_flags = -DARDUINO_LOOP_STACK_SIZE=32768
 lib_extra_dirs = ../../lib
 lib_deps =
-  atsign-foundation/at_client
+  atsign/at_client@^1.0.2
   NoPorts
+custom_sdkconfig =
+  CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
+  ...
 ```
+
+Copy the `platform` and `custom_sdkconfig` lines from
+`packages/NoPorts/platformio.ini`: the atDirectory and atServers are moving to
+TLS 1.3 only, which the stock `espressif32` platform's prebuilt framework
+libraries cannot do.
 
 ---
 

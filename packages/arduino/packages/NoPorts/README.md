@@ -149,7 +149,7 @@ packages/NoPorts/
 
 ```ini
 [env:esp32dev]
-platform = espressif32
+platform = https://github.com/pioarduino/.../platform-espressif32.zip
 board = esp32dev
 framework = arduino
 board_build.filesystem = littlefs      # Filesystem for atkeys.json
@@ -159,9 +159,22 @@ build_flags =
 lib_extra_dirs =
   ../../lib                            # Local NoPorts library
 lib_deps =
-  atsign-foundation/at_client          # atSDK for ESP32 (external repo)
+  atsign/at_client@^1.0.2              # atSDK for ESP32 (external repo)
   NoPorts                              # Pulls in NoPorts daemon
+custom_sdkconfig =                     # Rebuilds the framework with TLS 1.3
+  CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
+  ...
+extra_scripts = post:../../tools/check_tls13.py
 ```
+
+The `platform` line pins a release of
+[pioarduino](https://github.com/pioarduino/platform-espressif32), which needs
+PlatformIO Core 6.2 or newer. The atDirectory and atServers are moving to
+TLS 1.3 only, and the prebuilt Arduino framework libraries leave TLS 1.3 out;
+`custom_sdkconfig` makes the platform rebuild them, so the first build takes
+several minutes. `check_tls13.py` fails the build if the firmware ends up
+without TLS 1.3. See `platformio.ini` itself for the full list and the reason
+for each line.
 
 The `lib_extra_dirs` path points to the local NoPorts library.
 `at_client` is fetched from the [at_client_arduino](https://github.com/atsign-foundation/at_client_arduino)

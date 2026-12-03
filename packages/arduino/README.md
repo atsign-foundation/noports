@@ -100,7 +100,16 @@ noports/packages/arduino/
 ### Prerequisites
 
 - [PlatformIO](https://docs.platformio.org/en/latest/core/installation.html)
-(CLI or VS Code extension)
+(CLI or VS Code extension), **Core 6.2 or newer**. Every project here builds
+on the [pioarduino](https://github.com/pioarduino/platform-espressif32)
+platform, pinned in its `platformio.ini`; older PlatformIO releases refuse it.
+- Patience on the first build. The atDirectory and atServers are moving to
+TLS 1.3 only, and the prebuilt Arduino framework libraries leave TLS 1.3 out,
+so the first build of each project rebuilds them (several minutes, once).
+- If a build ends with `[check_tls13] ERROR`, that rebuild was skipped: the
+platform keeps one rebuilt copy of the libraries for all projects and chips,
+so building a different project or chip in between leaves the wrong copy in
+place. Delete the project's generated `sdkconfig.defaults` and build again.
 - Two **atSigns** — one for the ESP32 (device) and one for your laptop
 (manager). Get free atSigns at [atsign.com](https://atsign.com).
 
@@ -113,9 +122,7 @@ the touchscreen on first boot.
 
 ### M5Stack Unit PoE-P4 Quick Start
 
-1. Clone the repo and open `packages/NoPorts_PoE` in PlatformIO (uses the
-[pioarduino](https://github.com/pioarduino/platform-espressif32) platform for
-ESP32-P4 support).
+1. Clone the repo and open `packages/NoPorts_PoE` in PlatformIO.
 2. Flash firmware via USB-C. **Note the web UI admin PIN** printed to the
 serial console at boot (see below) — it is required to sign in to the config
 UI.
@@ -208,8 +215,9 @@ Or use the hosted installer at [cyd.crushware.com](https://cyd.crushware.com).
 - **No SSH server on-device** — tunnels to TCP services on the local network
 - **RSA operations are slow** — envelope verification takes 1–2 seconds
 - **Limited concurrent tunnels** — realistically 2–4 simultaneous connections
-- **NoPorts_PoE requires pioarduino** — the official espressif32 PlatformIO
-platform does not yet support ESP32-P4
+- **Requires pioarduino and PlatformIO Core 6.2+** — the official
+espressif32 PlatformIO platform has neither ESP32-P4 support nor the
+framework rebuild that TLS 1.3 needs
 - **Keys are not encrypted at rest by default** — atSign keys and WiFi
   credentials are recoverable from a flash dump by anyone with physical access
   unless ESP32 flash encryption is enabled. Keys are per-device and revocable;

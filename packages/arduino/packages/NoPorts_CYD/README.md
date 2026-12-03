@@ -55,7 +55,9 @@ See [MIGRATION.md](MIGRATION.md) for full details on the memory optimization wor
 
 ### Prerequisites
 
-- PlatformIO CLI or PlatformIO IDE
+- PlatformIO CLI or PlatformIO IDE, Core 6.2 or newer (the first build
+  rebuilds the framework libraries with TLS 1.3 and takes several minutes; see
+  the [top-level README](../../README.md#prerequisites))
 - NoPorts library (in `../../lib/NoPorts`)
 
 ### Compile and Upload
