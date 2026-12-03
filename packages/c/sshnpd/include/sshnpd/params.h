@@ -58,10 +58,15 @@ typedef struct {
 
 void apply_default_values_to_sshnpd_params(sshnpd_params *params);
 
+// The labels other keys use, which a device's name may not be
+extern const char *const sshnpd_reserved_device_names[];
+extern const size_t sshnpd_reserved_device_names_len;
+
 /**
  * @brief Whether a daemon for device leaves the device's name out of its key
  * names and uses the names every device shares: true when the name, compared
- * lower-cased, holds a '.', starts with "__", or is a label other keys use.
+ * lower-cased, holds a '.', starts with "__", or is one of
+ * sshnpd_reserved_device_names.
  */
 bool sshnpd_device_uses_shared_names(const char *device);
 

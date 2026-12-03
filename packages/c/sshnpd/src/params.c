@@ -62,16 +62,18 @@ static int append_sshpublickey_permissions(struct argparse *self, const struct a
   return 0;
 }
 
-static const char *const labels_other_keys_use[] = {
+const char *const sshnpd_reserved_device_names[] = {
     "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
 };
+const size_t sshnpd_reserved_device_names_len =
+    sizeof(sshnpd_reserved_device_names) / sizeof(sshnpd_reserved_device_names[0]);
 
 bool sshnpd_device_uses_shared_names(const char *device) {
   if (strchr(device, '.') != NULL || strncmp(device, "__", 2) == 0) {
     return true;
   }
-  for (size_t i = 0; i < sizeof(labels_other_keys_use) / sizeof(labels_other_keys_use[0]); i++) {
-    if (strcasecmp(device, labels_other_keys_use[i]) == 0) {
+  for (size_t i = 0; i < sshnpd_reserved_device_names_len; i++) {
+    if (strcasecmp(device, sshnpd_reserved_device_names[i]) == 0) {
       return true;
     }
   }

@@ -206,18 +206,20 @@ bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t n
   return now_ms - progress_ms > NOPORTS_POLICY_WAIT_MS || now_ms - started_ms > NOPORTS_POLICY_WAIT_CAP_MS;
 }
 
-static const char *const key_labels[] = {
+const char *const noports_reserved_device_names[] = {
     "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
 };
+const size_t noports_reserved_device_names_len =
+    sizeof(noports_reserved_device_names) / sizeof(noports_reserved_device_names[0]);
 
 bool noports_device_has_own_namespace(const char *device_name) {
   if (device_name == NULL || device_name[0] == '\0' || strchr(device_name, '.') != NULL ||
       strncmp(device_name, "__", 2) == 0) {
     return false;
   }
-  for (size_t i = 0; i < sizeof(key_labels) / sizeof(key_labels[0]); i++) {
+  for (size_t i = 0; i < noports_reserved_device_names_len; i++) {
     const char *a = device_name;
-    const char *b = key_labels[i];
+    const char *b = noports_reserved_device_names[i];
     while (*a != '\0' && tolower((unsigned char)*a) == *b) {
       a++;
       b++;

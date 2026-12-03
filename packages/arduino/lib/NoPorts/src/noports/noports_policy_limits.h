@@ -137,11 +137,14 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
  */
 bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms);
 
+// The labels other keys use, which a device's name may not be
+extern const char *const noports_reserved_device_names[];
+extern const size_t noports_reserved_device_names_len;
+
 /**
  * @brief Whether device_name may name its own namespace, "<device>.sshnp":
  * false when, lower-cased, it holds a '.', starts with "__", or is one of
- * policy, __rpcs, logging, relays, session_mutexes, profiles, cached_pks,
- * policy_v2 and heartbeat.
+ * noports_reserved_device_names.
  */
 bool noports_device_has_own_namespace(const char *device_name);
 

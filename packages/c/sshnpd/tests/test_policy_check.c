@@ -1,5 +1,6 @@
 // Given daemon @d with policy service @p, and client @c asking: the policy
 // check's ask, the answers it takes and when it gives up
+#include "device_grants_spec.h"
 #include <atclient/atkey.h>
 #include <atclient/atnotification.h>
 #include <atclient/monitor.h>
@@ -469,45 +470,16 @@ static void test_uses_shared_names(void) {
         "29 A daemon whose device name enrolling refuses never names a key or a lock for its device");
 }
 
-// The names scenario 29 of the device grants spec lists after "one of", the
-// labels a device name may not be; returns how many it wrote to names
-static size_t spec_reserved_names(char names[][32], size_t max) {
-  static char text[65536];
-  FILE *f = fopen(DEVICE_GRANTS_FEATURE, "r");
-  if (f == NULL) {
-    printf("  cannot read %s\n", DEVICE_GRANTS_FEATURE);
-    return 0;
-  }
-  size_t n = fread(text, 1, sizeof(text) - 1, f);
-  fclose(f);
-  text[n] = '\0';
-  const char *p = strstr(text, "\n  Scenario: 29 ");
-  const char *end = p != NULL ? strstr(p, "\n    And ") : NULL;
-  p = p != NULL ? strstr(p, "one of") : NULL;
-  size_t count = 0;
-  while (p != NULL && end != NULL && count < max) {
-    const char *open = strchr(p, '"');
-    const char *close = open != NULL ? strchr(open + 1, '"') : NULL;
-    if (close == NULL || close > end) {
-      break;
-    }
-    snprintf(names[count++], 32, "%.*s", (int)(close - open - 1), open + 1);
-    p = close + 1;
-  }
-  return count;
-}
-
 static void test_reserved_names_match_the_spec(void) {
-  char names[16][32];
-  size_t count = spec_reserved_names(names, 16);
-  bool all = count > 0;
-  for (size_t i = 0; i < count; i++) {
-    if (!sshnpd_device_uses_shared_names(names[i])) {
-      printf("  %s does not use the shared names\n", names[i]);
+  bool all = spec_reserved_names_are(sshnpd_reserved_device_names, sshnpd_reserved_device_names_len);
+  for (size_t i = 0; i < sshnpd_reserved_device_names_len; i++) {
+    if (!sshnpd_device_uses_shared_names(sshnpd_reserved_device_names[i])) {
+      printf("  %s does not use the shared names\n", sshnpd_reserved_device_names[i]);
       all = false;
     }
   }
-  check(all, "each label scenario 29 of the device grants spec lists keeps the names every device shares");
+  check(all, "the labels scenario 29 of the device grants spec lists are the ones that keep the names every device "
+             "shares");
 }
 
 // Whether the check's read timeouts were, in order, the count given
