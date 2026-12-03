@@ -215,8 +215,8 @@ static void test_first_answer_decides(void) {
   bool second_decides = second_ask.result == 0 && !second_ask.authorized && fake.answers_read == 1;
 
   fake_init();
-  fake_answer(1000, "@mallory", "success", "pump.", FIRST_REQ_ID, "success", true);
-  fake_answer(6000, "@mallory", "success", "", FIRST_REQ_ID + 1, "success", true);
+  fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
+  fake_answer(6000, "@other", "success", "", FIRST_REQ_ID + 1, "success", true);
   fake_answer(7000, "@p", "success", "", FIRST_REQ_ID + 2, "success", true);
   fake_answer(8000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
   check_outcome others = run_check("pump");

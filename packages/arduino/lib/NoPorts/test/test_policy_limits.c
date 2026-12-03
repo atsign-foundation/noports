@@ -189,8 +189,8 @@ static void test_first_answer_decides(void) {
         S34 ": an answer from the policy Atsign to either ask is taken");
   check(noports_policy_answer_of("@policy", "@policy", 8, 0, 0) == NOPORTS_POLICY_ANSWER_UNKNOWN_ID,
         S34 ": once the first answer has decided and the check is gone, the answer to the second ask is ignored");
-  check(noports_policy_answer_of("@mallory", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
-            noports_policy_answer_of("@mallory", "@policy", 8, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+  check(noports_policy_answer_of("@other", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+            noports_policy_answer_of("@other", "@policy", 8, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
             noports_policy_answer_of(NULL, "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_NOT_POLICY,
         S34 ": an answer from any Atsign but the policy Atsign decides nothing");
   check(noports_policy_answer_of("@Policy", "@policy", 7, 7, 8) == NOPORTS_POLICY_ANSWER_FIRST,

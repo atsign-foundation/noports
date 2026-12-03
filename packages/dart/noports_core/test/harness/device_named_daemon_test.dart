@@ -799,14 +799,14 @@ void main() {
         first,
         'harness.sshnp',
         authorized: true,
-        message: 'forged',
+        message: 'not from the policy Atsign',
       );
       await answer(
         otherClient,
         second,
         'sshnp',
         authorized: true,
-        message: 'forged',
+        message: 'not from the policy Atsign',
       );
       await answer(
         policyClient,
@@ -868,14 +868,14 @@ void main() {
         first,
         'harness.sshnp',
         authorized: true,
-        message: 'forged',
+        message: 'not from the policy Atsign',
       );
       await answer(
         clientClient,
         second,
         'sshnp',
         authorized: true,
-        message: 'forged',
+        message: 'not from the policy Atsign',
       );
       await Future.delayed(const Duration(seconds: 1));
       expect(
