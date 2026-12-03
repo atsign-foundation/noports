@@ -26,8 +26,7 @@ typedef struct {
  *
  * @param decision receives the decision; call policy_decision_free after use
  * @return int 0 if a definite decision was reached (including deny),
- * non-zero when the first ask could not be sent (decision is deny in every
- * case)
+ * non-zero when the ask could not be sent (decision is deny in every case)
  */
 int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
                       sshnpd_policy_decision *decision);
@@ -38,7 +37,7 @@ int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *
  */
 typedef struct {
   // Sends the NPAAuthCheckRequest req_id as policy_ask_atkey names it; 0 when sent
-  int (*send)(void *ctx, int64_t req_id, bool device_named);
+  int (*send)(void *ctx, int64_t req_id);
   // Waits at most timeout_ms for a notification; 0 when one came, its sender,
   // key and decrypted value staying valid until the next read
   int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
@@ -51,29 +50,27 @@ typedef struct {
  * @brief Ask the policy service whether client_atsign may connect, and wait
  * for its decision.
  *
- * Asks under the device's name, and when no decision has come
- * POLICY_ASK_AGAIN_MS later asks once more, with a new request id, under
- * the name every device shares; a device that uses the shared names asks
- * only there, once. The
- * first success, nack or error from the policy service for either request id
- * decides; an ack is logged and changes nothing. Fails closed: with no
- * decision POLICY_WAIT_MS after the first ask, or on a malformed answer, the
- * decision is unauthorized.
+ * Asks once, as policy_ask_atkey names it. The first success, nack or error
+ * from the policy service for the ask's request id decides; an ack restarts
+ * the wait. Fails closed: with no decision POLICY_WAIT_MS after the last
+ * progress, or POLICY_WAIT_CAP_MS after the ask, the decision is
+ * unauthorized.
  *
- * @return int 0 once decided or given up, non-zero when the first ask could
- * not be sent
+ * @return int 0 once decided or given up, non-zero when the ask could not be
+ * sent
  */
 int policy_run_check(const policy_check_io *io, const sshnpd_params *params, const char *client_atsign,
                      sshnpd_policy_decision *decision);
 
 /**
  * @brief Fill key, for the caller to free, with the key a policy check asks
- * as: 'request.<req_id>.auth_checks.__rpcs.<device>.sshnp' when
- * device_named, else 'request.<req_id>.auth_checks.__rpcs.sshnp'.
+ * as: 'request.<req_id>.auth_checks.__rpcs.<device>.sshnp', or
+ * 'request.<req_id>.auth_checks.__rpcs.sshnp' for a device that uses the
+ * shared names.
  *
  * @return int 0 on success
  */
-int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id, bool device_named);
+int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id);
 
 /**
  * @brief Fill key, for the caller to free, with the key the device reports to

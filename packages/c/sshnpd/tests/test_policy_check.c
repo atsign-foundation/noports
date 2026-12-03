@@ -1,5 +1,5 @@
 // Given daemon @d with policy service @p, and client @c asking: the policy
-// check's asks, the answers it takes and when it gives up
+// check's ask, the answers it takes and when it gives up
 #include <atclient/atkey.h>
 #include <atlogger/atlogger.h>
 #include <sshnpd/params.h>
@@ -38,8 +38,7 @@ typedef struct {
   int fail_send;
   int sends;
   int64_t sent_ids[MAX_SENDS];
-  bool sent_device_named[MAX_SENDS];
-  int64_t sent_at[MAX_SENDS];
+  char sent_keys[MAX_SENDS][128];
   answer answers[MAX_ANSWERS];
   size_t answers_len;
   size_t answers_read;
@@ -52,15 +51,20 @@ static int64_t fake_now(void) { return fake.now; }
 
 static int64_t fake_req_id(void) { return fake.next_req_id++; }
 
-static int fake_send(void *ctx, int64_t req_id, bool device_named) {
-  (void)ctx;
+static int fake_send(void *ctx, int64_t req_id) {
+  const sshnpd_params *params = ctx;
   if (fake.sends >= MAX_SENDS) {
     printf("FAIL: the check asked %d times\n", fake.sends + 1);
     exit(1);
   }
   fake.sent_ids[fake.sends] = req_id;
-  fake.sent_device_named[fake.sends] = device_named;
-  fake.sent_at[fake.sends] = fake.now;
+  atclient_atkey key;
+  char *str = NULL;
+  if (policy_ask_atkey(&key, params, req_id) == 0 && atclient_atkey_to_string(&key, &str) == 0) {
+    snprintf(fake.sent_keys[fake.sends], sizeof(fake.sent_keys[0]), "%s", str);
+  }
+  free(str);
+  atclient_atkey_free(&key);
   fake.sends++;
   return fake.sends == fake.fail_send ? 1 : 0;
 }
@@ -115,7 +119,7 @@ static check_outcome run_check(const char *device) {
   params.policy = "@p";
   params.device = (char *)device;
   policy_check_io io = {
-      .send = fake_send, .read = fake_read, .now_ms = fake_now, .new_req_id = fake_req_id, .ctx = NULL};
+      .send = fake_send, .read = fake_read, .now_ms = fake_now, .new_req_id = fake_req_id, .ctx = &params};
 
   FILE *log = tmpfile();
   if (log == NULL) {
@@ -168,106 +172,103 @@ static bool atkey_is(int made, atclient_atkey *key, const char *expected) {
   return ok;
 }
 
+static bool sent_one_ask(const char *expected) {
+  bool ok = fake.sends == 1 && strcmp(fake.sent_keys[0], expected) == 0;
+  if (!ok) {
+    printf("  %d ask(s), the first [%s], expected one [%s]\n", fake.sends, fake.sent_keys[0], expected);
+  }
+  return ok;
+}
+
+static void params_for(sshnpd_params *params, const char *device) {
+  apply_default_values_to_sshnpd_params(params);
+  params->atsign = "@d";
+  params->policy = "@p";
+  params->device = (char *)device;
+}
+
 static void test_device_named_keys(void) {
   sshnpd_params params;
-  apply_default_values_to_sshnpd_params(&params);
-  params.atsign = "@d";
-  params.policy = "@p";
-  params.device = "pump";
+  params_for(&params, "pump");
   atclient_atkey key;
   bool report = atkey_is(policy_report_atkey(&key, &params), &key, "@p:report.pump.devices.policy.sshnp@d");
-  bool ask = atkey_is(policy_ask_atkey(&key, &params, 42, true), &key, "@p:request.42.auth_checks.__rpcs.pump.sshnp@d");
+  fake_init();
+  fake_answer(500, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
+  check_outcome outcome = run_check("pump");
+  bool ask = outcome.result == 0 && outcome.authorized &&
+             sent_one_ask("@p:request.1001.auth_checks.__rpcs.pump.sshnp@d");
   check(report && ask, "7 A narrow daemon uses key names that carry its device's name");
 }
 
-static void test_asks_again_under_shared_name(void) {
+static void test_one_ask_then_refuses(void) {
   fake_init();
-  fake_answer(5500, "@p", "success", "", FIRST_REQ_ID + 1, "success", true);
   check_outcome outcome = run_check("pump");
-  check(outcome.result == 0 && outcome.authorized && fake.sends == 2 && fake.sent_device_named[0] &&
-            fake.sent_at[0] == 0 && !fake.sent_device_named[1] && fake.sent_at[1] == 5000 &&
-            fake.sent_ids[1] != fake.sent_ids[0] &&
-            logged("WARN", "No decision on @c has come from policy service @p under __rpcs.pump.sshnp") &&
-            logged("INFO", "Asked policy service @p about @c again under __rpcs.sshnp"),
-        "16 A daemon whose policy check has no decision after 5 seconds asks again under today's key name");
-
-  sshnpd_params params;
-  apply_default_values_to_sshnpd_params(&params);
-  params.atsign = "@d";
-  params.policy = "@p";
-  params.device = "pump";
-  atclient_atkey key;
-  check(atkey_is(policy_ask_atkey(&key, &params, 43, false), &key, "@p:request.43.auth_checks.__rpcs.sshnp@d"),
-        "the second ask is keyed request.<id>.auth_checks.__rpcs.sshnp");
+  check(outcome.result == 0 && !outcome.authorized && sent_one_ask("@p:request.1001.auth_checks.__rpcs.pump.sshnp@d") &&
+            fake.now == POLICY_WAIT_MS &&
+            logged("WARN", "No answer came from policy service @p under __rpcs.pump.sshnp - denying @c"),
+        "16 A narrow daemon behind an older policy service refuses its clients, and says why");
 }
 
-static void test_first_answer_decides(void) {
+static void test_answers_to_its_own_id(void) {
   fake_init();
-  fake_answer(6000, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
-  fake_answer(6100, "@p", "nack", "", FIRST_REQ_ID + 1, "nack", false);
-  check_outcome first_ask = run_check("pump");
-  bool first_decides = first_ask.result == 0 && first_ask.authorized && fake.answers_read == 1;
-
-  fake_init();
-  fake_answer(6000, "@p", "nack", "", FIRST_REQ_ID + 1, "nack", false);
-  fake_answer(6100, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
-  check_outcome second_ask = run_check("pump");
-  bool second_decides = second_ask.result == 0 && !second_ask.authorized && fake.answers_read == 1;
+  fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
+  fake_answer(2000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
+  fake_answer(3000, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
+  fake_answer(3100, "@p", "nack", "pump.", FIRST_REQ_ID, "nack", false);
+  check_outcome decided = run_check("pump");
+  bool first_decides = decided.result == 0 && decided.authorized && fake.answers_read == 3 && fake.now == 3000;
 
   fake_init();
   fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
-  fake_answer(6000, "@other", "success", "", FIRST_REQ_ID + 1, "success", true);
-  fake_answer(7000, "@p", "success", "", FIRST_REQ_ID + 2, "success", true);
-  fake_answer(8000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
+  fake_answer(2000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
   check_outcome others = run_check("pump");
-  bool others_decide_nothing = others.result == 0 && !others.authorized && fake.answers_read == 4 && fake.now == 15000;
+  bool others_decide_nothing =
+      others.result == 0 && !others.authorized && fake.answers_read == 2 && fake.now == POLICY_WAIT_MS;
 
-  check(first_decides && second_decides && others_decide_nothing,
-        "34 The first answer to either ask decides a policy check");
+  sshnpd_params params;
+  memset(&params, 0, sizeof(params));
+  params.policy = "@p";
+  atclient_atnotification repeat;
+  memset(&repeat, 0, sizeof(repeat));
+  repeat.from = "@p";
+  repeat.key = "@d:nack.1001.auth_checks.__rpcs.pump.sshnp@p";
+  bool repeat_ignored = policy_is_policy_service_message(&repeat, &params);
+
+  check(first_decides && others_decide_nothing && repeat_ignored,
+        "34 Only the policy Atsign's answer to a check's own request id decides it");
 }
 
-static void test_refuses_when_unanswered(void) {
+static void test_ack_restarts_the_wait(void) {
   fake_init();
-  fake.fail_send = 2;
-  check_outcome refused = run_check("pump");
-  bool refused_ends =
-      refused.result == 0 && !refused.authorized && fake.sends == 2 && fake.now == 15000 &&
-      logged("WARN", "No answer came from policy service @p under __rpcs.pump.sshnp, and it could not be asked under "
-                     "__rpcs.sshnp - denying @c");
-
-  fake_init();
-  check_outcome unanswered = run_check("pump");
-  bool unanswered_ends =
-      unanswered.result == 0 && !unanswered.authorized && fake.sends == 2 && fake.now == 15000 &&
-      logged("WARN", "No answer came from policy service @p under __rpcs.pump.sshnp, nor under __rpcs.sshnp - "
-                     "denying @c");
-
-  check(refused_ends && unanswered_ends,
-        "33 A daemon whose second ask is refused, or whose asks both go unanswered, refuses the client");
-
-  fake_init();
-  fake.fail_send = 2;
-  fake_answer(10000, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
-  check_outcome late = run_check("pump");
-  check(late.result == 0 && late.authorized && fake.sends == 2,
-        "when the second ask cannot be sent, then an answer to the first still decides");
-
-  fake_init();
-  fake_answer(4000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
-  fake_answer(14000, "@p", "ack", "", FIRST_REQ_ID + 1, "ack", false);
+  fake_answer(8000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
   check_outcome acked = run_check("pump");
-  check(acked.result == 0 && !acked.authorized && fake.answers_read == 2 && fake.now == 15000 &&
+  check(acked.result == 0 && !acked.authorized && fake.now == 8000 + POLICY_WAIT_MS &&
             logged("INFO", "Policy service @p acknowledged the auth check for @c"),
-        "when the policy service acknowledges a check, then it is logged and the check still gives up 15 seconds "
-        "after its first ask");
+        "when the policy service acknowledges a check, then the check waits 10 seconds from the acknowledgement");
+
+  fake_init();
+  fake_answer(9000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  fake_answer(18000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  fake_answer(27000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  check_outcome capped = run_check("pump");
+  check(capped.result == 0 && !capped.authorized && fake.answers_read == 3 && fake.now == POLICY_WAIT_CAP_MS,
+        "when @policy keeps acknowledging a check without deciding, then the daemon denies it no later than 30 "
+        "seconds after first asking");
+
+  fake_init();
+  fake_answer(8000, "@other", "ack", "pump.", FIRST_REQ_ID, "ack", false);
+  check_outcome forged = run_check("pump");
+  check(forged.result == 0 && !forged.authorized && fake.now == POLICY_WAIT_MS,
+        "an acknowledgement from any Atsign but the policy Atsign does not restart the wait");
 }
 
-static void test_first_ask_unsent(void) {
+static void test_ask_unsent(void) {
   fake_init();
   fake.fail_send = 1;
   check_outcome outcome = run_check("pump");
-  check(outcome.result != 0 && !outcome.authorized && fake.sends == 1 && fake.reads == 0,
-        "when the first ask cannot be sent, then the check fails at once");
+  check(outcome.result != 0 && !outcome.authorized && fake.sends == 1 && fake.reads == 0 &&
+            logged("WARN", "Could not ask policy service @p about @c under __rpcs.pump.sshnp - denying @c"),
+        "when the ask cannot be sent, then the check fails at once, naming where it could not ask");
 }
 
 static void test_uses_shared_names(void) {
@@ -291,33 +292,25 @@ static void test_uses_shared_names(void) {
 
   fake_init();
   check_outcome outcome = run_check("relays");
-  bool one_ask = outcome.result == 0 && !outcome.authorized && fake.sends == 1 && !fake.sent_device_named[0] &&
-                 fake.now == 15000 &&
+  bool one_ask = outcome.result == 0 && !outcome.authorized &&
+                 sent_one_ask("@p:request.1001.auth_checks.__rpcs.sshnp@d") && fake.now == POLICY_WAIT_MS &&
                  logged("WARN", "No answer came from policy service @p under __rpcs.sshnp - denying @c");
 
-  fake_init();
-  fake_answer(500, "@p", "success", "", FIRST_REQ_ID, "success", true);
-  check_outcome answered = run_check("a.b");
-  bool answered_there = answered.result == 0 && answered.authorized && fake.sends == 1;
-
   sshnpd_params params;
-  apply_default_values_to_sshnpd_params(&params);
-  params.atsign = "@d";
-  params.policy = "@p";
-  params.device = "relays";
+  params_for(&params, "relays");
   atclient_atkey key;
   bool report = atkey_is(policy_report_atkey(&key, &params), &key, "@p:relays.devices.policy.sshnp@d");
 
-  check(predicate && one_ask && answered_there && report,
-        "29 A daemon whose device name enrolling refuses keeps today's key names");
+  check(predicate && one_ask && report,
+        "29 A daemon whose device name enrolling refuses never names a key or a lock for its device");
 }
 
 int main(void) {
   test_device_named_keys();
-  test_asks_again_under_shared_name();
-  test_first_answer_decides();
-  test_refuses_when_unanswered();
-  test_first_ask_unsent();
+  test_one_ask_then_refuses();
+  test_answers_to_its_own_id();
+  test_ack_restarts_the_wait();
+  test_ask_unsent();
   test_uses_shared_names();
   if (failures > 0) {
     printf("%d check(s) failed\n", failures);

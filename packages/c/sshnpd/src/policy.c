@@ -206,26 +206,32 @@ static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, c
   return 0;
 }
 
-int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id, bool device_named) {
-  if (device_named) {
+// The device whose name the policy check's ask and the report carry, or NULL
+// when they use the names every device shares
+static const char *named_device(const sshnpd_params *params) {
+  return sshnpd_device_uses_shared_names(params->device) ? NULL : params->device;
+}
+
+int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id) {
+  if (named_device(params) != NULL) {
     return create_shared_key(key, params, "request.%lld" POLICY_RPC_INFIX ".%s", (long long)req_id, params->device);
   }
   return create_shared_key(key, params, "request.%lld" POLICY_RPC_INFIX, (long long)req_id);
 }
 
 int policy_report_atkey(atclient_atkey *key, const sshnpd_params *params) {
-  if (sshnpd_device_uses_shared_names(params->device)) {
+  if (named_device(params) == NULL) {
     return create_shared_key(key, params, "%s.devices.policy", params->device);
   }
   return create_shared_key(key, params, "report.%s.devices.policy", params->device);
 }
 
 static int send_auth_check_request(atclient *worker, const sshnpd_params *params, const char *client_atsign,
-                                   int64_t req_id, bool device_named) {
+                                   int64_t req_id) {
   int ret = 1;
 
   atclient_atkey key;
-  if (policy_ask_atkey(&key, params, req_id, device_named) != 0) {
+  if (policy_ask_atkey(&key, params, req_id) != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to create rpc request atkey\n");
     return 1;
   }
@@ -283,70 +289,44 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
                      sshnpd_policy_decision *decision) {
   memset(decision, 0, sizeof(*decision));
 
-  const bool device_named = !sshnpd_device_uses_shared_names(params->device);
-  int64_t req_ids[2];
-  size_t asks = 0;
-  req_ids[asks] = io->new_req_id();
-  if (io->send(io->ctx, req_ids[asks], device_named) != 0) {
+  const char *device = named_device(params);
+  const char *device_ns = device != NULL ? device : "";
+  const char *dot = device != NULL ? "." : "";
+  const int64_t req_id = io->new_req_id();
+  if (io->send(io->ctx, req_id) != 0) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                 "Could not ask policy service %s about %s under __rpcs.%s%s%s - denying %s\n", params->policy,
+                 client_atsign, device_ns, dot, SSHNP_NS, client_atsign);
     return 1; // fail closed
   }
-  asks++;
-  const char *first_ns = device_named ? params->device : "";
-  const char *first_dot = device_named ? "." : "";
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
                "Sent auth check for %s to policy service %s under __rpcs.%s%s%s (reqId %lld)\n", client_atsign,
-               params->policy, first_ns, first_dot, SSHNP_NS, (long long)req_ids[0]);
+               params->policy, device_ns, dot, SSHNP_NS, (long long)req_id);
 
-  const int64_t asked = io->now_ms();
-  bool may_ask_again = device_named;
-  bool second_unsent = false;
+  const int64_t started = io->now_ms();
+  int64_t last_progress = started;
   for (;;) {
     const int64_t now = io->now_ms();
-    policy_wait_step step = policy_wait_next(asked, now, may_ask_again);
-    if (step == POLICY_WAIT_GIVE_UP) {
+    const int64_t deadline = policy_wait_deadline(started, last_progress);
+    if (now >= deadline) {
       break;
     }
-    if (step == POLICY_WAIT_ASK_AGAIN) {
-      may_ask_again = false;
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                   "No decision on %s has come from policy service %s under __rpcs.%s.%s after %d seconds\n",
-                   client_atsign, params->policy, params->device, SSHNP_NS, POLICY_ASK_AGAIN_MS / 1000);
-      int64_t req_id = io->new_req_id();
-      if (io->send(io->ctx, req_id, false) == 0) {
-        req_ids[asks++] = req_id;
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-                     "Asked policy service %s about %s again under __rpcs.%s (reqId %lld)\n", params->policy,
-                     client_atsign, SSHNP_NS, (long long)req_id);
-      } else {
-        second_unsent = true;
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                     "Could not ask policy service %s about %s under __rpcs.%s\n", params->policy, client_atsign,
-                     SSHNP_NS);
-      }
-      continue;
-    }
-
     const char *from = NULL;
     const char *key = NULL;
     const char *value = NULL;
-    if (io->read(io->ctx, policy_wait_read_ms(asked, now, may_ask_again), &from, &key, &value) != 0) {
-      continue;
+    if (io->read(io->ctx, deadline - now, &from, &key, &value) != 0) {
+      continue; // let the deadline decide; the main loop repairs the monitor
     }
-    bool answered = false;
-    int64_t answered_id = 0;
     char resp_type[16] = "";
-    for (size_t i = 0; i < asks && !answered; i++) {
-      answered = is_policy_response(from, key, params, req_ids[i]) &&
-                 policy_parse_response_value(value, req_ids[i], decision, resp_type, sizeof(resp_type)) == 0;
-      answered_id = req_ids[i];
-    }
-    if (answered && strcmp(resp_type, "ack") == 0) {
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-                   "Policy service %s acknowledged the auth check for %s (reqId %lld)\n", params->policy, client_atsign,
-                   (long long)answered_id);
-      continue;
-    }
-    if (answered) {
+    if (is_policy_response(from, key, params, req_id) &&
+        policy_parse_response_value(value, req_id, decision, resp_type, sizeof(resp_type)) == 0) {
+      if (strcmp(resp_type, "ack") == 0) {
+        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
+                     "Policy service %s acknowledged the auth check for %s (reqId %lld)\n", params->policy,
+                     client_atsign, (long long)req_id);
+        last_progress = io->now_ms();
+        continue;
+      }
       return 0; // definite decision (success / nack / error)
     }
     if (atsign_equals(from, params->policy)) {
@@ -360,20 +340,9 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     }
   }
 
-  if (!device_named) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs.%s - denying %s\n", params->policy, SSHNP_NS,
-                 client_atsign);
-  } else if (second_unsent) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs.%s.%s, and it could not be asked under "
-                 "__rpcs.%s - denying %s\n",
-                 params->policy, params->device, SSHNP_NS, SSHNP_NS, client_atsign);
-  } else {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs.%s.%s, nor under __rpcs.%s - denying %s\n",
-                 params->policy, params->device, SSHNP_NS, SSHNP_NS, client_atsign);
-  }
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+               "No answer came from policy service %s under __rpcs.%s%s%s - denying %s\n", params->policy, device_ns,
+               dot, SSHNP_NS, client_atsign);
   policy_decision_free(decision);
   return 0;
 }
@@ -386,9 +355,9 @@ typedef struct {
   atclient_monitor_message message;
 } monitor_check_io;
 
-static int monitor_send(void *ctx, int64_t req_id, bool device_named) {
+static int monitor_send(void *ctx, int64_t req_id) {
   monitor_check_io *io = ctx;
-  return send_auth_check_request(io->worker, io->params, io->client_atsign, req_id, device_named);
+  return send_auth_check_request(io->worker, io->params, io->client_atsign, req_id);
 }
 
 static int monitor_read(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value) {

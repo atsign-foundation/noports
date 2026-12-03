@@ -171,17 +171,8 @@ policy_gate_result policy_gate(policy_cache *cache, policy_throttle *throttle, c
   return decision->authorized ? POLICY_GATE_ALLOW : POLICY_GATE_DENY;
 }
 
-policy_wait_step policy_wait_next(int64_t asked_ms, int64_t now_ms, bool may_ask_again) {
-  if (now_ms - asked_ms >= POLICY_WAIT_MS) {
-    return POLICY_WAIT_GIVE_UP;
-  }
-  if (may_ask_again && now_ms - asked_ms >= POLICY_ASK_AGAIN_MS) {
-    return POLICY_WAIT_ASK_AGAIN;
-  }
-  return POLICY_WAIT_READ;
-}
-
-int64_t policy_wait_read_ms(int64_t asked_ms, int64_t now_ms, bool may_ask_again) {
-  int64_t due = asked_ms + (may_ask_again ? POLICY_ASK_AGAIN_MS : POLICY_WAIT_MS);
-  return due - now_ms > 1 ? due - now_ms : 1;
+int64_t policy_wait_deadline(int64_t started_ms, int64_t last_progress_ms) {
+  int64_t deadline = last_progress_ms + POLICY_WAIT_MS;
+  int64_t cap = started_ms + POLICY_WAIT_CAP_MS;
+  return deadline < cap ? deadline : cap;
 }

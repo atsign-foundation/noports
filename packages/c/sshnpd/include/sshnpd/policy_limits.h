@@ -19,10 +19,9 @@
 #define POLICY_THROTTLE_SLOTS 8
 #define POLICY_THROTTLE_MS 2000
 
-// How long after its first ask a policy check with no decision asks again,
-// and gives up
-#define POLICY_ASK_AGAIN_MS 5000
-#define POLICY_WAIT_MS 15000
+// How long one policy check may wait without progress, and in all
+#define POLICY_WAIT_MS 10000
+#define POLICY_WAIT_CAP_MS 30000
 
 // The shortest monitor read a policy check makes: a read that times out
 // drops a notification it has partly read
@@ -127,23 +126,11 @@ policy_gate_result policy_gate(policy_cache *cache, policy_throttle *throttle, c
                                int64_t (*now_ms)(void), policy_check_fn check, void *check_ctx,
                                sshnpd_policy_decision *decision);
 
-typedef enum {
-  POLICY_WAIT_READ,
-  POLICY_WAIT_ASK_AGAIN,
-  POLICY_WAIT_GIVE_UP,
-} policy_wait_step;
-
 /**
- * @brief What a policy check that first asked at asked_ms and has no decision
- * does at now_ms: gives up POLICY_WAIT_MS after that ask; else, while
- * may_ask_again, asks again once POLICY_ASK_AGAIN_MS have passed; else reads.
+ * @brief When a policy check started at started_ms, whose last progress was
+ * at last_progress_ms, stops waiting: POLICY_WAIT_MS after its last
+ * progress, but never later than POLICY_WAIT_CAP_MS after it started.
  */
-policy_wait_step policy_wait_next(int64_t asked_ms, int64_t now_ms, bool may_ask_again);
-
-/**
- * @brief How long a policy check in the state policy_wait_next was given may
- * read before its next step is due; at least 1.
- */
-int64_t policy_wait_read_ms(int64_t asked_ms, int64_t now_ms, bool may_ask_again);
+int64_t policy_wait_deadline(int64_t started_ms, int64_t last_progress_ms);
 
 #endif

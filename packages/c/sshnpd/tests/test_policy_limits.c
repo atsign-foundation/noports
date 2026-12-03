@@ -1,5 +1,5 @@
 // Given a daemon in policy mode, with policy service @policy and authorised
-// client @alice: its decision cache, sender throttle, policy-wait steps,
+// client @alice: its decision cache, sender throttle, policy-wait cap,
 // cache-size option and the gate that combines them
 #include <sshnpd/params.h>
 #include <sshnpd/policy_limits.h>
@@ -180,18 +180,12 @@ static void test_gate_reuses_an_unanswered_check(void) {
   policy_cache_free(&cache);
 }
 
-static void test_wait_steps(void) {
-  check(policy_wait_next(0, 14999, false) == POLICY_WAIT_READ &&
-            policy_wait_next(0, 15000, false) == POLICY_WAIT_GIVE_UP &&
-            policy_wait_next(0, 15000, true) == POLICY_WAIT_GIVE_UP,
-        "a check with no decision gives up 15 seconds after its first ask");
-  check(policy_wait_next(0, 4999, true) == POLICY_WAIT_READ &&
-            policy_wait_next(0, 5000, true) == POLICY_WAIT_ASK_AGAIN &&
-            policy_wait_next(0, 5000, false) == POLICY_WAIT_READ,
-        "a check that may ask again does so 5 seconds after its first ask, and not before");
-  check(policy_wait_read_ms(0, 1000, true) == 4000 && policy_wait_read_ms(0, 6000, false) == 9000 &&
-            policy_wait_read_ms(0, 5000, true) == 1,
-        "a check reads no longer than until its next step is due");
+static void test_wait_cap(void) {
+  check(policy_wait_deadline(0, 0) == POLICY_WAIT_MS, "a check with no progress stops waiting after 10 seconds");
+  check(policy_wait_deadline(0, 8000) == 8000 + POLICY_WAIT_MS, "an ack moves the deadline on by 10 seconds");
+  check(policy_wait_deadline(0, 25000) == POLICY_WAIT_CAP_MS,
+        "when @policy keeps acknowledging a check without deciding, then the daemon denies it no later than 30 "
+        "seconds after first asking");
 }
 
 static void test_oldest_dropped_when_full(void) {
@@ -256,7 +250,7 @@ int main(void) {
   test_gate_drops_a_repeat_of_one_kind();
   test_gate_keeps_no_decision_from_a_failed_send();
   test_gate_reuses_an_unanswered_check();
-  test_wait_steps();
+  test_wait_cap();
   test_oldest_dropped_when_full();
   test_size_zero();
   test_cache_size_option();
