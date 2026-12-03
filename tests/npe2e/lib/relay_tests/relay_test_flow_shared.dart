@@ -285,8 +285,10 @@ bool _hasCurrentVersion(
 }
 
 bool _isPromotedRelay(RelayTestsContext context, NoPortsVersion relayVersion) {
-  return _dockerImageForVersion(context: context, version: relayVersion)
-          .imageType ==
+  return _dockerImageForVersion(
+        context: context,
+        version: relayVersion,
+      ).imageType ==
       DockerImageType.promoted;
 }
 
@@ -451,8 +453,10 @@ Future<void> copyAuthorizedKeysToTwins(NptRelayEnvironment environment) async {
       await write.stdin.close();
       final int code = await write.exitCode;
       if (code != 0) {
-        throw Exception('writing authorized_keys to ${twin.containerName}'
-            ' failed with exit $code');
+        throw Exception(
+          'writing authorized_keys to ${twin.containerName}'
+          ' failed with exit $code',
+        );
       }
       print('Copied authorized_keys to twin ${twin.containerName}');
     }
@@ -972,8 +976,13 @@ String _clientScript({
     context.rootDomain,
     '--remote-port',
     '22',
-    if (inline) ...['--local-port', '$_inlineLocalPort', '--timeout', '1h']
-    else '--exit-when-connected',
+    if (inline) ...[
+      '--local-port',
+      '$_inlineLocalPort',
+      '--timeout',
+      '1h',
+    ] else
+      '--exit-when-connected',
     '--verbose',
     '-k',
     clientKeyPath,
@@ -1203,14 +1212,18 @@ bool _supportsRelayCase(
       relayCase.relayAuthMode != escrRelayAuthMode) {
     return true;
   }
-  final NoPortsVersion earliestEscr = NoPortsVersion(
-    language: Language.dart,
-    version: 'v5.10.0',
-  );
-  return versionIsAtLeast(clientVersion, earliestEscr) &&
-      versionIsAtLeast(daemonVersion, earliestEscr) &&
-      versionIsAtLeast(relayVersion, earliestEscr);
+  return _supportsEscr(clientVersion) &&
+      _supportsEscr(daemonVersion) &&
+      _supportsEscr(relayVersion);
 }
+
+bool _supportsEscr(NoPortsVersion version) => versionIsAtLeast(
+  version,
+  NoPortsVersion(
+    language: version.language,
+    version: version.language == Language.c ? 'c1.1.0' : 'v5.10.0',
+  ),
+);
 
 RelayTestResult _relayTestResult({
   required String testName,
