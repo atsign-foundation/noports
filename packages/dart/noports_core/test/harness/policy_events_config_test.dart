@@ -55,6 +55,36 @@ class _GatedShares extends NPAImpl {
   }
 }
 
+/// A policy service whose events config shares throw while [refuse] is set.
+class _RefusableShares extends NPAImpl {
+  _RefusableShares({
+    required super.atClient,
+    required super.homeDirectory,
+    required super.handler,
+    required super.eventLoggingAtsign,
+    super.deviceConfigsPerAtsign,
+    super.now,
+  });
+
+  bool refuse = false;
+
+  @override
+  Future<void> shareEventLoggingConfigWithAtsigns({
+    required AtEventConfig config,
+    required List<Atsign> atSigns,
+    required String namespace,
+    Duration? ttl,
+  }) async {
+    if (refuse) throw Exception('share refused');
+    await super.shareEventLoggingConfigWithAtsigns(
+      config: config,
+      atSigns: atSigns,
+      namespace: namespace,
+      ttl: ttl,
+    );
+  }
+}
+
 /// Records every log line, so a test can check what was logged.
 class _CapturingLoggingHandler implements LoggingHandler {
   final List<LogRecord> records = <LogRecord>[];
@@ -84,7 +114,7 @@ void main() {
     const events = '@events';
 
     late NoPortsHarness harness;
-    late NPAImpl npa;
+    late _RefusableShares npa;
     late DateTime now;
 
     setUp(() async {
@@ -106,7 +136,7 @@ void main() {
         atSigns: [policy.toAtsign()],
         namespace: DefaultArgs.eventLoggingNamespace,
       );
-      npa = NPAImpl(
+      npa = _RefusableShares(
         atClient: await harness.openClient(
           policy,
           namespace: DefaultArgs.namespace,
@@ -394,6 +424,25 @@ void main() {
       },
     );
 
+    test('a renewal that fails is tried again on the next report, which'
+        ' need not ask', () async {
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      now = now.add(const Duration(hours: 12, milliseconds: 1));
+      npa.refuse = true;
+      await reportFrom('pump', needsConfig: false);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      npa.refuse = false;
+      await reportFrom('pump', needsConfig: false);
+      expect(
+        sharesIn('events.logging.pump.sshnp'),
+        2,
+        reason: 'a failed renewal keeps the device as shared, and due',
+      );
+    });
+
     test(
       'a report naming a device the pattern refuses gets no config',
       () async {
@@ -412,6 +461,17 @@ void main() {
         );
       },
     );
+
+    test('a report whose value is JSON but not an object gets no config,'
+        ' and the report after it is served', () async {
+      for (final body in ['[1]', '"x"', '7', 'null', 'true']) {
+        await reportFrom('pump', needsConfig: true, value: body);
+      }
+      expect(sharesIn('events.logging.pump.sshnp'), 0);
+
+      await reportFrom('valve', needsConfig: true);
+      expect(sharesIn('events.logging.valve.sshnp'), 1);
+    });
 
     test('a report whose value is not JSON gets no config', () async {
       await reportFrom('pump', needsConfig: true, value: 'this is not json');
