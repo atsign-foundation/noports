@@ -300,7 +300,7 @@ abstract class SshnpdChannel
 
   /// Wait until we've received an acknowledgement from the daemon, or
   /// have timed out while waiting.
-  Future<SshnpdAck> waitForDaemonResponse({int maxWaitMillis = 25000}) async {
+  Future<SshnpdAck> waitForDaemonResponse({int maxWaitMillis = 15000}) async {
     Duration timeout = Duration(milliseconds: maxWaitMillis);
     logger.info(
       'Will wait for a response for up to ${timeout.inSeconds} seconds',
