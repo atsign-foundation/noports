@@ -34,17 +34,15 @@ class NPAImpl
 
   AtEventConfig? elc;
 
-  /// How long an events config this service shares lasts, on the daemon's
-  /// atServer as on this one, unless shared again.
+  final Set<Atsign> _sharedElcWith = {};
+
+  /// How long a device's events config this service shares lasts, on the
+  /// daemon's atServer as on this one, unless shared again.
   static const Duration eventsConfigTtl = Duration(hours: 24);
 
-  /// How old this service's last share of an events config must be before a
-  /// report shares it again.
+  /// How old this service's last share of a device's events config must be
+  /// before a report shares it again.
   static const Duration eventsConfigReshareAfter = Duration(hours: 12);
-
-  /// When this service last shared the Atsign-wide events config with each
-  /// Atsign.
-  final Map<Atsign, DateTime> _sharedElcAt = {};
 
   /// The most devices of one Atsign this service shares a per-device events
   /// config with, per run of the service.
@@ -150,19 +148,16 @@ class NPAImpl
         final Atsign from = n.from.toAtsign();
         if (!handler.hasRulesFor(from)) return;
 
-        final DateTime? wideSharedAt = _sharedElcAt[from];
-        if (_dueForShare(wideSharedAt)) {
-          _sharedElcAt[from] = _now();
+        if (_sharedElcWith.add(from)) {
           try {
             logger.info('Sharing event logging config with $from');
             await shareEventLoggingConfigWithAtsigns(
               config: elc!,
               atSigns: [from],
               namespace: DefaultArgs.eventLoggingNamespace,
-              ttl: eventsConfigTtl,
             );
           } catch (e) {
-            _restore(_sharedElcAt, from, wideSharedAt);
+            _sharedElcWith.remove(from);
             logger.warning(
               'Failed to share event logging config with $from: $e',
             );
@@ -210,13 +205,17 @@ class NPAImpl
       sharedAt == null ||
       _now().difference(sharedAt) > eventsConfigReshareAfter;
 
-  /// Puts [key]'s time in [times] back to [before], or removes it when
+  /// Puts [device]'s time in [times] back to [before], or removes it when
   /// there was none.
-  static void _restore<K>(Map<K, DateTime> times, K key, DateTime? before) {
+  static void _restore(
+    Map<String, DateTime> times,
+    String device,
+    DateTime? before,
+  ) {
     if (before == null) {
-      times.remove(key);
+      times.remove(device);
     } else {
-      times[key] = before;
+      times[device] = before;
     }
   }
 

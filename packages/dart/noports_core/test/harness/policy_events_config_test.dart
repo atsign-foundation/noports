@@ -223,24 +223,27 @@ void main() {
       );
     });
 
-    test('both events configs it shares expire after 24 hours', () async {
+    test('a device\'s events config expires after 24 hours, and the config'
+        ' every device reads does not', () async {
       await reportFrom('pump', needsConfig: true);
 
-      for (final namespace in [
-        DefaultArgs.eventLoggingNamespace,
-        'events.logging.pump.sshnp',
-      ]) {
-        final record = harness.server[policy].recordAt(
-          '$daemon:config.$namespace$policy',
-        );
-        expect(record, isNotNull, reason: namespace);
-        expect(record!.metadata['ttl'], 24 * 60 * 60 * 1000, reason: namespace);
-        expect(record.metadata['ttr'], -1, reason: namespace);
-      }
+      final device = harness.server[policy].recordAt(
+        '$daemon:config.events.logging.pump.sshnp$policy',
+      );
+      expect(device, isNotNull);
+      expect(device!.metadata['ttl'], 24 * 60 * 60 * 1000);
+      expect(device.metadata['ttr'], -1);
+      final every = harness.server[policy].recordAt(
+        '$daemon:config.${DefaultArgs.eventLoggingNamespace}$policy',
+      );
+      expect(every, isNotNull);
+      expect(every!.metadata['ttl'], isNull);
+      expect(every.metadata['ttr'], -1);
     });
 
-    test('a report shares each config again once its last share is more than'
-        ' 12 hours old, and not before', () async {
+    test('a report shares a device\'s config again once its last share is'
+        ' more than 12 hours old, and the config every device reads only once'
+        ' a run', () async {
       await reportFrom('pump', needsConfig: true);
       expect(sharesIn(DefaultArgs.eventLoggingNamespace), 1);
       expect(sharesIn('events.logging.pump.sshnp'), 1);
@@ -248,20 +251,23 @@ void main() {
       now = now.add(const Duration(hours: 12));
       await reportFrom('pump', needsConfig: true);
       expect(
-        sharesIn(DefaultArgs.eventLoggingNamespace),
+        sharesIn('events.logging.pump.sshnp'),
         1,
         reason: 'exactly 12 hours is not more than 12',
       );
-      expect(sharesIn('events.logging.pump.sshnp'), 1);
 
       now = now.add(const Duration(milliseconds: 1));
       await reportFrom('pump', needsConfig: false);
       expect(
-        sharesIn(DefaultArgs.eventLoggingNamespace),
+        sharesIn('events.logging.pump.sshnp'),
         2,
         reason: 'any report renews a share more than 12 hours old',
       );
-      expect(sharesIn('events.logging.pump.sshnp'), 2);
+      expect(
+        sharesIn(DefaultArgs.eventLoggingNamespace),
+        1,
+        reason: 'the config every device reads is shared once a run',
+      );
       expect(
         sharesIn('events.logging.meter.sshnp'),
         0,
@@ -270,7 +276,7 @@ void main() {
 
       now = now.add(const Duration(hours: 1));
       await reportFrom('pump', needsConfig: true);
-      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 2);
+      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 1);
       expect(sharesIn('events.logging.pump.sshnp'), 2);
     });
 
