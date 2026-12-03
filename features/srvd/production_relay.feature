@@ -1,9 +1,8 @@
 # Words:
 #   production relay  a relay started inside the test job from the image that the
-#                     tag atsigncompany/srvd:latest names when the job starts,
-#                     which is the image the production relay hosts run. It is
-#                     named by digest and runs the srvd the image holds. It
-#                     is never a relay that is in service.
+#                     tag atsigncompany/srvd:latest names when the job starts.
+#                     It is named by digest and runs the srvd the image holds.
+#                     It is never a relay that is in service.
 #   branch X          X built from the checkout under test
 #   released X        X from the `v` release GitHub marks Latest when the job
 #                     starts
@@ -67,8 +66,8 @@ Feature: Sessions through the production relay and through the branch relay
                    that read belongs to the relay's own tests.
     forgery        "This image is what production runs" is the registry tag's
                    word, and "this is the Latest release" is GitHub's. Whoever
-                   can move either also moves what the production relay hosts
-                   run or what users download, so they already hold more than a
+                   can move either also moves the image `atsigncompany/srvd:latest`
+                   names or what users download, so they already hold more than a
                    check here would deny them. Nothing is built.
     impersonation  The production relay runs as a virtual-environment atSign
                    with keys enrolled for the run. It never holds a production
@@ -229,7 +228,7 @@ Feature: Sessions through the production relay and through the branch relay
 
   # 11
   Scenario: The job names the production relay by digest before any session starts
-    Given `atsigncompany/srvd:latest`, the tag the production relay hosts follow, names an image
+    Given `atsigncompany/srvd:latest` names an image
     When the job starts
     Then it resolves that tag to a digest once
     And it prints the tag, the digest and the time in the job's summary
