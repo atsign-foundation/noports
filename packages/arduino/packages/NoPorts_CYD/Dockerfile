@@ -132,7 +132,7 @@ RUN cp .pio/build/cyd2usb/firmware.bin      firmware-cyd2usb.bin       && \
 # ---------------------------------------------------------------------------
 # Stage 2: minimal nginx web server
 # ---------------------------------------------------------------------------
-FROM nginx:stable-alpine@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
 # Remove default nginx config; replace with our own
 RUN rm /etc/nginx/conf.d/default.conf
