@@ -738,6 +738,9 @@ String getPolicyFlowDeviceName({
 /// The APKAM `which` of the daemon Atsign's narrow enrollment.
 const String narrowDaemonApkamWhich = 'daemon_narrow';
 
+/// The `which` of the daemon Atsign's read-only enrollment.
+const String readOnlyDaemonApkamWhich = 'daemon_readonly';
+
 /// The device the run's narrow daemon runs as.
 String getNarrowDeviceName(String testRunId) =>
     '${_deviceNamePart(testRunId, maxLength: 8)}_narrow';
@@ -746,6 +749,9 @@ String getNarrowDeviceName(String testRunId) =>
 String narrowDeviceNamespaces(String device) =>
     '$device.sshnp:rw,$device.devices.policy.sshnp:rw,'
     '$device.sessions.relays.sshnp:rw';
+
+/// The namespaces an enrollment that may only read [device]'s keys holds.
+String readOnlyDeviceNamespaces(String device) => '$device.sshnp:r';
 
 String _deviceNamePart(String value, {int maxLength = 6}) {
   final cleaned = value == 'current'
@@ -764,9 +770,10 @@ Future<DockerInstance> startPolicyFlowDaemon({
   required NoPortsVersion policyVersion,
   required NoPortsVersion clientVersion,
   required String policyLabel,
-  required String policyManagerAtsign,
+  required String? policyManagerAtsign,
   required String deviceName,
   File? apkamKeysFile,
+  String? managerAtsigns,
 }) async {
   final DockerImage dockerImage = context.dockerImages.firstWhere(
     (image) =>
@@ -784,7 +791,8 @@ Future<DockerInstance> startPolicyFlowDaemon({
   final String sshnpdCommand =
       '/usr/local/bin/sshnpd '
       '-a ${context.daemonAtsign} '
-      '-p $policyManagerAtsign '
+      '${policyManagerAtsign == null ? '' : '-p $policyManagerAtsign '}'
+      '${managerAtsigns == null ? '' : '-m $managerAtsigns '}'
       '-k $daemonAtsignContainerKeyFilePath '
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '

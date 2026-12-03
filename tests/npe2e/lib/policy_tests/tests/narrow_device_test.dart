@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:at_client/at_client.dart';
 import 'package:npe2e/docker_image.dart';
@@ -17,6 +18,7 @@ import 'package:npe2e/test_result.dart';
 import 'package:npe2e/transcript.dart';
 import 'package:noports_core/npa.dart' show NPAAuthCheckRequest;
 import 'package:noports_core/npp.dart' as npp;
+import 'package:noports_core/utils.dart' show signAndWrapAndJsonEncode;
 import 'package:path/path.dart' as path;
 
 const String narrowDeviceTestName = 'narrow_device_test';
@@ -31,6 +33,29 @@ const String scenario17 =
     'limit';
 const String scenario24 =
     '24 The events receiver records events under both key names';
+const String scenario11 =
+    '11 Two daemons for one device, one wide and one narrow, handle a session '
+    'once';
+const String scenario12 =
+    "12 A daemon whose enrollment cannot write its device's lock declines the "
+    'session';
+const String scenario29 =
+    "29 A daemon whose device name enrolling refuses keeps today's key names";
+const String scenario30 =
+    '30 Two wide daemons for one device, one on an older release, handle a '
+    'session once';
+const String scenario33 =
+    '33 A daemon whose second ask is refused, or whose asks both go '
+    'unanswered, refuses the client';
+
+/// A device name enrolling refuses, so its daemon names keys as today's do.
+const String reservedDeviceName = 'policy';
+
+/// The first release whose daemon takes a session lock.
+final NoPortsVersion _firstLockingRelease = NoPortsVersion(
+  language: Language.dart,
+  version: 'v5.13.0',
+);
 
 final NoPortsVersion _current = NoPortsVersion(
   language: Language.dart,
@@ -38,9 +63,11 @@ final NoPortsVersion _current = NoPortsVersion(
 );
 
 /// The narrow-device cases: scenario 14 for each daemon on this release, and
-/// scenarios 15, 17 and 24 with the Dart daemon on this release. Each needs a
-/// client and a policy service on this release; 17 and 24 use the npp_atserver
-/// Atsign as their events receiver.
+/// scenarios 11, 12, 15, 17, 24 and 29 with the Dart daemon on this release.
+/// Scenarios 30 and 33 also need an older Dart release that takes session
+/// locks among [daemonVersions], whose daemon (30) or policy service (33)
+/// they run. Each needs a client on this release; 17, 24 and 29 use the
+/// npp_atserver Atsign as their events receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
   required final PolicyTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -84,6 +111,7 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
     );
   }
 
+  final NoPortsVersion? older = _olderLockingDart(daemonVersions);
   for (final NoPortsVersion daemonVersion in daemonVersions) {
     if (daemonVersion.version != 'current') continue;
     add(scenario14, 's14', daemonVersion, _answersItsOwnCheck);
@@ -91,8 +119,40 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
     add(scenario15, 's15', daemonVersion, _refusesAnotherDevice);
     add(scenario17, 's17', daemonVersion, _sharesDeviceEventsConfig);
     add(scenario24, 's24', daemonVersion, _recordsDeviceEvents);
+    add(scenario11, 's11', daemonVersion, _wideAndNarrowHandleOnce);
+    add(scenario12, 's12', daemonVersion, _declinesWithoutItsLock);
+    add(scenario29, 's29', daemonVersion, _reservedNameKeepsTodaysKeys);
+    if (older == null) continue;
+    add(
+      scenario30,
+      's30',
+      daemonVersion,
+      (rig) => _currentAndOlderHandleOnce(rig, older),
+    );
+    add(
+      scenario33,
+      's33',
+      daemonVersion,
+      (rig) => _refusesWhenNeitherAskIsAnswered(rig, older),
+    );
   }
   return cases;
+}
+
+/// The newest Dart release among [versions], other than this one, that takes
+/// session locks; null when there is none.
+NoPortsVersion? _olderLockingDart(List<NoPortsVersion> versions) {
+  NoPortsVersion? newest;
+  for (final NoPortsVersion v in versions) {
+    if (v.language != Language.dart || v.version == 'current') continue;
+    try {
+      if (!versionIsAtLeast(v, _firstLockingRelease)) continue;
+      if (newest == null || versionIsLessThan(newest, v)) newest = v;
+    } on FormatException {
+      continue;
+    }
+  }
+  return newest;
 }
 
 Future<void> _answersItsOwnCheck(_NarrowRig rig) async {
@@ -203,6 +263,224 @@ Future<void> _recordsDeviceEvents(_NarrowRig rig) async {
   );
 }
 
+Future<void> _wideAndNarrowHandleOnce(_NarrowRig rig) async {
+  await rig.startNpp(eventLogging: false);
+  await rig.allowSsh();
+  final DockerInstance wide = await rig.startDaemon(
+    name: 'wide',
+    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+  );
+  final DockerInstance narrow = await rig.startDaemon(name: 'narrow');
+  await rig.expectSession(narrow);
+  await rig.expectHandledOnce([wide, narrow]);
+}
+
+Future<void> _currentAndOlderHandleOnce(
+  _NarrowRig rig,
+  NoPortsVersion older,
+) async {
+  await rig.startNpp(eventLogging: false);
+  await rig.allowSsh();
+  final DockerInstance current = await rig.startDaemon(
+    name: 'wide',
+    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+  );
+  final DockerInstance old = await rig.startDaemon(
+    name: 'older',
+    version: older,
+    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+  );
+  await rig.expectSession(current);
+  await rig.expectHandledOnce([current, old]);
+}
+
+Future<void> _declinesWithoutItsLock(_NarrowRig rig) async {
+  final DockerInstance daemon = await rig.startDaemon(
+    keys: rig.context.readOnlyDaemonApkamKeysFile,
+    policy: false,
+    managers: rig.context.clientAtsign,
+  );
+
+  rig.stage = 'session request';
+  final String sessionId = _newSessionId();
+  final AtClient client = await rig.openClient(rig.context.clientAtsign);
+  final NotificationResult sent = await client.notificationService.notify(
+    NotificationParams.forUpdate(
+      AtKey()
+        ..key = 'npt_request'
+        ..namespace = '${rig.device}.sshnp'
+        ..sharedBy = rig.context.clientAtsign
+        ..sharedWith = rig.context.daemonAtsign
+        ..metadata = (Metadata()..ttl = 10000),
+      value: await signAndWrapAndJsonEncode(client, {'sessionId': sessionId}),
+    ),
+    checkForFinalDeliveryStatus: false,
+    waitForFinalDeliveryStatus: false,
+  );
+  if (sent.atClientException != null) {
+    throw StateError('the session request was not sent: $sent');
+  }
+  rig.transcript.info('sent npt_request for session $sessionId: $sent');
+
+  rig.stage = 'daemon declined';
+  final String lock =
+      '$sessionId.session_mutexes.${rig.device}.sshnp'
+      '${rig.context.daemonAtsign}';
+  await _waitForLine(
+    daemon,
+    (line) =>
+        line.contains(
+          'Will not handle npt_request request from '
+          '${rig.context.clientAtsign}',
+        ) &&
+        line.contains('refused its session mutex $lock as unauthorized'),
+    'the daemon declining because the atServer refused $lock',
+  );
+  final String logs = await _logsOf(daemon);
+  if (logs.contains('Will handle npt_request')) {
+    throw StateError(
+      'the daemon declined, yet its log also has "Will handle npt_request"',
+    );
+  }
+}
+
+Future<void> _reservedNameKeepsTodaysKeys(_NarrowRig rig) async {
+  const String device = reservedDeviceName;
+  final String daemonAtsign = rig.context.daemonAtsign;
+  final DockerInstance receiver = await rig.startEventsReceiver();
+  await rig.startNpp(eventLogging: true);
+  final AtClient nppClient = await rig.allowSsh(deviceName: device);
+  final List<String> reports = rig.watchKeys(
+    nppClient,
+    r'devices\.policy\.sshnp@',
+  );
+  final List<String> events = rig.watchKeys(
+    await rig.openClient(rig.context.nppAtServerAtsign),
+    r'events\.logging',
+  );
+  final DockerInstance daemon = await rig.startDaemon(
+    keys: rig.context.apkamKeys[daemonAtsign]!,
+    deviceName: device,
+  );
+  await rig.expectDeviceEventsConfig(daemon);
+  await rig.expectSession(daemon, deviceName: device);
+
+  rig.stage = 'daemon asked under today\'s name';
+  final String logs = await _logsOf(daemon);
+  final String npp = rig.context.nppAtsign;
+  _expectLine(logs, 'Asking $npp under __rpcs.sshnp,', 'the ask');
+  _expectNoLine(logs, 'under __rpcs.$device.sshnp', 'the ask');
+
+  rig.stage = 'daemon took today\'s lock';
+  _expectLine(
+    logs,
+    RegExp(
+      'acquired mutex [0-9a-f-]{36}\\.session_mutexes\\.sshnp'
+      '${RegExp.escape(daemonAtsign)}\$',
+    ),
+    'the lock',
+  );
+  _expectNoLine(logs, 'session_mutexes.$device.', 'the lock');
+
+  rig.stage = 'daemon sent its logging config to the relay';
+  _expectLine(
+    logs,
+    RegExp(
+      'Sending session logging config to relay : '
+      '${RegExp.escape(rig.context.relayAtsign)}:logging\\.[0-9a-f-]{36}'
+      '\\.sessions\\.sshrvd${RegExp.escape(daemonAtsign)}\$',
+    ),
+    'the relay logging config',
+  );
+
+  rig.stage = 'policy service received the report';
+  await _waitForKey(
+    reports,
+    RegExp(
+      '^${RegExp.escape(npp)}:$device\\.devices\\.policy\\.sshnp'
+      '${RegExp.escape(daemonAtsign)}\$',
+    ),
+    'the report',
+  );
+  _expectNoKey(reports, 'report.$device.', 'the report');
+
+  rig.stage = 'events receiver received an event';
+  await _waitForKey(
+    events,
+    RegExp(
+      '^${RegExp.escape(rig.context.nppAtServerAtsign)}:[a-z0-9]+'
+      '\\.events\\.logging\\.sshnp${RegExp.escape(daemonAtsign)}\$',
+    ),
+    'an event',
+  );
+  _expectNoKey(events, '.events.logging.$device.', 'an event');
+  await _waitForLine(
+    receiver,
+    (line) => line.contains('"sender":"$daemonAtsign"'),
+    'npevents recording an event from $daemonAtsign',
+  );
+}
+
+Future<void> _refusesWhenNeitherAskIsAnswered(
+  _NarrowRig rig,
+  NoPortsVersion older,
+) async {
+  await rig.startNpp(eventLogging: false, version: older);
+  await rig.allowSsh();
+  final DockerInstance daemon = await rig.startDaemon();
+  await rig.expectSession(daemon, expectSuccess: false);
+
+  rig.stage = 'daemon refused the client';
+  final String client = rig.context.clientAtsign;
+  final String npp = rig.context.nppAtsign;
+  final String deviceUnder = '__rpcs.${rig.device}.sshnp';
+  const String sharedUnder = '__rpcs.sshnp';
+  await _waitForLine(
+    daemon,
+    (line) => line.contains('Refusing $client: '),
+    'the daemon refusing $client',
+  );
+  final String logs = await _logsOf(daemon);
+  _expectLine(logs, 'from $client, which is not authorized', 'the refusal');
+  final String firstAsk = _expectLine(
+    logs,
+    'Asking $npp under $deviceUnder,',
+    'the first ask',
+  );
+  _expectLine(
+    logs,
+    'No decision from $npp under $deviceUnder after 5 s',
+    'the second ask',
+  );
+  final String refusal = _expectLine(
+    logs,
+    'Refusing $client: No answer came from $npp under $deviceUnder',
+    'the refusal',
+  );
+  if (!refusal.contains('could not ask $npp under $sharedUnder') &&
+      !refusal.contains('nor under $sharedUnder')) {
+    throw StateError(
+      'the refusal names neither a refused nor an unanswered ask under '
+      '$sharedUnder: $refusal',
+    );
+  }
+  final Duration after = _loggedAt(refusal).difference(_loggedAt(firstAsk));
+  if (after < const Duration(milliseconds: 14500) ||
+      after > const Duration(seconds: 16)) {
+    throw StateError(
+      'expected the refusal 15 s after the first ask, it came after '
+      '${after.inMilliseconds} ms',
+    );
+  }
+  final int asks = logs
+      .split('\n')
+      .where((line) => line.contains('Asking $npp under '))
+      .length;
+  if (asks != 2) {
+    throw StateError('expected two asks, one under each name; found $asks');
+  }
+}
+
 /// One narrow-device case: the containers it starts, and the stage it has
 /// reached, so a failure names where it stopped.
 class _NarrowRig {
@@ -217,6 +495,8 @@ class _NarrowRig {
   late final PolicyServer policyServer;
   bool _policyServerStarted = false;
   final List<DockerInstance> _containers = [];
+  final List<AtClient> _clients = [];
+  final List<StreamSubscription<AtNotification>> _watches = [];
   NppPolicyRules? _rules;
 
   _NarrowRig({
@@ -234,9 +514,13 @@ class _NarrowRig {
 
   String get _eventsAtsign => context.nppAtServerAtsign;
 
-  DockerImage get _currentImage => context.dockerImages.firstWhere(
-    (image) => image.language == Language.dart && image.tag == 'current',
-  );
+  DockerImage get _currentImage => _imageFor(_current);
+
+  DockerImage _imageFor(NoPortsVersion version) =>
+      context.dockerImages.firstWhere(
+        (image) =>
+            image.language == version.language && image.tag == version.version,
+      );
 
   Future<PolicyTestResult> run(Future<void> Function(_NarrowRig) body) async {
     transcript.section('$scenario: narrow device $device');
@@ -315,17 +599,20 @@ class _NarrowRig {
     return receiver;
   }
 
-  Future<void> startNpp({required bool eventLogging}) async {
+  Future<void> startNpp({
+    required bool eventLogging,
+    NoPortsVersion? version,
+  }) async {
     stage = 'npp startup';
     policyServer = PolicyServer(
       type: PolicyServerType.npp,
-      version: _current,
+      version: version ?? _current,
       atsign: context.nppAtsign,
       rootDomain: context.rootDomain,
       testRunId: context.testRunId,
       logsDirectory: context.nppLogsDirectory,
       apkamKeysFile: context.apkamKeys[context.nppAtsign]!,
-      dockerImage: _currentImage,
+      dockerImage: _imageFor(version ?? _current),
       uniqueIdentifierSuffix: '_$label',
       additionalArgs: [
         '--persistence-method',
@@ -341,7 +628,37 @@ class _NarrowRig {
     transcript.ok('npp ready: ${policyServer.containerName}');
   }
 
-  Future<void> allowSsh() async {
+  /// Opens an AtClient for [atsign] with its keyfile, stopped at teardown.
+  Future<AtClient> openClient(String atsign) async {
+    final AtClient client = await createPolicyAtClient(
+      atsign: atsign,
+      apkamKeysFile: context.apkamKeys[atsign]!,
+      rootDomain: context.rootDomain,
+      storageDirectory: Directory(
+        path.join(
+          context.baseDirectory.path,
+          'atClientStorage',
+          '${atsign.replaceAll('@', '')}_$tag',
+        ),
+      ),
+    );
+    _clients.add(client);
+    return client;
+  }
+
+  /// The keys of the notifications [client] receives that match [regex],
+  /// from now until teardown.
+  List<String> watchKeys(AtClient client, String regex) {
+    final List<String> keys = [];
+    _watches.add(
+      client.notificationService
+          .subscribe(regex: regex, shouldDecrypt: false)
+          .listen((n) => keys.add(n.key)),
+    );
+    return keys;
+  }
+
+  Future<AtClient> allowSsh({String? deviceName}) async {
     stage = 'policy rules';
     final AtClient atClient = await createPolicyAtClient(
       atsign: context.nppAtsign,
@@ -365,34 +682,46 @@ class _NarrowRig {
     await rules.allowPermitOpen(
       clientAtsign: context.clientAtsign,
       daemonAtsign: context.daemonAtsign,
-      deviceName: device,
+      deviceName: deviceName ?? device,
       permitOpen: policySshPermitOpen,
     );
     final List<String> permitted = await rules.permitOpensFor(
       clientAtsign: context.clientAtsign,
       daemonAtsign: context.daemonAtsign,
-      deviceName: device,
+      deviceName: deviceName ?? device,
     );
     if (!permitted.contains(policySshPermitOpen)) {
       throw StateError(
-        'the policy rules for $device permit $permitted, '
+        'the policy rules for ${deviceName ?? device} permit $permitted, '
         'not $policySshPermitOpen',
       );
     }
+    return atClient;
   }
 
-  Future<DockerInstance> startDaemon() async {
-    stage = 'daemon startup';
+  /// Starts a daemon for [deviceName], or this rig's device: on [version],
+  /// or this case's, with [keys], or the narrow keyfile, asking the policy
+  /// service when [policy], and accepting [managers] without asking.
+  Future<DockerInstance> startDaemon({
+    String? name,
+    NoPortsVersion? version,
+    File? keys,
+    String? deviceName,
+    bool policy = true,
+    String? managers,
+  }) async {
+    stage = 'daemon startup${name == null ? '' : ' ($name)'}';
     final DockerInstance daemon = await startPolicyFlowDaemon(
       context: context,
       transcript: transcript,
-      daemonVersion: daemonVersion,
+      daemonVersion: version ?? daemonVersion,
       policyVersion: _current,
       clientVersion: _current,
-      policyLabel: 'narrow_$label',
-      policyManagerAtsign: context.nppAtsign,
-      deviceName: device,
-      apkamKeysFile: context.narrowDaemonApkamKeysFile,
+      policyLabel: 'narrow_$label${name == null ? '' : '_$name'}',
+      policyManagerAtsign: policy ? context.nppAtsign : null,
+      managerAtsigns: managers,
+      deviceName: deviceName ?? device,
+      apkamKeysFile: keys ?? context.narrowDaemonApkamKeysFile,
     );
     _containers.add(daemon);
     return daemon;
@@ -407,7 +736,11 @@ class _NarrowRig {
     );
   }
 
-  Future<void> expectSession(DockerInstance daemon) async {
+  Future<void> expectSession(
+    DockerInstance daemon, {
+    String? deviceName,
+    bool expectSuccess = true,
+  }) async {
     stage = 'session';
     final PolicyTestResult? failed = await runNptPolicyExpectation(
       context: context,
@@ -418,9 +751,9 @@ class _NarrowRig {
       daemonVersion: daemonVersion,
       policyVersion: _current,
       daemon: daemon,
-      deviceName: device,
+      deviceName: deviceName ?? device,
       remotePort: 22,
-      expectSuccess: true,
+      expectSuccess: expectSuccess,
       metadata: 'narrow_${label}_session',
       policyLabel: 'narrow_$label',
       policyServer: policyServer.dockerInstance,
@@ -430,7 +763,48 @@ class _NarrowRig {
     }
   }
 
+  /// Waits until [daemons] have, between them, handled each session request
+  /// once and declined it once, each holding its lock.
+  Future<void> expectHandledOnce(List<DockerInstance> daemons) async {
+    stage = 'one daemon handled the session';
+    const String handled = '😎 Will handle npt_request request';
+    const String declined = 'Will not handle npt_request request';
+    final Stopwatch stopwatch = Stopwatch()..start();
+    List<String> lines = [];
+    int handles = 0;
+    int declines = 0;
+    while (stopwatch.elapsed < const Duration(seconds: 30)) {
+      lines = [
+        for (final DockerInstance d in daemons)
+          ...(await _logsOf(d)).split('\n'),
+      ];
+      handles = lines.where((l) => l.contains(handled)).length;
+      declines = lines.where((l) => l.contains(declined)).length;
+      if (handles > 0 && handles == declines) break;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    transcript.info('$handles handled, $declines declined');
+    for (final String line in lines) {
+      if (line.contains('Will handle npt_request') &&
+          line.contains('without')) {
+        throw StateError('a daemon handled a session without a lock: $line');
+      }
+    }
+    if (handles == 0 || handles != declines) {
+      throw StateError(
+        'expected each session handled by one daemon and declined by the '
+        'other; $handles handled and $declines declined',
+      );
+    }
+  }
+
   Future<void> _tearDown() async {
+    for (final StreamSubscription<AtNotification> watch in _watches) {
+      await watch.cancel();
+    }
+    for (final AtClient client in _clients) {
+      await client.stop();
+    }
     final NppPolicyRules? rules = _rules;
     if (rules != null) {
       try {
@@ -463,14 +837,63 @@ Future<String> _logsOf(DockerInstance instance) async {
   return logs;
 }
 
-void _expectLine(String logs, String fragment, String what) {
-  final String? line = logs
-      .split('\n')
-      .cast<String?>()
-      .firstWhere((l) => l!.contains(fragment), orElse: () => null);
-  if (line == null) {
-    throw StateError('$what: no log line contains "$fragment"');
+/// The first line of [logs] holding [fragment]; throws naming [what] when
+/// none does.
+String _expectLine(String logs, Pattern fragment, String what) {
+  for (final String line in logs.split('\n')) {
+    if (line.contains(fragment)) return line;
   }
+  throw StateError('$what: no log line contains "$fragment"');
+}
+
+void _expectNoLine(String logs, String fragment, String what) {
+  for (final String line in logs.split('\n')) {
+    if (line.contains(fragment)) {
+      throw StateError('$what: a log line contains "$fragment": $line');
+    }
+  }
+}
+
+/// When a daemon logged [line], from its timestamp field.
+DateTime _loggedAt(String line) {
+  final List<String> fields = line.split('|');
+  if (fields.length < 3) throw StateError('no timestamp in "$line"');
+  return DateTime.parse(fields[1]);
+}
+
+Future<void> _waitForKey(
+  List<String> keys,
+  RegExp pattern,
+  String what, {
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final Stopwatch stopwatch = Stopwatch()..start();
+  while (stopwatch.elapsed < timeout) {
+    if (keys.any(pattern.hasMatch)) return;
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  throw TimeoutException(
+    '$what: no notification key matched ${pattern.pattern} within '
+    '${timeout.inSeconds}s; received $keys',
+  );
+}
+
+void _expectNoKey(List<String> keys, String fragment, String what) {
+  for (final String key in keys) {
+    if (key.contains(fragment)) {
+      throw StateError('$what: a notification key contains "$fragment": $key');
+    }
+  }
+}
+
+String _newSessionId() {
+  final Random random = Random.secure();
+  final List<int> b = List<int>.generate(16, (_) => random.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final String hex = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
 Future<void> _waitForLine(

@@ -127,6 +127,7 @@ Future<void> _policyTests(
 
   final String narrowDeviceName = getNarrowDeviceName(testRunId);
   late final File narrowDaemonApkamKeysFile;
+  late final File readOnlyDaemonApkamKeysFile;
   final Future<Map<String, File>> apkamKeysFuture = Future.microtask(() async {
     final List<ClientBinary> clientBinaries = await clientBinariesFuture;
     final ClientBinary atActivateClientBinary = clientBinaries.firstWhere(
@@ -169,9 +170,13 @@ Future<void> _policyTests(
       which: narrowDaemonApkamWhich,
       atsign: params.daemonAtsign,
     );
+    final ApkamAtsign readOnly = (
+      which: readOnlyDaemonApkamWhich,
+      atsign: params.daemonAtsign,
+    );
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: [narrow],
+      atsigns: [narrow, readOnly],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
@@ -185,6 +190,16 @@ Future<void> _policyTests(
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
       namespaces: narrowDeviceNamespaces(narrowDeviceName),
+    );
+    readOnlyDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: readOnly.atsign,
+      which: readOnly.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: readOnlyDeviceNamespaces(narrowDeviceName),
     );
     return keys;
   });
@@ -222,6 +237,10 @@ Future<void> _policyTests(
     '    ${params.daemonAtsign} narrow, device $narrowDeviceName: '
     '${narrowDaemonApkamKeysFile.path}',
   );
+  transcript.info(
+    '    ${params.daemonAtsign} read-only, device $narrowDeviceName: '
+    '${readOnlyDaemonApkamKeysFile.path}',
+  );
 
   transcript.info('Docker images ready (${allDockerImages.length}):');
   for (final DockerImage dockerImage in allDockerImages) {
@@ -239,6 +258,7 @@ Future<void> _policyTests(
     apkamKeys: apkamKeys,
     narrowDeviceName: narrowDeviceName,
     narrowDaemonApkamKeysFile: narrowDaemonApkamKeysFile,
+    readOnlyDaemonApkamKeysFile: readOnlyDaemonApkamKeysFile,
     clientBinaries: clientBinaries,
     dockerImages: allDockerImages,
     clientAtsign: params.clientAtsign,

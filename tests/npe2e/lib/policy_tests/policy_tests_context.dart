@@ -18,6 +18,10 @@ class PolicyTestsContext {
 
   /// The daemon Atsign's keyfile for [narrowDeviceName]'s narrow enrollment.
   final File narrowDaemonApkamKeysFile;
+
+  /// The daemon Atsign's keyfile for an enrollment that may only read
+  /// [narrowDeviceName]'s namespace.
+  final File readOnlyDaemonApkamKeysFile;
   final List<ClientBinary> clientBinaries;
   final List<DockerImage> dockerImages;
   final String clientAtsign;
@@ -44,6 +48,7 @@ class PolicyTestsContext {
     required this.apkamKeys,
     required this.narrowDeviceName,
     required this.narrowDaemonApkamKeysFile,
+    required this.readOnlyDaemonApkamKeysFile,
     required this.clientBinaries,
     required this.dockerImages,
     required this.clientAtsign,
