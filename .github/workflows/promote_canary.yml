@@ -55,9 +55,9 @@ jobs:
           fi
           REPO="atsigncompany/${IMAGE}"
           SOURCE_DIGEST=$(docker buildx imagetools inspect "${REPO}:${SOURCE}" \
-            --format "{{json .Manifest}}" | jq -r .digest)
+            --format "{{json .Manifest}}" | jq -r .digest) || SOURCE_DIGEST=""
           if [[ "${SOURCE_DIGEST}" != sha256:* ]]; then
-            echo "::error::${REPO}:${SOURCE} has no manifest digest"
+            echo "::error::${REPO}:${SOURCE} not found or has no manifest digest"
             exit 1
           fi
           OLD_LATEST_DIGEST=$(docker buildx imagetools inspect "${REPO}:latest" \
@@ -71,6 +71,10 @@ jobs:
           LATEST="${REPO}:latest"
           LATEST_DIGEST=$(docker buildx imagetools inspect ${LATEST} \
             --format "{{json .Manifest}}" | jq -r .digest)
+          if [[ "${LATEST_DIGEST}" != "${SOURCE_DIGEST}" ]]; then
+            echo "::error::${LATEST} is ${LATEST_DIGEST}, not ${SOURCE_DIGEST}; it changed during this run"
+            exit 1
+          fi
           IMAGES="${LATEST}@${LATEST_DIGEST}"
           IMAGES+=" ${REPO}:prod@${LATEST_DIGEST}"
           IMAGES+=" ${REPO}:prod-wd-gha${RUN_NUMBER}@${LATEST_DIGEST}"
