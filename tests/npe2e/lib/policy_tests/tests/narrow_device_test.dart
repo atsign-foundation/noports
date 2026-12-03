@@ -23,6 +23,7 @@ import 'package:path/path.dart' as path;
 
 const String narrowDeviceTestName = 'narrow_device_test';
 
+const String scenario5 = '5 A narrow device cannot answer for another device';
 const String scenario14 =
     '14 The policy service answers checks under both key names';
 const String scenario15 =
@@ -72,9 +73,9 @@ final NoPortsVersion _current = NoPortsVersion(
 );
 
 /// The narrow-device cases: scenario 14 for each daemon on this release,
-/// scenario 33 with the C daemon on this release, and scenarios 11, 12, 15,
-/// 16, 17, 24, 27, 29 and 30 with the Dart daemon on this release, the last
-/// three with [narrowDeviceOlderRelease]. Each needs a client on this
+/// scenario 33 with the C daemon on this release, and scenarios 5, 11, 12,
+/// 15, 16, 17, 24, 27, 29 and 30 with the Dart daemon on this release, the
+/// last three with [narrowDeviceOlderRelease]. Each needs a client on this
 /// release; 17, 24, 27 and 29 use the npp_atserver Atsign as their events
 /// receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
@@ -128,6 +129,7 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
       add(scenario33, 's33', daemonVersion, _wideTakenNarrowIsRefused);
     }
     if (daemonVersion.language != Language.dart) continue;
+    add(scenario5, 's5', daemonVersion, _cannotAnswerForAnother);
     add(scenario15, 's15', daemonVersion, _refusesAnotherDevice);
     add(scenario17, 's17', daemonVersion, _sharesDeviceEventsConfig);
     add(scenario24, 's24', daemonVersion, _recordsDeviceEvents);
@@ -179,6 +181,88 @@ Future<void> _answersItsOwnCheck(_NarrowRig rig) async {
     'the daemon asks under its device',
   );
   _expectNoLine(logs, 'under __rpcs.sshnp ', 'the ask');
+}
+
+Future<void> _cannotAnswerForAnother(_NarrowRig rig) async {
+  rig.stage = 'narrow AtClient';
+  final AtClient narrow = await createPolicyAtClient(
+    atsign: rig.context.daemonAtsign,
+    apkamKeysFile: rig.context.narrowDaemonApkamKeysFile,
+    rootDomain: rig.context.rootDomain,
+    storageDirectory: Directory(
+      path.join(rig.context.baseDirectory.path, 'atClientStorage', rig.tag),
+    ),
+  );
+  rig._clients.add(narrow);
+  final String client = rig.context.clientAtsign;
+  final String other = '${rig.device}_other';
+
+  Future<String?> refusalOf(AtClient sender, String to, String name) async {
+    final List<String> parts = name.split('.');
+    try {
+      final NotificationResult result = await sender.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = parts.first
+            ..namespace = parts.skip(1).join('.')
+            ..sharedBy = sender.getCurrentAtSign()
+            ..sharedWith = to
+            ..metadata = (Metadata()..ttl = 10000),
+          value: 'scenario 5',
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      return result.atClientException?.toString();
+    } on AtException catch (e) {
+      return e.toString();
+    }
+  }
+
+  for (final String name in [
+    'heartbeat.${rig.device}.sshnp',
+    'heartbeat.$other.sshnp',
+    'heartbeat.sshnp',
+  ]) {
+    rig.stage = 'the narrow enrollment sends $name';
+    final String? refusal = await refusalOf(narrow, client, name);
+    rig.transcript.info('$name: ${refusal ?? 'accepted'}');
+    final bool isOwn = name == 'heartbeat.${rig.device}.sshnp';
+    if (isOwn != (refusal == null) ||
+        (!isOwn && !refusal!.contains('not authorized to notify key'))) {
+      throw StateError(
+        '$name from ${rig.device}\'s narrow enrollment: '
+        '${refusal ?? 'accepted'}',
+      );
+    }
+  }
+
+  rig.stage = 'the narrow enrollment is given only its own device';
+  final List<String> given = rig.watchKeys(narrow, 'npt_request');
+  final AtClient sender = await rig.openClient(client);
+  final String daemon = rig.context.daemonAtsign;
+  final RegExp own = RegExp('npt_request\\.${rig.device}\\.sshnp');
+  Future<void> give(String name) async {
+    final String? refusal = await refusalOf(sender, daemon, name);
+    if (refusal != null) throw StateError('$client could not send $name');
+  }
+
+  await give('npt_request.${rig.device}.sshnp');
+  await _waitForKey(given, own, 'the first npt_request for ${rig.device}');
+  await give('npt_request.$other.sshnp');
+  await give('npt_request.${rig.device}.sshnp');
+  final int before = given.where(own.hasMatch).length;
+  final Stopwatch waited = Stopwatch()..start();
+  while (given.where(own.hasMatch).length == before &&
+      waited.elapsed < const Duration(seconds: 30)) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  if (given.where(own.hasMatch).length == before) {
+    throw TimeoutException(
+      'the second npt_request for ${rig.device} never came',
+    );
+  }
+  _expectNoKey(given, 'npt_request.$other.sshnp', 'the narrow enrollment');
 }
 
 Future<void> _refusesAnotherDevice(_NarrowRig rig) async {
