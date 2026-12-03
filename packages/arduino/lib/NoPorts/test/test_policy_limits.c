@@ -295,32 +295,57 @@ static void test_reconnect_backoff(void) {
         "long the atServer has been unreachable");
 }
 
+// Whether a daemon asking under ns takes each of own and none of others
+static bool answered_only_under(const char *ns, const char *const *own, size_t own_len, const char *const *others,
+                                size_t others_len) {
+  bool ok = true;
+  for (size_t i = 0; i < own_len; i++) {
+    if (!noports_policy_is_answer_key(own[i], ns)) {
+      printf("  %s: not taken: %s\n", ns, own[i]);
+      ok = false;
+    }
+  }
+  for (size_t i = 0; i < others_len; i++) {
+    if (noports_policy_is_answer_key(others[i], ns)) {
+      printf("  %s: taken: %s\n", ns, others[i]);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 static void test_answers_under_its_own_namespace(void) {
-  const char *own[] = {"@d:success.7.auth_checks.__rpcs.valve.sshnp@p", "@d:ACK.7.auth_checks.__rpcs.VALVE.sshnp@p"};
-  const char *others[] = {"@d:success.7.auth_checks.__rpcs.pump.sshnp@p",
-                          "@d:success.7.auth_checks.__rpcs.pumps.sshnp@p",
-                          "@d:success.7.auth_checks.__rpcs.sshnp@p",
-                          "@d:success.7.auth_checks.__rpcs.valve.sshnp.pump.sshnp@p",
-                          "@d:success.7.auth_checks.__rpcs@p",
-                          "@d:success.auth_checks.__rpcs.valve.sshnp@p",
-                          "@d:request.7.auth_checks.__rpcs.valve.sshnp@p"};
-  bool ok = !noports_policy_is_answer_key(NULL, "valve.sshnp");
-  for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
-    if (!noports_policy_is_answer_key(own[i], "valve.sshnp")) {
-      printf("  not taken: %s\n", own[i]);
-      ok = false;
-    }
-  }
-  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
-    if (noports_policy_is_answer_key(others[i], "valve.sshnp")) {
-      printf("  taken: %s\n", others[i]);
-      ok = false;
-    }
-  }
-  bool wide = noports_policy_is_answer_key("@d:nack.7.auth_checks.__rpcs.sshnp@p", "sshnp") &&
-              !noports_policy_is_answer_key("@d:nack.7.auth_checks.__rpcs.sshnp.pump.sshnp@p", "sshnp");
-  check(ok && wide, "when the policy Atsign answers a check under a namespace other than the one it asked in, "
-                    "then the answer decides nothing");
+  const char *narrow_own[] = {"@d:success.7.auth_checks.__rpcs.valve.sshnp@p",
+                              "@d:ACK.7.AUTH_CHECKS.__RPCS.VALVE.sshnp@p"};
+  const char *narrow_others[] = {"@d:success.7.auth_checks.__rpcs.pump.sshnp@p",
+                                 "@d:success.7.auth_checks.__rpcs.pumps.sshnp@p",
+                                 "@d:success.7.auth_checks.__rpcs.sshnp@p",
+                                 "@d:success.7.auth_checks.__rpcs.bigvalve.sshnp@p",
+                                 "@d:success.7.auth_checks.__rpcs.valve.sshnp.pump.sshnp@p",
+                                 "@d:success.7.auth_checkz.__rpcs.valve.sshnp@p",
+                                 "@d:success.7.auth_checks.__rpcs.valve.sshnq@p",
+                                 "@d:success.7.auth_checks.__rpcs@p",
+                                 "@d:success.auth_checks.__rpcs.valve.sshnp@p",
+                                 "@d:success..auth_checks.__rpcs.valve.sshnp@p",
+                                 "@d:7.auth_checks.__rpcs.valve.sshnp@p",
+                                 "@d:request.7.auth_checks.__rpcs.valve.sshnp@p",
+                                 "success.7.auth_checks.__rpcs.valve.sshnp"};
+  const char *wide_own[] = {"@d:nack.7.auth_checks.__rpcs.sshnp@p"};
+  const char *wide_others[] = {"@d:nack.7.auth_checks.__rpcs.valve.sshnp@p",
+                               "@d:nack.7.auth_checks.__rpcs.sshnp.pump.sshnp@p",
+                               "@d:nack.7.auth_checkz.__rpcs.sshnp@p",
+                               "@d:nack.7.auth_checks.__rpcs.sshnq@p"};
+  char narrow_ns[64];
+  char wide_ns[64];
+  noports_policy_ask_namespace(narrow_ns, sizeof(narrow_ns), "Valve", true);
+  noports_policy_ask_namespace(wide_ns, sizeof(wide_ns), "Valve", false);
+  bool narrow = answered_only_under(narrow_ns, narrow_own, sizeof(narrow_own) / sizeof(narrow_own[0]), narrow_others,
+                                    sizeof(narrow_others) / sizeof(narrow_others[0]));
+  bool wide = answered_only_under(wide_ns, wide_own, sizeof(wide_own) / sizeof(wide_own[0]), wide_others,
+                                  sizeof(wide_others) / sizeof(wide_others[0]));
+  bool no_input = !noports_policy_is_answer_key(NULL, narrow_ns) && !noports_policy_is_answer_key(narrow_own[0], NULL);
+  check(narrow && wide && no_input, "when the policy Atsign answers a check under a namespace other than the one it "
+                                    "asked in, then the answer decides nothing");
 }
 
 // The names scenario 29 of the device grants spec lists after "one of", the
