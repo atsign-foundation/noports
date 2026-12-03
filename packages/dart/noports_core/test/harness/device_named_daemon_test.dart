@@ -870,6 +870,39 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a narrow daemon for "harness" whose atServer refuses its'
+      ' policy asks', () {
+    test('when a client asks, then the daemon denies it with the refusal as'
+        ' the cause', () async {
+      final harness = newHarness();
+      final enrolled = enrollment(harness, narrowFor(NoPortsHarness.device));
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        enrollment: enrolled,
+      );
+      expect(sshnpd.narrow, isTrue);
+      enrolled.namespaces['${NoPortsHarness.device}.sshnp'] = 'r';
+
+      final answer = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      expect(answer.authorized, isFalse);
+      expect(
+        answer.message,
+        allOf(
+          startsWith('Could not ask the authorizer: '),
+          contains('is not authorized to notify key: $policy:request.'),
+          contains('.auth_checks.__rpcs.harness.sshnp$daemon'),
+        ),
+      );
+    }, timeout: long);
+  });
+
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
     test('a client\'s policy decision serves its checks for 15 seconds from'
