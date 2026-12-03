@@ -13,6 +13,7 @@ import 'package:npe2e/relay_tests/relay_tests_context.dart';
 import 'package:npe2e/relay_tests/relay_tests_params.dart';
 import 'package:npe2e/relay_tests/relay_tests_test_result.dart';
 import 'package:npe2e/relay_tests/relay_test_flow_shared.dart';
+import 'package:npe2e/relay_tests/tests/client_style_tests.dart';
 import 'package:npe2e/relay_tests/tests/normal_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/escr_to_normal_test.dart';
 import 'package:npe2e/relay_tests/tests/normal_to_normal_test.dart';
@@ -49,6 +50,10 @@ Future<void> _relayTests(
   final List<NoPortsVersion> selfRelayVersions = _parseVersions(
     params.selfRelayVersions,
   );
+  final List<NoPortsVersion> twinDaemonVersions =
+      params.twinDaemonVersions.trim().isEmpty
+      ? const []
+      : _parseVersions(params.twinDaemonVersions);
   List<String> selfRelayAtsigns = _parseAtsigns(params.selfRelayAtsigns);
   final int requiredSelfRelayAtsigns = selfRelayVersions.length * 2;
   if (selfRelayAtsigns.length < requiredSelfRelayAtsigns) {
@@ -145,6 +150,7 @@ Future<void> _relayTests(
           NoPortsVersion(language: Language.dart, version: 'current'),
           ...daemonVersions,
           ...selfRelayVersions,
+          ...twinDaemonVersions,
         ],
       );
 
@@ -203,6 +209,7 @@ Future<void> _relayTests(
       context: context,
       daemonVersions: daemonVersions,
       selfRelayVersions: selfRelayVersions,
+      twinDaemonVersions: twinDaemonVersions,
     );
     print('');
     final Map<String, RelayDaemonTarget> daemonTargetsByContainer = {
@@ -253,6 +260,7 @@ Future<void> _relayTests(
         .where((result) => result.status == TestStatus.failed)
         .length;
     if (failedSetupTests == 0) {
+      await copyAuthorizedKeysToTwins(environment);
       print('');
 
       final List<Future<RelayTestResult> Function()> testFactories = [
@@ -277,6 +285,11 @@ Future<void> _relayTests(
           clientVersions: clientVersions,
         ),
         ...runNormalTo443Tests(
+          context: context,
+          environment: environment,
+          clientVersions: clientVersions,
+        ),
+        ...runClientStyleTests(
           context: context,
           environment: environment,
           clientVersions: clientVersions,

@@ -20,6 +20,19 @@ const String payloadRelayAuthMode = 'payload';
 const String escrRelayAuthMode = 'escr';
 const String _remoteUsername = 'atsign';
 
+/// How a relay case's client reaches the daemon.
+enum RelayClientStyle {
+  /// `npt --exit-when-connected`, then one ssh through the port it prints.
+  nptExitWhenConnected,
+
+  /// `npt` holding its tunnel in-process for an hour, as NoPorts Desktop
+  /// does; ssh connects, holds one connection idle, and reconnects later.
+  nptInline,
+
+  /// `sshnp -x`, then the ssh command it prints.
+  sshnp,
+}
+
 class RelayInstanceCase {
   final NoPortsVersion relayVersion;
   final String relayAtsign;
@@ -57,10 +70,14 @@ class RelayDaemonTarget {
   final String deviceName;
   final DockerInstance daemonInstance;
 
+  /// Daemons started beside [daemonInstance] under the same device name.
+  final List<DockerInstance> twinInstances;
+
   const RelayDaemonTarget({
     required this.daemonVersion,
     required this.deviceName,
     required this.daemonInstance,
+    this.twinInstances = const [],
   });
 }
 
@@ -71,6 +88,8 @@ class NptRelayCase {
   final String relayAuthMode;
   final bool relayUses443;
   final bool expectSuccess;
+  final RelayClientStyle clientStyle;
+  final Duration clientTimeout;
 
   const NptRelayCase({
     required this.name,
@@ -79,6 +98,8 @@ class NptRelayCase {
     required this.relayAuthMode,
     required this.relayUses443,
     required this.expectSuccess,
+    this.clientStyle = RelayClientStyle.nptExitWhenConnected,
+    this.clientTimeout = const Duration(seconds: 90),
   });
 
   String get testName => '${nptRelayTestName}_$metadata';
@@ -114,6 +135,7 @@ Future<NptRelayEnvironment> startNptRelayEnvironment({
   required RelayTestsContext context,
   required List<NoPortsVersion> daemonVersions,
   required List<NoPortsVersion> selfRelayVersions,
+  List<NoPortsVersion> twinDaemonVersions = const [],
 }) async {
   final RelayTestLogger testLogger = RelayTestLogger(
     logsDirectory: context.logsDirectory,
@@ -149,6 +171,7 @@ Future<NptRelayEnvironment> startNptRelayEnvironment({
         testLogger: testLogger,
         daemonVersion: daemonVersion,
         networkName: networkName,
+        twinDaemonVersions: twinDaemonVersions,
       ),
   ]);
 
@@ -189,8 +212,11 @@ Future<void> stopNptRelayEnvironment(NptRelayEnvironment? environment) async {
     return;
   }
   await Future.wait([
-    for (final RelayDaemonTarget daemonTarget in environment.daemonTargets)
+    for (final RelayDaemonTarget daemonTarget in environment.daemonTargets) ...[
       stopDockerInstanceQuietly(daemonTarget.daemonInstance),
+      for (final DockerInstance twin in daemonTarget.twinInstances)
+        stopDockerInstanceQuietly(twin),
+    ],
     for (final RelayVersionPair relayPair in environment.relayPairs) ...[
       stopDockerInstanceQuietly(relayPair.normalRelay.relayInstance),
       stopDockerInstanceQuietly(relayPair.relay443.relayInstance),
@@ -359,6 +385,7 @@ Future<RelayDaemonTarget> _startDaemonTarget({
   required RelayTestLogger testLogger,
   required NoPortsVersion daemonVersion,
   required String networkName,
+  List<NoPortsVersion> twinDaemonVersions = const [],
 }) async {
   final String deviceName = _daemonDeviceName(context, daemonVersion);
   final DockerInstance daemon = await _startDaemon(
@@ -369,11 +396,67 @@ Future<RelayDaemonTarget> _startDaemonTarget({
     deviceName: deviceName,
   );
   await waitForLogMessage(daemon, 'monitor started');
+  final List<DockerInstance> twins = [];
+  for (final NoPortsVersion twinVersion in twinDaemonVersions) {
+    final DockerInstance twin = await _startDaemon(
+      context: context,
+      testLogger: testLogger,
+      daemonVersion: twinVersion,
+      networkName: networkName,
+      deviceName: deviceName,
+      nameSuffix:
+          '_twin_of_${daemonVersion.language.name}_${daemonVersion.version}',
+    );
+    await waitForLogMessage(twin, 'monitor started');
+    twins.add(twin);
+  }
   return RelayDaemonTarget(
     daemonVersion: daemonVersion,
     deviceName: deviceName,
     daemonInstance: daemon,
+    twinInstances: twins,
   );
+}
+
+/// Gives each twin daemon's host the ssh keys the setup installed on its
+/// device's first daemon, so a session either one handles can log in.
+Future<void> copyAuthorizedKeysToTwins(NptRelayEnvironment environment) async {
+  for (final RelayDaemonTarget target in environment.daemonTargets) {
+    if (target.twinInstances.isEmpty) {
+      continue;
+    }
+    final ProcessResult keys = await Process.run('docker', [
+      'exec',
+      target.daemonInstance.containerName,
+      'cat',
+      '/atsign/.ssh/authorized_keys',
+    ]);
+    if (keys.exitCode != 0) {
+      throw Exception(
+        'reading authorized_keys from ${target.daemonInstance.containerName}'
+        ' failed: ${keys.stderr}',
+      );
+    }
+    for (final DockerInstance twin in target.twinInstances) {
+      final Process write = await Process.start('docker', [
+        'exec',
+        '-i',
+        twin.containerName,
+        'sh',
+        '-c',
+        'mkdir -p /atsign/.ssh && cat >> /atsign/.ssh/authorized_keys'
+            ' && chmod 600 /atsign/.ssh/authorized_keys',
+      ]);
+      write.stdin.write(keys.stdout);
+      await write.stdin.close();
+      final int code = await write.exitCode;
+      if (code != 0) {
+        throw Exception('writing authorized_keys to ${twin.containerName}'
+            ' failed with exit $code');
+      }
+      print('Copied authorized_keys to twin ${twin.containerName}');
+    }
+  }
 }
 
 Future<RelayTestResult> _runNptRelayTest({
@@ -436,7 +519,7 @@ Future<RelayTestResult> _runNptRelayTest({
         metadata: attemptMetadata,
       );
       exitCode = await client.process!.exitCode.timeout(
-        const Duration(seconds: 90),
+        relayCase.clientTimeout,
         onTimeout: () {
           client!.process!.kill(ProcessSignal.sigterm);
           return 124;
@@ -608,6 +691,7 @@ Future<DockerInstance> _startDaemon({
   required NoPortsVersion daemonVersion,
   required String networkName,
   required String deviceName,
+  String nameSuffix = '',
 }) async {
   final DockerImage dockerImage = _dockerImageForVersion(
     context: context,
@@ -621,7 +705,8 @@ Future<DockerInstance> _startDaemon({
     testRunId: context.testRunId,
     logsDirectory: testLogger.daemonsDirectory,
     uniqueIdentifier:
-        '_relay_daemon_${daemonVersion.language.name}_${daemonVersion.version}',
+        '_relay_daemon_${daemonVersion.language.name}_${daemonVersion.version}'
+        '$nameSuffix',
     networkName: networkName,
     additionalDockerArgs: hostGatewayAddHostArgs(),
     entrypoint: [
@@ -863,6 +948,16 @@ String _clientScript({
   required String deviceName,
   required String clientKeyPath,
 }) {
+  if (relayCase.clientStyle == RelayClientStyle.sshnp) {
+    return _sshnpScript(
+      context: context,
+      relayInstanceCase: relayInstanceCase,
+      relayCase: relayCase,
+      deviceName: deviceName,
+      clientKeyPath: clientKeyPath,
+    );
+  }
+  final bool inline = relayCase.clientStyle == RelayClientStyle.nptInline;
   final List<String> nptArgs = [
     '/usr/local/bin/npt',
     '-f',
@@ -877,7 +972,8 @@ String _clientScript({
     context.rootDomain,
     '--remote-port',
     '22',
-    '--exit-when-connected',
+    if (inline) ...['--local-port', '$_inlineLocalPort', '--timeout', '1h']
+    else '--exit-when-connected',
     '--verbose',
     '-k',
     clientKeyPath,
@@ -888,11 +984,89 @@ String _clientScript({
     if (relayCase.clientUses443) '--443',
   ];
   final String nptCommand = nptArgs.map(_shellQuote).join(' ');
+  if (inline) {
+    return _nptInlineScript(nptCommand);
+  }
   return '''
 set -e
 PORT=\$($nptCommand)
 echo "npt local port: \$PORT"
 ssh -p "\$PORT" -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -i /atsign/.ssh/id_ed25519 $_remoteUsername@localhost echo TEST PASSED
+''';
+}
+
+const int _inlineLocalPort = 40022;
+
+String _nptInlineScript(String nptCommand) {
+  const String ssh =
+      'ssh -p $_inlineLocalPort -o StrictHostKeyChecking=accept-new '
+      '-o IdentitiesOnly=yes -i /atsign/.ssh/id_ed25519 '
+      '$_remoteUsername@localhost';
+  return '''
+$nptCommand &
+NPT_PID=\$!
+trap 'kill \$NPT_PID 2>/dev/null' EXIT
+up=0
+for i in \$(seq 1 60); do
+  if (exec 3<>/dev/tcp/127.0.0.1/$_inlineLocalPort) 2>/dev/null; then up=1; break; fi
+  if ! kill -0 \$NPT_PID 2>/dev/null; then echo "npt exited before listening"; exit 1; fi
+  sleep 1
+done
+[ "\$up" = 1 ] || { echo "npt never listened on $_inlineLocalPort"; exit 1; }
+echo "npt inline listening after \${i}s"
+$ssh echo FIRST CONNECTION OK || { echo "first connection failed"; exit 2; }
+$ssh 'sleep 75; echo IDLE CONNECTION OK' || { echo "connection held idle 75s failed"; exit 3; }
+sleep 45
+$ssh echo RECONNECT OK || { echo "reconnect after 45s idle failed"; exit 4; }
+echo TEST PASSED
+''';
+}
+
+String _sshnpScript({
+  required RelayTestsContext context,
+  required RelayInstanceCase relayInstanceCase,
+  required NptRelayCase relayCase,
+  required String deviceName,
+  required String clientKeyPath,
+}) {
+  final List<String> sshnpArgs = [
+    '/usr/local/bin/sshnp',
+    '-f',
+    context.clientAtsign,
+    '-t',
+    context.daemonAtsign,
+    '-d',
+    deviceName,
+    '-h',
+    relayInstanceCase.relayAtsign,
+    '-u',
+    _remoteUsername,
+    '-i',
+    '/atsign/.ssh/id_ed25519',
+    '--root-domain',
+    context.rootDomain,
+    '--ssh-client',
+    'openssh',
+    '-x',
+    '--verbose',
+    '-k',
+    clientKeyPath,
+    if (relayCase.relayAuthMode == escrRelayAuthMode) ...[
+      '--relay-auth-mode',
+      'escr',
+    ],
+    if (relayCase.clientUses443) '--443',
+  ];
+  final String sshnpCommand = sshnpArgs.map(_shellQuote).join(' ');
+  return '''
+set -e
+CMD=\$($sshnpCommand)
+echo "sshnp printed: \$CMD"
+case "\$CMD" in
+  "ssh "*) ;;
+  *) echo "sshnp printed no ssh command"; exit 1 ;;
+esac
+eval "\$CMD -o StrictHostKeyChecking=accept-new echo TEST PASSED"
 ''';
 }
 

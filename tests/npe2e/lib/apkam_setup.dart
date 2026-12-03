@@ -117,6 +117,7 @@ Future<File> setUpApkamKeyForAtsign({
       rootDomain,
       '-n',
       'sshnp:rw,sshrvd:rw',
+      ..._postureArgs(which),
     ],
     stdoutLogFile: File('$apkamKeysPath.enroll.stdout.log'),
     stderrLogFile: File('$apkamKeysPath.enroll.stderr.log'),
@@ -136,6 +137,7 @@ Future<File> setUpApkamKeyForAtsign({
       apkamDeviceName,
       '-r',
       rootDomain,
+      ..._postureArgs(which),
     ],
   );
   if (approveProcess.exitCode != 0) {
@@ -324,4 +326,15 @@ Future<void> _validateApkamSetupInputs({
       'apkamKeysDirectory does not exist at path: ${apkamKeysDirectory.path}',
     );
   }
+}
+
+/// `--posture` for a client or daemon enrollment, from `NPE2E_APKAM_POSTURE`,
+/// so a run can hold the post-quantum keyfiles `at_activate` mints on request;
+/// relays keep the default.
+List<String> _postureArgs(String which) {
+  final String? posture = Platform.environment['NPE2E_APKAM_POSTURE'];
+  if (posture == null || posture.isEmpty) return const [];
+  return which == 'client' || which == 'daemon'
+      ? ['--posture', posture]
+      : const [];
 }

@@ -18,6 +18,7 @@ class RelayTestsParams {
   late String clientVersions;
   late String daemonVersions;
   late String selfRelayVersions;
+  late String twinDaemonVersions;
   late int batchSize;
   late int maxRetries;
   late int testTimeoutSeconds;
@@ -43,6 +44,7 @@ class RelayTestsParams {
     params.clientVersions = argResults['client-versions'];
     params.daemonVersions = argResults['daemon-versions'];
     params.selfRelayVersions = argResults['self-relay-versions'];
+    params.twinDaemonVersions = argResults['twin-daemon-versions'];
     params.batchSize = int.parse(argResults['batch-size']);
     params.maxRetries = int.parse(argResults['max-retries']);
     params.testTimeoutSeconds = int.parse(argResults['test-timeout-seconds']);
@@ -111,6 +113,13 @@ class RelayTestsParams {
       'self-relay-versions',
       defaultsTo: defaultSelfRelayVersions,
       help: 'Comma-separated list of self-run relay versions to test',
+    );
+    parser.addOption(
+      'twin-daemon-versions',
+      defaultsTo: '',
+      help:
+          'Comma-separated daemon versions to start beside each daemon, under '
+          'the same device name; empty for none',
     );
     parser.addOption(
       'batch-size',
