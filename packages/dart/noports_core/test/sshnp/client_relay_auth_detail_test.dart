@@ -106,6 +106,30 @@ _CapturedLog _captureLog() {
   return captured;
 }
 
+/// A gate on ping record reads that knows whether a read has reached it.
+class _ReadGate implements Completer<void> {
+  final Completer<void> _released = Completer<void>();
+
+  /// Whether a ping record read has reached the gate.
+  bool reached = false;
+
+  @override
+  Future<void> get future {
+    reached = true;
+    return _released.future;
+  }
+
+  @override
+  bool get isCompleted => _released.isCompleted;
+
+  @override
+  void complete([FutureOr<void>? value]) => _released.complete(value);
+
+  @override
+  void completeError(Object error, [StackTrace? stackTrace]) =>
+      _released.completeError(error, stackTrace);
+}
+
 const DaemonRelayAuthSupport escrWithKey = DaemonRelayAuthSupport(
   supportsRamEscr: true,
   publicSigningKeyUri: daemonSigningKeyUri,
@@ -396,26 +420,36 @@ void main() {
     for (final make in clients) {
       final w = newWorld();
       await pingAnswered(w, channelIn(w), pingResponse(escr: true));
-      w.readHangs = true;
+      final read = _ReadGate();
+      w.readGate = read;
       final c = make(w);
-      final watch = Stopwatch()..start();
       final outcome = c.start();
 
-      await w.relayRequest(c);
+      final bool asked = await w
+          .relayRequest(c)
+          .then((_) => true)
+          .onError<TestFailure>((_, _) => false);
+      final bool readHeld = read.reached;
+      read.complete();
+      await w.finish(c, outcome, within: const Duration(seconds: 10));
 
       expect(
-        watch.elapsed,
-        lessThan(const Duration(seconds: 1)),
+        asked,
+        isTrue,
         reason:
             '${c.name} asks the relay without waiting for its record '
             'read',
+      );
+      expect(
+        readHeld,
+        isTrue,
+        reason: '${c.name} had started its record read when it asked',
       );
       expect(
         w.reads.where((r) => r.key == pingRecordKeyOf()),
         isNotEmpty,
         reason: '${c.name} still reads the record',
       );
-      await w.finish(c, outcome, within: const Duration(seconds: 10));
     }
   });
 
