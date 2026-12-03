@@ -74,14 +74,14 @@ void main() {
     registerFallbackValue(FakeNotificationParams());
   });
 
-  SshnpdImpl buildDaemon(AuthChecker authChecker) {
+  SshnpdImpl buildDaemon(AuthChecker? authChecker, {bool withPolicy = true}) {
     return SshnpdImpl(
       atClient: atClient,
       username: 'testuser',
       homeDirectory: '/home/testuser',
       device: 'pump',
       managerAtsigns: ['@manager'],
-      policyManagerAtsign: '@p'.toAtsign(),
+      policyManagerAtsign: withPolicy ? '@p'.toAtsign() : null,
       authChecker: authChecker,
       sshClient: SupportedSshClient.openssh,
       makeDeviceInfoVisible: false,
@@ -168,6 +168,65 @@ void main() {
       },
     );
 
+    test('when a stranger sends an events message, then the daemon logs it'
+        ' at warning', () async {
+      final records = <LogRecord>[];
+      daemon.logger.logger.level = Level.ALL;
+      final sub = daemon.logger.logger.onRecord.listen(records.add);
+      addTearDown(sub.cancel);
+
+      await daemon.clientRequestNotificationHandler(
+        notification('@c', '@d:abcd1234.events.logging.pump.sshnp@c'),
+      );
+
+      expect(checker.asked, isEmpty);
+      expect(
+        records.where(
+          (r) =>
+              r.level == Level.WARNING &&
+              r.message.contains(
+                'Ignoring abcd1234.events.logging from @c, which names no'
+                ' request',
+              ),
+        ),
+        hasLength(1),
+        reason: 'only events from its own Atsign are its own traffic',
+      );
+    });
+
+    test('when a report from another Atsign reaches the policy listener,'
+        ' then the daemon logs it at warning', () async {
+      final records = <LogRecord>[];
+      daemon.logger.logger.level = Level.ALL;
+      final sub = daemon.logger.logger.onRecord.listen(records.add);
+      addTearDown(sub.cancel);
+      AtNotification report(String from) {
+        final n = notification(from, '@d:report.pump.devices.policy.sshnp@p');
+        when(() => n.to).thenReturn('@d');
+        return n;
+      }
+
+      daemon.policyNotificationHandler(report('@c'));
+      daemon.policyNotificationHandler(report('@d'));
+      await pumpEventQueue();
+
+      expect(
+        records
+            .where((r) => r.message.contains('"report" message received'))
+            .map((r) => (r.level, r.message.contains('from @c'))),
+        [(Level.WARNING, true)],
+      );
+      expect(
+        records.where(
+          (r) =>
+              r.level == Level.FINER &&
+              r.message.contains("this daemon's own report"),
+        ),
+        hasLength(1),
+        reason: 'its own report is left to its policy service',
+      );
+    });
+
     test(
       'a single-label type the daemon does not handle gets no auth check',
       () async {
@@ -195,6 +254,45 @@ void main() {
         );
       }
       expect(checker.asked, List.filled(types.length, '@c'));
+    });
+  });
+
+  group('Given a daemon for "pump" with managers and no policy service', () {
+    setUp(() => daemon = buildDaemon(null, withPolicy: false));
+
+    test('when a client that is not a manager asks, then the daemon denies'
+        ' it, naming the managers list', () async {
+      final answer = await daemon.authCheck(
+        notification('@c', '@d:npt_request.pump.sshnp@c'),
+      );
+
+      expect(answer.authorized, isFalse);
+      expect(answer.message, '@c is not in --managers list');
+    });
+
+    test('when a sender that is not an Atsign sends a policy answer, then the'
+        ' daemon logs it at warning', () async {
+      final records = <LogRecord>[];
+      daemon.logger.logger.level = Level.ALL;
+      final sub = daemon.logger.logger.onRecord.listen(records.add);
+      addTearDown(sub.cancel);
+
+      await daemon.clientRequestNotificationHandler(
+        notification(
+          'not an atsign',
+          '@d:ack.1.auth_checks.__rpcs.pump.sshnpnot an atsign',
+        ),
+      );
+
+      expect(
+        records.where(
+          (r) =>
+              r.level == Level.WARNING &&
+              r.message.contains('names no request this daemon handles'),
+        ),
+        hasLength(1),
+        reason: 'a sender that is not an Atsign is never its policy service',
+      );
     });
   });
 
