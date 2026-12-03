@@ -24,7 +24,7 @@ static void check(bool ok, const char *what) {
 }
 
 #define MAX_SENDS 4
-#define MAX_ANSWERS 4
+#define MAX_ANSWERS 16
 #define MAX_READS 1000
 #define MAX_TIMEOUTS 1000
 #define FIRST_REQ_ID 1001
@@ -317,20 +317,27 @@ static void test_answers_to_its_own_id(void) {
         "34 Only the policy Atsign's answer to a check's own request id decides it");
 }
 
-// Whether a check by device's daemon is decided only by its own namespace's answer
-static bool answered_only_under(const char *device, bool narrow, const char *own_ns, const char *other_ns,
-                                const char *crafted_ns) {
+// An answer under key, whose value names FIRST_REQ_ID
+static void fake_answer_key(int64_t at_ms, const char *key) {
+  fake_answer(at_ms, "@p", "success", "", FIRST_REQ_ID, "success", true);
+  snprintf(fake.answers[fake.answers_len - 1].key, sizeof(fake.answers[0].key), "%s", key);
+}
+
+// Whether a check by device's daemon is decided by own, and by none of others
+static bool answered_only_under(const char *device, bool narrow, const char *own, const char *const *others,
+                                size_t others_len) {
   fake_init();
-  fake_answer(500, "@p", "success", other_ns, FIRST_REQ_ID, "success", true);
-  fake_answer(600, "@p", "success", crafted_ns, FIRST_REQ_ID, "success", true);
+  for (size_t i = 0; i < others_len; i++) {
+    fake_answer_key(500 + (int64_t)i * 100, others[i]);
+  }
   check_outcome refused = run_check(device, narrow);
   bool others_decide_nothing =
-      refused.result == 0 && !refused.authorized && fake.answers_read == 2 && fake.now == POLICY_WAIT_MS;
+      refused.result == 0 && !refused.authorized && fake.answers_read == others_len && fake.now == POLICY_WAIT_MS;
 
   fake_init();
-  fake_answer(500, "@p", "success", own_ns, FIRST_REQ_ID, "success", true);
-  check_outcome own = run_check(device, narrow);
-  bool own_decides = own.result == 0 && own.authorized && fake.now == 500;
+  fake_answer_key(500, own);
+  check_outcome taken = run_check(device, narrow);
+  bool own_decides = taken.result == 0 && taken.authorized && fake.now == 500;
   if (!others_decide_nothing || !own_decides) {
     printf("  %s (%s): others decide nothing %d, own decides %d\n", device, narrow ? "narrow" : "wide",
            others_decide_nothing, own_decides);
@@ -339,8 +346,21 @@ static bool answered_only_under(const char *device, bool narrow, const char *own
 }
 
 static void test_answers_under_its_own_namespace(void) {
-  bool narrow = answered_only_under("valve", true, "VALVE.", "pump.", "valve.sshnp.pump.");
-  bool wide = answered_only_under("valve", false, "", "pump.", "sshnp.pump.");
+  const char *narrow_others[] = {
+      "@d:success.1001.auth_checks.__rpcs.pump.sshnp@p",       "@d:success.1001.auth_checks.__rpcs.sshnp@p",
+      "@d:success.1001.auth_checks.__rpcs.bigvalve.sshnp@p",   "@d:success.1001.auth_checks.__rpcs.valve.sshnp.pump.sshnp@p",
+      "@d:success.1001.auth_checkz.__rpcs.valve.sshnp@p",      "@d:success.1001.auth_checks.__rpcs.valve.sshnq@p",
+      "@d:request.1001.auth_checks.__rpcs.valve.sshnp@p",      "@d:xsuccess.1001.auth_checks.__rpcs.valve.sshnp@p",
+  };
+  const char *wide_others[] = {
+      "@d:success.1001.auth_checks.__rpcs.valve.sshnp@p",      "@d:success.1001.auth_checks.__rpcs.pump.sshnp@p",
+      "@d:success.1001.auth_checks.__rpcs.sshnp.pump.sshnp@p", "@d:success.1001.auth_checkz.__rpcs.sshnp@p",
+      "@d:success.1001.auth_checks.__rpcs.sshnq@p",            "@d:request.1001.auth_checks.__rpcs.sshnp@p",
+  };
+  bool narrow = answered_only_under("valve", true, "@d:SUCCESS.1001.AUTH_CHECKS.__RPCS.VALVE.sshnp@p", narrow_others,
+                                    sizeof(narrow_others) / sizeof(narrow_others[0]));
+  bool wide = answered_only_under("valve", false, "@d:success.1001.auth_checks.__rpcs.sshnp@p", wide_others,
+                                  sizeof(wide_others) / sizeof(wide_others[0]));
   check(narrow && wide, "when the policy Atsign answers a check under a namespace other than the one it asked in, "
                         "then the answer decides nothing");
 }

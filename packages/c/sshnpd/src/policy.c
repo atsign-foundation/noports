@@ -196,7 +196,7 @@ static const char *named_device(const sshnpd_params *params) {
 }
 
 // Whether key, from the policy atsign, answers req_id under the namespace the
-// check asked in: '<type>.<req_id>.auth_checks.__rpcs[.<device>].sshnp@<policy>'
+// check asked in: '<ack|nack|success|error>.<req_id>.auth_checks.__rpcs[.<device>].sshnp@<policy>'
 static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, int64_t req_id) {
   const char *at = strrchr(key, '@');
   if (!atsign_equals(from, params->policy) || at == NULL) {
@@ -213,7 +213,19 @@ static bool is_policy_response(const char *from, const char *key, const sshnpd_p
   snprintf(tail, (size_t)len + 1, ".%lld" POLICY_RPC_INFIX ".%s%s" SSHNP_NS, (long long)req_id, device_ns, dot);
   const bool asked_here = at - key >= len && strncasecmp(at - len, tail, (size_t)len) == 0;
   free(tail);
-  return asked_here;
+  if (!asked_here) {
+    return false;
+  }
+  static const char *const types[] = {"ack", "nack", "success", "error"};
+  const char *colon = strchr(key, ':');
+  const char *type = colon != NULL && colon < at - len ? colon + 1 : key;
+  const size_t type_len = (size_t)(at - len - type);
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    if (strlen(types[i]) == type_len && strncasecmp(type, types[i], type_len) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void policy_log_key_names(const sshnpd_params *params) {
