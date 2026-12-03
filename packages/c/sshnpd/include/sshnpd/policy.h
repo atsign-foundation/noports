@@ -38,11 +38,10 @@ int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *
 typedef struct {
   // Sends the NPAAuthCheckRequest req_id as policy_ask_atkey names it; 0 when sent
   int (*send)(void *ctx, int64_t req_id);
-  // Waits at most timeout_ms for a notification; 0 when one came, its sender,
-  // key and decrypted value staying valid until the next read
+  // Waits at most timeout_ms for a notification, then leaves the monitor's own
+  // wait as it was; 0 when one came, its sender, key and decrypted value
+  // staying valid until the next read
   int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
-  // Sets how long the next reads wait, in ms
-  void (*set_read_timeout)(void *ctx, int timeout_ms);
   int64_t (*now_ms)(void);
   int64_t (*new_req_id)(void);
   void *ctx;
@@ -66,8 +65,8 @@ bool policy_monitor_notification(const atclient_monitor_message *message, const 
  * the wait. Fails closed: with no decision POLICY_WAIT_MS after the last
  * progress, or POLICY_WAIT_CAP_MS after the ask, the decision is
  * unauthorized. Each read waits the time left, at least POLICY_READ_MIN_MS
- * and at most MONITOR_READ_TIMEOUT_MS; once the reads end the wait is
- * MONITOR_READ_TIMEOUT_MS again.
+ * and at most MONITOR_READ_TIMEOUT_MS, so a check can end up to
+ * POLICY_READ_MIN_MS after its limit.
  *
  * @return int 0 once decided or given up, non-zero when the ask could not be
  * sent

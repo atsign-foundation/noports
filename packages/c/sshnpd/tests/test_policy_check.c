@@ -81,6 +81,9 @@ static int fake_read(void *ctx, int64_t timeout_ms, const char **from, const cha
     printf("FAIL: the check never ended\n");
     exit(1);
   }
+  if (fake.timeouts_len < MAX_TIMEOUTS) {
+    fake.timeouts[fake.timeouts_len++] = (int)timeout_ms;
+  }
   if (fake.answers_read < fake.answers_len && fake.answers[fake.answers_read].at_ms <= fake.now + timeout_ms) {
     answer *a = &fake.answers[fake.answers_read++];
     if (a->at_ms > fake.now) {
@@ -93,13 +96,6 @@ static int fake_read(void *ctx, int64_t timeout_ms, const char **from, const cha
   }
   fake.now += timeout_ms;
   return 1;
-}
-
-static void fake_set_read_timeout(void *ctx, int timeout_ms) {
-  (void)ctx;
-  if (fake.timeouts_len < MAX_TIMEOUTS) {
-    fake.timeouts[fake.timeouts_len++] = timeout_ms;
-  }
 }
 
 static void fake_init(void) {
@@ -164,7 +160,6 @@ static check_outcome run_check(const char *device, bool narrow) {
   params_for(&params, device, narrow);
   policy_check_io io = {.send = fake_send,
                         .read = fake_read,
-                        .set_read_timeout = fake_set_read_timeout,
                         .now_ms = fake_now,
                         .new_req_id = fake_req_id,
                         .ctx = &params};
@@ -474,26 +469,25 @@ static void test_read_timeouts(void) {
   fake_init();
   fake_answer(9600, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
   run_check("pump", true);
-  const int unanswered[] = {5000, 5000, 1000, MONITOR_READ_TIMEOUT_MS};
-  bool short_last = timeouts_are(4, unanswered);
+  const int past_a_stranger[] = {5000, 5000, 1000};
+  bool short_last = timeouts_are(3, past_a_stranger);
 
   fake_init();
   fake_answer(9000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
   fake_answer(18000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
   fake_answer(27000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
   run_check("pump", true);
-  const int capped[] = {5000, 5000, 5000, 5000, 5000, 5000, 3000, MONITOR_READ_TIMEOUT_MS};
-  bool time_left = timeouts_are(8, capped);
+  const int capped[] = {5000, 5000, 5000, 5000, 5000, 5000, 3000};
+  bool time_left = timeouts_are(7, capped);
 
   fake_init();
   fake_answer(500, "@p", "success", "pump.", FIRST_REQ_ID, "success", true);
   run_check("pump", true);
-  const int decided[] = {5000, MONITOR_READ_TIMEOUT_MS};
-  bool restored = timeouts_are(2, decided);
+  const int decided[] = {5000};
+  bool one_read = timeouts_are(1, decided);
 
-  check(short_last && time_left && restored,
-        "when a check reads, then each read waits the time left, at least 1 second and at most 5, and the "
-        "monitor's own wait is restored after the last");
+  check(short_last && time_left && one_read,
+        "when a check reads, then each read waits the time left, at least 1 second and at most 5");
 }
 
 static void test_monitor_notification(void) {
@@ -507,16 +501,15 @@ static void test_monitor_notification(void) {
   const char *key = NULL;
   const char *value = NULL;
 
-  bool needs_key = true, needs_from = true, needs_value = true;
   atclient_atnotification_set_from(n, "@p");
   atclient_atnotification_set_decrypted_value(n, "{}");
-  needs_key = !policy_monitor_notification(&message, &from, &key, &value);
+  bool needs_key = !policy_monitor_notification(&message, &from, &key, &value);
   atclient_atnotification_set_key(n, "@d:success.1.auth_checks.__rpcs.sshnp@p");
   atclient_atnotification_unset_from(n);
-  needs_from = !policy_monitor_notification(&message, &from, &key, &value);
+  bool needs_from = !policy_monitor_notification(&message, &from, &key, &value);
   atclient_atnotification_set_from(n, "@p");
   atclient_atnotification_unset_decrypted_value(n);
-  needs_value = !policy_monitor_notification(&message, &from, &key, &value);
+  bool needs_value = !policy_monitor_notification(&message, &from, &key, &value);
   atclient_atnotification_set_decrypted_value(n, "{}");
   bool taken = policy_monitor_notification(&message, &from, &key, &value) && strcmp(from, "@p") == 0 &&
                strcmp(key, "@d:success.1.auth_checks.__rpcs.sshnp@p") == 0 && strcmp(value, "{}") == 0;
