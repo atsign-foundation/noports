@@ -903,6 +903,58 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a wide daemon for "harness" whose atServer refuses its policy'
+      ' asks', () {
+    test('a daemon denies at once, naming the cause, a second request from'
+        ' the same client within 15 seconds of a failed send, and does not'
+        ' send again', () async {
+      final harness = newHarness();
+      final enrolled = enrollment(harness, {...wide});
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        enrollment: enrolled,
+      );
+      expect(sshnpd.narrow, isFalse);
+      enrolled.namespaces['sshnp'] = 'r';
+      final records = logsOf(sshnpd);
+      Future<NPAAuthCheckResponse> check() => sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      final first = await check();
+      expect(first.authorized, isFalse);
+      expect(
+        first.message,
+        allOf(
+          startsWith('Could not ask the authorizer: '),
+          contains('is not authorized to notify key: $policy:request.'),
+          contains('.auth_checks.__rpcs.sshnp$daemon'),
+        ),
+        reason: 'the failed send is the cause, not a timeout',
+      );
+
+      final second = Stopwatch()..start();
+      final again = await check();
+      second.stop();
+      expect(again.authorized, isFalse);
+      expect(again.message, first.message, reason: 'it names the same cause');
+      expect(
+        second.elapsed,
+        lessThan(const Duration(seconds: 1)),
+        reason: 'the second request is denied at once',
+      );
+      expect(
+        records.where((r) => r.message.contains('Sending auth check request')),
+        hasLength(1),
+        reason: 'nothing is sent again',
+      );
+    }, timeout: long);
+  });
+
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
     test('a client\'s policy decision serves its checks for 15 seconds from'
