@@ -47,9 +47,15 @@ This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
 |-----------|--------------|
 | GUI Framework | 5-10 KB (vs 32-48 KB LVGL) |
 | Stack Size | 16 KB (vs 32 KB) |
-| **Free Heap** | **~150-180 KB** |
+| **Free internal heap** | **~165 KB** (Freenove FNK0104, connected, TLS 1.3 firmware) |
 
-See [MIGRATION.md](MIGRATION.md) for full details on the memory optimization work.
+On the S3 boards Mbed TLS allocates its buffers from PSRAM
+(`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`), and each TLS connection has a 4 KB
+output buffer instead of 16 KB; without those two settings the internal heap
+ran out during a session.
+
+See [MIGRATION.md](MIGRATION.md) for the history of the memory optimization
+work, which was done on the original CYD.
 
 ## Building
 
@@ -297,8 +303,8 @@ for the threat model and mitigations.
 
 - **Frame Rate**: 60 FPS (flicker-free partial updates)
 - **Touch Latency**: <50ms
-- **RAM Usage**: ~17% (56 KB / 328 KB)
-- **Flash Usage**: ~36% (901 KB / 2.5 MB)
+- **Static RAM**: ~22% (72 KB / 328 KB)
+- **Flash Usage**: ~23% (1.5 MB of the 6.5 MB app partition)
 - **Relay Throughput**: Real-time bps display with color-coded RX (cyan) / TX (green)
 - **CPU Monitoring**: Per-core usage displayed on dashboard
 - **Liveness**: dashboard state reflects the atServer sessions; `Health:`
@@ -314,6 +320,8 @@ For issues specific to the CYD package, please open an issue on GitHub.
 
 ---
 
-**Last Updated**: July 2025  
-**Tested Platform**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB)  
-**Framework**: TFT_eSPI (memory-optimized)
+**Last Updated**: December 2026  
+**Tested Platform**: Freenove FNK0104 (ESP32-S3), Elecrow CrowPanel Advance 7.0  
+**Not supported**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB) — see
+[above](#no-longer-supported-the-original-cyd)  
+**Framework**: arduino-esp32 3.3.x, TFT_eSPI / LovyanGFX

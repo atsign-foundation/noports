@@ -14,12 +14,18 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 
 | Item | Details |
 |---|---|
-| **ESP32 dev board** | ESP32-WROOM-32, ESP32-S3, ESP32-C3, or similar |
+| **ESP32 dev board** | ESP32-WROOM-32 with 4 MB flash (the `esp32dev` environment). Other chips need their own environment in `platformio.ini`. |
 | **PlatformIO** | [Install guide](https://docs.platformio.org/en/latest/core/installation.html) — PlatformIO IDE (VS Code) or CLI |
 | **Two atSigns** | One for the ESP32 ("device"), one for your laptop ("manager"). Get free atSigns at [atsign.com](https://atsign.com) |
 | **Activated atKeys** | Use the [at_activate](https://pub.dev/packages/at_activate) tool or the `at_authenticate` example in this repo to create your `.atKeys` file |
 | **WiFi network** | 2.4 GHz (ESP32 does not support 5 GHz) |
 | **npt client** | Install on your laptop: `dart pub global activate noports_core` or download from [noports releases](https://github.com/atsign-foundation/noports/releases) |
+
+> **Status:** this example builds with TLS 1.3 linked in, but has not been run
+> on a board since the move to arduino-esp32 3.x. A classic ESP32 has no
+> PSRAM, which is why the original CYD was dropped from
+> [NoPorts_CYD](../NoPorts_CYD/README.md); this example has no display to
+> feed, so it has more room, but treat it as untested.
 
 ---
 
