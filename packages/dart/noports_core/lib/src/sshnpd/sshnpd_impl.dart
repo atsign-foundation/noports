@@ -2582,7 +2582,8 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       ).toJson(),
     );
 
-    completerMap[request.reqId] = Completer<NPAAuthCheckResponse>();
+    final completer = Completer<NPAAuthCheckResponse>();
+    completerMap[request.reqId] = completer;
     authCheckCache[clientAtsign] = request.reqId;
 
     // To keep memory tidy, we'll clear this request and its cached response
@@ -2596,11 +2597,15 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
       ' under $under : $request',
     );
-    await rpc.sendRequest(
-      toAtSign: sshnpd.policyManagerAtsign!,
-      request: request,
-    );
-    return completerMap[request.reqId]!.future;
+    try {
+      await rpc.sendRequest(
+        toAtSign: sshnpd.policyManagerAtsign!,
+        request: request,
+      );
+    } catch (e, st) {
+      completer.completeError(e, st);
+    }
+    return completer.future;
   }
 
   /// We only send requests
