@@ -686,6 +686,9 @@ class SshnpdImpl
     }
   }
 
+  /// Whether [notification]'s sender may use this daemon: a manager without
+  /// asking, otherwise the policy service's answer, denied when it cannot be
+  /// asked or does not answer within 10 seconds.
   Future<NPAAuthCheckResponse> authCheck(AtNotification notification) async {
     const authTimeoutSeconds = 10;
     String clientAtsign = notification.from;
@@ -700,41 +703,30 @@ class SshnpdImpl
       );
     }
 
-    if (authChecker != null) {
-      late NPAAuthCheckResponse resp;
-      try {
-        logger.info(
-          'Asking $policyManagerAtsign'
-          ' whether $clientAtsign may connect to this daemon',
-        );
-        resp = await authChecker!
-            .mayConnect(clientAtsign: clientAtsign)
-            .timeout(
-              const Duration(seconds: authTimeoutSeconds),
-              onTimeout: () => NPAAuthCheckResponse(
-                authorized: false,
-                message:
-                    'Timed out waiting for authorizer response$_noAnswerUnder',
-                permitOpen: [],
-              ),
-            );
-      } catch (e) {
-        resp = NPAAuthCheckResponse(
-          authorized: false,
-          message: 'Could not ask the authorizer: $e',
-          permitOpen: [],
-        );
-      }
-
-      return resp;
+    if (authChecker == null) {
+      return _denied('$clientAtsign is not in --managers list');
     }
 
-    return NPAAuthCheckResponse(
-      authorized: false,
-      message: '$clientAtsign is not in --managers list',
-      permitOpen: [],
+    logger.info(
+      'Asking $policyManagerAtsign'
+      ' whether $clientAtsign may connect to this daemon',
     );
+    try {
+      return await authChecker!
+          .mayConnect(clientAtsign: clientAtsign)
+          .timeout(
+            const Duration(seconds: authTimeoutSeconds),
+            onTimeout: () => _denied(
+              'Timed out waiting for authorizer response$_noAnswerUnder',
+            ),
+          );
+    } catch (e) {
+      return _denied('Could not ask the authorizer: $e');
+    }
   }
+
+  static NPAAuthCheckResponse _denied(String message) =>
+      NPAAuthCheckResponse(authorized: false, message: message, permitOpen: []);
 
   /// Where the policy check this daemon builds itself asks, for a refusal
   /// with no answer; empty for any other [AuthChecker].
