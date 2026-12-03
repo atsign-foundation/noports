@@ -47,9 +47,9 @@ Set<String> escrVerifiedSides(
       sides.add(side.group(1) ?? side.group(2)!);
       continue;
     }
-    final String? atSign = singlePort.firstMatch(line)?.group(1);
-    if (atSign == atSignA) sides.add('A');
-    if (atSign == atSignB) sides.add('B');
+    final String? atSign = singlePort.firstMatch(line)?.group(1)?.toLowerCase();
+    if (atSign == atSignA.toLowerCase()) sides.add('A');
+    if (atSign == atSignB.toLowerCase()) sides.add('B');
   }
   return sides;
 }

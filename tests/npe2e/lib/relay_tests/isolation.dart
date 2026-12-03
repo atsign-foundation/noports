@@ -37,9 +37,47 @@ List<String> isolationViolations(
       if (tokens[i] == '--root-domain' && tokens[i + 1] != rootDomain)
         'it is given the atDirectory ${tokens[i + 1]}, not $rootDomain',
     for (final String token in tokens)
+      if (token.startsWith('--root-domain=') &&
+          token.substring('--root-domain='.length) != rootDomain)
+        'it is given the atDirectory '
+            '${token.substring('--root-domain='.length)}, not $rootDomain',
+    for (final List<String> run in _programRuns(tokens))
+      if (!run.any(
+        (t) => t == '--root-domain' || t.startsWith('--root-domain='),
+      ))
+        'it runs ${run.first} with no --root-domain',
+    for (final String token in tokens)
       for (final RegExpMatch m in _atSign.allMatches(token))
         if (!allowed.contains(m.group(0)!.toLowerCase()))
           'it is given ${m.group(0)}, which is not one of the run\'s atSigns',
+  ];
+}
+
+const Set<String> _noPortsPrograms = {'npt', 'sshnp', 'sshnpd', 'srvd'};
+
+String _programName(String token) => token.replaceAll("'", '').split('/').last;
+
+/// The words of each NoPorts program [tokens] runs, from its name to the next
+/// program's; when it names none, as a production relay's flags-only command
+/// does, `its entrypoint` and all of [tokens].
+List<List<String>> _programRuns(List<String> tokens) {
+  final List<int> starts = [
+    for (int i = 0; i < tokens.length; i++)
+      if (_noPortsPrograms.contains(_programName(tokens[i]))) i,
+  ];
+  if (starts.isEmpty)
+    return [
+      ['its entrypoint', ...tokens],
+    ];
+  return [
+    for (int k = 0; k < starts.length; k++)
+      [
+        _programName(tokens[starts[k]]),
+        ...tokens.sublist(
+          starts[k] + 1,
+          k + 1 < starts.length ? starts[k + 1] : tokens.length,
+        ),
+      ],
   ];
 }
 

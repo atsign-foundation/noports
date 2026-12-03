@@ -118,7 +118,8 @@ Future<void> _relayTests(
     params.pqClientAtsign,
     params.pqDaemonAtsign,
   ];
-  if (everyAtsign.toSet().length != everyAtsign.length) {
+  if ({for (final a in everyAtsign) a.toLowerCase()}.length !=
+      everyAtsign.length) {
     throw ArgumentError('every atSign the relay tests are given must differ');
   }
 
@@ -338,32 +339,44 @@ Future<void> _relayTests(
             : 'The pqActive keys do not hold what scenario 10 needs: '
                   '$pqKeysFailure',
       );
-      final List<RelayCell> cells = [
-        for (final NptRelayCase relayCase in branchRelayMatrixCases)
-          ...branchRelayMatrixCells(
-            context: context,
-            environment: environment,
-            clientVersions: clientVersions,
-            relayCase: relayCase,
-          ),
-        ...productionRelayCells(
-          context: context,
-          environment: environment,
-          pqKeysFailure: pqKeysFailure,
-        ),
-      ];
+      final ({List<RelayCell> together, List<RelayCell> alone}) schedule =
+          scheduleRelayCells([
+            for (final NptRelayCase relayCase in branchRelayMatrixCases)
+              ...branchRelayMatrixCells(
+                context: context,
+                environment: environment,
+                clientVersions: clientVersions,
+                relayCase: relayCase,
+              ),
+            ...productionRelayCells(
+              context: context,
+              environment: environment,
+              pqKeysFailure: pqKeysFailure,
+            ),
+          ]);
       final List<Future<RelayTestResult> Function()> testFactories =
           runRelayCells(
             context: context,
             environment: environment,
-            cells: cells,
+            cells: [...schedule.together, ...schedule.alone],
           );
 
       print('Running ${testFactories.length} relay test(s)...');
       testResults.addAll(
         await _runFuturesWithConcurrency(
-          testFactories,
+          testFactories.sublist(0, schedule.together.length),
           batchSize: params.batchSize,
+          maxRetries: params.maxRetries,
+          testTimeout: Duration(seconds: params.testTimeoutSeconds),
+        ),
+      );
+      print(
+        'Running ${schedule.alone.length} refusal test(s), one at a time...',
+      );
+      testResults.addAll(
+        await _runFuturesWithConcurrency(
+          testFactories.sublist(schedule.together.length),
+          batchSize: 1,
           maxRetries: params.maxRetries,
           testTimeout: Duration(seconds: params.testTimeoutSeconds),
         ),

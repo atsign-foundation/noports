@@ -186,13 +186,6 @@ Future<DockerImage> pullProductionRelayImage(
   final Duration timeout = const Duration(minutes: 5),
   final Future<Process> Function(DockerImage) pull = _pullQuietly,
 }) async {
-  if (image.imageType != DockerImageType.production) {
-    throw ArgumentError.value(
-      image.fullImageName,
-      'image',
-      'is not production',
-    );
-  }
   final Process process = await pull(image);
   final Future<(String, String)> output = _captureProcessOutput(process);
   final int exitCode = await process.exitCode.timeout(

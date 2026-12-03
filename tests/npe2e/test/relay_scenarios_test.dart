@@ -1,13 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:npe2e/docker_image.dart';
+import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/relay_tests/isolation.dart';
 import 'package:npe2e/relay_tests/pq_keys.dart';
 import 'package:npe2e/relay_tests/relay_scenarios.dart';
 import 'package:npe2e/relay_tests/relay_session_checks.dart';
+import 'package:npe2e/relay_tests/relay_test_flow_shared.dart';
+import 'package:npe2e/relay_tests/relay_tests.dart' show branchRelayMatrixCases;
 import 'package:npe2e/relay_tests/relay_tests_test_result.dart';
+import 'package:npe2e/relay_tests/tests/port_443_to_normal_test.dart';
 import 'package:npe2e/test_result.dart';
 import 'package:test/test.dart';
 
@@ -224,10 +229,74 @@ void main() {
         ),
         {'B'},
       );
+      expect(
+        escrVerifiedSides(
+          'Authenticated socket connection verified for @carol in session '
+          '$sessionId\n'
+          'Authenticated socket connection verified for @Alice in session '
+          '$sessionId\n',
+          sessionId: sessionId,
+          atSignA: '@alice',
+          atSignB: '@bob',
+        ),
+        {'A'},
+      );
     });
   });
 
   group(branchRelayRefuses443Title, () {
+    test('each refusal runs alone, after the sessions that may share its '
+        'relay', () {
+      final NoPortsVersion branch = NoPortsVersion(
+        language: Language.dart,
+        version: 'current',
+      );
+      final DockerInstance instance = DockerInstance(
+        dockerImage: DockerImage.current(language: Language.dart),
+        testRunId: 'r1',
+      );
+      final RelayInstanceCase relay = RelayInstanceCase(
+        relayVersion: branch,
+        relayAtsign: '@relay',
+        relayOnly443: false,
+        relayInstance: instance,
+        relayAlias: 'relay_r1',
+        metadata: 'self_normal',
+        build: 'branch d:current',
+      );
+      final RelayDaemonTarget daemon = RelayDaemonTarget(
+        daemonVersion: branch,
+        deviceName: 'd',
+        daemonInstance: instance,
+        daemonAtsign: '@bob',
+        clientAtsign: '@alice',
+      );
+      RelayCell cell(NptRelayCase relayCase) => RelayCell(
+        title: relayCase.testName,
+        clientVersion: branch,
+        daemonTarget: daemon,
+        relay: relay,
+        relayCase: relayCase,
+      );
+      final List<RelayCell> cells = [
+        for (final NptRelayCase relayCase in branchRelayMatrixCases)
+          cell(relayCase),
+        cell(port443ToNormalRelayCase),
+      ];
+
+      final schedule = scheduleRelayCells(cells);
+
+      expect(schedule.alone.map((c) => c.relayCase), [
+        port443ToNormalRelayCase,
+        port443ToNormalRelayCase,
+      ]);
+      expect(
+        schedule.together.map((c) => c.relayCase.expectSuccess),
+        everyElement(isTrue),
+      );
+      expect(schedule.together.length + schedule.alone.length, cells.length);
+    });
+
     String stdout(String output, int code) =>
         '$nptOutputBegins\n$output\n$nptOutputEnds\n$nptExitCodePrefix$code\n';
     const String refused = 'SEVERE|srvd |$relayRefuses443\n';
@@ -325,6 +394,70 @@ void main() {
         ),
         ['it is not given --root-domain $root (given none)'],
       );
+      expect(
+        productionRelayViolations(
+          ['-a', '@alice', ...relay.sublist(2)],
+          rootDomain: root,
+          relayAtsign: '@relayp',
+          keyfileName: '@relayp.npe2e_relay.r1234567.atKeys',
+        ),
+        ['it is not given -a @relayp (given @alice)'],
+      );
+      expect(
+        productionRelayViolations(
+          [
+            ...relay.sublist(0, 3),
+            '/atsign/.atsign/keys/@alice.npe2e_relay.r1234567.atKeys',
+            ...relay.sublist(4),
+          ],
+          rootDomain: root,
+          relayAtsign: '@relayp',
+          keyfileName: '@relayp.npe2e_relay.r1234567.atKeys',
+        ),
+        [
+          'it is not given -k with the keyfile '
+              '@relayp.npe2e_relay.r1234567.atKeys enrolled for this run '
+              '(given /atsign/.atsign/keys/@alice.npe2e_relay.r1234567.atKeys)',
+        ],
+      );
+    });
+
+    test('a NoPorts program given no atDirectory is refused', () {
+      List<String> violations(String script) => isolationViolations(
+        ['/bin/bash', '-c', script],
+        rootDomain: root,
+        runAtsigns: run,
+      );
+
+      expect(
+        violations(
+          'sudo service ssh start && /usr/local/bin/sshnpd -a @bob -m @alice',
+        ),
+        ['it runs sshnpd with no --root-domain'],
+      );
+      expect(
+        violations(
+          "PORT=\$('/usr/local/bin/npt' -f '@alice' --root-domain '$root')\n"
+          "'/usr/local/bin/sshnp' -f '@alice' -t @bob",
+        ),
+        ['it runs sshnp with no --root-domain'],
+      );
+      expect(
+        violations("'/usr/local/bin/npt' -f @alice --root-domain=$root"),
+        isEmpty,
+      );
+      expect(
+        violations("'/usr/local/bin/npt' -f @alice --root-domain=example.org"),
+        ['it is given the atDirectory example.org, not $root'],
+      );
+      expect(
+        isolationViolations(
+          ['-a', '@relayp', '-v'],
+          rootDomain: root,
+          runAtsigns: run,
+        ),
+        ['it runs its entrypoint with no --root-domain'],
+      );
     });
 
     test('no container is given the production atDirectory or another '
@@ -346,7 +479,11 @@ void main() {
       );
       expect(
         isolationViolations(
-          ['/bin/bash', '-c', "npt -f '@alice' -t @bob -r '@relay_prod'"],
+          [
+            '/bin/bash',
+            '-c',
+            "npt -f '@alice' -t @bob -r '@relay_prod' --root-domain $root",
+          ],
           rootDomain: root,
           runAtsigns: run,
         ),
@@ -354,7 +491,12 @@ void main() {
       );
       expect(
         isolationViolations(
-          ['ssh', 'atsign@localhost'],
+          [
+            '/bin/bash',
+            '-c',
+            "'/usr/local/bin/npt' -f @alice --root-domain '$root'\n"
+                'ssh atsign@localhost echo TEST PASSED',
+          ],
           rootDomain: root,
           runAtsigns: run,
         ),

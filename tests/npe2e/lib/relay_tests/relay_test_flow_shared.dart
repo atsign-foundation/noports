@@ -422,6 +422,22 @@ List<RelayCell> branchRelayMatrixCells({
   ];
 }
 
+/// [cells] split into those that may run together and those that run one at
+/// a time after them: a refusal, whose relay logs no session id beside it, is
+/// then the only session its relay sees.
+({List<RelayCell> together, List<RelayCell> alone}) scheduleRelayCells(
+  List<RelayCell> cells,
+) => (
+  together: [
+    for (final RelayCell cell in cells)
+      if (cell.relayCase.expectSuccess) cell,
+  ],
+  alone: [
+    for (final RelayCell cell in cells)
+      if (!cell.relayCase.expectSuccess) cell,
+  ],
+);
+
 /// Runs each of [cells] as one test, numbering them so their logs stay apart.
 List<Future<RelayTestResult> Function()> runRelayCells({
   required RelayTestsContext context,
