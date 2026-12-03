@@ -42,7 +42,7 @@ Feature: A device's enrollment covers only its own keys
     enrollment and the primary keys reach every device's keys today, so the
     new names give them nothing. No device can act for another device whose
     siblings on its Atsign are all enrolled narrow (scenarios 2, 3, 5, 15,
-    18).
+    18, 25, 26).
   - Forgery, who can answer a policy check: a daemon takes an answer only
     from its policy Atsign, which the atServer attests as the sender, and
     only for one of the check's two request ids (scenario 34). It cannot
@@ -364,6 +364,22 @@ Feature: A device's enrollment covers only its own keys
     And the daemon, finding no "config.events.logging.pump.sshnp", sends no
       events and no logging config to any relay, and says once, at info,
       that it has no event logging config
+
+  # Heartbeat readers
+
+  @forgery
+  Scenario: 25 np_admin names a heartbeat's device from its key
+    Given np_admin's policy service
+    When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
+      or as "Pump.devices.policy.sshnp", whatever device its payload names
+    Then its daemon event names the device "pump"
+
+  @forgery
+  Scenario: 26 NoPorts Desktop names a heartbeat's device from its key
+    Given NoPorts Desktop watching its policy logs
+    When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
+      or as "Pump.devices.policy.sshnp", whatever device its payload names
+    Then its log entry names the device "pump"
 
   # Client
 
