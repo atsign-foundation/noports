@@ -18,10 +18,10 @@ Feature: A device's enrollment covers only its own keys
   - Impersonation and forgery: a narrow enrollment cannot read or write
     another device's keys, so no device can act for another device whose
     siblings on its Atsign are all enrolled narrow (scenarios 2, 3, 5, 15,
-    18). The Atsign's primary keys and any wide enrollment can still reach
-    every device's keys, as they can today. A client could change the list
-    of relay namespaces it passes to the daemon (scenario 22), but the client
-    already decides which relay it uses.
+    18, 25, 26). The Atsign's primary keys and any wide enrollment can still
+    reach every device's keys, as they can today. A client could change the
+    list of relay namespaces it passes to the daemon (scenario 22), but the
+    client already decides which relay it uses.
   - Replay: nothing new. Policy checks keep their request ids and request
     lock, now kept apart by who asked, the namespace and the id; the relay
     takes only the first logging config for a session, as today.
@@ -221,3 +221,19 @@ Feature: A device's enrollment covers only its own keys
     When events arrive as "<rand>.events.logging.sshnp" and
       "<rand>.events.logging.pump.sshnp"
     Then it records both, the second with the device "pump"
+
+  # Heartbeat readers
+
+  @forgery
+  Scenario: 25 np_admin names a heartbeat's device from its key
+    Given np_admin's policy service
+    When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
+      or as "Pump.devices.policy.sshnp", whatever device its payload names
+    Then its daemon event names the device "pump"
+
+  @forgery
+  Scenario: 26 NoPorts Desktop names a heartbeat's device from its key
+    Given NoPorts Desktop watching its policy logs
+    When a heartbeat from "@d" arrives as "report.pump.devices.policy.sshnp"
+      or as "Pump.devices.policy.sshnp", whatever device its payload names
+    Then its log entry names the device "pump"
