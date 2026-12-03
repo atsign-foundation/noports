@@ -131,6 +131,9 @@ class SshnpdImpl
     'relay_latency_request',
   };
 
+  /// Decides whether a client that is not a manager may connect. A test seam:
+  /// with a [policyManagerAtsign], [run] replaces it with a checker that asks
+  /// that policy service, so a given one serves only a daemon never run.
   AuthChecker? authChecker;
 
   /// Whether this daemon takes a session lock named for its device: false
