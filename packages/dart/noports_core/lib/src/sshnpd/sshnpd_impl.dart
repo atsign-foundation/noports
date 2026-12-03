@@ -409,7 +409,7 @@ class SshnpdImpl
       throw StateError('Cannot run() - not initialized');
     }
 
-    if (authChecker == null && policyManagerAtsign != null) {
+    if (policyManagerAtsign != null) {
       authChecker = _NPAAuthChecker(this);
     }
 
