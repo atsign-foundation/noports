@@ -2560,7 +2560,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
   Future<NPAAuthCheckResponse> mayConnect({
     required String clientAtsign,
   }) async {
-    // We're caching auth checks for 30 seconds so we don't bombard the
+    // We're caching auth checks for 15 seconds so we don't bombard the
     // auth server unnecessarily.
     if (authCheckCache.containsKey(clientAtsign)) {
       return completerMap[authCheckCache[clientAtsign]!]!.future;
