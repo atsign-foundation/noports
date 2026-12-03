@@ -57,15 +57,10 @@ void main() {
     late _Policy rules;
 
     /// The keys of the notifications [a] has received, with ids, numbers and
-    /// the event topic and the daemon's device-named topic replaced by
-    /// placeholders.
+    /// the event topic replaced by placeholders.
     List<String> receivedKeys() => [
           for (final n in harness.server[a].received)
             n.key
-                .replaceAll(
-                  deviceEventTopic(elc.topic, NoPortsHarness.device),
-                  '<device topic>',
-                )
                 .replaceAll(elc.topic, '<topic>')
                 .replaceAll(
                   RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
@@ -77,13 +72,13 @@ void main() {
 
     /// What [a] receives when the daemon starts: its heartbeat to the policy
     /// service.
-    const startUp = ['@a:report.harness.devices.policy.sshnp@a'];
+    const startUp = ['@a:harness.devices.policy.sshnp@a'];
 
     /// The daemon's check with the policy service, and the policy log entry.
     const policyCheck = [
-      '@a:request.<n>.auth_checks.__rpcs.harness.sshnp@a',
-      '@a:ack.<n>.auth_checks.__rpcs.harness.sshnp@a',
-      '@a:success.<n>.auth_checks.__rpcs.harness.sshnp@a',
+      '@a:request.<n>.auth_checks.__rpcs.sshnp@a',
+      '@a:ack.<n>.auth_checks.__rpcs.sshnp@a',
+      '@a:success.<n>.auth_checks.__rpcs.sshnp@a',
       '@a:<n>.logs.policy.sshnp@a',
       '@a:<topic>@a',
     ];
@@ -98,9 +93,8 @@ void main() {
           if (!cached) ...policyCheck,
           '@a:npt_request.harness.sshnp@a',
           '@a:<id>.harness.sshnp@a',
-          '@a:logging.<id>.harness.sessions.relays.sshnp@a',
-          for (var i = 0; i < 3; i++) '@a:<device topic>@a',
-          for (var i = 0; i < 2; i++) '@a:<topic>@a',
+          '@a:logging.<id>.sessions.sshrvd@a',
+          for (var i = 0; i < 5; i++) '@a:<topic>@a',
         ];
 
     /// The number of times the event-logging config shared with [a] has been
@@ -195,12 +189,19 @@ void main() {
       bool strict = false,
       bool requireEnrollmentSignature = false,
       bool makeDeviceInfoVisible = false,
+      Map<String, String>? namespaces,
     }) async {
       await harness.startDaemon(
         atSign: a,
         managerAtsigns: managers,
         policyAtSign: a,
-        enrollment: role('daemon'),
+        enrollment: namespaces == null
+            ? role('daemon')
+            : harness.server[a].enroll(
+                appName: 'noports',
+                deviceName: 'daemon',
+                namespaces: namespaces,
+              ),
         permitOpen: ['127.0.0.1:${echo.port}'],
         strict: strict,
         requireEnrollmentSignature: requireEnrollmentSignature,
@@ -290,8 +291,8 @@ void main() {
     });
 
     test(
-        'when a session runs, then the daemon logs nothing at warning about'
-        ' its own report or events', () async {
+        'when a narrow daemon runs a session, then it logs nothing at warning'
+        ' about its own report or events', () async {
       final records = <LogRecord>[];
       final rootLevel = AtSignLogger.root_level;
       final handler = AtSignLogger.defaultLoggingHandler;
@@ -302,7 +303,14 @@ void main() {
       AtSignLogger.root_level = 'info';
       AtSignLogger.defaultLoggingHandler = _Capturing(records);
 
-      await startDaemon();
+      await startDaemon(
+        namespaces: const {
+          'harness.sshnp': 'rw',
+          'harness.devices.policy.sshnp': 'rw',
+          'harness.sessions.relays.sshnp': 'rw',
+        },
+      );
+      expect(harness.daemon!.narrow, isTrue);
       final session = await npt();
       expect(await roundTrip(await session.run(), 'one atSign'), 'one atSign');
       await session.close();

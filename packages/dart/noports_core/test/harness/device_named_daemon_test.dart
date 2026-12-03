@@ -190,6 +190,29 @@ void main() {
     return sshnpd;
   }
 
+  /// Every record logged from now on, at info and above, start-up included.
+  List<LogRecord> logsFromStart() {
+    final records = <LogRecord>[];
+    final rootLevel = AtSignLogger.root_level;
+    final handler = AtSignLogger.defaultLoggingHandler;
+    addTearDown(() {
+      AtSignLogger.root_level = rootLevel;
+      AtSignLogger.defaultLoggingHandler = handler;
+    });
+    AtSignLogger.root_level = 'info';
+    AtSignLogger.defaultLoggingHandler = _Capturing(records);
+    return records;
+  }
+
+  /// How many times [enrollment] has listed enrollments, as a daemon reads
+  /// its own grants.
+  int grantsReads(NoPortsHarness harness, FakeEnrollment enrollment) => [
+    for (final c in harness.server.connections)
+      if (c.enrollment == enrollment)
+        for (final command in c.commands)
+          if (command.startsWith('enroll:list')) command,
+  ].length;
+
   /// The keys of the session locks [daemon]'s atServer has written, in
   /// order.
   List<String> locks(NoPortsHarness harness) => [
@@ -200,56 +223,56 @@ void main() {
   final uuid = '[0-9a-f-]{36}';
 
   group('Given a policy service and an events receiver on the new release', () {
-    test('4 A wide daemon on the new release names its keys for its device, and'
-        ' takes today\'s session lock too', () async {
+    test('4 A wide daemon on the new release keeps today\'s key names, and'
+        ' takes its device\'s session lock too', () async {
       final harness = newHarness();
       await startPolicyService(harness);
       await harness.startRelay();
       final echo = await startEchoServer();
       final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
-      expect(sshnpd.elc, isNotNull, reason: 'it fetched its events config');
+      expect(sshnpd.narrow, isFalse);
+      expect(
+        sshnpd.elc,
+        isNotNull,
+        reason: 'it fetched config.events.logging.sshnp',
+      );
+      expect(
+        harness.server[daemon].recordAt(
+          '$daemon:config.events.logging.harness.sshnp$policy',
+        ),
+        isNull,
+        reason: 'no device config was shared for it to fetch',
+      );
 
       await runSession(harness, echo.port);
       await until(() => sent(harness, to: events).isNotEmpty);
 
       expect(
         sent(harness, to: policy),
-        containsAll([
-          '$policy:report.harness.devices.policy.sshnp$daemon',
+        contains('$policy:harness.devices.policy.sshnp$daemon'),
+      );
+      expect(
+        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
+        [
           matches(
             RegExp(
-              '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.harness\\.sshnp'
+              '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.sshnp'
               '$daemon\$',
             ),
           ),
-        ]),
-      );
-      expect(
-        sent(
-          harness,
-          to: policy,
-        ).where((k) => k.contains('.auth_checks.__rpcs.sshnp')),
-        isEmpty,
-        reason: 'the device-named ask was answered, so no second ask went',
+        ],
       );
       expect(sent(harness, to: events), isNotEmpty);
       expect(
         sent(harness, to: events),
         everyElement(
           matches(
-            RegExp(
-              '^$events:[a-z0-9]+\\.events\\.logging\\.harness\\.sshnp$daemon\$',
-            ),
+            RegExp('^$events:[a-z0-9]+\\.events\\.logging\\.sshnp$daemon\$'),
           ),
         ),
       );
       expect(sent(harness, to: relay).where((k) => k.contains(':logging.')), [
-        matches(
-          RegExp(
-            '^$relay:logging\\.$uuid\\.harness\\.sessions\\.relays\\.sshnp'
-            '$daemon\$',
-          ),
-        ),
+        matches(RegExp('^$relay:logging\\.$uuid\\.sessions\\.sshrvd$daemon\$')),
       ]);
       final held = locks(harness);
       expect(held, hasLength(2));
@@ -260,7 +283,7 @@ void main() {
       ]);
     }, timeout: long);
 
-    test('a daemon logs nothing at warning about its policy service\'s'
+    test('a narrow daemon logs nothing at warning about its policy service\'s'
         ' answers and config share', () async {
       final records = <LogRecord>[];
       final rootLevel = AtSignLogger.root_level;
@@ -275,7 +298,12 @@ void main() {
       await startPolicyService(harness);
       await harness.startRelay();
       final echo = await startEchoServer();
-      await startPolicedDaemon(harness, echo.port, wide);
+      final sshnpd = await startPolicedDaemon(
+        harness,
+        echo.port,
+        narrowFor(NoPortsHarness.device),
+      );
+      expect(sshnpd.narrow, isTrue);
 
       await runSession(harness, echo.port);
       await until(() => sent(harness, to: events).isNotEmpty);
@@ -308,6 +336,7 @@ void main() {
           echo.port,
           narrowFor(NoPortsHarness.device),
         );
+        expect(sshnpd.narrow, isTrue);
         expect(sshnpd.elc, isNotNull, reason: 'it fetched its events config');
 
         await runSession(harness, echo.port);
@@ -356,8 +385,8 @@ void main() {
       timeout: long,
     );
 
-    test('29 A daemon whose device name enrolling refuses keeps today\'s key'
-        ' names', () async {
+    test('29 A daemon whose device name enrolling refuses never names a key or'
+        ' a lock for its device', () async {
       const device = 'relays';
       final harness = newHarness();
       await startPolicyService(harness);
@@ -404,7 +433,210 @@ void main() {
       expect(locks(harness), [
         matches(RegExp('^$uuid\\.session_mutexes\\.sshnp$daemon\$')),
       ]);
+
+      final narrowGrants = enrollment(
+        harness,
+        narrowFor(device),
+        device: device,
+      );
+      final narrowed = await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        device: device,
+        enrollment: narrowGrants,
+      );
+      final records = logsOf(narrowed);
+      expect(
+        narrowed.narrow,
+        isFalse,
+        reason: 'the name rule wins over a narrow enrollment',
+      );
+      expect(grantsReads(harness, narrowGrants), 0);
+      await narrowed.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      expect(
+        records.where(
+          (r) =>
+              r.message.contains('Sending auth check request') &&
+              r.message.contains(' under __rpcs.sshnp '),
+        ),
+        hasLength(1),
+      );
     }, timeout: long);
+  });
+
+  group('Given a Dart daemon for "harness" with a policy service', () {
+    test('36 A Dart daemon with a policy service reads its own grants when it'
+        ' starts, to learn whether its enrollment is narrow', () async {
+      final harness = newHarness();
+      final records = logsFromStart();
+      final rows = <(String, FakeEnrollment, bool)>[
+        ('"sshnp:rw,sshrvd:rw"', enrollment(harness, wide), false),
+        ('"sshnp:rw" alone', enrollment(harness, {'sshnp': 'rw'}), false),
+        ('"*:rw"', enrollment(harness, {'*': 'rw'}), false),
+        (
+          'none: it runs on its Atsign\'s primary keys',
+          harness.server[daemon].primaryEnrollment,
+          false,
+        ),
+        (
+          'the three namespaces scenario 1 lists for "harness"',
+          enrollment(harness, narrowFor(NoPortsHarness.device)),
+          true,
+        ),
+        (
+          '"harness.sshnp:rw" alone',
+          enrollment(harness, {'harness.sshnp': 'rw'}),
+          true,
+        ),
+        (
+          'the three namespaces scenario 1 would list for "valve"',
+          enrollment(harness, narrowFor('valve')),
+          false,
+        ),
+        ('"sshnp:r"', enrollment(harness, {'sshnp': 'r'}), false),
+      ];
+      for (final (grants, held, narrow) in rows) {
+        records.clear();
+        final sshnpd = await harness.startDaemon(
+          permitOpen: ['*:*'],
+          managerAtsigns: const [],
+          policyAtSign: policy,
+          enrollment: held,
+        );
+        expect(sshnpd.narrow, narrow, reason: grants);
+        expect(
+          grantsReads(harness, held),
+          held == harness.server[daemon].primaryEnrollment ? 0 : 1,
+          reason: '$grants: read once, and not for the primary keys',
+        );
+        final said = records
+            .where(
+              (r) =>
+                  r.message.contains('Naming keys for device harness: ') ||
+                  r.message.contains('Using today\'s key names: '),
+            )
+            .toList();
+        expect(said, hasLength(1), reason: grants);
+        expect(
+          said.single.message,
+          narrow
+              ? startsWith('Naming keys for device harness: ')
+              : startsWith('Using today\'s key names: '),
+          reason: grants,
+        );
+        expect(
+          said.single.message,
+          held == harness.server[daemon].primaryEnrollment
+              ? endsWith('it runs on its Atsign\'s primary keys')
+              : endsWith('its enrollment holds ${held.namespaces}'),
+          reason: grants,
+        );
+
+        await Future.delayed(const Duration(seconds: 1));
+        expect(
+          grantsReads(harness, held),
+          held == harness.server[daemon].primaryEnrollment ? 0 : 1,
+          reason: '$grants: it stays so for the whole run',
+        );
+        await sshnpd.stop();
+      }
+
+      final unpoliced = enrollment(harness, narrowFor(NoPortsHarness.device));
+      final managed = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        enrollment: unpoliced,
+      );
+      expect(managed.narrow, isFalse);
+      expect(
+        grantsReads(harness, unpoliced),
+        0,
+        reason: 'a Dart daemon with no policy service does not read its grants',
+      );
+    }, timeout: long);
+
+    test(
+      '37 A Dart daemon that cannot read its grants uses today\'s key names',
+      () async {
+        final harness = newHarness();
+        final records = logsFromStart();
+        final faults = <(String, ({Duration delay, String? error}), String)>[
+          (
+            'no answer within 10 seconds',
+            (delay: const Duration(seconds: 11), error: null),
+            'TimeoutException',
+          ),
+          (
+            'an error',
+            (delay: Duration.zero, error: 'refused by the test'),
+            'refused by the test',
+          ),
+          (
+            'no record for its enrollment',
+            (delay: Duration.zero, error: null),
+            'listed no record for enrollment',
+          ),
+        ];
+        for (final (fails, fault, why) in faults) {
+          records.clear();
+          harness.server[daemon].enrollListFault = fault;
+          final held = enrollment(harness, narrowFor(NoPortsHarness.device));
+          final sshnpd = await harness.startDaemon(
+            permitOpen: ['*:*'],
+            managerAtsigns: const [],
+            policyAtSign: policy,
+            enrollment: held,
+          );
+          expect(sshnpd.narrow, isFalse, reason: fails);
+          final said = records
+              .where((r) => r.message.contains('could not read this daemon\'s'))
+              .toList();
+          expect(said, hasLength(1), reason: fails);
+          expect(said.single.level, Level.SHOUT, reason: fails);
+          expect(said.single.message, contains(why), reason: fails);
+          expect(
+            said.single.message,
+            contains(
+              'if its enrollment is narrow, its keys will be refused under them',
+            ),
+            reason: fails,
+          );
+
+          harness.server[daemon].enrollListFault = null;
+          unawaited(
+            sshnpd.authCheck(
+              AtNotification.empty()
+                ..from = client
+                ..to = daemon,
+            ),
+          );
+          bool asked() => records.any(
+            (r) => r.message.contains('Sending auth check request'),
+          );
+          await until(asked);
+          expect(
+            grantsReads(harness, held),
+            1,
+            reason: '$fails: it does not read its grants again',
+          );
+          expect(
+            records.where(
+              (r) =>
+                  r.message.contains('Sending auth check request') &&
+                  r.message.contains(' under __rpcs.sshnp '),
+            ),
+            hasLength(1),
+            reason: '$fails: it asks under today\'s name',
+          );
+          await sshnpd.stop();
+        }
+      },
+      timeout: long,
+    );
   });
 
   group('Given a wide replica and a replica enrolled "sshnp:r" of the daemon'
@@ -520,68 +752,63 @@ void main() {
     );
   });
 
-  group('Given a daemon for "harness" with event logging, and a relay that'
-      ' does not serve relays.sshnp', () {
-    test(
-      '23 A daemon sends its logging config in its device\'s relay namespace,'
-      ' whatever the relay serves',
-      () async {
-        final harness = newHarness();
-        await harness.startRelay(
-          enrollment: harness.server[relay].enroll(
-            appName: 'noports',
-            deviceName: 'relay',
-            namespaces: const {'sshrvd': 'rw'},
-          ),
-        );
-        final echo = await startEchoServer();
-        final sshnpd = await harness.startDaemon(
-          permitOpen: ['127.0.0.1:${echo.port}'],
-          enrollment: enrollment(harness, wide),
-        );
-        final records = logsOf(sshnpd);
-        sshnpd.elc = AtEventConfig(
-          atSign: events.toAtsign(),
-          topic: 'abcd1234.${DefaultArgs.eventLoggingNamespace}',
-          ttln: 60000,
-        );
+  group('Given a narrow daemon for "harness" with event logging, and a relay'
+      ' that does not serve relays.sshnp', () {
+    test('23 A narrow daemon sends its logging config in its device\'s relay'
+        ' namespace, whatever the relay serves', () async {
+      final harness = newHarness();
+      await startPolicyService(harness);
+      await harness.startRelay(
+        enrollment: harness.server[relay].enroll(
+          appName: 'noports',
+          deviceName: 'relay',
+          namespaces: const {'sshrvd': 'rw'},
+        ),
+      );
+      final echo = await startEchoServer();
+      final sshnpd = await startPolicedDaemon(
+        harness,
+        echo.port,
+        narrowFor(NoPortsHarness.device),
+      );
+      expect(sshnpd.narrow, isTrue);
+      expect(sshnpd.elc, isNotNull);
+      final records = logsOf(sshnpd);
 
-        await runSession(harness, echo.port);
-        await until(
-          () => sent(harness, to: relay).any((k) => k.contains(':logging.')),
-        );
-        await Future.delayed(const Duration(seconds: 1));
+      await runSession(harness, echo.port);
+      await until(
+        () => sent(harness, to: relay).any((k) => k.contains(':logging.')),
+      );
+      await Future.delayed(const Duration(seconds: 1));
 
-        expect(sent(harness, to: relay).where((k) => k.contains(':logging.')), [
-          matches(
-            RegExp(
-              '^$relay:logging\\.$uuid\\.harness\\.sessions\\.relays\\.sshnp'
-              '$daemon\$',
-            ),
+      expect(sent(harness, to: relay).where((k) => k.contains(':logging.')), [
+        matches(
+          RegExp(
+            '^$relay:logging\\.$uuid\\.harness\\.sessions\\.relays\\.sshnp'
+            '$daemon\$',
           ),
-        ], reason: 'nothing goes as logging.<sid>.sessions.sshrvd');
-        expect(
-          records.where((r) => RegExp(r'\bserves?\b').hasMatch(r.message)),
-          isEmpty,
-          reason: 'it logs nothing about what the relay serves',
-        );
-        expect(
-          [
-            for (final n in harness.server[events].received)
-              if (n.from == relay) n.key,
-          ],
-          isEmpty,
-          reason: 'the relay logs no events for the session',
-        );
-      },
-      timeout: long,
-    );
+        ),
+      ], reason: 'nothing goes as logging.<sid>.sessions.sshrvd');
+      expect(
+        records.where((r) => RegExp(r'\bserves?\b').hasMatch(r.message)),
+        isEmpty,
+        reason: 'it logs nothing about what the relay serves',
+      );
+      expect(
+        [
+          for (final n in harness.server[events].received)
+            if (n.from == relay) n.key,
+        ],
+        isEmpty,
+        reason: 'the relay logs no events for the session',
+      );
+    }, timeout: long);
   });
 
-  group('Given a wide daemon for "harness" and a policy service on a release'
-      ' before this one', () {
-    test('16 A daemon whose policy check has no decision after 5 seconds asks'
-        ' again under today\'s key name', () async {
+  group('Given a narrow daemon for "harness" and a policy service on a'
+      ' release before this one', () {
+    test('16 A narrow daemon behind an older policy service refuses its'
+        ' clients, and says why', () async {
       final harness = newHarness();
       final older = AtRpc.server(
         atClient: await harness.openClient(
@@ -607,9 +834,9 @@ void main() {
         permitOpen: ['*:*'],
         managerAtsigns: const [],
         policyAtSign: policy,
-        enrollment: enrollment(harness, wide),
+        enrollment: enrollment(harness, narrowFor(NoPortsHarness.device)),
       );
-      final records = logsOf(sshnpd);
+      expect(sshnpd.narrow, isTrue);
 
       final started = DateTime.now();
       final answer = await sshnpd.authCheck(
@@ -618,47 +845,34 @@ void main() {
           ..to = daemon,
       );
       final took = DateTime.now().difference(started);
+      await Future.delayed(const Duration(seconds: 1));
 
-      expect(answer.authorized, isTrue);
-      expect(answer.message, 'allowed by the older service');
-      expect(took, greaterThanOrEqualTo(const Duration(seconds: 5)));
-      expect(took, lessThan(const Duration(seconds: 6)));
-      final asks = sent(
-        harness,
-        to: policy,
-      ).where((k) => k.contains('.auth_checks.')).toList();
-      expect(asks, [
-        matches(
-          RegExp(
-            '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.harness\\.sshnp'
-            '$daemon\$',
-          ),
-        ),
-        matches(
-          RegExp(
-            '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.sshnp$daemon\$',
-          ),
-        ),
-      ]);
-      String idOf(String key) => key.split('.')[1];
-      expect(idOf(asks[0]), isNot(idOf(asks[1])), reason: 'a new id');
+      expect(answer.authorized, isFalse);
       expect(
-        records.where(
-          (r) =>
-              r.level == Level.WARNING &&
-              r.message.contains(
-                'No decision from $policy under'
-                ' __rpcs.harness.sshnp after 5 s',
-              ),
-        ),
-        hasLength(1),
+        answer.message,
+        'Timed out waiting for authorizer response: no answer came from'
+        ' $policy under __rpcs.harness.sshnp',
+      );
+      expect(took, greaterThanOrEqualTo(const Duration(milliseconds: 9500)));
+      expect(took, lessThan(const Duration(seconds: 11)));
+      expect(
+        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
+        [
+          matches(
+            RegExp(
+              '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.harness\\.sshnp'
+              '$daemon\$',
+            ),
+          ),
+        ],
+        reason: 'it asks once, and under no other name',
       );
     }, timeout: long);
   });
 
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
-    test('a client\'s policy decision serves its checks for 20 seconds from'
+    test('a client\'s policy decision serves its checks for 15 seconds from'
         ' its ask, and a later check asks again', () async {
       final harness = newHarness();
       await startPolicyService(harness);
@@ -680,15 +894,15 @@ void main() {
       expect((await check()).authorized, isTrue);
       expect(asks(), hasLength(1));
 
-      await at(const Duration(seconds: 17), started);
+      await at(const Duration(seconds: 13), started);
       expect((await check()).authorized, isTrue);
       expect(
         asks(),
         hasLength(1),
-        reason: 'a check within 20 s of the ask shares its decision',
+        reason: 'a check within 15 s of the ask shares its decision',
       );
 
-      await at(const Duration(seconds: 21), started);
+      await at(const Duration(seconds: 16), started);
       expect(
         (sshnpd.authChecker as dynamic).completerMap,
         isEmpty,
@@ -703,12 +917,11 @@ void main() {
     }, timeout: long);
   });
 
-  group('Given a daemon for "harness" that asks a policy service which has'
-      ' decided neither ask', () {
+  group('Given a narrow daemon for "harness" that has asked a policy check,'
+      ' and has no decision yet', () {
     late NoPortsHarness harness;
     late SshnpdImpl sshnpd;
     late AtClient policyClient;
-    late AtClient otherClient;
     late List<String> asks;
 
     setUp(() async {
@@ -717,24 +930,20 @@ void main() {
         policy,
         namespace: DefaultArgs.namespace,
       );
-      otherClient = await harness.openClient(
-        other,
-        namespace: DefaultArgs.namespace,
-      );
       sshnpd = await harness.startDaemon(
         permitOpen: ['*:*'],
         managerAtsigns: const [],
         policyAtSign: policy,
-        enrollment: enrollment(harness, wide),
+        enrollment: enrollment(harness, narrowFor(NoPortsHarness.device)),
       );
+      expect(sshnpd.narrow, isTrue);
     });
 
     /// Sends [daemon], as [from], a success answer to request [id] under
-    /// [namespace], granting when [authorized].
+    /// `harness.sshnp`, granting when [authorized].
     Future<void> answer(
       AtClient from,
-      int id,
-      String namespace, {
+      int id, {
       required bool authorized,
       required String message,
     }) async {
@@ -744,7 +953,7 @@ void main() {
             ..key = 'success.$id.auth_checks.__rpcs'
             ..sharedBy = from.getCurrentAtSign()
             ..sharedWith = daemon
-            ..namespace = namespace
+            ..namespace = 'harness.sshnp'
             ..metadata = (Metadata()
               ..isPublic = false
               ..isEncrypted = true
@@ -768,20 +977,30 @@ void main() {
 
     int idOf(String key) => int.parse(key.split('.')[1]);
 
-    Future<void> bothAsked() async {
+    Future<int> asked() async {
       await until(
-        () =>
-            (asks = sent(
-              harness,
-              to: policy,
-            ).where((k) => k.contains('.auth_checks.')).toList()).length ==
-            2,
-        within: const Duration(seconds: 10),
+        () => (asks = sent(
+          harness,
+          to: policy,
+        ).where((k) => k.contains('.auth_checks.')).toList()).isNotEmpty,
       );
-      expect(asks, hasLength(2));
+      expect(asks, [
+        matches(
+          RegExp(
+            '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.harness\\.sshnp'
+            '$daemon\$',
+          ),
+        ),
+      ]);
+      return idOf(asks.single);
     }
 
-    test('34 The first answer to either ask decides a policy check', () async {
+    test('34 Only the policy Atsign\'s answer to a check\'s own request id'
+        ' decides it', () async {
+      final otherClient = await harness.openClient(
+        other,
+        namespace: DefaultArgs.namespace,
+      );
       bool decided = false;
       final check = sshnpd
           .authCheck(
@@ -790,28 +1009,17 @@ void main() {
               ..to = daemon,
           )
           .whenComplete(() => decided = true);
-      await bothAsked();
-      final first = idOf(asks[0]);
-      final second = idOf(asks[1]);
+      final id = await asked();
 
       await answer(
         otherClient,
-        first,
-        'harness.sshnp',
-        authorized: true,
-        message: 'not from the policy Atsign',
-      );
-      await answer(
-        otherClient,
-        second,
-        'sshnp',
+        id,
         authorized: true,
         message: 'not from the policy Atsign',
       );
       await answer(
         policyClient,
-        first + second,
-        'sshnp',
+        id + 1,
         authorized: true,
         message: 'another id',
       );
@@ -820,33 +1028,25 @@ void main() {
         decided,
         isFalse,
         reason:
-            'an answer from another Atsign or for another id'
-            ' decides nothing',
+            'an answer from another Atsign or for another id decides nothing',
       );
 
-      await answer(
-        policyClient,
-        first,
-        'harness.sshnp',
-        authorized: true,
-        message: 'first',
-      );
-      await answer(
-        policyClient,
-        second,
-        'sshnp',
-        authorized: false,
-        message: 'second',
-      );
+      await answer(policyClient, id, authorized: true, message: 'first');
+      await answer(policyClient, id, authorized: false, message: 'repeat');
       final result = await check;
       await Future.delayed(const Duration(seconds: 1));
 
       expect(result.authorized, isTrue);
       expect(result.message, 'first');
+      final again = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      expect(again.message, 'first', reason: 'the repeat is ignored');
     }, timeout: long);
 
-    test('an answer from the client\'s own Atsign, to either ask, decides'
-        ' nothing', () async {
+    test('an answer from the client\'s own Atsign decides nothing', () async {
       final clientClient = await harness.openClient(
         client,
         namespace: DefaultArgs.namespace,
@@ -859,21 +1059,11 @@ void main() {
               ..to = daemon,
           )
           .whenComplete(() => decided = true);
-      await bothAsked();
-      final first = idOf(asks[0]);
-      final second = idOf(asks[1]);
+      final id = await asked();
 
       await answer(
         clientClient,
-        first,
-        'harness.sshnp',
-        authorized: true,
-        message: 'not from the policy Atsign',
-      );
-      await answer(
-        clientClient,
-        second,
-        'sshnp',
+        id,
         authorized: true,
         message: 'not from the policy Atsign',
       );
@@ -884,144 +1074,66 @@ void main() {
         reason: 'the client\'s own answer decides nothing',
       );
 
-      await answer(
-        policyClient,
-        first,
-        'harness.sshnp',
-        authorized: false,
-        message: 'policy',
-      );
+      await answer(policyClient, id, authorized: false, message: 'policy');
       final result = await check;
       expect(result.authorized, isFalse);
       expect(result.message, 'policy');
     }, timeout: long);
-
-    test('33 A daemon whose second ask is refused, or whose asks both go'
-        ' unanswered, refuses the client', () async {
-      final records = logsOf(sshnpd);
-      final started = DateTime.now();
-      final result = await sshnpd.authCheck(
-        AtNotification.empty()
-          ..from = client
-          ..to = daemon,
-      );
-      final took = DateTime.now().difference(started);
-      await Future.delayed(const Duration(seconds: 2));
-
-      expect(result.authorized, isFalse);
-      expect(took, greaterThanOrEqualTo(const Duration(seconds: 15)));
-      expect(took, lessThan(const Duration(seconds: 16)));
-      final sentAsks = sent(
-        harness,
-        to: policy,
-      ).where((k) => k.contains('.auth_checks.')).toList();
-      expect(sentAsks, hasLength(2), reason: 'no third ask');
-      expect(
-        records.where(
-          (r) =>
-              r.level == Level.WARNING &&
-              r.message.contains(
-                'No answer came from $policy under __rpcs.harness.sshnp,'
-                ' nor under __rpcs.sshnp, within 15 s',
-              ),
-        ),
-        hasLength(1),
-      );
-    }, timeout: long);
   });
 
-  group('Given a narrow daemon whose second ask the atServer refuses', () {
-    test('33 A daemon whose second ask is refused, or whose asks both go'
-        ' unanswered, refuses the client', () async {
+  group('Given "harness" enrolled narrow, with a policy service on the new'
+      ' release, and a Dart daemon that could not read its grants', () {
+    test('33 A narrow device whose daemon takes its enrollment as wide is'
+        ' refused by its atServer', () async {
       final harness = newHarness();
+      await startPolicyService(harness);
+      harness.server[daemon].enrollListFault = (
+        delay: Duration.zero,
+        error: 'refused by the test',
+      );
       final sshnpd = await harness.startDaemon(
         permitOpen: ['*:*'],
         managerAtsigns: const [],
         policyAtSign: policy,
         enrollment: enrollment(harness, narrowFor(NoPortsHarness.device)),
       );
+      expect(sshnpd.narrow, isFalse);
       final records = logsOf(sshnpd);
-      final started = DateTime.now();
+
       final result = await sshnpd.authCheck(
         AtNotification.empty()
           ..from = client
           ..to = daemon,
       );
-      final took = DateTime.now().difference(started);
-      await Future.delayed(const Duration(seconds: 2));
-
-      expect(result.authorized, isFalse);
-      expect(took, greaterThanOrEqualTo(const Duration(seconds: 15)));
-      expect(took, lessThan(const Duration(seconds: 16)));
-      expect(
-        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
-        [
-          matches(
-            RegExp(
-              '^$policy:request\\.\\d+\\.auth_checks\\.__rpcs\\.harness'
-              '\\.sshnp$daemon\$',
-            ),
-          ),
-        ],
-        reason:
-            'the atServer refused the second ask, and there is no'
-            ' third',
-      );
-      expect(
-        records.where(
-          (r) =>
-              r.level == Level.WARNING &&
-              r.message.contains(
-                'No answer came from $policy under __rpcs.harness.sshnp,'
-                ' nor under __rpcs.sshnp, within 15 s',
-              ),
-        ),
-        hasLength(1),
-      );
-    }, timeout: long);
-  });
-
-  group('Given a daemon for "harness" whose enrollment holds no namespace it'
-      ' can ask under', () {
-    test('a daemon that could not send an ask says so when it refuses the'
-        ' client', () async {
-      final harness = newHarness();
-      final sshnpd = await harness.startDaemon(
-        permitOpen: ['*:*'],
-        managerAtsigns: const [],
-        policyAtSign: policy,
-        enrollment: enrollment(harness, const {
-          'harness.devices.policy.sshnp': 'rw',
-        }),
-      );
-      final records = logsOf(sshnpd);
-      final result = await sshnpd.authCheck(
-        AtNotification.empty()
-          ..from = client
-          ..to = daemon,
-      );
+      await Future.delayed(const Duration(seconds: 1));
 
       expect(result.authorized, isFalse);
       expect(
         result.message,
-        'No answer came from $policy under __rpcs.sshnp within 15 s;'
-        ' could not ask $policy under __rpcs.harness.sshnp',
+        'Timed out waiting for authorizer response: no answer came from'
+        ' $policy under __rpcs.sshnp',
       );
       expect(
-        records.where(
-          (r) =>
-              r.level == Level.WARNING &&
-              r.message.contains(
-                'Could not ask $policy under __rpcs.harness.sshnp, request ',
-              ),
-        ),
-        hasLength(1),
+        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
+        isEmpty,
+        reason:
+            'the atServer refused the ask, and none went under another'
+            ' name',
+      );
+      expect(
+        records.where((r) => r.message.contains('Sending auth check request')),
+        [
+          predicate<LogRecord>(
+            (r) => r.message.contains(' under __rpcs.sshnp '),
+          ),
+        ],
       );
     }, timeout: long);
   });
 
-  group('Given a daemon for "harness" and a policy service on a release'
-      ' before this one, with event logging, and no policy service on this'
+  group('Given a narrow daemon for "harness" and a policy service on a'
+      ' release before this one, with event logging, and no policy service on'
+      ' this'
       ' release has shared "config.events.logging.harness.sshnp" with the'
       ' daemon within its ttl', () {
     /// [policy] shares an events config with [daemon] in each of
@@ -1052,8 +1164,8 @@ void main() {
       }
     }
 
-    test('a daemon still finds a device config this release shared within its'
-        ' ttl', () async {
+    test('a narrow daemon still finds a device config this release shared'
+        ' within its ttl', () async {
       final harness = newHarness();
       await share(harness, [
         DefaultArgs.eventLoggingNamespace,
@@ -1062,14 +1174,15 @@ void main() {
       final sshnpd = await harness.startDaemon(
         permitOpen: ['*:*'],
         policyAtSign: policy,
-        enrollment: enrollment(harness, wide),
+        enrollment: enrollment(harness, narrowFor(NoPortsHarness.device)),
       );
+      expect(sshnpd.narrow, isTrue);
       await until(() => sshnpd.elc != null);
       expect(sshnpd.elc, isNotNull);
     }, timeout: long);
 
     test(
-      '32 A daemon behind an older policy service sends no events',
+      '32 A narrow daemon behind an older policy service sends no events',
       () async {
         final harness = newHarness();
         await share(harness, [
@@ -1079,16 +1192,13 @@ void main() {
         await Future.delayed(const Duration(seconds: 2));
         await harness.startRelay();
         final echo = await startEchoServer();
-        final records = <LogRecord>[];
-        final rootLevel = AtSignLogger.root_level;
-        addTearDown(() => AtSignLogger.root_level = rootLevel);
-        AtSignLogger.root_level = 'info';
-        AtSignLogger.defaultLoggingHandler = _Capturing(records);
+        final records = logsFromStart();
         final sshnpd = await harness.startDaemon(
           permitOpen: ['127.0.0.1:${echo.port}'],
           policyAtSign: policy,
-          enrollment: enrollment(harness, wide),
+          enrollment: enrollment(harness, narrowFor(NoPortsHarness.device)),
         );
+        expect(sshnpd.narrow, isTrue);
 
         await runSession(harness, echo.port);
         await Future.delayed(const Duration(seconds: 1));
@@ -1111,5 +1221,105 @@ void main() {
       },
       timeout: long,
     );
+  });
+
+  group('Given a wide daemon for "harness" on the new release, and a policy'
+      ' service with event logging, an events receiver and a relay, each on a'
+      ' release before this one', () {
+    test('40 A wide daemon on the new release works with an older policy'
+        ' service, events receiver and relay', () async {
+      final harness = newHarness();
+      final policyClient = await harness.openClient(
+        policy,
+        namespace: DefaultArgs.namespace,
+      );
+      AtRpc.server(
+        atClient: policyClient,
+        baseNameSpace: DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        allowAll: true,
+        enableRequestMutex: false,
+        requestHandler: (request, from) async => AtRpcResp(
+          reqId: request.reqId,
+          respType: AtRpcRespType.success,
+          payload: NPAAuthCheckResponse(
+            authorized: true,
+            message: 'allowed by the older service',
+            permitOpen: ['*:*'],
+          ).toJson(),
+        ),
+      ).start();
+      await AtEventListenerService(
+        atClient: policyClient,
+      ).shareEventLoggingConfigWithAtsigns(
+        config: AtEventConfig(
+          atSign: events.toAtsign(),
+          topic: 'abcd1234.${DefaultArgs.eventLoggingNamespace}',
+          ttln: 60000,
+        ),
+        atSigns: [daemon.toAtsign()],
+        namespace: DefaultArgs.eventLoggingNamespace,
+      );
+      await harness.startRelay(
+        enrollment: harness.server[relay].enroll(
+          appName: 'noports',
+          deviceName: 'relay',
+          namespaces: const {'sshrvd': 'rw', 'sshnp': 'rw'},
+        ),
+      );
+      final echo = await startEchoServer();
+      final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
+      expect(sshnpd.narrow, isFalse);
+      expect(
+        sshnpd.elc,
+        isNotNull,
+        reason: 'the daemon gets its events config',
+      );
+
+      final started = DateTime.now();
+      final answer = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      expect(answer.message, 'allowed by the older service');
+      expect(
+        DateTime.now().difference(started),
+        lessThan(const Duration(seconds: 2)),
+        reason: 'no added wait',
+      );
+      expect(
+        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
+        hasLength(1),
+        reason: 'one ask',
+      );
+
+      await runSession(harness, echo.port);
+      await until(
+        () => harness.server[events].received.any((n) => n.from == relay),
+      );
+      expect(
+        sent(harness, to: events),
+        allOf(
+          isNotEmpty,
+          everyElement(
+            matches(
+              RegExp('^$events:[a-z0-9]+\\.events\\.logging\\.sshnp$daemon\$'),
+            ),
+          ),
+        ),
+        reason:
+            'the daemon\'s events go under the name every events receiver'
+            ' records',
+      );
+      expect(
+        [
+          for (final n in harness.server[events].received)
+            if (n.from == relay) n.key,
+        ],
+        isNotEmpty,
+        reason: 'the relay logs events for the session',
+      );
+    }, timeout: long);
   });
 }

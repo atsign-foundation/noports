@@ -18,6 +18,7 @@ import 'package:noports_core/src/common/relay_latency_checker.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/src/srv/relay_authenticators.dart';
+import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show ApskSignatureException, verifyEnrollmentSignature;
 import 'package:noports_core/src/common/public_lookup.dart';
@@ -132,9 +133,19 @@ class SshnpdImpl
 
   AuthChecker? authChecker;
 
-  /// Whether this daemon names its keys for its device: false only for a
-  /// device name [reservedDeviceNameRule] refuses.
+  /// Whether this daemon takes a session lock named for its device: false
+  /// only for a device name [reservedDeviceNameRule] refuses.
   late final bool deviceNamed = reservedDeviceNameRule(device) == null;
+
+  /// Whether this daemon names its report, policy asks, events, events config
+  /// and relay logging config for its device: only when [deviceNamed] and the
+  /// grants [init] reads show its enrollment narrow; false until then.
+  bool get narrow => _narrow;
+  bool _narrow = false;
+
+  /// How long [init] waits to read this daemon's own grants.
+  @visibleForTesting
+  Duration ownGrantsTimeout = const Duration(seconds: 10);
 
   bool _loggedDeviceLockAlone = false;
 
@@ -212,10 +223,6 @@ class SshnpdImpl
 
     if (sshKeyPermissionsLeavingOutFrom(sshPublicKeyPermissions).fromLeftOut) {
       logger.warning(sshKeyPermissionsFromLeftOutMsg);
-    }
-
-    if (authChecker == null && policyManagerAtsign != null) {
-      authChecker = _NPAAuthChecker(this);
     }
 
     if (addSshPublicKeys) {
@@ -353,8 +360,40 @@ class SshnpdImpl
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
+    _narrow = policyManagerAtsign != null && deviceNamed && await _readNarrow();
+
     initialized = true;
   }
+
+  /// Whether this daemon's own grants let it write its device's policy ask
+  /// and not the ask every device shares; false when they can't be read.
+  Future<bool> _readNarrow() async {
+    final Map<String, String>? grants;
+    try {
+      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
+    } catch (e) {
+      logger.shout(
+        'Using today\'s key names: could not read this daemon\'s grants ($e);'
+        ' if its enrollment is narrow, its keys will be refused under them',
+      );
+      return false;
+    }
+    final bool narrow =
+        writesAll(grants, [_askKey('$device.${DefaultArgs.namespace}')]) &&
+        !writesAll(grants, [_askKey(DefaultArgs.namespace)]);
+    final String holding = grants == null
+        ? 'it runs on its Atsign\'s primary keys'
+        : 'its enrollment holds $grants';
+    logger.info(
+      narrow
+          ? 'Naming keys for device $device: $holding'
+          : 'Using today\'s key names: $holding',
+    );
+    return narrow;
+  }
+
+  static String _askKey(String namespace) =>
+      'request.1.auth_checks.__rpcs.$namespace';
 
   Future<void> _loadEnvelopeSigningKey() async {
     try {
@@ -368,6 +407,10 @@ class SshnpdImpl
   Future<void> run() async {
     if (!initialized) {
       throw StateError('Cannot run() - not initialized');
+    }
+
+    if (authChecker == null && policyManagerAtsign != null) {
+      authChecker = _NPAAuthChecker(this);
     }
 
     await _shareUsername();
@@ -631,7 +674,7 @@ class SshnpdImpl
   Future<void> _logEvent(Map<String, dynamic> event) async {
     if (elc != null) {
       await logEvent(
-        deviceNamed
+        narrow
             ? AtEventConfig(
                 atSign: elc!.atSign,
                 topic: deviceEventTopic(elc!.topic, device),
@@ -644,7 +687,7 @@ class SshnpdImpl
   }
 
   Future<NPAAuthCheckResponse> authCheck(AtNotification notification) async {
-    const authTimeoutSeconds = 15;
+    const authTimeoutSeconds = 10;
     String clientAtsign = notification.from;
 
     if (managerAtsigns.contains(clientAtsign)) {
@@ -670,7 +713,7 @@ class SshnpdImpl
       } on TimeoutException {
         resp = NPAAuthCheckResponse(
           authorized: false,
-          message: 'Timed out waiting for authorizer response',
+          message: 'Timed out waiting for authorizer response$_noAnswerUnder',
           permitOpen: [],
         );
       }
@@ -684,6 +727,14 @@ class SshnpdImpl
       permitOpen: [],
     );
   }
+
+  /// Where the policy check this daemon builds itself asks, for a refusal
+  /// with no answer; empty for any other [AuthChecker].
+  String get _noAnswerUnder => switch (authChecker) {
+    _NPAAuthChecker(:final under) =>
+      ': no answer came from $policyManagerAtsign under $under',
+    _ => '',
+  };
 
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
   /// A device-named daemon takes the lock named for its device, then the
@@ -1108,10 +1159,10 @@ class SshnpdImpl
 
   /// The key this daemon sends [relayAtsign] the logging config for session
   /// [sessionId] under: in [Srvd.sshnpNamespace], named for its device, when
-  /// [deviceNamed], whatever namespaces the relay serves.
+  /// [narrow], whatever namespaces the relay serves.
   AtKey _relayLoggingKey(String relayAtsign, String sessionId) {
     return AtKey.fromString(
-      deviceNamed
+      narrow
           ? '$relayAtsign:logging.$sessionId.$device.sessions'
                 '.${Srvd.sshnpNamespace}$deviceAtsign'
           : '$relayAtsign:logging.$sessionId.sessions.${Srvd.namespace}'
@@ -2210,7 +2261,7 @@ class SshnpdImpl
     try {
       elc = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
-        namespace: deviceNamed
+        namespace: narrow
             ? DefaultArgs.deviceEventLoggingNamespace(device)
             : DefaultArgs.eventLoggingNamespace,
       );
@@ -2231,7 +2282,7 @@ class SshnpdImpl
       return;
     }
     var atKey = AtKey()
-      ..key = deviceNamed
+      ..key = narrow
           ? 'report.$device.devices.policy'
           : '$device.devices.policy'
       ..sharedBy = deviceAtsign
@@ -2476,38 +2527,26 @@ abstract interface class AuthChecker {
   Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign});
 }
 
-/// Asks the policy service whether a client may connect: under
-/// `__rpcs.<device>.sshnp` when the daemon is device-named, then again under
-/// `__rpcs.sshnp` after [reAskAfter] with no decision; the first answer to
-/// either ask decides, and a check with none after [giveUpAfter] refuses.
+/// Asks the policy service whether a client may connect, under [under].
 class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
-  static const Duration reAskAfter = Duration(seconds: 5);
-  static const Duration giveUpAfter = Duration(seconds: 15);
-
-  /// How long a client's requests share one check, from its first ask.
-  static const Duration sharedFor = Duration(seconds: 20);
-
   final SshnpdImpl sshnpd;
-  late final AtRpc? _deviceRpc;
-  late final AtRpc _rpc;
-  final Map<String, Future<NPAAuthCheckResponse>> _checks = {};
+  late final AtRpc rpc;
+  final Map<String, int> authCheckCache = {};
   final Map<int, Completer<NPAAuthCheckResponse>> completerMap = {};
 
-  _NPAAuthChecker(this.sshnpd) {
-    _rpc = _asker(DefaultArgs.namespace, answererNameSpace: null);
-    _deviceRpc = sshnpd.deviceNamed
-        ? _asker(
-            '${sshnpd.device}.${DefaultArgs.namespace}',
-            answererNameSpace: DefaultArgs.namespace,
-          )
-        : null;
-  }
+  /// Where this checker asks: `__rpcs.<device>.sshnp` for a
+  /// [SshnpdImpl.narrow] daemon, else `__rpcs.sshnp`.
+  late final String under = '__rpcs.$_baseNameSpace';
 
-  AtRpc _asker(String baseNameSpace, {required String? answererNameSpace}) {
-    final rpc = AtRpc(
+  late final String _baseNameSpace = sshnpd.narrow
+      ? '${sshnpd.device}.${DefaultArgs.namespace}'
+      : DefaultArgs.namespace;
+
+  _NPAAuthChecker(this.sshnpd) {
+    rpc = AtRpc(
       atClient: sshnpd.atClient,
-      baseNameSpace: baseNameSpace,
-      answererNameSpace: answererNameSpace,
+      baseNameSpace: _baseNameSpace,
+      answererNameSpace: sshnpd.narrow ? DefaultArgs.namespace : null,
       domainNameSpace: 'auth_checks',
       allowList: {sshnpd.policyManagerAtsign!},
       callbacks: this,
@@ -2515,119 +2554,45 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       isServer: false,
     );
     rpc.start();
-    return rpc;
   }
-
-  String get _policy => '${sshnpd.policyManagerAtsign}';
-
-  String get _deviceUnder => '__rpcs.${sshnpd.device}.${DefaultArgs.namespace}';
-
-  static const String _sharedUnder = '__rpcs.${DefaultArgs.namespace}';
 
   @override
-  Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign}) =>
-      _checks[clientAtsign] ??= _check(clientAtsign);
-
-  Future<NPAAuthCheckResponse> _check(String clientAtsign) {
-    final Map<String, dynamic> payload = NPAAuthCheckRequest(
-      daemonAtsign: sshnpd.deviceAtsign,
-      daemonDeviceName: sshnpd.device,
-      daemonDeviceGroupName: sshnpd.deviceGroup,
-      clientAtsign: clientAtsign,
-    ).toJson();
-    final completer = Completer<NPAAuthCheckResponse>();
-    final AtRpcReq first = AtRpcReq.create(payload);
-    final List<int> ids = [first.reqId];
-    final AtRpc? deviceRpc = _deviceRpc;
-    final List<String> askedUnder = [
-      deviceRpc == null ? _sharedUnder : _deviceUnder,
-    ];
-    final Set<String> couldNotAsk = {};
-    Future<void> send(AtRpc rpc, AtRpcReq request, String under) async {
-      if (!await _send(rpc, request, under)) couldNotAsk.add(under);
+  Future<NPAAuthCheckResponse> mayConnect({
+    required String clientAtsign,
+  }) async {
+    // We're caching auth checks for 30 seconds so we don't bombard the
+    // auth server unnecessarily.
+    if (authCheckCache.containsKey(clientAtsign)) {
+      return completerMap[authCheckCache[clientAtsign]!]!.future;
     }
-
-    completerMap[first.reqId] = completer;
-    Timer(sharedFor, () {
-      _checks.remove(clientAtsign);
-      ids.forEach(completerMap.remove);
-    });
-
-    final Timer? reAsk = deviceRpc == null
-        ? null
-        : Timer(reAskAfter, () {
-            if (completer.isCompleted) return;
-            sshnpd.logger.warning(
-              'No decision from $_policy under $_deviceUnder after'
-              ' ${reAskAfter.inSeconds} s on whether $clientAtsign may'
-              ' connect; asking again under $_sharedUnder',
-            );
-            final AtRpcReq second = AtRpcReq.create(payload);
-            ids.add(second.reqId);
-            completerMap[second.reqId] = completer;
-            askedUnder.add(_sharedUnder);
-            unawaited(send(_rpc, second, _sharedUnder));
-          });
-    final Timer giveUp = Timer(giveUpAfter, () {
-      if (completer.isCompleted) return;
-      final String message = _giveUpMessage(askedUnder, couldNotAsk);
-      sshnpd.logger.warning('Refusing $clientAtsign: $message');
-      completer.complete(
-        NPAAuthCheckResponse(
-          authorized: false,
-          message: message,
-          permitOpen: [],
-        ),
-      );
-    });
-    unawaited(
-      completer.future.whenComplete(() {
-        reAsk?.cancel();
-        giveUp.cancel();
-      }),
+    AtRpcReq request = AtRpcReq.create(
+      NPAAuthCheckRequest(
+        daemonAtsign: sshnpd.deviceAtsign,
+        daemonDeviceName: sshnpd.device,
+        daemonDeviceGroupName: sshnpd.deviceGroup,
+        clientAtsign: clientAtsign,
+      ).toJson(),
     );
 
-    unawaited(send(deviceRpc ?? _rpc, first, askedUnder.first));
-    return completer.future;
-  }
+    completerMap[request.reqId] = Completer<NPAAuthCheckResponse>();
+    authCheckCache[clientAtsign] = request.reqId;
 
-  /// Why a check with no decision is refused, naming the namespaces it asked
-  /// under, in [askedUnder], apart from those it [couldNotAsk] under.
-  String _giveUpMessage(List<String> askedUnder, Set<String> couldNotAsk) {
-    final List<String> asked = [
-      for (final under in askedUnder)
-        if (!couldNotAsk.contains(under)) under,
-    ];
-    final List<String> notAsked = [
-      for (final under in askedUnder)
-        if (couldNotAsk.contains(under)) under,
-    ];
-    return [
-      if (asked.isNotEmpty)
-        'No answer came from $_policy under ${asked.join(', nor under ')}'
-            '${asked.length > 1 ? ',' : ''}'
-            ' within ${giveUpAfter.inSeconds} s',
-      if (notAsked.isNotEmpty)
-        '${asked.isEmpty ? 'Could' : 'could'} not ask $_policy under'
-            ' ${notAsked.join(' or ')}',
-    ].join('; ');
-  }
+    // To keep memory tidy, we'll clear this request and its cached response
+    // after 15 seconds
+    Future.delayed(Duration(seconds: 15), () {
+      completerMap.remove(request.reqId);
+      authCheckCache.remove(clientAtsign);
+    });
 
-  /// Sends [request] to the policy service under [under]; false when it
-  /// could not be sent.
-  Future<bool> _send(AtRpc rpc, AtRpcReq request, String under) async {
     sshnpd.logger.info(
-      'Asking $_policy under $under, request ${request.reqId}: $request',
+      'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
+      ' under $under : $request',
     );
-    try {
-      await rpc.sendRequest(toAtSign: _policy, request: request);
-      return true;
-    } catch (e) {
-      sshnpd.logger.warning(
-        'Could not ask $_policy under $under, request ${request.reqId}: $e',
-      );
-      return false;
-    }
+    await rpc.sendRequest(
+      toAtSign: sshnpd.policyManagerAtsign!,
+      request: request,
+    );
+    return completerMap[request.reqId]!.future;
   }
 
   /// We only send requests
@@ -2643,7 +2608,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     if (!completerMap.containsKey(response.reqId)) {
       sshnpd.logger.warning(
         'Ignoring auth check response (completerMap has been cleared)'
-        ' from $_policy'
+        ' from ${sshnpd.policyManagerAtsign}'
         ' : $response',
       );
       return;
@@ -2654,7 +2619,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     if (completer.isCompleted) {
       sshnpd.logger.warning(
         'Ignoring auth check response (received after future completion)'
-        ' from $_policy'
+        ' from ${sshnpd.policyManagerAtsign}'
         ' : $response',
       );
       return;
@@ -2662,15 +2627,22 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     switch (response.respType) {
       case AtRpcRespType.ack:
         // We don't complete the future when we get an ack
-        sshnpd.logger.info('Got ack from $_policy : $response');
+        sshnpd.logger.info(
+          'Got ack from ${sshnpd.policyManagerAtsign}'
+          ' : $response',
+        );
         break;
       case AtRpcRespType.success:
-        sshnpd.logger.info('Got auth check response from $_policy : $response');
+        sshnpd.logger.info(
+          'Got auth check response from ${sshnpd.policyManagerAtsign}'
+          ' : $response',
+        );
         completer.complete(NPAAuthCheckResponse.fromJson(response.payload));
         break;
       default:
         sshnpd.logger.warning(
-          'Got non-success auth check response from $_policy : $response',
+          'Got non-success auth check response from ${sshnpd.policyManagerAtsign}'
+          ' : $response',
         );
         completer.complete(
           NPAAuthCheckResponse(

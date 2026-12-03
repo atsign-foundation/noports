@@ -111,12 +111,11 @@ void main() {
   List<String?> listening() =>
       [for (final (regex, c) in subscriptions) if (c.hasListener) regex];
 
-  // NOTE an auth-check AtRpc keeps no handle on its subscription and has
-  // no stop, so it lives until the AtClient's notification service stops; a
-  // device-named daemon has two, one for each name it asks under.
+  // NOTE the auth-check AtRpc keeps no handle on its subscription and has
+  // no stop, so it lives until the AtClient's notification service stops.
   for (final (label, deviceInfo, policy, timerCount, survivors) in [
     ('minimal', false, null, 3, 0),
-    ('device info and a policy manager', true, '@policy', 4, 2),
+    ('device info and a policy manager', true, '@policy', 4, 1),
   ]) {
     test('stop() ends every timer and subscription run() started ($label)',
         () async {
@@ -133,16 +132,7 @@ void main() {
 
       expect(timers.where((t) => t.isActive), isEmpty);
       expect(listening(), hasLength(survivors));
-      expect(
-        listening(),
-        everyElement(predicate<String?>(
-          (regex) => [
-            'ack.1.auth_checks.__rpcs.testdevice.sshnp@policy',
-            'ack.1.auth_checks.__rpcs.sshnp@policy',
-          ].any(RegExp(regex!).hasMatch),
-          'an auth-check answer subscription',
-        )),
-      );
+      expect(listening(), everyElement(contains('auth_checks')));
       expect(listenerStates.hasListener, isFalse);
     });
   }
