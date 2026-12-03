@@ -194,17 +194,23 @@ jobs:
 
   npe2e_policy_tests:
     if: ${{ github.event.pull_request.head.repo.fork == false }}
-    name: npe2e (policy_tests, ${{ matrix.daemon }} daemon)
+    name: npe2e (policy_tests, ${{ matrix.daemon_versions }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - daemon: dart
-            daemon_versions: "d:v5.18.2,d:v5.20.0,d:current"
-          - daemon: c
-            daemon_versions: "c:c1.2.1,c:current"
+          - daemon_versions: "d:v5.18.2"
+            shard: d-v5.18.2
+          - daemon_versions: "d:v5.20.0"
+            shard: d-v5.20.0
+          - daemon_versions: "d:current"
+            shard: d-current
+          - daemon_versions: "c:c1.2.1"
+            shard: c-c1.2.1
+          - daemon_versions: "c:current"
+            shard: c-current
 
     steps:
       - name: Checkout
@@ -289,7 +295,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npe2e_policy_tests_${{ matrix.daemon }}_daemon_artifacts
+          name: npe2e_policy_tests_${{ matrix.shard }}_artifacts
           path: npe2e_policy_tests_artifacts.zip
           if-no-files-found: warn
 
