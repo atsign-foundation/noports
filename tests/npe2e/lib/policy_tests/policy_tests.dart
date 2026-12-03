@@ -339,6 +339,20 @@ Future<void> _policyTests(
   print('Transcript: ${transcriptLogFile.path}');
   print('Logs: ${logsDirectory.path}');
 
+  checkPolicyRunOutcome(totalTests: totalTests, failedCount: failedCount);
+}
+
+/// Throws unless the run tested something and nothing failed.
+void checkPolicyRunOutcome({
+  required int totalTests,
+  required int failedCount,
+}) {
+  if (totalTests == 0) {
+    throw Exception(
+      'no policy tests ran: every (client, daemon, policy) permutation was '
+      'filtered out',
+    );
+  }
   if (failedCount > 0) {
     throw Exception('$failedCount policy test(s) failed');
   }
