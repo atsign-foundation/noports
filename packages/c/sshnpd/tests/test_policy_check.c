@@ -94,15 +94,21 @@ static void fake_init(void) {
   fake.next_req_id = FIRST_REQ_ID;
 }
 
-static void fake_answer(int64_t at_ms, const char *from, const char *type, const char *ns, int64_t req_id,
-                        const char *resp_type, bool authorized) {
+// An answer whose key names key_id and whose value names value_id
+static void fake_answer_ids(int64_t at_ms, const char *from, const char *type, const char *ns, int64_t key_id,
+                            int64_t value_id, const char *resp_type, bool authorized) {
   answer *a = &fake.answers[fake.answers_len++];
   a->at_ms = at_ms;
   a->from = from;
-  snprintf(a->key, sizeof(a->key), "@d:%s.%lld.auth_checks.__rpcs.%ssshnp%s", type, (long long)req_id, ns, from);
+  snprintf(a->key, sizeof(a->key), "@d:%s.%lld.auth_checks.__rpcs.%ssshnp%s", type, (long long)key_id, ns, from);
   snprintf(a->value, sizeof(a->value),
            "{\"reqId\":%lld,\"respType\":\"%s\",\"payload\":{\"authorized\":%s,\"permitOpen\":[\"*:*\"]}}",
-           (long long)req_id, resp_type, authorized ? "true" : "false");
+           (long long)value_id, resp_type, authorized ? "true" : "false");
+}
+
+static void fake_answer(int64_t at_ms, const char *from, const char *type, const char *ns, int64_t req_id,
+                        const char *resp_type, bool authorized) {
+  fake_answer_ids(at_ms, from, type, ns, req_id, req_id, resp_type, authorized);
 }
 
 static char log_text[8192];
@@ -280,9 +286,11 @@ static void test_answers_to_its_own_id(void) {
   fake_init();
   fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
   fake_answer(2000, "@p", "success", "pump.", FIRST_REQ_ID - 1, "success", true);
+  fake_answer_ids(3000, "@p", "success", "pump.", FIRST_REQ_ID - 1, FIRST_REQ_ID, "success", true);
+  fake_answer_ids(4000, "@p", "success", "pump.", FIRST_REQ_ID, FIRST_REQ_ID - 1, "success", true);
   check_outcome others = run_check("pump", true);
   bool others_decide_nothing =
-      others.result == 0 && !others.authorized && fake.answers_read == 2 && fake.now == POLICY_WAIT_MS;
+      others.result == 0 && !others.authorized && fake.answers_read == 4 && fake.now == POLICY_WAIT_MS;
 
   sshnpd_params params;
   memset(&params, 0, sizeof(params));
