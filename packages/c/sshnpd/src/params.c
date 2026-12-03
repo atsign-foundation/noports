@@ -78,6 +78,10 @@ bool sshnpd_device_uses_shared_names(const char *device) {
   return false;
 }
 
+bool sshnpd_names_keys_for_device(const sshnpd_params *params) {
+  return params->narrow_enrollment && !sshnpd_device_uses_shared_names(params->device);
+}
+
 void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->key_file = NULL;
   params->atsign = NULL;
@@ -97,6 +101,7 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->storage_path = NULL;
   params->client_key_check_secs = default_client_key_check_secs;
   params->require_enrollment_signature = false;
+  params->narrow_enrollment = false;
 }
 
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
@@ -158,6 +163,10 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
                   "Refuse session requests that aren't signed with the client's enrollment key, or whose signature "
                   "can't be checked because the client's atServer can't be reached. Older clients, and clients whose "
                   "enrollment holds no signing key, don't sign them."),
+      OPT_BOOLEAN(0, "narrow-enrollment", &params->narrow_enrollment,
+                  "The device's enrollment has access only to its own namespaces, such as \"<device>.sshnp\": the "
+                  "daemon then asks the policy service, and reports to it, under keys that carry the device's name. "
+                  "Without it the daemon uses the names every device shares, which a narrow enrollment cannot write."),
 
       // Doesn't do anything more, added in case old config would cause a parsing issue
       OPT_BOOLEAN('u', "un-hide", NULL, NULL),

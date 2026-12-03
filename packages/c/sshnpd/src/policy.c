@@ -209,7 +209,22 @@ static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, c
 // The device whose name the policy check's ask and the report carry, or NULL
 // when they use the names every device shares
 static const char *named_device(const sshnpd_params *params) {
-  return sshnpd_device_uses_shared_names(params->device) ? NULL : params->device;
+  return sshnpd_names_keys_for_device(params) ? params->device : NULL;
+}
+
+void policy_log_key_names(const sshnpd_params *params) {
+  if (params->policy == NULL) {
+    return;
+  }
+  const char *device = named_device(params);
+  const char *which = device != NULL                                      ? "narrow, as told by --narrow-enrollment"
+                      : sshnpd_device_uses_shared_names(params->device) ? "taken as wide, as its device name keeps the "
+                                                                          "names every device shares"
+                                                                        : "taken as wide, without --narrow-enrollment";
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
+               "The enrollment is %s: policy checks ask under __rpcs.%s%s%s and reports go as %s%s.devices.policy.%s\n",
+               which, device != NULL ? device : "", device != NULL ? "." : "", SSHNP_NS, device != NULL ? "report." : "",
+               params->device, SSHNP_NS);
 }
 
 int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id) {
@@ -297,6 +312,11 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
                  "Could not ask policy service %s about %s under __rpcs.%s%s%s - denying %s\n", params->policy,
                  client_atsign, device_ns, dot, SSHNP_NS, client_atsign);
+    if (!params->narrow_enrollment && !sshnpd_device_uses_shared_names(params->device)) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "If this device's enrollment has access only to its own namespaces, start the daemon with "
+                   "--narrow-enrollment\n");
+    }
     return 1; // fail closed
   }
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,

@@ -63,10 +63,16 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
                      sshnpd_policy_decision *decision);
 
 /**
+ * @brief Log which names the daemon's policy asks and report use, and why.
+ * No-op when no policy service is configured.
+ */
+void policy_log_key_names(const sshnpd_params *params);
+
+/**
  * @brief Fill key, for the caller to free, with the key a policy check asks
- * as: 'request.<req_id>.auth_checks.__rpcs.<device>.sshnp', or
- * 'request.<req_id>.auth_checks.__rpcs.sshnp' for a device that uses the
- * shared names.
+ * as: 'request.<req_id>.auth_checks.__rpcs.<device>.sshnp' when
+ * sshnpd_names_keys_for_device, else
+ * 'request.<req_id>.auth_checks.__rpcs.sshnp'.
  *
  * @return int 0 on success
  */
@@ -74,8 +80,8 @@ int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t r
 
 /**
  * @brief Fill key, for the caller to free, with the key the device reports to
- * the policy service as: 'report.<device>.devices.policy.sshnp', or
- * '<device>.devices.policy.sshnp' for a device that uses the shared names.
+ * the policy service as: 'report.<device>.devices.policy.sshnp' when
+ * sshnpd_names_keys_for_device, else '<device>.devices.policy.sshnp'.
  *
  * @return int 0 on success
  */
