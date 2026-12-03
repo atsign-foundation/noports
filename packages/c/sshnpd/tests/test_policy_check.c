@@ -322,6 +322,34 @@ static void test_answers_to_its_own_id(void) {
         "34 Only the policy Atsign's answer to a check's own request id decides it");
 }
 
+// Whether a check by device's daemon is decided only by its own namespace's answer
+static bool answered_only_under(const char *device, bool narrow, const char *own_ns, const char *other_ns,
+                                const char *crafted_ns) {
+  fake_init();
+  fake_answer(500, "@p", "success", other_ns, FIRST_REQ_ID, "success", true);
+  fake_answer(600, "@p", "success", crafted_ns, FIRST_REQ_ID, "success", true);
+  check_outcome refused = run_check(device, narrow);
+  bool others_decide_nothing =
+      refused.result == 0 && !refused.authorized && fake.answers_read == 2 && fake.now == POLICY_WAIT_MS;
+
+  fake_init();
+  fake_answer(500, "@p", "success", own_ns, FIRST_REQ_ID, "success", true);
+  check_outcome own = run_check(device, narrow);
+  bool own_decides = own.result == 0 && own.authorized && fake.now == 500;
+  if (!others_decide_nothing || !own_decides) {
+    printf("  %s (%s): others decide nothing %d, own decides %d\n", device, narrow ? "narrow" : "wide",
+           others_decide_nothing, own_decides);
+  }
+  return others_decide_nothing && own_decides;
+}
+
+static void test_answers_under_its_own_namespace(void) {
+  bool narrow = answered_only_under("valve", true, "VALVE.", "pump.", "valve.sshnp.pump.");
+  bool wide = answered_only_under("valve", false, "", "pump.", "sshnp.pump.");
+  check(narrow && wide, "when the policy Atsign answers a check under a namespace other than the one it asked in, "
+                        "then the answer decides nothing");
+}
+
 static void test_ack_restarts_the_wait(void) {
   fake_init();
   fake_answer(8000, "@p", "ack", "pump.", FIRST_REQ_ID, "ack", false);
@@ -554,6 +582,7 @@ int main(void) {
   test_narrow_only_when_told();
   test_one_ask_then_refuses();
   test_answers_to_its_own_id();
+  test_answers_under_its_own_namespace();
   test_ack_restarts_the_wait();
   test_wide_ask_refused();
   test_hint_only_where_the_option_helps();

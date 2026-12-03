@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -160,24 +161,6 @@ bool policy_is_policy_service_message(const atclient_atnotification *notificatio
   return strstr(notification->key, POLICY_RPC_INFIX) != NULL || strstr(notification->key, ".devices.policy.") != NULL;
 }
 
-// Whether this notification is a response to our rpc request. The Dart AtRpc
-// server sends response keys of the form
-// '@daemon:<type>.<reqId>.auth_checks.__rpcs[.<device>].sshnp@policy' - match
-// on the rpcs infix and the reqId, and critically on the sender: only the
-// configured policy atsign may answer auth checks (the key pattern alone
-// binds the response to nothing).
-static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, int64_t req_id) {
-  if (!atsign_equals(from, params->policy)) {
-    return false;
-  }
-  if (strstr(key, POLICY_RPC_INFIX) == NULL) {
-    return false;
-  }
-  char req_id_str[32];
-  snprintf(req_id_str, sizeof(req_id_str), ".%lld.", (long long)req_id);
-  return strstr(key, req_id_str) != NULL;
-}
-
 static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, const char *format, ...) {
   va_list args;
   va_start(args, format);
@@ -210,6 +193,27 @@ static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, c
 // when they use the names every device shares
 static const char *named_device(const sshnpd_params *params) {
   return sshnpd_names_keys_for_device(params) ? params->device : NULL;
+}
+
+// Whether key, from the policy atsign, answers req_id under the namespace the
+// check asked in: '<type>.<req_id>.auth_checks.__rpcs[.<device>].sshnp@<policy>'
+static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, int64_t req_id) {
+  const char *at = strrchr(key, '@');
+  if (!atsign_equals(from, params->policy) || at == NULL) {
+    return false;
+  }
+  const char *device = named_device(params);
+  const char *device_ns = device != NULL ? device : "";
+  const char *dot = device != NULL ? "." : "";
+  const int len = snprintf(NULL, 0, ".%lld" POLICY_RPC_INFIX ".%s%s" SSHNP_NS, (long long)req_id, device_ns, dot);
+  char *tail = len > 0 ? malloc((size_t)len + 1) : NULL;
+  if (tail == NULL) {
+    return false;
+  }
+  snprintf(tail, (size_t)len + 1, ".%lld" POLICY_RPC_INFIX ".%s%s" SSHNP_NS, (long long)req_id, device_ns, dot);
+  const bool asked_here = at - key >= len && strncasecmp(at - len, tail, (size_t)len) == 0;
+  free(tail);
+  return asked_here;
 }
 
 void policy_log_key_names(const sshnpd_params *params) {
