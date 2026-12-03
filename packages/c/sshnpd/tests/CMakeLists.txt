@@ -9,5 +9,8 @@ foreach(file ${files})
     ${filename}
     PRIVATE sshnpd-lib srv-lib argparse::argparse-static atlogger atclient ${CMAKE_DL_LIBS}
   )
+  target_compile_definitions(
+    ${filename} PRIVATE DEVICE_GRANTS_FEATURE="${CMAKE_CURRENT_LIST_DIR}/../../../../features/device_grants/device_grants.feature"
+  )
   add_test(NAME ${filename} COMMAND $<TARGET_FILE:${filename}>)
 endforeach()

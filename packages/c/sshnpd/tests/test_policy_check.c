@@ -449,6 +449,47 @@ static void test_uses_shared_names(void) {
         "29 A daemon whose device name enrolling refuses never names a key or a lock for its device");
 }
 
+// The names scenario 29 of the device grants spec lists after "one of", the
+// labels a device name may not be; returns how many it wrote to names
+static size_t spec_reserved_names(char names[][32], size_t max) {
+  static char text[65536];
+  FILE *f = fopen(DEVICE_GRANTS_FEATURE, "r");
+  if (f == NULL) {
+    printf("  cannot read %s\n", DEVICE_GRANTS_FEATURE);
+    return 0;
+  }
+  size_t n = fread(text, 1, sizeof(text) - 1, f);
+  fclose(f);
+  text[n] = '\0';
+  const char *p = strstr(text, "\n  Scenario: 29 ");
+  const char *end = p != NULL ? strstr(p, "\n    And ") : NULL;
+  p = p != NULL ? strstr(p, "one of") : NULL;
+  size_t count = 0;
+  while (p != NULL && end != NULL && count < max) {
+    const char *open = strchr(p, '"');
+    const char *close = open != NULL ? strchr(open + 1, '"') : NULL;
+    if (close == NULL || close > end) {
+      break;
+    }
+    snprintf(names[count++], 32, "%.*s", (int)(close - open - 1), open + 1);
+    p = close + 1;
+  }
+  return count;
+}
+
+static void test_reserved_names_match_the_spec(void) {
+  char names[16][32];
+  size_t count = spec_reserved_names(names, 16);
+  bool all = count > 0;
+  for (size_t i = 0; i < count; i++) {
+    if (!sshnpd_device_uses_shared_names(names[i])) {
+      printf("  %s does not use the shared names\n", names[i]);
+      all = false;
+    }
+  }
+  check(all, "each label scenario 29 of the device grants spec lists keeps the names every device shares");
+}
+
 // Whether the check's read timeouts were, in order, the count given
 static bool timeouts_are(int count, const int *expected) {
   bool ok = fake.timeouts_len == count;
@@ -580,6 +621,7 @@ int main(void) {
   test_wide_ask_refused();
   test_hint_only_where_the_option_helps();
   test_uses_shared_names();
+  test_reserved_names_match_the_spec();
   test_read_timeouts();
   test_monitor_notification();
   test_answer_names_the_rpc();

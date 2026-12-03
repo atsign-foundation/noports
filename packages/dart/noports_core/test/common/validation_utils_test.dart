@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
@@ -59,6 +61,33 @@ void main() {
   });
 
   group('reservedDeviceNameRule', () {
+    test(
+      'the label list is the one scenario 29 of the device grants spec names',
+      () {
+        final List<String> lines = File(
+          '../../../features/device_grants/device_grants.feature',
+        ).readAsLinesSync();
+        final int start = lines.indexWhere(
+          (l) => l.startsWith('  Scenario: 29 '),
+        );
+        final int end = lines.indexWhere(
+          (l) => l.startsWith('    And '),
+          start,
+        );
+        final String given = lines.sublist(start + 1, end).join(' ');
+        final Set<String> spec = RegExp(r'"([^"]+)"')
+            .allMatches(given.substring(given.indexOf('one of')))
+            .map((m) => m.group(1)!)
+            .toSet();
+        expect(spec, isNotEmpty, reason: 'scenario 29 names no labels');
+        expect(
+          reservedDeviceNames,
+          spec,
+          reason: 'reservedDeviceNames differs from scenario 29',
+        );
+      },
+    );
+
     test('a name with a dot breaks the rule against dots', () {
       expect(reservedDeviceNameRule('a.b'), contains('"."'));
     });
