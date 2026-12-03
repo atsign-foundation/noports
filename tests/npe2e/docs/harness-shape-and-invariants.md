@@ -76,13 +76,15 @@ client, a stop at the end of the batch, and an EE run with two or more
 permutations to prove, and leaves those tests sharing one notification-based
 admin RPC channel.
 
-**Bootstrap failures are hard stops, not just failures.** `core_tests` abandons
-the run when any `001_minus_s_flag` test fails
-(`lib/core_tests/core_tests.dart:283-302`), and `relay_tests` skips its npt tests
-when the SSH-key setup of any of its daemons fails (`_relayTests`).
-Downstream tests cannot distinguish "the daemon never came up" from a real
-regression, so letting them run buries the one useful failure under dozens of
-derived ones.
+**A failed bootstrap stops the tests that depend on it.** `core_tests` shares
+its daemons across every test, so it abandons the run when any
+`001_minus_s_flag` test fails (`lib/core_tests/core_tests.dart:283-302`).
+`relay_tests` blocks only the cells whose daemon's SSH-key setup failed
+(`blockCellsOfFailedSetups`): each is reported failed, naming that setup,
+without running, and every other cell runs, so a broken pqActive or released
+daemon does not hide the production relay results. A downstream test cannot
+distinguish "the daemon never came up" from a real regression, so running it
+would bury the one useful failure under derived ones.
 
 **Each pack revokes the APKAM enrolments it made, however the run ends.**
 They carry sshnp and sshrvd access on shared atSigns, so none outlives its run.

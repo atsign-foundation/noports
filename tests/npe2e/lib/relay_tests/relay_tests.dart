@@ -316,31 +316,45 @@ Future<void> _relayTests(
     print('Set up completed in ${formatDuration(setUpStopwatch.elapsed)}');
     print('');
 
-    final List<Future<RelayTestResult> Function()> setupFactories =
-        runRelay001MinusSFlagSetup(context: context, environment: environment);
-    print('Running ${setupFactories.length} relay SSH key setup test(s)...');
+    final Map<String, String> failedSetups = {};
+    final setups = runRelay001MinusSFlagSetup(
+      context: context,
+      environment: environment,
+    );
+    print('Running ${setups.length} relay SSH key setup test(s)...');
     final List<RelayTestResult> setupResults = await _runFuturesWithConcurrency(
-      setupFactories,
+      [
+        for (final setup in setups)
+          () async {
+            final RelayTestResult result = await setup.run();
+            final String daemon =
+                setup.daemonTarget.daemonInstance.containerName;
+            if (result.status == TestStatus.failed) {
+              failedSetups[daemon] =
+                  'the sshnp -s setup for its daemon ($daemon) failed';
+            } else {
+              failedSetups.remove(daemon);
+            }
+            return result;
+          },
+      ],
       batchSize: params.batchSize,
       maxRetries: params.maxRetries,
       testTimeout: Duration(seconds: params.testTimeoutSeconds),
     );
     testResults.addAll(setupResults);
-    final int failedSetupTests = setupResults
-        .where((result) => result.status == TestStatus.failed)
-        .length;
-    if (failedSetupTests == 0) {
-      print('');
-      final String? pqKeysFailure = await _pqActiveKeysFailure(context);
-      print(
-        pqKeysFailure == null
-            ? 'Each pqActive keyfile holds an ML-DSA-65 client data signing '
-                  'key its published signing-key record offers'
-            : 'The pqActive keys do not hold what scenario 10 needs: '
-                  '$pqKeysFailure',
-      );
-      final ({List<RelayCell> together, List<RelayCell> alone}) schedule =
-          scheduleRelayCells([
+    print('');
+    final String? pqKeysFailure = await _pqActiveKeysFailure(context);
+    print(
+      pqKeysFailure == null
+          ? 'Each pqActive keyfile holds an ML-DSA-65 client data signing '
+                'key its published signing-key record offers'
+          : 'The pqActive keys do not hold what scenario 10 needs: '
+                '$pqKeysFailure',
+    );
+    final ({List<RelayCell> together, List<RelayCell> alone}) schedule =
+        scheduleRelayCells(
+          blockCellsOfFailedSetups([
             for (final NptRelayCase relayCase in branchRelayMatrixCases)
               ...branchRelayMatrixCells(
                 context: context,
@@ -353,39 +367,33 @@ Future<void> _relayTests(
               environment: environment,
               pqKeysFailure: pqKeysFailure,
             ),
-          ]);
-      final List<Future<RelayTestResult> Function()> testFactories =
-          runRelayCells(
-            context: context,
-            environment: environment,
-            cells: [...schedule.together, ...schedule.alone],
-          );
+          ], failedSetups),
+        );
+    final List<Future<RelayTestResult> Function()> testFactories =
+        runRelayCells(
+          context: context,
+          environment: environment,
+          cells: [...schedule.together, ...schedule.alone],
+        );
 
-      print('Running ${testFactories.length} relay test(s)...');
-      testResults.addAll(
-        await _runFuturesWithConcurrency(
-          testFactories.sublist(0, schedule.together.length),
-          batchSize: params.batchSize,
-          maxRetries: params.maxRetries,
-          testTimeout: Duration(seconds: params.testTimeoutSeconds),
-        ),
-      );
-      print(
-        'Running ${schedule.alone.length} refusal test(s), one at a time...',
-      );
-      testResults.addAll(
-        await _runFuturesWithConcurrency(
-          testFactories.sublist(schedule.together.length),
-          batchSize: 1,
-          maxRetries: params.maxRetries,
-          testTimeout: Duration(seconds: params.testTimeoutSeconds),
-        ),
-      );
-    } else {
-      print(
-        'Skipping relay npt tests because $failedSetupTests SSH key setup test(s) failed.',
-      );
-    }
+    print('Running ${testFactories.length} relay test(s)...');
+    testResults.addAll(
+      await _runFuturesWithConcurrency(
+        testFactories.sublist(0, schedule.together.length),
+        batchSize: params.batchSize,
+        maxRetries: params.maxRetries,
+        testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
+    print('Running ${schedule.alone.length} refusal test(s), one at a time...');
+    testResults.addAll(
+      await _runFuturesWithConcurrency(
+        testFactories.sublist(schedule.together.length),
+        batchSize: 1,
+        maxRetries: params.maxRetries,
+        testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
   } catch (e) {
     stoppedBy = e;
     print('Relay tests stopped: $e');

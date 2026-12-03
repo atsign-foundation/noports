@@ -153,6 +153,18 @@ class RelayCell {
     this.checksEscr = false,
     this.blockedBy,
   });
+
+  /// This cell, blocked by [reason].
+  RelayCell blocked(String reason) => RelayCell(
+    title: title,
+    clientVersion: clientVersion,
+    daemonTarget: daemonTarget,
+    relay: relay,
+    relayCase: relayCase,
+    checksPortRequest: checksPortRequest,
+    checksEscr: checksEscr,
+    blockedBy: reason,
+  );
 }
 
 class NptRelayEnvironment {
@@ -335,7 +347,10 @@ Future<NptRelayEnvironment> startNptRelayEnvironment({
 String _versionKey(NoPortsVersion version) =>
     '${version.language.name}:${version.version}';
 
-List<Future<RelayTestResult> Function()> runRelay001MinusSFlagSetup({
+/// The `sshnp -s` setup for each daemon the environment started, with that
+/// daemon.
+List<({RelayDaemonTarget daemonTarget, Future<RelayTestResult> Function() run})>
+runRelay001MinusSFlagSetup({
   required RelayTestsContext context,
   required NptRelayEnvironment environment,
 }) {
@@ -350,12 +365,15 @@ List<Future<RelayTestResult> Function()> runRelay001MinusSFlagSetup({
 
   return [
     for (final RelayDaemonTarget daemonTarget in environment.allDaemonTargets)
-      () => _runRelay001MinusSFlagSetup(
-        context: context,
-        testLogger: testLogger,
-        environment: environment,
-        clientVersion: clientVersion,
+      (
         daemonTarget: daemonTarget,
+        run: () => _runRelay001MinusSFlagSetup(
+          context: context,
+          testLogger: testLogger,
+          environment: environment,
+          clientVersion: clientVersion,
+          daemonTarget: daemonTarget,
+        ),
       ),
   ];
 }
@@ -421,6 +439,19 @@ List<RelayCell> branchRelayMatrixCells({
             ),
   ];
 }
+
+/// [cells], each whose daemon's `sshnp -s` setup failed blocked by that
+/// failure; [failedSetups] maps a daemon's container name to its failure.
+List<RelayCell> blockCellsOfFailedSetups(
+  List<RelayCell> cells,
+  Map<String, String> failedSetups,
+) => [
+  for (final RelayCell cell in cells)
+    switch (failedSetups[cell.daemonTarget.daemonInstance.containerName]) {
+      final String failure when cell.blockedBy == null => cell.blocked(failure),
+      _ => cell,
+    },
+];
 
 /// [cells] split into those that may run together and those that run one at
 /// a time after them: a refusal, whose relay logs no session id beside it, is

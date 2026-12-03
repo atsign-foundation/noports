@@ -565,4 +565,70 @@ void main() {
       expect(apskOffersMldsa65(record('***'), publicKey), isFalse);
     });
   });
+
+  group('a failed sshnp -s setup', () {
+    final NoPortsVersion branch = NoPortsVersion(
+      language: Language.dart,
+      version: 'current',
+    );
+    DockerInstance instance(String name) => DockerInstance(
+      dockerImage: DockerImage.current(language: Language.dart),
+      testRunId: 'r1',
+      containerName: name,
+    );
+    final RelayInstanceCase relay = RelayInstanceCase(
+      relayVersion: branch,
+      relayAtsign: '@relay',
+      relayOnly443: false,
+      relayInstance: instance('relay'),
+      relayAlias: 'relay_r1',
+      metadata: 'self_normal',
+      build: 'branch d:current',
+    );
+    RelayDaemonTarget daemon(String name) => RelayDaemonTarget(
+      daemonVersion: branch,
+      deviceName: name,
+      daemonInstance: instance(name),
+      daemonAtsign: '@bob',
+      clientAtsign: '@alice',
+    );
+    RelayCell cell(RelayDaemonTarget target, {String? blockedBy}) => RelayCell(
+      title: target.deviceName,
+      clientVersion: branch,
+      daemonTarget: target,
+      relay: relay,
+      relayCase: branchRelayMatrixCases.first,
+      blockedBy: blockedBy,
+    );
+
+    test('blocks only the cells of the daemon it set up', () {
+      final List<RelayCell> cells = [
+        cell(daemon('released')),
+        cell(daemon('branch')),
+        cell(daemon('released'), blockedBy: 'pq keys'),
+        cell(daemon('pq')),
+      ];
+
+      final List<RelayCell> blocked = blockCellsOfFailedSetups(cells, {
+        'released': 'its setup failed',
+      });
+
+      expect(blocked.map((c) => c.blockedBy), [
+        'its setup failed',
+        null,
+        'pq keys',
+        null,
+      ]);
+      expect(blocked.map((c) => c.title), cells.map((c) => c.title));
+    });
+
+    test('blocks nothing when every setup passed', () {
+      final List<RelayCell> cells = [cell(daemon('a')), cell(daemon('b'))];
+
+      expect(
+        blockCellsOfFailedSetups(cells, {}).map((c) => c.blockedBy),
+        everyElement(isNull),
+      );
+    });
+  });
 }
