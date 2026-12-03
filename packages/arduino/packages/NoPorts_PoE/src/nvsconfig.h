@@ -37,7 +37,7 @@
 #define ATKEYS_PATH_VFS "/littlefs/atkeys.json"  // C fopen() full VFS path
 
 // ─── App version ──────────────────────────────────────────────────────────
-#define POE_APP_VERSION "1.2.3"
+#define POE_APP_VERSION "1.3.0"
 
 // ─── Public API ───────────────────────────────────────────────────────────
 
