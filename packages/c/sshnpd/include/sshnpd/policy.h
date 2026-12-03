@@ -18,7 +18,8 @@ typedef struct {
 /**
  * @brief Ask the policy service (params->policy) whether client_atsign may
  * connect, and wait for its decision, as policy_run_check does, notifying
- * with worker and reading monitor.
+ * with worker, reading monitor and telling the time with now_ms. Each read
+ * sets monitor's wait, then sets it back to MONITOR_READ_TIMEOUT_MS.
  *
  * Notifications which arrive while waiting and are not the rpc response are
  * logged and dropped, matching the single in-flight check of the other
@@ -29,7 +30,7 @@ typedef struct {
  * non-zero when the ask could not be sent (decision is deny in every case)
  */
 int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
-                      sshnpd_policy_decision *decision);
+                      int64_t (*now_ms)(void), sshnpd_policy_decision *decision);
 
 /**
  * @brief How policy_run_check asks the policy service, reads its answers and
@@ -38,9 +39,8 @@ int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *
 typedef struct {
   // Sends the NPAAuthCheckRequest req_id as policy_ask_atkey names it; 0 when sent
   int (*send)(void *ctx, int64_t req_id);
-  // Waits at most timeout_ms for a notification, then leaves the monitor's own
-  // wait as it was; 0 when one came, its sender, key and decrypted value
-  // staying valid until the next read
+  // Waits at most timeout_ms for a notification; 0 when one came, its sender,
+  // key and decrypted value staying valid until the next read
   int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
   int64_t (*now_ms)(void);
   int64_t (*new_req_id)(void);

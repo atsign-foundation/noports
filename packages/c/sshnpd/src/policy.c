@@ -443,12 +443,12 @@ static int64_t new_req_id(void) {
 }
 
 int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
-                      sshnpd_policy_decision *decision) {
+                      int64_t (*now_ms)(void), sshnpd_policy_decision *decision) {
   monitor_check_io ctx = {.worker = worker, .monitor = monitor, .params = params, .client_atsign = client_atsign};
   atclient_monitor_message_init(&ctx.message);
   policy_check_io io = {.send = monitor_send,
                         .read = monitor_read,
-                        .now_ms = policy_now_millis,
+                        .now_ms = now_ms,
                         .new_req_id = new_req_id,
                         .ctx = &ctx};
   int ret = policy_run_check(&io, params, client_atsign, decision);
