@@ -957,6 +957,37 @@ void main() {
 
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
+    test('when its answer arrives before the daemon\'s send gives up, the'
+        ' client gets the answer and nothing escapes', () async {
+      final harness = newHarness();
+      await startPolicyService(harness);
+      final echo = await startEchoServer();
+      final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
+      harness.server[daemon].deliverThenFail =
+          (key) => key.contains('.auth_checks.');
+
+      final answer = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      expect(
+        [
+          for (final c in harness.server.connections)
+            if (c.atSign.atSign == daemon)
+              for (final command in c.commands)
+                if (command.startsWith('notify:') &&
+                    command.contains('.auth_checks.'))
+                  command,
+        ].length,
+        greaterThan(1),
+        reason: 'each reply was lost, so the ask was sent again',
+      );
+      expect(answer.authorized, isTrue, reason: 'the answer decides the check');
+      expect(answer.message, 'allowed');
+    }, timeout: long);
+
     test('a client\'s policy decision serves its checks for 15 seconds from'
         ' its ask, and a later check asks again', () async {
       final harness = newHarness();

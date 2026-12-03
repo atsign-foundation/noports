@@ -130,6 +130,11 @@ class FakeAtSign {
   /// as they do when its atServer is hung or hostile.
   bool silent = false;
 
+  /// When it holds for a notification's key, this atSign's atServer
+  /// delivers the notification and then answers its sender with an AT0011
+  /// error, as when the reply to a sent notification is lost.
+  bool Function(String key)? deliverThenFail;
+
   /// Whether this atSign's atServer predates HTTP GET, answering an HTTP
   /// request in atProtocol, while still answering lookups.
   bool predatesHttp = false;
@@ -873,6 +878,9 @@ class FakeConnection {
             : jsonDecode(utf8.decode(base64Decode(appMetadata))),
       },
     );
+    if (atSign.deliverThenFail?.call(key) ?? false) {
+      throw _VerbError('AT0011', 'the reply to notification $id was lost');
+    }
     _data(id);
   }
 
