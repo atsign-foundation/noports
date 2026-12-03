@@ -949,7 +949,11 @@ void main() {
         reason: 'the failed send is the cause, not a timeout',
       );
       final asked = asks();
-      expect(asked, isPositive, reason: 'the refused asks reached the atServer');
+      expect(
+        asked,
+        isPositive,
+        reason: 'the refused asks reached the atServer',
+      );
 
       final second = Stopwatch()..start();
       final again = await check();
@@ -973,8 +977,8 @@ void main() {
       await startPolicyService(harness);
       final echo = await startEchoServer();
       final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
-      harness.server[daemon].deliverThenFail =
-          (key) => key.contains('.auth_checks.');
+      harness.server[daemon].deliverThenFail = (key) =>
+          key.contains('.auth_checks.');
 
       final answer = await sshnpd.authCheck(
         AtNotification.empty()
