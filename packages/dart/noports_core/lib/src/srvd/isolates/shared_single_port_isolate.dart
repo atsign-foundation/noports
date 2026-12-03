@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:at_utils/at_logger.dart';
+import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srv/srv_impl.dart';
 import 'package:noports_core/src/srvd/isolates/connection_tracker.dart';
 import 'package:noports_core/src/srvd/isolates/relay_worker.dart';
@@ -305,6 +306,7 @@ class SinglePortWorker extends RelayWorker {
       logger: ioSinkForLogger(sessionLogger),
       timeout: connectorTimeout,
       closeFlushTimeout: closeFlushTimeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
     final tracker = ConnectionTracker(
       sessionId: params.sessionId,
