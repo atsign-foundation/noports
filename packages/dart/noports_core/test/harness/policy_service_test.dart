@@ -20,6 +20,7 @@ import 'package:noports_core/npp.dart'
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:test/test.dart';
 
+import 'fake_atserver.dart';
 import 'noports_harness.dart';
 
 /// Rules naming [daemons], answering every check it is asked with a grant,
@@ -309,6 +310,186 @@ void main() {
               .where((r) => r.level >= Level.WARNING)
               .map((r) => r.message),
           isEmpty);
+    });
+  });
+
+  group('Given a policy service on the new release', () {
+    const policy = '@policy';
+    const daemon = '@daemon';
+    const other = '@other';
+
+    final logs = _CapturingLoggingHandler();
+    final List<LogRecord> rpcLogs = [];
+    late LoggingHandler previousHandler;
+    late NoPortsHarness harness;
+    late _Rules rules;
+
+    setUpAll(() {
+      previousHandler = AtSignLogger.defaultLoggingHandler;
+      AtSignLogger.defaultLoggingHandler = logs;
+    });
+
+    tearDownAll(() => AtSignLogger.defaultLoggingHandler = previousHandler);
+
+    /// Starts a replica of the policy service for [policy] as [enrollment]
+    /// (by default its first), answering from [rules].
+    Future<void> startPolicy({FakeEnrollment? enrollment}) async => NPAImpl(
+          atClient: await harness.openClient(
+            policy,
+            namespace: DefaultArgs.namespace,
+            enrollment: enrollment,
+          ),
+          homeDirectory: harness.home.path,
+          handler: rules,
+          eventLoggingAtsign: null,
+        ).run();
+
+    setUp(() async {
+      logs.records.clear();
+      rpcLogs.clear();
+      final subscription = AtRpc.logger.logger.onRecord.listen(rpcLogs.add);
+      addTearDown(subscription.cancel);
+      harness = NoPortsHarness.create(atSigns: {policy, daemon, other});
+      rules = _Rules({daemon.toAtsign()});
+      await startPolicy();
+    });
+
+    /// [from] asks [policy] whether `@alice` may use its device [named], as
+    /// an enrollment holding only [device]'s grants when [narrow], asking
+    /// beneath its device's namespace, or else as its wide first enrollment.
+    Future<Map<String, dynamic>> askAs({
+      required String device,
+      String? named,
+      required bool narrow,
+      String from = daemon,
+    }) async {
+      final client = await harness.openClient(
+        from,
+        namespace: DefaultArgs.namespace,
+        enrollment: narrow
+            ? harness.server[from].enroll(
+                appName: 'noports',
+                deviceName: device,
+                namespaces: {
+                  '$device.sshnp': 'rw',
+                  '$device.devices.policy.sshnp': 'rw',
+                  '$device.sessions.relays.sshnp': 'rw',
+                },
+              )
+            : null,
+      );
+      final rpc = AtRpcClient(
+        serverAtsign: policy,
+        atClient: client,
+        baseNameSpace:
+            narrow ? '$device.${DefaultArgs.namespace}' : DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        answererNameSpace: narrow ? DefaultArgs.namespace : null,
+      );
+      return rpc.call(NPAAuthCheckRequest(
+        daemonAtsign: from,
+        daemonDeviceName: named ?? device,
+        daemonDeviceGroupName: 'default',
+        clientAtsign: '@alice',
+      ).toJson()).timeout(const Duration(seconds: 5));
+    }
+
+    /// The keys of the auth check answers [policy] has sent [to].
+    List<String> answersTo(String to) => [
+          for (final n in harness.server[to].received)
+            if (n.from == policy && n.key.contains('.auth_checks.')) n.key,
+        ];
+
+    /// The lines AtRpc has logged that are [matching], once there are
+    /// [count] of them or 5 s have passed.
+    Future<List<String>> rpcLogged(
+      bool Function(String message) matching, {
+      int count = 1,
+    }) async {
+      List<String> found() =>
+          [for (final r in rpcLogs) if (matching(r.message)) r.message];
+      for (var i = 0; i < 50 && found().length < count; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      return found();
+    }
+
+    test('14 The policy service answers checks under both key names', () async {
+      final fromPump = await askAs(device: 'pump', narrow: true);
+      final fromWide = await askAs(device: 'valve', narrow: false);
+
+      expect(fromPump['authorized'], isTrue);
+      expect(fromWide['authorized'], isTrue);
+      final answers = answersTo(daemon);
+      expect(
+        answers.where(
+          (k) => k.endsWith('.auth_checks.__rpcs.pump.sshnp$policy'),
+        ),
+        isNotEmpty,
+        reason: 'pump is answered under pump.sshnp',
+      );
+      expect(
+        answers.where((k) => k.endsWith('.auth_checks.__rpcs.sshnp$policy')),
+        isNotEmpty,
+        reason: 'the wide daemon is answered under sshnp',
+      );
+      expect(rules.checked.map((r) => r.daemonDeviceName), ['pump', 'valve']);
+    });
+
+    test(
+        "15 The policy service refuses a check under one device's name about"
+        ' another device', () async {
+      final answer = await askAs(device: 'pump', named: 'valve', narrow: true);
+
+      expect(answer['authorized'], isFalse);
+      expect(rules.checked, isEmpty, reason: 'no rule is consulted');
+      expect(
+        logs.records.where((r) =>
+            r.level == Level.WARNING &&
+            r.message.contains('under "pump.sshnp" about device "valve"')),
+        isNotEmpty,
+      );
+    });
+
+    test(
+        'when a narrow device on an Atsign with no rules asks about itself,'
+        ' then the service ignores it and consults no rule', () async {
+      askAs(device: 'pump', narrow: true, from: other).ignore();
+
+      final ignored = await rpcLogged((m) =>
+          m.startsWith('Ignoring request from atSign "$other"') &&
+          m.contains('.auth_checks.__rpcs.pump.sshnp'));
+
+      expect(ignored, isNotEmpty, reason: 'the device-named half ignored it');
+      expect(rules.checked, isEmpty);
+      expect(answersTo(other), isEmpty);
+    });
+
+    test(
+        'when two replicas of the service get one device-named check, then'
+        ' only one of them handles it', () async {
+      await startPolicy(
+        enrollment: harness.server[policy].enroll(
+          appName: 'npa',
+          deviceName: 'replica',
+          namespaces: {'sshnp': 'rw'},
+        ),
+      );
+
+      final answer = await askAs(device: 'pump', narrow: true);
+      final decisions = await rpcLogged(
+        (m) => RegExp(r'mutex [0-9a-f]{32}\.session_mutexes\.').hasMatch(m),
+        count: 2,
+      );
+
+      expect(answer['authorized'], isTrue);
+      expect(
+        decisions.where((m) => m.startsWith('Will not handle')),
+        hasLength(1),
+        reason: 'the other replica could not take the request',
+      );
+      expect(decisions, hasLength(2));
+      expect(rules.checked, hasLength(1));
     });
   });
 

@@ -37,10 +37,16 @@ jobs:
           ctest --test-dir build/sshnpd/tests --output-on-failure --timeout 2
           ctest --test-dir build/_deps/srv-lib-build/tests --output-on-failure --timeout 10
 
+      # The monitor filter check runs the atServer's regex engine, Dart's RegExp
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+
       - name: Arduino daemon host CTest
         working-directory: packages/arduino/lib/NoPorts
         run: |
-          cmake -S test -B build/host-tests
+          cmake -S test -B build/host-tests -DNOPORTS_REQUIRE_DART=ON
           cmake --build build/host-tests
           ctest --test-dir build/host-tests --output-on-failure --timeout 2
 

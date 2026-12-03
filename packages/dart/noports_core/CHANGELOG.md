@@ -124,6 +124,10 @@
 - **BREAKING CHANGE**: srv is found beside the running program only when that
   program is atsc (`atsc.exe` on Windows, in any case); a program named sshnp,
   sshnpd or npt no longer finds `srv` or `sshrv` beside it
+- feat: `heartbeatDeviceName`, exported from `npa.dart`, gives the device a
+  daemon heartbeat's key names
+- fix: np_admin names a heartbeat's device only from its key, never from its
+  payload, and names none when the key does not name a valid device
 
 # 6.16.0
 

@@ -48,13 +48,17 @@ List<String> hostGatewayAddHostArgs() {
   return args;
 }
 
+/// A C release's tag, such as `c1.2.1`.
+final RegExp _cRelease = RegExp(r'^c\d+\.\d+\.\d+$');
+
 DockerImage dockerImageForVersion(final NoPortsVersion version) {
   final Language language = version.language;
   final String versionTag = version.version;
 
   if (versionTag == 'current') {
     return DockerImage.current(language: language);
-  } else if (versionTag.startsWith('v')) {
+  } else if (versionTag.startsWith('v') ||
+      (language == Language.c && _cRelease.hasMatch(versionTag))) {
     return DockerImage.release(language: language, version: versionTag);
   } else {
     return DockerImage.branch(language: language, branch: versionTag);
@@ -77,6 +81,64 @@ Future<(String, String)> _captureProcessOutput(final Process process) async {
   return (stdoutBuf.toString(), stderrBuf.toString());
 }
 
+/// The pauses before the second and third attempts at building an image.
+const List<Duration> imageBuildPauses = [
+  Duration(seconds: 20),
+  Duration(seconds: 60),
+];
+
+/// How many of its last lines a failed build's output keeps: enough for a
+/// CMake download failure, whose report runs to about 500 lines.
+const int imageBuildOutputLines = 600;
+
+/// Runs [build] until it exits 0, at most once more than there are [pauses],
+/// waiting each pause in turn between attempts. Each failed attempt but the
+/// last prints its last [tailLines] lines of output; when the last attempt
+/// fails, this throws with them, adding [context] to the message.
+Future<void> buildImageWithRetries(
+  final String imageName,
+  final Future<Process> Function() build, {
+  final String context = '',
+  final List<Duration> pauses = imageBuildPauses,
+  final int tailLines = imageBuildOutputLines,
+}) async {
+  final int attempts = pauses.length + 1;
+  for (int attempt = 1;; attempt++) {
+    final Process process = await build();
+    final (String stdout, String stderr) = await _captureProcessOutput(process);
+    final int exitCode = await process.exitCode;
+    if (exitCode == 0) {
+      if (attempt > 1) {
+        print('Built docker image $imageName on attempt $attempt of $attempts');
+      }
+      return;
+    }
+    final String output = _lastLines(
+      [stdout.trimRight(), stderr.trimRight()]
+          .where((s) => s.isNotEmpty)
+          .join('\n'),
+      tailLines,
+    );
+    if (attempt == attempts) {
+      throw Exception(
+        'Failed to build docker image $imageName in $attempts attempts'
+        '$context (exit $exitCode); its output ends:\n$output',
+      );
+    }
+    print(
+      'Building docker image $imageName failed on attempt $attempt of'
+      ' $attempts (exit $exitCode); its output ends:\n$output',
+    );
+    await Future.delayed(pauses[attempt - 1]);
+  }
+}
+
+/// The last [count] lines of [text].
+String _lastLines(final String text, final int count) {
+  final List<String> lines = text.trimRight().split('\n');
+  return lines.skip(lines.length > count ? lines.length - count : 0).join('\n');
+}
+
 Future<DockerImage> ensureDockerImageVersion({
   required final NoPortsVersion daemonVersion,
   final bool skipBuildCurrent = false,
@@ -85,18 +147,7 @@ Future<DockerImage> ensureDockerImageVersion({
 
   if (dockerImage.tag == 'current') {
     if (!skipBuildCurrent) {
-      final Process buildProcess = await dockerImage.build(quiet: true);
-      final (String buildStdout, String buildStderr) =
-          await _captureProcessOutput(buildProcess);
-      final int buildExitCode = await buildProcess.exitCode;
-      if (buildExitCode != 0) {
-        throw Exception(
-          'Failed to build docker image ${dockerImage.fullImageName}.'
-          ' Exit code: $buildExitCode'
-          '\nstdout:\n$buildStdout'
-          '\nstderr:\n$buildStderr',
-        );
-      }
+      await buildImageWithRetries(dockerImage.fullImageName, dockerImage.build);
     }
   } else {
     final Process pullProcess = await dockerImage.pull(quiet: true);
@@ -111,19 +162,11 @@ Future<DockerImage> ensureDockerImageVersion({
         '\npull stdout:\n$pullStdout'
         '\npull stderr:\n$pullStderr',
       );
-      final Process buildProcess = await dockerImage.build(quiet: true);
-      final (String buildStdout, String buildStderr) =
-          await _captureProcessOutput(buildProcess);
-      final int buildExitCode = await buildProcess.exitCode;
-      if (buildExitCode != 0) {
-        throw Exception(
-          'Failed to build docker image ${dockerImage.fullImageName}'
-          ' after pull also failed.'
-          ' Build exit code: $buildExitCode'
-          '\nbuild stdout:\n$buildStdout'
-          '\nbuild stderr:\n$buildStderr',
-        );
-      }
+      await buildImageWithRetries(
+        dockerImage.fullImageName,
+        dockerImage.build,
+        context: ', after its pull failed',
+      );
     }
   }
 

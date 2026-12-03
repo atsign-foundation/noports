@@ -123,6 +123,7 @@ class IssueKeys {
       atSign: params.atsign,
       atKeysFilePath: params.atKeysFilePath,
       rootDomain: params.rootDomain,
+      appName: 'atsc.noports',
     );
     stderr.writeln('\n');
 

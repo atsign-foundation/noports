@@ -58,6 +58,12 @@ class DockerImage {
     );
   }
 
+  /// The `release` build argument for a release image: the tag as written,
+  /// except a C release, whose Dockerfile takes the number without its `c`.
+  String get releaseBuildArg => language == Language.c && tag.startsWith('c')
+      ? tag.substring(1)
+      : tag;
+
   Future<bool> existsOnMachine() async {
     const String executable = 'docker';
     final List<String> args = ['images', '-q', fullImageName];
@@ -80,49 +86,40 @@ class DockerImage {
     return dockerProcess;
   }
 
-  Future<Process> build({
-    final bool forceOverwriteCache = false,
-    final bool quiet = false,
-  }) async {
-    // sudo docker build \
-    //  -f $dockerfile \
-    //  -t $tag \
-    //  --quiet \
-    //  ?--no-cache \
-    //  ?--build-arg release=v5.9.4 \
-    // --target runtime \
-    // .
-    final String dockerfile = path.join(
-      _getDockerfilesPath(),
-      'Dockerfile.${language.name}.${imageType.name}',
-    );
-    final File file = File(dockerfile);
-    if (!(await file.exists())) {
+  Future<Process> build({final bool forceOverwriteCache = false}) async {
+    if (!(await File(dockerfile).exists())) {
       throw Exception('Dockerfile does not exist: $dockerfile');
     }
-    final String executable = 'docker';
-    final List<String> args = [
-      'build',
-      '-f',
-      dockerfile,
-      '-t',
-      fullImageName,
-      '--target',
-      'runtime',
-    ];
-    if (forceOverwriteCache) {
-      args.add('--no-cache');
-    }
-    if (quiet) {
-      args.add('--quiet');
-    }
-    if (imageType == DockerImageType.release) {
-      args.add('--build-arg');
-      args.add('release=$tag');
-    }
-    args.add('.'); // context is this directory
-    return startCommand(executable, args);
+    return startCommand(
+      'docker',
+      buildArgs(forceOverwriteCache: forceOverwriteCache),
+    );
   }
+
+  /// The Dockerfile this image is built from.
+  String get dockerfile => path.join(
+    _getDockerfilesPath(),
+    'Dockerfile.${language.name}.${imageType.name}',
+  );
+
+  /// The `docker build` arguments for this image, with this directory as the
+  /// build context.
+  List<String> buildArgs({final bool forceOverwriteCache = false}) => [
+    'build',
+    '-f',
+    dockerfile,
+    '-t',
+    fullImageName,
+    '--target',
+    'runtime',
+    if (forceOverwriteCache) '--no-cache',
+    '--progress=plain',
+    if (imageType == DockerImageType.release) ...[
+      '--build-arg',
+      'release=$releaseBuildArg',
+    ],
+    '.',
+  ];
 }
 
 String _getDockerfilesPath() {

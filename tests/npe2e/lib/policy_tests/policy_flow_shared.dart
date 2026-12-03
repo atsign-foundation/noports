@@ -433,7 +433,7 @@ Future<AtClient> createPolicyAtClient({
   final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
   final AtClientPreference preference = AtClientPreference()
     ..namespace = 'sshnp'
-    ..fetchOfflineNotifications = false
+    ..notificationReplay = const NotificationReplay.connect()
     ..rootDomain = parsedRootDomain.rootDomain
     ..rootPort = parsedRootDomain.rootPort;
 
@@ -449,7 +449,7 @@ Future<AtClient> createPolicyAtClient({
       storagePath: storageDirectory.path,
       closedByClient: true,
     ),
-    lookUps: lookUpsFor(preference.rootDomain),
+    lookUps: secureSocketLookUps(),
     secondaryAddressFinder: CacheableSecondaryAddressFinder(
       preference.rootDomain,
       preference.rootPort,

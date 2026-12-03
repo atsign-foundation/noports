@@ -5,6 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
+import 'package:noports_core/src/npa/heartbeat_device.dart';
 
 class PolicyServiceWithAtClient extends PolicyServiceInMem
     with AtClientBindings {
@@ -56,6 +57,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
         e['timestamp'] = n.epochMillis;
         e['daemon'] = n.from;
         e['payload'] = v;
+        e['device'] = heartbeatDeviceName(n.key);
         await onDaemonEvent(jsonEncode(e));
       } catch (e) {
         logger.warning(
@@ -211,7 +213,7 @@ class PolicyServiceInMem implements PolicyService {
       'timestamp': de['timestamp'],
       'type': 'DaemonHeartbeat',
       'daemon': de['daemon'],
-      'deviceName': de['payload']['devicename'],
+      'deviceName': de['device'],
       'deviceGroupName': de['payload']['deviceGroupName'],
     };
     esc.add(jsonEncode(e));

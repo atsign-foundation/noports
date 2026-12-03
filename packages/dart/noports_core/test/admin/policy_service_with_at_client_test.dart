@@ -67,10 +67,11 @@ void main() {
           value: value,
         );
 
-    AtNotification heartbeat(String? value, {String from = '@daemon'}) =>
+    AtNotification heartbeat(String? value,
+            {String from = '@daemon', String key = 'dev1.devices.policy.sshnp'}) =>
         AtNotification(
           'heartbeat',
-          '$policy:dev1.devices.policy.sshnp$from',
+          '$policy:$key$from',
           from,
           policy,
           3,
@@ -236,6 +237,40 @@ void main() {
       expect(events, hasLength(1));
       expect(events.single['type'], 'DaemonHeartbeat');
       expect(events.single['daemon'], '@daemon');
+      expect(uncaught, isEmpty);
+    });
+
+    test("25 np_admin names a heartbeat's device from its key", () async {
+      String names(String device) =>
+          jsonEncode({'devicename': device, 'deviceGroupName': ''});
+      const report = 'report.pump.devices.policy.sshnp';
+
+      await deliver(heartbeat(names('Pump'), key: report));
+      await deliver(heartbeat(names('valve'), key: report));
+      await deliver(heartbeat(names('valve'), key: 'Pump.devices.policy.sshnp'));
+      await deliver(
+        heartbeat(names('pump'), key: 'report.valve.devices.policy.sshnp'),
+      );
+
+      expect(
+        events.map((e) => e['deviceName']),
+        ['pump', 'pump', 'pump', 'valve'],
+      );
+      expect(uncaught, isEmpty);
+    });
+
+    test(
+        "when a heartbeat's key names no device, then its daemon event names"
+        ' none, whatever its payload says', () async {
+      await deliver(
+        heartbeat(
+          jsonEncode({'devicename': 'valve', 'deviceGroupName': ''}),
+          key: '.devices.policy.sshnp',
+        ),
+      );
+
+      expect(events, hasLength(1), reason: 'the subscription took the key');
+      expect(events.single['deviceName'], isNull);
       expect(uncaught, isEmpty);
     });
   });

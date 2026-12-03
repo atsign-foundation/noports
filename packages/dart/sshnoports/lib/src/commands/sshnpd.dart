@@ -27,6 +27,7 @@ Future<void> main(List<String> args) async {
         rootDomain: p.rootDomain,
         storagePath: p.storagePath,
         namespace: DefaultArgs.namespace,
+        appName: 'atsc.sshnpd',
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),
       usageCallback: (e, s) {

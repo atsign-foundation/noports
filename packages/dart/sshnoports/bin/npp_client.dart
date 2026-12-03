@@ -769,6 +769,7 @@ Future<AtClient> openNppClient(NPPCLIParams nppCLIParams) {
     rootDomain: nppCLIParams.rootServer,
     atServiceFactory: ServiceFactoryWithNoOpSyncService(),
     namespace: nppCLIParams.baseNamespace,
+    appName: 'npp_client',
     storagePath: nppCLIParams.storagePath ??
         path.join(getHomeDirectory(throwIfNull: true)!, '.atsign',
             'at_onboarding_cli', 'storage', atSign, 'hive'),

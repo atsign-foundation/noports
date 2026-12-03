@@ -170,4 +170,70 @@ void main() {
       });
     });
   });
+
+  AtNotification heartbeat(
+    String key,
+    String devicename, {
+    String from = '@d',
+  }) => AtNotification.empty()
+    ..from = from
+    ..to = '@policy'
+    ..key = '@policy:$key$from'
+    ..value = jsonEncode({
+      'devicename': devicename,
+      'deviceGroupName': 'labs',
+      'allowedServices': ['localhost:22'],
+    });
+
+  const report = 'report.pump.devices.policy.sshnp';
+
+  group('Given NoPorts Desktop watching the policy logs of all devices', () {
+    testWidgets("26 NoPorts Desktop names a heartbeat's device from its key", (
+      tester,
+    ) async {
+      await _pumpAppLog(tester);
+      await service.startGlobalMonitoring();
+
+      for (final n in [
+        heartbeat(report, 'Pump'),
+        heartbeat(report, 'valve'),
+        heartbeat('Pump.devices.policy.sshnp', 'valve'),
+        heartbeat(report, 'valve')..value = '{',
+        heartbeat('report.valve.devices.policy.sshnp', 'pump'),
+        heartbeat(report, 'valve', from: '@e'),
+      ]) {
+        expect(notifications.deliver(n), isTrue, reason: n.key);
+      }
+      expect(
+        notifications.deliver(
+          heartbeat('pump.devices.policy.sshnp.valve.sshnp', 'pump'),
+        ),
+        isFalse,
+        reason: 'a key with labels after devices.policy.sshnp is no heartbeat',
+      );
+
+      expect(
+        service.logs.map((e) => e.deviceName),
+        ['pump', 'valve', 'pump', 'pump', 'pump', 'pump'],
+        reason: 'newest first',
+      );
+    });
+
+    testWidgets(
+      "when a heartbeat's key names no device, then its log entry names none,"
+      ' whatever its payload says',
+      (tester) async {
+        await _pumpAppLog(tester);
+        await service.startGlobalMonitoring();
+
+        expect(
+          notifications.deliver(heartbeat('.devices.policy.sshnp', 'valve')),
+          isTrue,
+          reason: 'the subscription takes the key',
+        );
+
+        expect(service.logs.single.deviceName, '');
+      },
+    );
+  });
 }

@@ -164,6 +164,10 @@ class FakeAtSign {
   void storeAsIs(String key, String value) =>
       _store(key, FakeRecord(value, _newMetadata()));
 
+  /// Delivers [notification] to this atSign exactly as given, as a
+  /// notification no at_client sender would have shaped that way.
+  void receiveAsIs(FakeNotification notification) => _receive(notification);
+
   void _store(String key, FakeRecord record) {
     writes.add(key.toLowerCase());
     _keyStore[key.toLowerCase()] = record;
