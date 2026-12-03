@@ -21,11 +21,8 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 | **WiFi network** | 2.4 GHz (ESP32 does not support 5 GHz) |
 | **npt client** | Install on your laptop: `dart pub global activate noports_core` or download from [noports releases](https://github.com/atsign-foundation/noports/releases) |
 
-> **Status:** this example builds with TLS 1.3 linked in, but has not been run
-> on a board since the move to arduino-esp32 3.x. A classic ESP32 has no
-> PSRAM, which is why the original CYD was dropped from
-> [NoPorts_CYD](../NoPorts_CYD/README.md); this example has no display to
-> feed, so it has more room, but treat it as untested.
+> **Status:** this example builds with TLS 1.3, but has not been run on a
+> board since the move to arduino-esp32 3.x. Treat it as untested.
 
 ---
 
@@ -173,14 +170,10 @@ custom_sdkconfig =                     # Rebuilds the framework with TLS 1.3
 extra_scripts = post:../../tools/check_tls13.py
 ```
 
-The `platform` line pins a release of
-[pioarduino](https://github.com/pioarduino/platform-espressif32), which needs
-PlatformIO Core 6.2 or newer. The atDirectory and atServers are moving to
-TLS 1.3 only, and the prebuilt Arduino framework libraries leave TLS 1.3 out;
-`custom_sdkconfig` makes the platform rebuild them, so the first build takes
-several minutes. `check_tls13.py` fails the build if the firmware ends up
-without TLS 1.3. See `platformio.ini` itself for the full list and the reason
-for each line.
+The `platform`, `custom_sdkconfig` and `extra_scripts` lines are what give the
+firmware TLS 1.3; `platformio.ini` has the full values and the reason for each.
+They need PlatformIO Core 6.2 or newer, and make the first build take several
+minutes (see the [build notes](../../README.md#build-notes)).
 
 The `lib_extra_dirs` path points to the local NoPorts library.
 `at_client` is fetched from the [at_client_arduino](https://github.com/atsign-foundation/at_client_arduino)

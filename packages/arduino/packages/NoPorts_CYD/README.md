@@ -30,14 +30,15 @@ NoPorts daemon with touchscreen UI for **CYD (Cheap Yellow Display)** style ESP3
 #### No longer supported: the original CYD
 
 The **ESP32-2432S028R** (CYD) and **ESP32-2432S028Rv2** (CYD2USB) are no longer
-supported. They are original ESP32 boards with 4 MB of flash and no PSRAM, and
-the firmware only just fitted their RAM. The atDirectory and atServers are
-moving to TLS 1.3 only
-([at_server#2896](https://github.com/atsign-foundation/at_server/issues/2896)),
-which needs arduino-esp32 3.x and Mbed TLS 3.6. That stack leaves less free
-RAM, and the S3 boards make room by keeping their TLS buffers in PSRAM, which
-these boards do not have. The `cyd` and `cyd2usb` environments remain in
-`platformio.ini` for reference and have not been run on the new platform.
+supported, from firmware 1.3.0.
+
+- **Why:** the atServers are moving to TLS 1.3 only
+  ([at_server#2896](https://github.com/atsign-foundation/at_server/issues/2896)),
+  and the TLS 1.3 firmware needs more RAM. The S3 boards keep their TLS
+  buffers in PSRAM; these boards have none, and the firmware only just fitted
+  before.
+- **What remains:** the `cyd` and `cyd2usb` environments are still in
+  `platformio.ini` for reference. They have not been run on the new platform.
 
 ## Memory Optimization
 
@@ -49,21 +50,19 @@ This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
 | Stack Size | 16 KB (vs 32 KB) |
 | **Free internal heap** | **~165 KB** (Freenove FNK0104, connected, TLS 1.3 firmware) |
 
-On the S3 boards Mbed TLS allocates its buffers from PSRAM
-(`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`), and each TLS connection has a 4 KB
-output buffer instead of 16 KB; without those two settings the internal heap
-ran out during a session.
+TLS buffers live in PSRAM and each connection's output buffer is 4 KB, not
+16 KB (see `custom_sdkconfig` in `platformio.ini`); without both, the internal
+heap runs out during a session.
 
-See [MIGRATION.md](MIGRATION.md) for the history of the memory optimization
-work, which was done on the original CYD.
+[MIGRATION.md](MIGRATION.md) has the history of this work, done on the original
+CYD.
 
 ## Building
 
 ### Prerequisites
 
-- PlatformIO CLI or PlatformIO IDE, Core 6.2 or newer (the first build
-  rebuilds the framework libraries with TLS 1.3 and takes several minutes; see
-  the [top-level README](../../README.md#prerequisites))
+- PlatformIO CLI or PlatformIO IDE, Core 6.2 or newer. The first build takes
+  several minutes; see the [build notes](../../README.md#build-notes).
 - NoPorts library (in `../../lib/NoPorts`)
 
 ### Compile and Upload
@@ -322,6 +321,4 @@ For issues specific to the CYD package, please open an issue on GitHub.
 
 **Last Updated**: December 2026  
 **Tested Platform**: Freenove FNK0104 (ESP32-S3), Elecrow CrowPanel Advance 7.0  
-**Not supported**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB) — see
-[above](#no-longer-supported-the-original-cyd)  
 **Framework**: arduino-esp32 3.3.x, TFT_eSPI / LovyanGFX

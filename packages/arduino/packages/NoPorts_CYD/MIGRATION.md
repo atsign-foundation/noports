@@ -1,12 +1,8 @@
 # NoPorts CYD - Migration & Optimization Log
 
-> **Historical.** This log describes work done on the original CYD
-> (ESP32-2432S028R and ESP32-2432S028Rv2), which is **no longer supported**:
-> TLS 1.3 needs arduino-esp32 3.x and Mbed TLS 3.6, which leave less free RAM
-> than those boards (ESP32, no PSRAM) have. The supported boards are the
-> Freenove FNK0104 and the Elecrow CrowPanel Advance 7.0; see the
-> [README](README.md#no-longer-supported-the-original-cyd). The memory
-> figures below are from the old framework on the original board.
+> **Historical.** This log, and its memory figures, describe work on the
+> original CYD (ESP32-2432S028R and v2), which is
+> [no longer supported](README.md#no-longer-supported-the-original-cyd).
 
 ## Overview
 

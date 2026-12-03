@@ -77,10 +77,9 @@ custom_sdkconfig =
   ...
 ```
 
-Copy the `platform` and `custom_sdkconfig` lines from
-`packages/NoPorts/platformio.ini`: the atDirectory and atServers are moving to
-TLS 1.3 only, which the stock `espressif32` platform's prebuilt framework
-libraries cannot do.
+Copy the full `platform` and `custom_sdkconfig` lines from
+`packages/NoPorts/platformio.ini`. They give the firmware TLS 1.3, which the
+atServers will require and the stock `espressif32` platform cannot do.
 
 ---
 

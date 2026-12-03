@@ -43,9 +43,9 @@ an inexpensive board with a built-in 2.8" TFT touchscreen. It provides a full
 onboard UI for WiFi setup, atSign enrollment, and a live dashboard showing
 tunnel activity and system stats.
 
-The original CYD (ESP32-2432S028R and its v2: ESP32, 4 MB flash, no PSRAM) is
-no longer supported. TLS 1.3 needs more RAM than those boards have; see the
-[NoPorts_CYD README](packages/NoPorts_CYD/README.md).
+The original CYD (ESP32-2432S028R and its v2) is no longer supported: TLS 1.3
+needs more RAM than those boards have.
+[Details](packages/NoPorts_CYD/README.md#no-longer-supported-the-original-cyd).
 
 ### M5Stack Unit PoE-P4
 
@@ -100,18 +100,19 @@ noports/packages/arduino/
 ### Prerequisites
 
 - [PlatformIO](https://docs.platformio.org/en/latest/core/installation.html)
-(CLI or VS Code extension), **Core 6.2 or newer**. Every project here builds
-on the [pioarduino](https://github.com/pioarduino/platform-espressif32)
-platform, pinned in its `platformio.ini`; older PlatformIO releases refuse it.
-- Patience on the first build. The atDirectory and atServers are moving to
-TLS 1.3 only, and the prebuilt Arduino framework libraries leave TLS 1.3 out,
-so the first build of each project rebuilds them (several minutes, once).
-- If a build ends with `[check_tls13] ERROR`, that rebuild was skipped: the
-platform keeps one rebuilt copy of the libraries for all projects and chips,
-so building a different project or chip in between leaves the wrong copy in
-place. Delete the project's generated `sdkconfig.defaults` and build again.
+(CLI or VS Code extension), **Core 6.2 or newer**.
 - Two **atSigns** — one for the ESP32 (device) and one for your laptop
 (manager). Get free atSigns at [atsign.com](https://atsign.com).
+
+### Build notes
+
+- **The first build takes several minutes.** It rebuilds the Arduino framework
+  libraries with TLS 1.3, which the prebuilt ones leave out. Later builds are
+  quick.
+- **If a build fails with `[check_tls13] ERROR`**, delete the project's
+  generated `sdkconfig.defaults` and build again. This happens after building
+  a different project or chip, because they share one copy of those
+  libraries.
 
 ### CYD Quick Start
 
@@ -216,8 +217,7 @@ Or use the hosted installer at [cyd.crushware.com](https://cyd.crushware.com).
 - **RSA operations are slow** — envelope verification takes 1–2 seconds
 - **Limited concurrent tunnels** — realistically 2–4 simultaneous connections
 - **Requires pioarduino and PlatformIO Core 6.2+** — the official
-espressif32 PlatformIO platform has neither ESP32-P4 support nor the
-framework rebuild that TLS 1.3 needs
+espressif32 platform supports neither ESP32-P4 nor TLS 1.3
 - **Keys are not encrypted at rest by default** — atSign keys and WiFi
   credentials are recoverable from a flash dump by anyone with physical access
   unless ESP32 flash encryption is enabled. Keys are per-device and revocable;
