@@ -194,7 +194,7 @@ jobs:
 
   npe2e_policy_tests:
     if: ${{ github.event.pull_request.head.repo.fork == false }}
-    name: npe2e (policy_tests, ${{ matrix.daemon_versions }})
+    name: npe2e (policy_tests, ${{ matrix.released_client && 'released client, ' || '' }}${{ matrix.daemon_versions }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -211,8 +211,32 @@ jobs:
             shard: c-c1.2.1
           - daemon_versions: "c:current"
             shard: c-current
+          - daemon_versions: "d:current"
+            shard: released-client-d-current
+            released_client: true
+          - daemon_versions: "c:current"
+            shard: released-client-c-current
+            released_client: true
 
     steps:
+      - name: Resolve the highest released v client
+        id: released
+        if: ${{ matrix.released_client }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: atsign-foundation/noports
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | last | .tag_name // ""')
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no full v release among the newest 100 releases of $REPO"
+            exit 1
+          fi
+          echo "client_versions=d:$tag" >> "$GITHUB_OUTPUT"
+          echo "Released client: $tag" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -254,6 +278,8 @@ jobs:
           tests/tools/ve/start_srvd.sh "@relay1" "vip.ve.atsign.zone"
 
       - name: Run npe2e policy_tests
+        env:
+          CLIENT_VERSIONS: ${{ steps.released.outputs.client_versions || 'd:current' }}
         run: |
           dart run tests/npe2e/bin/policy_tests.dart \
             --client-atsign "@denise" \
@@ -266,6 +292,7 @@ jobs:
             --test-run-id "$TEST_RUN_ID" \
             --test-timeout-seconds 480 \
             --daemon-versions "${{ matrix.daemon_versions }}" \
+            --client-versions "$CLIENT_VERSIONS" \
             --batch-size 2
 
       - name: Stop srvd relay
