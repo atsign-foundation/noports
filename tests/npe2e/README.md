@@ -143,6 +143,20 @@ same commit:
 
 Either clear both, or pass a fresh `--test-run-id`.
 
+## Running packs at the same time
+
+Each pack rebuilds its `current` images at setup and tags them
+`atsigncompany/noports_npe2e_<language>:current`, so a pack started from
+another checkout, or later, replaces the images a running pack uses. To run
+packs side by side, give each its own tag with `NPE2E_CURRENT_IMAGE_TAG`, which
+defaults to `current`:
+
+```
+NPE2E_CURRENT_IMAGE_TAG=run-a dart run tests/npe2e/bin/policy_tests.dart ...
+```
+
+Each run also needs its own `--test-run-id` and Atsigns.
+
 ## Shared keys on a fresh VE
 
 Before the pack starts any daemon or relay of its own, core and relay create
