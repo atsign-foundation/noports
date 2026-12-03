@@ -201,6 +201,10 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
   return true;
 }
 
+bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms) {
+  return now_ms - progress_ms > NOPORTS_POLICY_WAIT_MS || now_ms - started_ms > NOPORTS_POLICY_WAIT_CAP_MS;
+}
+
 static const char *const key_labels[] = {
     "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
 };
@@ -224,73 +228,64 @@ bool noports_device_has_own_namespace(const char *device_name) {
   return true;
 }
 
-int noports_device_namespace(char *out, size_t out_len, const char *device_name, const char *ns) {
-  if (device_name == NULL || ns == NULL) {
+bool noports_policy_names_device(const char *device_name, bool narrow_enrollment) {
+  return narrow_enrollment && noports_device_has_own_namespace(device_name);
+}
+
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+  if (device_name == NULL) {
     return -1;
   }
-  size_t needed = strlen(device_name) + 1 + strlen(ns);
+  if (!noports_policy_names_device(device_name, narrow_enrollment)) {
+    return snprintf(out, out_len, "sshnp");
+  }
+  size_t needed = strlen(device_name) + strlen(".sshnp");
   if (out != NULL && out_len > 0) {
     size_t o = 0;
     for (const char *p = device_name; *p != '\0' && o + 1 < out_len; p++) {
       out[o++] = (char)tolower((unsigned char)*p);
     }
-    if (o + 1 < out_len) {
-      out[o++] = '.';
-    }
-    for (const char *p = ns; *p != '\0' && o + 1 < out_len; p++) {
-      out[o++] = *p;
-    }
     out[o] = '\0';
+    snprintf(out + o, out_len - o, ".sshnp");
   }
   return (int)needed;
 }
 
-noports_policy_step noports_policy_step_at(int64_t started_ms, int64_t now_ms, bool may_ask_again) {
-  if (now_ms - started_ms >= NOPORTS_POLICY_WAIT_MS) {
-    return NOPORTS_POLICY_GIVE_UP;
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+  if (device_name == NULL) {
+    return -1;
   }
-  if (may_ask_again && now_ms - started_ms >= NOPORTS_POLICY_REASK_MS) {
-    return NOPORTS_POLICY_ASK_AGAIN;
-  }
-  return NOPORTS_POLICY_WAITING;
+  char ns[128];
+  noports_policy_ask_namespace(ns, sizeof(ns), device_name, narrow_enrollment);
+  const char *which = noports_policy_names_device(device_name, narrow_enrollment)
+                          ? "narrow, as narrow_enrollment sets"
+                      : noports_device_has_own_namespace(device_name)
+                          ? "taken as wide, as narrow_enrollment is not set"
+                          : "taken as wide, as its device name keeps the names every device shares";
+  return snprintf(out, out_len, "The enrollment is %s: policy checks ask under __rpcs.%s", which, ns);
+}
+
+int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent) {
+  return snprintf(out, out_len, sent ? "no answer came under __rpcs.%s" : "could not ask under __rpcs.%s", ns);
+}
+
+bool noports_policy_hint_narrow(const char *device_name, bool narrow_enrollment) {
+  return !narrow_enrollment && noports_device_has_own_namespace(device_name);
 }
 
 noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
-                                               uint32_t first_id, uint32_t second_id) {
+                                               uint32_t pending_id) {
   if (!noports_atsign_equals(from, policy_atsign)) {
     return NOPORTS_POLICY_ANSWER_NOT_POLICY;
   }
-  if (req_id == 0) {
-    return NOPORTS_POLICY_ANSWER_UNKNOWN_ID;
+  if (req_id == 0 || req_id != pending_id) {
+    return NOPORTS_POLICY_ANSWER_OTHER_ID;
   }
-  if (req_id == first_id) {
-    return NOPORTS_POLICY_ANSWER_FIRST;
-  }
-  if (req_id == second_id) {
-    return NOPORTS_POLICY_ANSWER_SECOND;
-  }
-  return NOPORTS_POLICY_ANSWER_UNKNOWN_ID;
+  return NOPORTS_POLICY_ANSWER_PENDING;
 }
 
-int noports_policy_give_up_reason(char *out, size_t out_len, const char *first_ns, const char *second_ns,
-                                  bool second_sent) {
-  if (first_ns == NULL) {
-    return -1;
-  }
-  if (second_ns == NULL) {
-    return snprintf(out, out_len, "no answer came under __rpcs.%s", first_ns);
-  }
-  if (!second_sent) {
-    return snprintf(out, out_len, "no answer came under __rpcs.%s, and it could not ask under __rpcs.%s", first_ns,
-                    second_ns);
-  }
-  return snprintf(out, out_len, "no answer came under __rpcs.%s, and none came under __rpcs.%s either", first_ns,
-                  second_ns);
-}
-
-bool noports_policy_resend_after_decrypt_failure(bool pending, bool asked_again, const char *from,
-                                                 const char *policy_atsign) {
-  return pending && !asked_again && noports_atsign_equals(from, policy_atsign);
+bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {
+  return pending && noports_atsign_equals(from, policy_atsign);
 }
 
 bool noports_reconnect_after_decrypt_failure(int64_t last_ms, int64_t now_ms) {

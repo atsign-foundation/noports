@@ -159,6 +159,10 @@ struct NoPortsConfig {
   // Refuse session requests not signed with the client's enrollment key, or
   // whose signature can't be checked
   bool     require_enrollment_signature;
+  // The device's enrollment holds only the device's own namespaces, so its
+  // policy checks ask under "<device_name>.sshnp"; leave false for an
+  // enrollment holding all of "sshnp"
+  bool     narrow_enrollment;
 
   // Keys – raw base64-encoded atKeys (loaded from SPIFFS/LittleFS or hardcoded)
   // See noports_keys.h for helpers to load from filesystem
@@ -194,6 +198,7 @@ inline void noports_config_init(NoPortsConfig *cfg) {
   cfg->permitopen_count = 0;
   cfg->client_key_check_secs = 10;
   cfg->require_enrollment_signature = false;
+  cfg->narrow_enrollment = false;
   cfg->on_tunnel_open  = NULL;
   cfg->on_tunnel_close = NULL;
   cfg->on_ping         = NULL;

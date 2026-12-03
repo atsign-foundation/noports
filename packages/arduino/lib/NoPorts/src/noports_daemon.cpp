@@ -139,7 +139,7 @@ NoPortsDaemon::NoPortsDaemon()
   memset(_client_keys, 0, sizeof(_client_keys));
   _last_key_check_ms = 0;
   memset(&_policy_pending, 0, sizeof(_policy_pending));
-  _policy_device_ns = nullptr;
+  _policy_ns = nullptr;
   noports_policy_cooldown_init(&_policy_cooldown);
   memset(&_policy_decisions, 0, sizeof(_policy_decisions));
 }
@@ -203,8 +203,8 @@ void NoPortsDaemon::_freeResources() {
     _monitor_regex = nullptr;
   }
   noports_policy_cache_free(&_policy_decisions);
-  free(_policy_device_ns);
-  _policy_device_ns = nullptr;
+  free(_policy_ns);
+  _policy_ns = nullptr;
   // enrollment_id is strdup'd in begin() — free our copy
   if (_config.enrollment_id) {
     free((void *)_config.enrollment_id);
@@ -310,15 +310,15 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
     _state = DAEMON_ERROR;
     return false;
   }
-  if (noports_device_has_own_namespace(_config.device_name)) {
-    const int ns_len = noports_device_namespace(nullptr, 0, _config.device_name, NOPORTS_NS);
-    _policy_device_ns = (char *)malloc((size_t)ns_len + 1);
-    if (!_policy_device_ns) {
-      _setError("Out of memory for the device's namespace");
+  {
+    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name, _config.narrow_enrollment);
+    _policy_ns = (char *)malloc((size_t)ns_len + 1);
+    if (!_policy_ns) {
+      _setError("Out of memory for the policy namespace");
       _state = DAEMON_ERROR;
       return false;
     }
-    noports_device_namespace(_policy_device_ns, (size_t)ns_len + 1, _config.device_name, NOPORTS_NS);
+    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name, _config.narrow_enrollment);
   }
   if (!_config.pkam_private_key_base64 ||
       !_config.encrypt_private_key_base64 ||
@@ -333,13 +333,9 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
     NOPORTS_LOGI(TAG, "Verbose mode enabled");
   }
   if (_config.policy_atsign && _config.policy_atsign[0] != '\0') {
-    if (_policy_device_ns) {
-      NOPORTS_LOGI(TAG, "Policy checks ask under __rpcs.%s, then under __rpcs.%s after %d s with no decision",
-                   _policy_device_ns, NOPORTS_NS, NOPORTS_POLICY_REASK_MS / 1000);
-    } else {
-      NOPORTS_LOGI(TAG, "Policy checks ask only under __rpcs.%s: device name %s can't name its own namespace",
-                   NOPORTS_NS, _config.device_name);
-    }
+    char names[256];
+    noports_policy_names_line(names, sizeof(names), _config.device_name, _config.narrow_enrollment);
+    NOPORTS_LOGI(TAG, "%s", names);
   }
 
   // ---- Setup root host/port ----
@@ -597,18 +593,27 @@ void NoPortsDaemon::loop() {
   _cleanupFinishedRelays();
   _checkClientKeys();
 
-  if (_policy_pending.in_use) {
-    switch (noports_policy_step_at(_policy_pending.started_at_ms, _now_ms(),
-                                   _policy_device_ns != nullptr && !_policy_pending.asked_again)) {
-      case NOPORTS_POLICY_GIVE_UP:
-        _givePolicyUp();
-        break;
-      case NOPORTS_POLICY_ASK_AGAIN:
-        _askPolicyAgain();
-        break;
-      case NOPORTS_POLICY_WAITING:
-        break;
+  // Policy RPC timeout: if we sent an auth-check request and got no response
+  // within the timeout window, clean up the pending slot so the next request
+  // is not blocked indefinitely.
+  if (_policy_pending.in_use &&
+      noports_policy_wait_over(_policy_pending.started_at_ms,
+                               _policy_pending.progress_at_ms, _now_ms())) {
+    char reason[96];
+    noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, true);
+    NOPORTS_LOGW(TAG, "Policy RPC: %s — refusing %s (reqId=%lu)", reason,
+                 _policy_pending.requesting_atsign, (unsigned long)_policy_pending.req_id);
+    _cachePolicyDecision(_policy_pending.requesting_atsign, false, nullptr, 0);
+    if (_policy_pending.type == NOPORTS_POLICY_NPT && _policy_pending.envelope) {
+      cJSON *env_j  = (cJSON *)_policy_pending.envelope;
+      cJSON *env_pl = cJSON_GetObjectItem(env_j, "payload");
+      const char *sid = env_pl
+          ? cJSON_GetStringValue(cJSON_GetObjectItem(env_pl, "sessionId"))
+          : nullptr;
+      _sendNptError(_policy_pending.requesting_atsign, sid,
+                    "Policy server did not respond in time");
     }
+    _cleanupPolicyPending();
   }
 
   _logHealth();
@@ -1236,9 +1241,8 @@ void NoPortsDaemon::_handleNotification(void *msg) {
       message->notification->key &&
       (atclient_rpc_is_response_key(message->notification->key,
                                     NOPORTS_NS, NOPORTS_POLICY_DOMAIN_NS) ||
-       (_policy_device_ns &&
-        atclient_rpc_is_response_key(message->notification->key,
-                                     _policy_device_ns, NOPORTS_POLICY_DOMAIN_NS)))) {
+       (_policy_ns && atclient_rpc_is_response_key(message->notification->key,
+                                                   _policy_ns, NOPORTS_POLICY_DOMAIN_NS)))) {
     // SECURITY: only the configured policy atSign may answer auth-check RPCs.
     // atclient_rpc_is_response_key matches on the namespace pattern ONLY — it
     // does not bind the response to a sender.  The reqId is a predictable
@@ -1451,15 +1455,14 @@ void NoPortsDaemon::_handlePing(void *msg) {
     }
     _policy_pending.in_use          = true;
     _policy_pending.type            = NOPORTS_POLICY_PING;
-    _policy_pending.first_req_id    = _next_policy_req_id();
-    _policy_pending.second_req_id   = 0;
-    _policy_pending.asked_again     = false;
+    _policy_pending.req_id          = _next_policy_req_id();
     _policy_pending.started_at_ms   = _now_ms();
+    _policy_pending.progress_at_ms  = _policy_pending.started_at_ms;
     _policy_pending.envelope        = nullptr;
     strncpy(_policy_pending.requesting_atsign, from,
             sizeof(_policy_pending.requesting_atsign) - 1);
     _policy_pending.requesting_atsign[sizeof(_policy_pending.requesting_atsign) - 1] = '\0';
-    _startPolicyCheck(from);
+    _sendPolicyRpcRequest(from);
     return;
   }
 
@@ -1577,15 +1580,14 @@ void NoPortsDaemon::_handleNptRequest(void *msg) {
     }
     _policy_pending.in_use          = true;
     _policy_pending.type            = NOPORTS_POLICY_NPT;
-    _policy_pending.first_req_id    = _next_policy_req_id();
-    _policy_pending.second_req_id   = 0;
-    _policy_pending.asked_again     = false;
+    _policy_pending.req_id          = _next_policy_req_id();
     _policy_pending.started_at_ms   = _now_ms();
+    _policy_pending.progress_at_ms  = _policy_pending.started_at_ms;
     _policy_pending.envelope        = envelope;  // ownership transferred
     strncpy(_policy_pending.requesting_atsign, requesting_atsign,
             sizeof(_policy_pending.requesting_atsign) - 1);
     _policy_pending.requesting_atsign[sizeof(_policy_pending.requesting_atsign) - 1] = '\0';
-    _startPolicyCheck(requesting_atsign);
+    _sendPolicyRpcRequest(requesting_atsign);
     return;
   }
 
@@ -1709,63 +1711,20 @@ void NoPortsDaemon::_handleDecryptFailure(void *msg) {
     _decrypt_reconnect_at_ms = _now_ms();
     _reconnectWorker();
   }
-  if (noports_policy_resend_after_decrypt_failure(_policy_pending.in_use, _policy_pending.asked_again, from,
+  if (noports_policy_resend_after_decrypt_failure(_policy_pending.in_use, from,
                                                   _config.policy_atsign)) {
     // NOTE @policy answers each request id once, so a re-send needs a fresh one
-    const char *ns = _policy_device_ns ? _policy_device_ns : NOPORTS_NS;
-    const uint32_t req_id = _next_policy_req_id();
-    NOPORTS_LOGI(TAG, "Policy RPC: re-sending the ask under __rpcs.%s (reqId=%lu)", ns,
-                 (unsigned long)req_id);
-    if (_sendPolicyAsk(_policy_pending.requesting_atsign, ns, req_id)) {
-      _policy_pending.first_req_id = req_id;
-    }
+    _policy_pending.req_id = _next_policy_req_id();
+    NOPORTS_LOGI(TAG, "Policy RPC: re-sending request (reqId=%lu)",
+                 (unsigned long)_policy_pending.req_id);
+    _policy_pending.progress_at_ms = _now_ms();
+    _sendPolicyRpcRequest(_policy_pending.requesting_atsign);
   }
 }
 
-void NoPortsDaemon::_startPolicyCheck(const char *client_atsign) {
-  const char *ns = _policy_device_ns ? _policy_device_ns : NOPORTS_NS;
-  if (!_sendPolicyAsk(client_atsign, ns, _policy_pending.first_req_id)) {
-    NOPORTS_LOGE(TAG, "Policy RPC: could not ask under __rpcs.%s — cancelling check", ns);
-    _cleanupPolicyPending();
-  }
-}
-
-void NoPortsDaemon::_askPolicyAgain() {
-  _policy_pending.asked_again = true;
-  NOPORTS_LOGW(TAG, "Policy RPC: no decision has come under __rpcs.%s for %s",
-               _policy_device_ns, _policy_pending.requesting_atsign);
-  const uint32_t req_id = _next_policy_req_id();
-  if (_sendPolicyAsk(_policy_pending.requesting_atsign, NOPORTS_NS, req_id)) {
-    _policy_pending.second_req_id = req_id;
-    NOPORTS_LOGI(TAG, "Policy RPC: asked again under __rpcs.%s (reqId=%lu)", NOPORTS_NS,
-                 (unsigned long)req_id);
-  } else {
-    NOPORTS_LOGW(TAG, "Policy RPC: could not ask under __rpcs.%s; still waiting under __rpcs.%s",
-                 NOPORTS_NS, _policy_device_ns);
-  }
-}
-
-void NoPortsDaemon::_givePolicyUp() {
-  char reason[256];
-  noports_policy_give_up_reason(reason, sizeof(reason), _policy_device_ns ? _policy_device_ns : NOPORTS_NS,
-                                _policy_pending.asked_again ? NOPORTS_NS : nullptr,
-                                _policy_pending.second_req_id != 0);
-  NOPORTS_LOGW(TAG, "Policy RPC: refusing %s: %s", _policy_pending.requesting_atsign, reason);
-  _cachePolicyDecision(_policy_pending.requesting_atsign, false, nullptr, 0);
-  if (_policy_pending.type == NOPORTS_POLICY_NPT && _policy_pending.envelope) {
-    cJSON *env_j  = (cJSON *)_policy_pending.envelope;
-    cJSON *env_pl = cJSON_GetObjectItem(env_j, "payload");
-    const char *sid = env_pl
-        ? cJSON_GetStringValue(cJSON_GetObjectItem(env_pl, "sessionId"))
-        : nullptr;
-    _sendNptError(_policy_pending.requesting_atsign, sid,
-                  "Policy server did not respond in time");
-  }
-  _cleanupPolicyPending();
-}
-
-bool NoPortsDaemon::_sendPolicyAsk(const char *client_atsign, const char *ns, uint32_t req_id) {
+void NoPortsDaemon::_sendPolicyRpcRequest(const char *client_atsign) {
   atclient *worker = (atclient *)_worker_ctx;
+  uint32_t req_id  = _policy_pending.req_id;
 
   // Build the NoPorts-specific NPAAuthCheckRequest payload JSON.
   // atclient_rpc_send_request wraps it in the AtRpcReq envelope:
@@ -1780,16 +1739,17 @@ bool NoPortsDaemon::_sendPolicyAsk(const char *client_atsign, const char *ns, ui
 
   if (!payload_json) {
     NOPORTS_LOGE(TAG, "Policy RPC: OOM building payload JSON");
-    return false;
+    _cleanupPolicyPending();
+    return;
   }
 
   NOPORTS_LOGI(TAG, "Policy RPC: requesting auth for %s from %s under __rpcs.%s (reqId=%lu)",
-               client_atsign, _config.policy_atsign, ns, (unsigned long)req_id);
+               client_atsign, _config.policy_atsign, _policy_ns, (unsigned long)req_id);
 
   int res = atclient_rpc_send_request(worker,
                                        _config.atsign,
                                        _config.policy_atsign,
-                                       ns,
+                                       _policy_ns,
                                        NOPORTS_POLICY_DOMAIN_NS,
                                        req_id,
                                        payload_json,
@@ -1797,10 +1757,14 @@ bool NoPortsDaemon::_sendPolicyAsk(const char *client_atsign, const char *ns, ui
   free(payload_json);
 
   if (res != 0) {
-    NOPORTS_LOGE(TAG, "Policy RPC: send under __rpcs.%s failed (%d)", ns, res);
-    return false;
+    char reason[96];
+    noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, false);
+    NOPORTS_LOGE(TAG, "Policy RPC: %s (%d) — cancelling the check for %s", reason, res, client_atsign);
+    if (noports_policy_hint_narrow(_config.device_name, _config.narrow_enrollment)) {
+      NOPORTS_LOGW(TAG, "%s", NOPORTS_POLICY_NARROW_HINT);
+    }
+    _cleanupPolicyPending();
   }
-  return true;
 }
 
 void NoPortsDaemon::_handlePolicyResponse(void *msg) {
@@ -1823,12 +1787,11 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
                (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
                message->notification->from ? message->notification->from : "?");
 
-  // NOTE an answer counts only from the policy atSign, and for one of the
-  // check's two request ids
-  const noports_policy_answer answer = noports_policy_answer_of(
-      message->notification->from, _config.policy_atsign, rpc_resp.req_id,
-      _policy_pending.in_use ? _policy_pending.first_req_id : 0,
-      _policy_pending.in_use ? _policy_pending.second_req_id : 0);
+  // NOTE an answer counts only from the policy atSign, and for the pending
+  // check's request id
+  const noports_policy_answer answer =
+      noports_policy_answer_of(message->notification->from, _config.policy_atsign, rpc_resp.req_id,
+                               _policy_pending.in_use ? _policy_pending.req_id : 0);
   if (answer == NOPORTS_POLICY_ANSWER_NOT_POLICY) {
     NOPORTS_LOGW(TAG, "Policy RPC: response from non-policy atSign '%s' — ignoring",
                  message->notification->from ? message->notification->from : "null");
@@ -1839,21 +1802,18 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
                  (unsigned long)rpc_resp.req_id);
     return;
   }
-  if (answer == NOPORTS_POLICY_ANSWER_UNKNOWN_ID) {
-    NOPORTS_LOGW(TAG, "Policy RPC: reqId %lu is neither of the check's asks (%lu, %lu) — ignoring",
-                 (unsigned long)rpc_resp.req_id, (unsigned long)_policy_pending.first_req_id,
-                 (unsigned long)_policy_pending.second_req_id);
+  if (answer != NOPORTS_POLICY_ANSWER_PENDING) {
+    NOPORTS_LOGW(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
+                 (unsigned long)_policy_pending.req_id, (unsigned long)rpc_resp.req_id);
     return;
   }
-  const char *answered_ns = answer == NOPORTS_POLICY_ANSWER_SECOND || !_policy_device_ns
-                                ? NOPORTS_NS
-                                : _policy_device_ns;
 
+  // ACK = server received the request; reset timeout and wait for the decision.
   if (rpc_resp.resp_type == ATCLIENT_RPC_RESP_ACK) {
-    NOPORTS_LOGI(TAG, "Policy RPC: ack under __rpcs.%s — waiting for a decision", answered_ns);
+    NOPORTS_LOGI(TAG, "Policy RPC: ack received — waiting for decision");
+    _policy_pending.progress_at_ms = _now_ms();
     return;
   }
-  NOPORTS_LOGI(TAG, "Policy RPC: answer under __rpcs.%s decides the check", answered_ns);
 
   // Any other type (success / error / nack) finalises the check.
   bool authorized = false;

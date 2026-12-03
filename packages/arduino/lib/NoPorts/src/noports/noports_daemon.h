@@ -57,17 +57,15 @@ enum NoPortsPolicyPendingType {
  * @brief Holds the state of a single in-flight policy authorisation check.
  *
  * Only one check can be outstanding at a time on the ESP32.
- * The asks are sent via the worker; the answers arrive on the monitor
- * (key pattern: @device:<type>.<reqId>.auth_checks.__rpcs.<ns>@policy_atsign,
- * <ns> being <device>.sshnp or sshnp).
+ * The request is sent via the worker; the response arrives on the monitor
+ * (key pattern: @device:<type>.<reqId>.auth_checks.__rpcs.sshnp@policy_atsign).
  */
 struct NoPortsPolicyPending {
   bool                     in_use;
   NoPortsPolicyPendingType type;
-  uint32_t                 first_req_id;
-  uint32_t                 second_req_id;   ///< 0 until the second ask is sent
-  bool                     asked_again;     ///< the second ask was due and tried
-  int64_t                  started_at_ms;   ///< when the first ask was sent
+  uint32_t                 req_id;
+  int64_t                  started_at_ms;   ///< when the check was first sent
+  int64_t                  progress_at_ms;  ///< when it was last sent or acknowledged
   char                     requesting_atsign[64];
   void                    *envelope;   ///< cJSON* for NPT, nullptr for ping
 };
@@ -276,9 +274,9 @@ private:
 
   // Policy-service RPC — single in-flight pending slot
   NoPortsPolicyPending _policy_pending;
-  // <device>.sshnp, the first ask's namespace; nullptr when the device name
-  // may not name its own namespace, and the one ask goes under sshnp
-  char *_policy_device_ns;
+  // The namespace policy checks ask under, as noports_policy_ask_namespace
+  // names it
+  char *_policy_ns;
 
   // Per-sender cooldown table (LRU) used to throttle requests.
   // Ping and NPT are tracked separately so the normal client sequence
@@ -308,16 +306,10 @@ private:
   bool _isManagerAtsign(const char *atsign);
 
   // Policy-service RPC helpers
-  // Sends the first ask of the check _policy_pending holds, under the device's
-  // namespace when it has one, else sshnp; cancels the check when the ask
-  // can't be sent. The answer arrives on the monitor.
-  void _startPolicyCheck(const char *client_atsign);
-  // Sends one ask under base namespace |ns|; returns whether it was sent.
-  bool _sendPolicyAsk(const char *client_atsign, const char *ns, uint32_t req_id);
-  // Sends the second ask, under sshnp, once; a failed send leaves the first live.
-  void _askPolicyAgain();
-  // Refuses the pending check's client and remembers the refusal.
-  void _givePolicyUp();
+  // Called when policy_atsign is configured: sends auth-check RPC via worker,
+  // saves context in _policy_pending, and defers processing until the response
+  // notification arrives on the monitor.
+  void _sendPolicyRpcRequest(const char *client_atsign);
   void _handlePolicyResponse(void *message);
   void _handleDecryptFailure(void *message); // atclient_monitor_message*
   void _cleanupPolicyPending();

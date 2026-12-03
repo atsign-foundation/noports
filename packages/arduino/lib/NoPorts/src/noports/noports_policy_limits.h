@@ -21,10 +21,9 @@ extern "C" {
 #define NOPORTS_POLICY_COOLDOWN_SLOTS 8
 #define NOPORTS_POLICY_COOLDOWN_MS 2000
 
-// How long after its first ask a policy check with no decision asks again,
-// and gives up
-#define NOPORTS_POLICY_REASK_MS 5000
-#define NOPORTS_POLICY_WAIT_MS 15000
+// How long one policy check may wait without progress, and in all
+#define NOPORTS_POLICY_WAIT_MS 10000
+#define NOPORTS_POLICY_WAIT_CAP_MS 30000
 
 // Longest atSign, and the buffer holding one in canonical form
 #define NOPORTS_ATSIGN_MAX_LEN 55
@@ -132,6 +131,13 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
                                     noports_policy_check_kind kind, int64_t now_ms);
 
 /**
+ * @brief Whether a policy check started at started_ms, whose last progress was
+ * at progress_ms, has waited long enough at now_ms: NOPORTS_POLICY_WAIT_MS
+ * after its last progress, or NOPORTS_POLICY_WAIT_CAP_MS after it started.
+ */
+bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms);
+
+/**
  * @brief Whether device_name may name its own namespace, "<device>.sshnp":
  * false when, lower-cased, it holds a '.', starts with "__", or is one of
  * policy, __rpcs, logging, relays, session_mutexes, profiles, cached_pks,
@@ -140,60 +146,68 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
 bool noports_device_has_own_namespace(const char *device_name);
 
 /**
- * @brief Write "<device_name>.<ns>" to out, snprintf-style, with device_name
- * lower-cased.
- *
- * @return int the length needed without its NUL, or -1 when device_name or ns
- * is NULL
+ * @brief Whether a daemon for device_name asks its policy checks under its
+ * device's namespace: only when narrow_enrollment is set and the name may
+ * name its own namespace.
  */
-int noports_device_namespace(char *out, size_t out_len, const char *device_name, const char *ns);
-
-typedef enum {
-  NOPORTS_POLICY_WAITING = 0,
-  NOPORTS_POLICY_ASK_AGAIN = 1,
-  NOPORTS_POLICY_GIVE_UP = 2,
-} noports_policy_step;
+bool noports_policy_names_device(const char *device_name, bool narrow_enrollment);
 
 /**
- * @brief What a policy check first asked at started_ms does at now_ms: gives
- * up from NOPORTS_POLICY_WAIT_MS on; otherwise asks again from
- * NOPORTS_POLICY_REASK_MS on, when may_ask_again; otherwise waits.
+ * @brief Write the namespace a daemon for device_name asks its policy checks
+ * under to out, snprintf-style: "<device_name>.sshnp", lower-cased, when
+ * noports_policy_names_device, else "sshnp".
+ *
+ * @return int the length needed without its NUL, or -1 when device_name is
+ * NULL
  */
-noports_policy_step noports_policy_step_at(int64_t started_ms, int64_t now_ms, bool may_ask_again);
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment);
+
+/**
+ * @brief Write the line a daemon logs at start, saying whether it takes its
+ * enrollment as narrow or wide and where its policy checks ask, to out,
+ * snprintf-style.
+ *
+ * @return int the length needed without its NUL, or -1 when device_name is
+ * NULL
+ */
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment);
+
+/**
+ * @brief Write why a policy check refused its client to out, snprintf-style:
+ * no answer came under "__rpcs.<ns>" when sent, else it could not ask there.
+ */
+int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent);
+
+// Logged when an ask that a narrow enrollment could not write is not sent
+#define NOPORTS_POLICY_NARROW_HINT                                                                                    \
+  "If this device's enrollment has access only to its own namespaces, set narrow_enrollment in its configuration"
+
+/**
+ * @brief Whether a daemon whose ask could not be sent logs
+ * NOPORTS_POLICY_NARROW_HINT: only when setting narrow_enrollment would
+ * change where it asks.
+ */
+bool noports_policy_hint_narrow(const char *device_name, bool narrow_enrollment);
 
 typedef enum {
   NOPORTS_POLICY_ANSWER_NOT_POLICY = 0,
-  NOPORTS_POLICY_ANSWER_UNKNOWN_ID = 1,
-  NOPORTS_POLICY_ANSWER_FIRST = 2,
-  NOPORTS_POLICY_ANSWER_SECOND = 3,
+  NOPORTS_POLICY_ANSWER_OTHER_ID = 1,
+  NOPORTS_POLICY_ANSWER_PENDING = 2,
 } noports_policy_answer;
 
 /**
- * @brief Which of a policy check's asks an answer from `from` naming req_id
- * answers. first_id and second_id are the asks' request ids, 0 for an ask not
- * sent; a req_id of 0 answers neither.
+ * @brief Whether an answer from `from` naming req_id answers the pending
+ * check, whose request id is pending_id, 0 when none is pending.
  */
 noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
-                                               uint32_t first_id, uint32_t second_id);
-
-/**
- * @brief Write why a policy check gave up to out, snprintf-style: no answer
- * came under "__rpcs.<first_ns>"; when second_ns is not NULL, also that the
- * daemon could not ask under "__rpcs.<second_ns>" or, when second_sent, that
- * no answer came there either.
- *
- * @return int the length needed without its NUL, or -1 when first_ns is NULL
- */
-int noports_policy_give_up_reason(char *out, size_t out_len, const char *first_ns, const char *second_ns,
-                                  bool second_sent);
+                                               uint32_t pending_id);
 
 /**
  * @brief Whether a notification from `from` that couldn't be decrypted should
- * have the pending policy check's first ask sent again: only when one is
- * pending, it has not yet asked again, and `from` is the policy atSign.
+ * have the pending policy check sent again: only when one is pending and
+ * `from` is the policy atSign.
  */
-bool noports_policy_resend_after_decrypt_failure(bool pending, bool asked_again, const char *from,
-                                                 const char *policy_atsign);
+bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign);
 
 // How long after reconnecting the worker for a decrypt failure before another
 // decrypt failure may reconnect it again
