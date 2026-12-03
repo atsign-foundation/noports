@@ -1,0 +1,426 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_version.dart';
+import 'package:npe2e/relay_tests/isolation.dart';
+import 'package:npe2e/relay_tests/pq_keys.dart';
+import 'package:npe2e/relay_tests/relay_scenarios.dart';
+import 'package:npe2e/relay_tests/relay_session_checks.dart';
+import 'package:npe2e/relay_tests/relay_tests_test_result.dart';
+import 'package:npe2e/test_result.dart';
+import 'package:test/test.dart';
+
+/// Every scenario title in [feature], each outline expanded once per row of
+/// its examples.
+Set<String> scenarioTitles(String feature) {
+  final List<String> lines = LineSplitter.split(feature).toList();
+  final Set<String> titles = {};
+  for (int i = 0; i < lines.length; i++) {
+    final RegExpMatch? m = RegExp(
+      r'^\s*Scenario( Outline)?: (.*)$',
+    ).firstMatch(lines[i]);
+    if (m == null) continue;
+    final String title = m.group(2)!;
+    if (m.group(1) == null) {
+      titles.add(title);
+      continue;
+    }
+    int j = i + 1;
+    while (!lines[j].trim().startsWith('Examples:')) {
+      j++;
+    }
+    List<String> cells(String row) =>
+        row.trim().split('|').map((c) => c.trim()).toList()
+          ..removeAt(0)
+          ..removeLast();
+    final List<String> header = cells(lines[j + 1]);
+    for (
+      int k = j + 2;
+      k < lines.length && lines[k].trim().startsWith('|');
+      k++
+    ) {
+      String expanded = title;
+      final List<String> row = cells(lines[k]);
+      for (int c = 0; c < header.length; c++) {
+        expanded = expanded.replaceAll('<${header[c]}>', row[c]);
+      }
+      titles.add(expanded);
+    }
+  }
+  return titles;
+}
+
+const String sessionId = '0b9f4c52-3a5e-4d61-9c7e-2f1d8a6b4e30';
+
+void main() {
+  group('scenario titles', () {
+    final Set<String> titles = scenarioTitles(
+      File('../../features/srvd/production_relay.feature').readAsStringSync(),
+    );
+
+    test('the feature file is read', () {
+      expect(titles, contains(productionRelayControlTitle));
+      expect(titles.length, greaterThanOrEqualTo(15));
+    });
+
+    test(
+      'every title the pack gives a test is a scenario\'s, word for word',
+      () {
+        final List<String> packTitles = [
+          for (final RelayMode mode in RelayMode.values) ...[
+            productionRelayDartTitle(mode),
+            branchRelayEarlierTitle(mode),
+          ],
+          productionRelayCTitle(RelayMode.defaultNormal),
+          productionRelayCTitle(RelayMode.escrNormal),
+          productionRelaySshnpTitle,
+          productionRelayReleasedDaemonTitle,
+          productionRelayReleasedClientTitle,
+          productionRelayControlTitle,
+          branchRelayMixedTitle('branch', 'earlier'),
+          branchRelayMixedTitle('earlier', 'branch'),
+          branchRelayMixedTitle('branch', 'branch'),
+          branchRelayRefuses443Title,
+          for (final String relay in ['production', 'branch'])
+            for (final RelayMode mode in [
+              RelayMode.escrNormal,
+              RelayMode.escr443,
+            ])
+              pqActiveTitle(relay, mode),
+          productionRelayIsolationTitle,
+        ];
+        for (final String title in packTitles) {
+          expect(titles, contains(title), reason: title);
+        }
+      },
+    );
+
+    test('a branch relay matrix cell takes scenario 7, 8 or 9\'s title', () {
+      String? title(bool c, bool d, bool r, RelayMode? mode) =>
+          branchRelayMatrixTitle(
+            clientIsBranch: c,
+            daemonIsBranch: d,
+            relayIsBranch: r,
+            mode: mode,
+          );
+
+      expect(
+        title(false, false, true, RelayMode.escr443),
+        branchRelayEarlierTitle(RelayMode.escr443),
+      );
+      expect(
+        title(true, false, true, RelayMode.defaultNormal),
+        branchRelayMixedTitle('branch', 'earlier'),
+      );
+      expect(title(true, true, true, null), branchRelayRefuses443Title);
+      expect(title(false, true, true, null), isNull);
+      expect(title(true, true, false, RelayMode.defaultNormal), isNull);
+    });
+  });
+
+  group(productionRelayControlTitle, () {
+    test('the job\'s report names the client, daemon and relay build of '
+        'every result', () {
+      final NoPortsVersion released = NoPortsVersion(
+        language: Language.dart,
+        version: 'v5.18.2',
+      );
+      final RelayTestResult result = RelayTestResult(
+        testName: productionRelayControlTitle,
+        clientBuild: buildName(released, released),
+        daemonBuild: buildName(
+          NoPortsVersion(language: Language.c, version: 'current'),
+          released,
+        ),
+        relayBuild: 'production atsigncompany/srvd@sha256:fc43',
+        caseName: 'normal_to_normal',
+        clientMode: 'payload',
+        relayMode: 'normal',
+        expectedSuccess: true,
+        status: TestStatus.failed,
+        exitCode: 1,
+      );
+
+      expect(result.extra, contains('client: released d:v5.18.2'));
+      expect(result.extra, contains('daemon: branch c:current'));
+      expect(
+        result.extra,
+        contains('relay: production atsigncompany/srvd@sha256:fc43'),
+      );
+      expect(
+        buildName(
+          NoPortsVersion(language: Language.dart, version: 'v5.13.0'),
+          released,
+        ),
+        'earlier d:v5.13.0',
+      );
+    });
+  });
+
+  group('the relay\'s log of a session', () {
+    const String relayLog =
+        'INFO|srvd |New session request $sessionId for @alice to @bob\n'
+        'INFO|RelayAuthVerifierAuto ($sessionId sideA) |Auto-detected ESCR; '
+        'verification success\n'
+        'INFO|RelayAuthVerifierESCR ($sessionId sideB) |Verification success\n';
+
+    test('the client\'s log names the session it connected', () {
+      expect(
+        connectedSessionId(
+          'INFO|SshnpdChannel |Session $sessionId connected successfully',
+        ),
+        sessionId,
+      );
+      expect(connectedSessionId('Session $sessionId timed out'), isNull);
+    });
+
+    test('a port request is the relay\'s, for that session', () {
+      expect(relayRecordsPortRequest(relayLog, sessionId), isTrue);
+      expect(
+        relayRecordsPortRequest(
+          'New session request params: {sessionId: $sessionId, atSignA: @alice}',
+          sessionId,
+        ),
+        isTrue,
+      );
+      expect(
+        relayRecordsPortRequest(
+          relayLog,
+          'aaaaaaaa-3a5e-4d61-9c7e-2f1d8a6b4e30',
+        ),
+        isFalse,
+      );
+    });
+
+    test('ESCR is verified for each side on two ports, and on port 443', () {
+      expect(
+        escrVerifiedSides(
+          relayLog,
+          sessionId: sessionId,
+          atSignA: '@alice',
+          atSignB: '@bob',
+        ),
+        {'A', 'B'},
+      );
+      expect(
+        escrVerifiedSides(
+          'RelayAuthVerifierAuto ($sessionId sideA) |Auto-detected LEGACY; '
+          'verification success\n'
+          'RelayAuthVerifierESCR ($sessionId sideB) |Verification success\n',
+          sessionId: sessionId,
+          atSignA: '@alice',
+          atSignB: '@bob',
+        ),
+        {'B'},
+      );
+      expect(
+        escrVerifiedSides(
+          'Authenticated socket connection verified for @bob in session '
+          '$sessionId\n',
+          sessionId: sessionId,
+          atSignA: '@alice',
+          atSignB: '@bob',
+        ),
+        {'B'},
+      );
+    });
+  });
+
+  group(branchRelayRefuses443Title, () {
+    String stdout(String output, int code) =>
+        '$nptOutputBegins\n$output\n$nptOutputEnds\n$nptExitCodePrefix$code\n';
+    const String refused = 'SEVERE|srvd |$relayRefuses443\n';
+
+    test('npt exits non-zero on its own, with no port, and the relay says '
+        'why', () {
+      expect(
+        refusalFailure(
+          containerExitCode: 1,
+          clientStdout: stdout('', 1),
+          relayLog: refused,
+        ),
+        isNull,
+      );
+    });
+
+    test('npt reaching its time limit is not a refusal', () {
+      expect(
+        refusalFailure(
+          containerExitCode: 124,
+          clientStdout: '',
+          relayLog: refused,
+        ),
+        'npt did not exit before its time limit',
+      );
+    });
+
+    test('a local port printed is not a refusal', () {
+      expect(
+        refusalFailure(
+          containerExitCode: 0,
+          clientStdout: stdout('51234', 0),
+          relayLog: refused,
+        ),
+        'npt exited 0',
+      );
+      expect(
+        refusalFailure(
+          containerExitCode: 1,
+          clientStdout: stdout('51234', 1),
+          relayLog: refused,
+        ),
+        'npt printed a local port',
+      );
+    });
+
+    test('a failure the relay does not explain is not a refusal', () {
+      expect(
+        refusalFailure(
+          containerExitCode: 1,
+          clientStdout: stdout('', 1),
+          relayLog: 'INFO|srvd |monitor started\n',
+        ),
+        'the relay\'s log does not say "$relayRefuses443"',
+      );
+    });
+  });
+
+  group(productionRelayIsolationTitle, () {
+    const String root = 'vip.ve.atsign.zone:12000';
+    const Set<String> run = {'@alice', '@bob', '@relayp'};
+    const List<String> relay = [
+      '-a',
+      '@relayp',
+      '-k',
+      '/atsign/.atsign/keys/@relayp.npe2e_relay.r1234567.atKeys',
+      '--root-domain',
+      root,
+      '--ip',
+      'relay_x',
+      '-v',
+    ];
+
+    test('the production relay is given the run\'s atDirectory, relay atSign '
+        'and keys', () {
+      expect(
+        isolationViolations(relay, rootDomain: root, runAtsigns: run),
+        isEmpty,
+      );
+      expect(
+        productionRelayViolations(
+          relay,
+          rootDomain: root,
+          relayAtsign: '@relayp',
+          keyfileName: '@relayp.npe2e_relay.r1234567.atKeys',
+        ),
+        isEmpty,
+      );
+      expect(
+        productionRelayViolations(
+          relay.sublist(0, 4),
+          rootDomain: root,
+          relayAtsign: '@relayp',
+          keyfileName: '@relayp.npe2e_relay.r1234567.atKeys',
+        ),
+        ['it is not given --root-domain $root (given none)'],
+      );
+    });
+
+    test('no container is given the production atDirectory or another '
+        'atSign', () {
+      expect(
+        isolationViolations(
+          [
+            '/bin/bash',
+            '-c',
+            "npt -f '@alice' -t @bob --root-domain root.atsign.org",
+          ],
+          rootDomain: root,
+          runAtsigns: run,
+        ),
+        [
+          'it is given root.atsign.org',
+          'it is given the atDirectory root.atsign.org, not $root',
+        ],
+      );
+      expect(
+        isolationViolations(
+          ['/bin/bash', '-c', "npt -f '@alice' -t @bob -r '@relay_prod'"],
+          rootDomain: root,
+          runAtsigns: run,
+        ),
+        ['it is given @relay_prod, which is not one of the run\'s atSigns'],
+      );
+      expect(
+        isolationViolations(
+          ['ssh', 'atsign@localhost'],
+          rootDomain: root,
+          runAtsigns: run,
+        ),
+        isEmpty,
+      );
+      expect(isProductionAtDirectory('Root.AtSign.org:64'), isTrue);
+    });
+  });
+
+  group('pqActive keys', () {
+    final String publicKey = base64.encode(List.filled(1952, 7));
+    Map<String, Object?> keyfile({String status = 'active'}) => {
+      'enrollmentId': 'e1',
+      'enrollments': [
+        {
+          'enrollmentId': 'e1',
+          'keys': [
+            {
+              'keyId': 'sign:mldsa65:1',
+              'material': [
+                {
+                  'role': 'privateSigning',
+                  'algorithm': 'mldsa65',
+                  'status': status,
+                  'bytes': 'cHJpdmF0ZQ==',
+                },
+                {
+                  'role': 'publicVerification',
+                  'algorithm': 'mldsa65',
+                  'status': status,
+                  'bytes': publicKey,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    test('a keyfile holds its own enrollment\'s active ML-DSA-65 key', () {
+      expect(mldsa65SigningKey(keyfile()), publicKey);
+      expect(mldsa65SigningKey(keyfile(status: 'retired')), isNull);
+      expect(mldsa65SigningKey({...keyfile(), 'enrollmentId': 'e2'}), isNull);
+    });
+
+    test('the published record offers that key', () {
+      String record(String pub, {String alg = 'mldsa65'}) => jsonEncode({
+        'v': 1,
+        'keys': [
+          {'kid': 'sign:mldsa65:1', 'use': 'sign', 'alg': alg, 'pub': pub},
+        ],
+      });
+      expect(apskOffersMldsa65(record(publicKey), publicKey), isTrue);
+      expect(
+        apskOffersMldsa65(record(publicKey, alg: 'rsa2048'), publicKey),
+        isFalse,
+      );
+      expect(
+        apskOffersMldsa65(
+          record(base64.encode(List.filled(1952, 8))),
+          publicKey,
+        ),
+        isFalse,
+      );
+      expect(apskOffersMldsa65('not json', publicKey), isFalse);
+      expect(apskOffersMldsa65(record('***'), publicKey), isFalse);
+    });
+  });
+}

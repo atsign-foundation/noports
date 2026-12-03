@@ -1,38 +1,64 @@
 # relay_tests
 
-## Test Coverage
+Proves the scenarios in `features/srvd/production_relay.feature`. Each test
+that proves a scenario takes the scenario's title; the report names the
+client, daemon and relay build of every result.
 
-Daemon remains the same sshnpd -a @daemon -m @client -s -v
+## What runs
 
-(Client, Relay)
+- **The branch relay matrix.** Every client of `--client-versions`, daemon of
+  `--daemon-versions` and relay of `--self-relay-versions`, with at least one
+  of the three from the checkout, in five cases:
+  1. normal to normal: `npt -r <relay>` to `srvd`;
+  2. ESCR to normal: `npt -r <relay> --relay-auth-mode escr` to `srvd`;
+  3. 443 to normal: `npt -r <relay> --relay-auth-mode escr --443` to `srvd`,
+     which must refuse it: npt exits non-zero on its own and prints no local
+     port, and the relay's log says the client asked for port 443;
+  4. 443 to 443: `npt -r <relay> --relay-auth-mode escr --443` to
+     `srvd --443`;
+  5. normal to 443: `npt -r <relay>` to `srvd --443`.
+- **The production relay**: the `atsigncompany/srvd` image named by
+  `--production-relay-digest`, pulled by digest and never built, run with
+  flags only as the production hosts run it, under `--production-relay-atsigns`
+  and given `--root-domain`. Branch Dart and C daemons, the released daemon and
+  client (`--released-version`), and `sshnp -x` reach each other through it.
+- **pqActive keys**: `--pq-client-atsign` and `--pq-daemon-atsign`, enrolled
+  with `--posture pqActive`, open ESCR sessions through the production relay
+  and the branch relay, normal and `--443`. Each relay's log must show both
+  sides verified with ESCR.
+- **Isolation**: every container's command is checked before it starts, and
+  refused if it names an atDirectory other than `--root-domain`, or an atSign
+  the run did not enroll. The production atDirectory is refused as
+  `--root-domain`.
 
-1. Case 1: normal to normal (expect success)
-`npt -f client -t daemon -r relay --rp 22`
-`srvd -a relay -v --ip <Ip>`
+`--bootstrap-relay` is a relay started outside the pack (step 5 of the
+[npe2e README](../../README.md)); the setup's `sshnp -s` sessions use it.
 
-2. Case 2: 443 to normal (expect failure, relay does not support 443 mode)
-`npt -f client -t daemon -r relay --rp 22 --443 --ram escr`
-`srvd -a relay -v --ip <Ip>`
+## The builds under test
 
-3. Case 3: 443 to 443 (expect success)
-`npt -f client -t daemon -r relay --rp 22 --443 --ram escr`
-`srvd -a relay -v --ip <Ip> --443`
-
-4. Case 4: normal to 443 (expect success, relay still supports non-standard
-   ports)
-`npt -f client -t daemon -r relay --rp 22`
-`srvd -a relay -v --ip <Ip> --443`
+`dart run tests/npe2e/bin/resolve_builds.dart` resolves the digest of
+`atsigncompany/srvd:latest` for the Docker host's platform, prints the digest
+of `atsigncompany/srvd:prod` beside it, and finds the `v` release GitHub marks
+Latest. In CI it writes them to the job summary and the step's outputs, which
+the pack takes as `--production-relay-digest` and `--released-version`. It
+reads `GITHUB_TOKEN` or `GH_TOKEN` when set.
 
 ## Command to run
 
 ```bash
 docker rm -f $(docker ps -aq --filter name=^npe2e_) 2>/dev/null
 rm -rf npe2e_relay_tests/
+dart run tests/npe2e/bin/resolve_builds.dart
 dart run tests/npe2e/bin/relay_tests.dart \
     --client-atsign "@chris" \
     --daemon-atsign "@gareth" \
-    --prod-relay "@relay1" \
+    --bootstrap-relay "@relay1" \
     --self-relay-atsigns "@gary,@relay2,@policy2,@cloudvm1,@colin,@barbara" \
+    --production-relay-atsigns "@curtly,@denise" \
+    --production-relay-digest "<digest resolve_builds printed>" \
+    --released-version "<release resolve_builds printed>" \
+    --pq-client-atsign "@don" \
+    --pq-daemon-atsign "@jeremy" \
     --root-domain "vip.ve.atsign.zone" \
     --base-directory "npe2e_relay_tests" \
     --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
@@ -40,3 +66,5 @@ dart run tests/npe2e/bin/relay_tests.dart \
     --self-relay-versions "d:v5.10.0,d:v5.14.13,d:current" \
     --batch-size 5
 ```
+
+`--self-relay-versions` must include `d:current`, the branch relay.

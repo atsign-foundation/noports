@@ -9,8 +9,13 @@ class RelayTestsParams {
 
   late String clientAtsign;
   late String daemonAtsign;
-  late String prodRelayAtsign;
+  late String bootstrapRelayAtsign;
   late String selfRelayAtsigns;
+  late String productionRelayAtsigns;
+  late String productionRelayDigest;
+  late String releasedVersion;
+  late String pqClientAtsign;
+  late String pqDaemonAtsign;
   late bool help;
   late String rootDomain;
   late bool verbose;
@@ -18,7 +23,6 @@ class RelayTestsParams {
   late String clientVersions;
   late String daemonVersions;
   late String selfRelayVersions;
-  late String twinDaemonVersions;
   late int batchSize;
   late int maxRetries;
   late int testTimeoutSeconds;
@@ -36,15 +40,19 @@ class RelayTestsParams {
     }
     params.clientAtsign = argResults['client-atsign'];
     params.daemonAtsign = argResults['daemon-atsign'];
-    params.prodRelayAtsign = argResults['prod-relay'];
+    params.bootstrapRelayAtsign = argResults['bootstrap-relay'];
     params.selfRelayAtsigns = argResults['self-relay-atsigns'];
+    params.productionRelayAtsigns = argResults['production-relay-atsigns'];
+    params.productionRelayDigest = argResults['production-relay-digest'];
+    params.releasedVersion = argResults['released-version'];
+    params.pqClientAtsign = argResults['pq-client-atsign'];
+    params.pqDaemonAtsign = argResults['pq-daemon-atsign'];
     params.rootDomain = argResults['root-domain'];
     params.verbose = argResults['verbose'];
     params.baseDirectory = argResults['base-directory'];
     params.clientVersions = argResults['client-versions'];
     params.daemonVersions = argResults['daemon-versions'];
     params.selfRelayVersions = argResults['self-relay-versions'];
-    params.twinDaemonVersions = argResults['twin-daemon-versions'];
     params.batchSize = int.parse(argResults['batch-size']);
     params.maxRetries = int.parse(argResults['max-retries']);
     params.testTimeoutSeconds = int.parse(argResults['test-timeout-seconds']);
@@ -71,9 +79,11 @@ class RelayTestsParams {
     parser.addOption('client-atsign', abbr: 'c', help: 'Atsign for the client');
     parser.addOption('daemon-atsign', abbr: 'd', help: 'Atsign for the daemon');
     parser.addOption(
-      'prod-relay',
-      aliases: ['prod-relay-atsign'],
-      help: 'Atsign for the prod relay',
+      'bootstrap-relay',
+      mandatory: true,
+      help:
+          'Atsign of the relay, started outside the pack, that the setup\'s '
+          'sshnp -s sessions use',
     );
     parser.addOption(
       'self-relay-atsigns',
@@ -115,11 +125,35 @@ class RelayTestsParams {
       help: 'Comma-separated list of self-run relay versions to test',
     );
     parser.addOption(
-      'twin-daemon-versions',
-      defaultsTo: '',
+      'production-relay-atsigns',
+      mandatory: true,
       help:
-          'Comma-separated daemon versions to start beside each daemon, under '
-          'the same device name; empty for none',
+          'Two comma-separated atSigns for the production relay: its normal '
+          'instance, then its --443 instance',
+    );
+    parser.addOption(
+      'production-relay-digest',
+      mandatory: true,
+      help:
+          'Digest (sha256:...) of the atsigncompany/srvd image the production '
+          'relay runs, as tests/npe2e/bin/resolve_builds.dart resolves it',
+    );
+    parser.addOption(
+      'released-version',
+      mandatory: true,
+      help:
+          'The `v` release the released client and daemon come from, as '
+          'tests/npe2e/bin/resolve_builds.dart resolves it',
+    );
+    parser.addOption(
+      'pq-client-atsign',
+      mandatory: true,
+      help: 'Client atSign enrolled with pqActive keys, used by no other case',
+    );
+    parser.addOption(
+      'pq-daemon-atsign',
+      mandatory: true,
+      help: 'Daemon atSign enrolled with pqActive keys, used by no other case',
     );
     parser.addOption(
       'batch-size',

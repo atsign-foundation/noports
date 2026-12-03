@@ -33,11 +33,15 @@ Future<File> setUpApkamKeyForAtsign({
   required final Directory apkamKeysDirectory,
   required final String testRunId,
   required final String apkamApp,
+  final String? posture,
 }) async {
   await _validateApkamSetupInputs(
     atActivateClientBinary: atActivateClientBinary,
     apkamKeysDirectory: apkamKeysDirectory,
   );
+  final List<String> postureArgs = posture == null
+      ? const []
+      : ['--posture', posture];
 
   final String apkamDeviceName = getApkamDeviceName(
     which: which,
@@ -117,7 +121,7 @@ Future<File> setUpApkamKeyForAtsign({
       rootDomain,
       '-n',
       'sshnp:rw,sshrvd:rw',
-      ..._postureArgs(which),
+      ...postureArgs,
     ],
     stdoutLogFile: File('$apkamKeysPath.enroll.stdout.log'),
     stderrLogFile: File('$apkamKeysPath.enroll.stderr.log'),
@@ -137,7 +141,7 @@ Future<File> setUpApkamKeyForAtsign({
       apkamDeviceName,
       '-r',
       rootDomain,
-      ..._postureArgs(which),
+      ...postureArgs,
     ],
   );
   if (approveProcess.exitCode != 0) {
@@ -277,6 +281,8 @@ Future<Map<String, File>> setUpApkamKeys({
   return result;
 }
 
+/// As [setUpApkamKeys], all at once, enrolling each atSign [postures] names
+/// with that `--posture` and every other with none.
 Future<Map<String, File>> setUpApkamKeysParallel({
   required final ClientBinary atActivateClientBinary,
   required final List<ApkamAtsign> atsigns,
@@ -284,6 +290,7 @@ Future<Map<String, File>> setUpApkamKeysParallel({
   required final Directory apkamKeysDirectory,
   required final String testRunId,
   required final String apkamApp,
+  final Map<String, String> postures = const {},
 }) async {
   await _validateApkamSetupInputs(
     atActivateClientBinary: atActivateClientBinary,
@@ -299,6 +306,7 @@ Future<Map<String, File>> setUpApkamKeysParallel({
       apkamKeysDirectory: apkamKeysDirectory,
       testRunId: testRunId,
       apkamApp: apkamApp,
+      posture: postures[entry.atsign],
     ).then((file) => (entry.atsign, file));
   }).toList();
 
@@ -326,18 +334,4 @@ Future<void> _validateApkamSetupInputs({
       'apkamKeysDirectory does not exist at path: ${apkamKeysDirectory.path}',
     );
   }
-}
-
-/// `--posture` for a client or daemon enrollment, from
-/// `NPE2E_APKAM_POSTURE_CLIENT` or `NPE2E_APKAM_POSTURE_DAEMON`, else
-/// `NPE2E_APKAM_POSTURE`, so a run can hold the post-quantum keyfiles
-/// `at_activate` mints on request; relays keep the default.
-List<String> _postureArgs(String which) {
-  if (which != 'client' && which != 'daemon') return const [];
-  final Map<String, String> env = Platform.environment;
-  final String? posture =
-      env['NPE2E_APKAM_POSTURE_${which.toUpperCase()}'] ??
-      env['NPE2E_APKAM_POSTURE'];
-  if (posture == null || posture.isEmpty) return const [];
-  return ['--posture', posture];
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/noports_version.dart';
@@ -43,42 +45,6 @@ void main() {
       }
     });
 
-    test('a relay promotion is the srvd image it published, by digest', () {
-      final image = dockerImageForVersion(
-        NoPortsVersion.fromLanguageVersionString('d:r5.17.0'),
-      );
-
-      expect(image.imageType, DockerImageType.promoted);
-      expect(
-        image.fullImageName,
-        'atsigncompany/srvd@${promotedSrvdDigests['r5.17.0']}',
-      );
-      expect(image.srvdPath, '/usr/local/at/srvd');
-    });
-
-    test('a promotion candidate is its canary srvd image, by digest', () {
-      final version = NoPortsVersion.fromLanguageVersionString(
-        'd:canary-v5.20.0',
-      );
-      final image = dockerImageForVersion(version);
-
-      expect(image.imageType, DockerImageType.promoted);
-      expect(
-        image.fullImageName,
-        'atsigncompany/srvd@${promotedSrvdDigests['canary-v5.20.0']}',
-      );
-      expect(version.getCleanVersionString(), '5.20.0');
-    });
-
-    test('a relay promotion with no recorded digest is refused', () {
-      expect(
-        () => dockerImageForVersion(
-          NoPortsVersion.fromLanguageVersionString('d:r9.9.9'),
-        ),
-        throwsArgumentError,
-      );
-    });
-
     test('current is built from this checkout', () {
       final image = dockerImageForVersion(
         NoPortsVersion.fromLanguageVersionString('c:current'),
@@ -90,6 +56,65 @@ void main() {
         image.fullImageName,
         'atsigncompany/noports_npe2e_c:${currentImageTag()}',
       );
+    });
+  });
+
+  group('the production relay image', () {
+    const String digest =
+        'sha256:fc43234bbc253d0646e5f35cecb7e2988f210659cb87a63812dde644076d4dd4';
+
+    test('is atsigncompany/srvd named by its digest', () {
+      final image = DockerImage.production(digest: digest);
+
+      expect(image.imageType, DockerImageType.production);
+      expect(image.fullImageName, 'atsigncompany/srvd@$digest');
+    });
+
+    test('refuses anything but a digest', () {
+      for (final String value in ['latest', 'r5.17.0', 'sha256:fc43', '']) {
+        expect(
+          () => DockerImage.production(digest: value),
+          throwsArgumentError,
+          reason: value,
+        );
+      }
+    });
+
+    test('is pulled by digest, and a failed pull is never replaced', () async {
+      final image = DockerImage.production(digest: digest);
+      final List<String> pulled = [];
+
+      await expectLater(
+        pullProductionRelayImage(
+          image,
+          pull: (image) {
+            pulled.add(image.fullImageName);
+            return Process.start('sh', ['-c', 'echo denied >&2; exit 1']);
+          },
+        ),
+        throwsA(
+          predicate(
+            (e) => '$e'.contains(
+              'Pulling the production relay atsigncompany/srvd@$digest '
+              'failed (exit 1)',
+            ),
+          ),
+        ),
+      );
+      expect(pulled, ['atsigncompany/srvd@$digest']);
+    });
+
+    test('a pull that does not finish within its bound fails', () async {
+      final Stopwatch stopwatch = Stopwatch()..start();
+      await expectLater(
+        pullProductionRelayImage(
+          DockerImage.production(digest: digest),
+          timeout: const Duration(seconds: 1),
+          pull: (_) => Process.start('sleep', ['30']),
+        ),
+        throwsA(predicate((e) => '$e'.contains('did not finish within 1 s'))),
+      );
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
     });
   });
 

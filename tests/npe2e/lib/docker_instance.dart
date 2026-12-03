@@ -57,7 +57,9 @@ class DockerInstance {
     } else {
       this.containerName = _getDockerContainerName(
         language: dockerImage.language.name,
-        tag: dockerImage.tag,
+        tag: dockerImage.imageType == DockerImageType.production
+            ? 'production'
+            : dockerImage.tag,
         testRunId: testRunId,
       );
       if (uniqueIdentifier.isNotEmpty) {

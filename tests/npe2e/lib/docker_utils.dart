@@ -51,18 +51,12 @@ List<String> hostGatewayAddHostArgs() {
 /// A C release's tag, such as `c1.2.1`.
 final RegExp _cRelease = RegExp(r'^c\d+\.\d+\.\d+$');
 
-/// A relay promotion's tag, such as `r5.17.0`, or a promotion candidate's,
-/// such as `canary-v5.20.0`.
-final RegExp _relayPromotion = RegExp(r'^(r|canary-v)\d+\.\d+\.\d+$');
-
 DockerImage dockerImageForVersion(final NoPortsVersion version) {
   final Language language = version.language;
   final String versionTag = version.version;
 
   if (versionTag == 'current') {
     return DockerImage.current(language: language);
-  } else if (language == Language.dart && _relayPromotion.hasMatch(versionTag)) {
-    return DockerImage.promoted(tag: versionTag);
   } else if (versionTag.startsWith('v') ||
       (language == Language.c && _cRelease.hasMatch(versionTag))) {
     return DockerImage.release(language: language, version: versionTag);
@@ -184,6 +178,45 @@ Future<DockerImage> ensureDockerImageVersion({
 
   return dockerImage;
 }
+
+/// Pulls the production relay [image] by its digest within [timeout], and
+/// throws when the pull fails or overruns: it is never built here.
+Future<DockerImage> pullProductionRelayImage(
+  final DockerImage image, {
+  final Duration timeout = const Duration(minutes: 5),
+  final Future<Process> Function(DockerImage) pull = _pullQuietly,
+}) async {
+  if (image.imageType != DockerImageType.production) {
+    throw ArgumentError.value(
+      image.fullImageName,
+      'image',
+      'is not production',
+    );
+  }
+  final Process process = await pull(image);
+  final Future<(String, String)> output = _captureProcessOutput(process);
+  final int exitCode = await process.exitCode.timeout(
+    timeout,
+    onTimeout: () {
+      process.kill(ProcessSignal.sigkill);
+      return -1;
+    },
+  );
+  if (exitCode != 0) {
+    final (String stdout, String stderr) = await output;
+    throw Exception(
+      exitCode == -1
+          ? 'Pulling the production relay ${image.fullImageName} did not '
+                'finish within ${timeout.inSeconds} s'
+          : 'Pulling the production relay ${image.fullImageName} failed '
+                '(exit $exitCode): ${stdout.trim()} ${stderr.trim()}',
+    );
+  }
+  return image;
+}
+
+Future<Process> _pullQuietly(final DockerImage image) =>
+    image.pull(quiet: true);
 
 Future<List<DockerImage>> ensureDockerImagesVersionBuiltParallel({
   required final List<NoPortsVersion> versions,

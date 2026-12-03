@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:npe2e/build_resolution.dart'
+    show imageDigestPattern, productionRelayRepository;
 import 'package:npe2e/process_utils.dart';
 import 'package:path/path.dart' as path;
 import 'package:npe2e/language.dart';
@@ -7,20 +9,8 @@ enum DockerImageType {
   release, // "v5.9.4", "v5.11.3", "c0.0.1"
   branch, // "trunk", *commithash*
   current, // represents the current code on the machine (latest)
-  promoted, // "r5.17.0": the srvd image a relay promotion published
+  production, // the srvd image the production relay hosts run, by digest
 }
-
-/// The digest of the `atsigncompany/srvd` image each relay promotion tag
-/// (`r5.17.0`) or promotion candidate (`canary-v5.20.0`) published, so a run
-/// pulls exactly that image.
-const Map<String, String> promotedSrvdDigests = {
-  'r5.17.0':
-      'sha256:fc43234bbc253d0646e5f35cecb7e2988f210659cb87a63812dde644076d4dd4',
-  'canary-v5.18.2':
-      'sha256:e141a5e09b6721947ad0920b1533c0f07273233494434daa048309cf2f1118cd',
-  'canary-v5.20.0':
-      'sha256:44d35bf75775406afd5ad7acbab90f68de0fd85191669cbd6f38faba6d633ae1',
-};
 
 class DockerImage {
   final Language language;
@@ -60,16 +50,16 @@ class DockerImage {
     );
   }
 
-  /// The srvd image published by the relay promotion [tag], such as
-  /// `r5.17.0`, pulled by digest. It holds srvd only.
-  factory DockerImage.promoted({required final String tag}) {
-    if (!promotedSrvdDigests.containsKey(tag)) {
-      throw ArgumentError('no srvd digest recorded for promotion $tag');
+  /// The srvd image the production relay hosts run, named by its [digest].
+  /// It holds srvd only and is never built here.
+  factory DockerImage.production({required final String digest}) {
+    if (!imageDigestPattern.hasMatch(digest)) {
+      throw ArgumentError.value(digest, 'digest', 'is not an image digest');
     }
     return DockerImage._(
       language: Language.dart,
-      imageType: DockerImageType.promoted,
-      tag: tag,
+      imageType: DockerImageType.production,
+      tag: digest,
     );
   }
 
@@ -89,11 +79,6 @@ class DockerImage {
   String get releaseBuildArg => language == Language.c && tag.startsWith('c')
       ? tag.substring(1)
       : tag;
-
-  /// Where srvd is installed in this image.
-  String get srvdPath => imageType == DockerImageType.promoted
-      ? '/usr/local/at/srvd'
-      : '/usr/local/bin/srvd';
 
   Future<bool> existsOnMachine() async {
     const String executable = 'docker';
@@ -184,8 +169,8 @@ String _getFullImageName({
   required final DockerImageType imageType,
   required final String tag,
 }) {
-  if (imageType == DockerImageType.promoted) {
-    return 'atsigncompany/srvd@${promotedSrvdDigests[tag]}';
+  if (imageType == DockerImageType.production) {
+    return '$productionRelayRepository@$tag';
   }
   final String imageTag = imageType == DockerImageType.current
       ? currentImageTag()
