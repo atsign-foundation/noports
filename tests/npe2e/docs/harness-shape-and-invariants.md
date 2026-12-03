@@ -98,7 +98,10 @@ not thrown, so it cannot mask the run's own result.
 `_runFuturesWithConcurrency` in `lib/relay_tests/relay_tests.dart`) takes factories so a retry re-invokes
 the test rather than re-awaiting a settled future, and so nothing starts before
 its concurrency slot opens. Runners keep `batchSize` tests in flight, stagger
-starts by 1s, and retry on either a timeout or a failed status.
+starts by 1s, and retry on either a timeout or a failed status. `relay_tests`
+gives a cell through the production relay no outer retry
+(`outerRetriesFor`), only the cell's own second attempt, so a production relay
+that fails every session reports within the job's time limit.
 
 **`relay_tests` runs the production relay by digest, in the cells the
 scenarios name.** `features/srvd/production_relay.feature` states what the

@@ -453,6 +453,12 @@ List<RelayCell> blockCellsOfFailedSetups(
     },
 ];
 
+/// The outer retries [cell] gets: none through the production relay, so a
+/// relay that fails every session reports within the job's time limit, and
+/// [maxRetries] otherwise.
+int outerRetriesFor(RelayCell cell, int maxRetries) =>
+    cell.relay.isProduction ? 0 : maxRetries;
+
 /// [cells] split into those that may run together and those that run one at
 /// a time after them: a refusal, whose relay logs no session id beside it, is
 /// then the only session its relay sees.

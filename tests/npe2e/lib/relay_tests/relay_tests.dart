@@ -382,6 +382,10 @@ Future<void> _relayTests(
         testFactories.sublist(0, schedule.together.length),
         batchSize: params.batchSize,
         maxRetries: params.maxRetries,
+        retries: [
+          for (final RelayCell cell in schedule.together)
+            outerRetriesFor(cell, params.maxRetries),
+        ],
         testTimeout: Duration(seconds: params.testTimeoutSeconds),
       ),
     );
@@ -391,6 +395,10 @@ Future<void> _relayTests(
         testFactories.sublist(schedule.together.length),
         batchSize: 1,
         maxRetries: params.maxRetries,
+        retries: [
+          for (final RelayCell cell in schedule.alone)
+            outerRetriesFor(cell, params.maxRetries),
+        ],
         testTimeout: Duration(seconds: params.testTimeoutSeconds),
       ),
     );
@@ -548,6 +556,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
   required int batchSize,
   required int maxRetries,
   required Duration testTimeout,
+  List<int>? retries,
 }) async {
   if (testFactories.isEmpty) {
     return [];
@@ -561,6 +570,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
   Future<RelayTestResult> runWithRetry(
     Future<RelayTestResult> Function() factory,
     int attempt,
+    int maxRetries,
   ) async {
     RelayTestResult result;
     try {
@@ -570,7 +580,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
         print(
           '  ↺ Test timed out after ${testTimeout.inSeconds}s (attempt ${attempt + 1}/$maxRetries), retrying...',
         );
-        return runWithRetry(factory, attempt + 1);
+        return runWithRetry(factory, attempt + 1, maxRetries);
       }
       rethrow;
     }
@@ -578,7 +588,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
       print(
         '  ↺ Test failed (attempt ${attempt + 1}/$maxRetries), retrying...',
       );
-      return runWithRetry(factory, attempt + 1);
+      return runWithRetry(factory, attempt + 1, maxRetries);
     }
     return result;
   }
@@ -591,7 +601,11 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
       final int testIndex = nextIndex;
       final Future<RelayTestResult> Function() factory =
           testFactories[nextIndex];
-      final Future<RelayTestResult> testFuture = runWithRetry(factory, 0);
+      final Future<RelayTestResult> testFuture = runWithRetry(
+        factory,
+        0,
+        retries?[testIndex] ?? maxRetries,
+      );
       active.add((testFuture, testIndex));
       nextIndex++;
     }

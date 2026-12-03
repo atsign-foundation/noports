@@ -566,7 +566,7 @@ void main() {
     });
   });
 
-  group('a failed sshnp -s setup', () {
+  group('which relay cells run, and how often', () {
     final NoPortsVersion branch = NoPortsVersion(
       language: Language.dart,
       version: 'current',
@@ -601,7 +601,7 @@ void main() {
       blockedBy: blockedBy,
     );
 
-    test('blocks only the cells of the daemon it set up', () {
+    test('a failed sshnp -s setup blocks only its daemon\'s cells', () {
       final List<RelayCell> cells = [
         cell(daemon('released')),
         cell(daemon('branch')),
@@ -622,7 +622,28 @@ void main() {
       expect(blocked.map((c) => c.title), cells.map((c) => c.title));
     });
 
-    test('blocks nothing when every setup passed', () {
+    test('a cell through the production relay gets no outer retry', () {
+      RelayCell through(NoPortsVersion relayVersion) => RelayCell(
+        title: 't',
+        clientVersion: branch,
+        daemonTarget: daemon('d'),
+        relay: RelayInstanceCase(
+          relayVersion: relayVersion,
+          relayAtsign: '@relay',
+          relayOnly443: false,
+          relayInstance: instance('relay'),
+          relayAlias: 'relay_r1',
+          metadata: 'self_normal',
+          build: 'b',
+        ),
+        relayCase: branchRelayMatrixCases.first,
+      );
+
+      expect(outerRetriesFor(through(productionRelayVersion), 3), 0);
+      expect(outerRetriesFor(through(branch), 3), 3);
+    });
+
+    test('no cell is blocked when every setup passed', () {
       final List<RelayCell> cells = [cell(daemon('a')), cell(daemon('b'))];
 
       expect(
