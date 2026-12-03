@@ -369,7 +369,13 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
       }
       return 0; // definite decision (success / nack / error)
     }
-    if (atsign_equals(from, params->policy)) {
+    char this_check[48];
+    snprintf(this_check, sizeof(this_check), ".%lld" POLICY_RPC_INFIX ".", (long long)req_id);
+    if (atsign_equals(from, params->policy) && key != NULL && strstr(key, this_check) != NULL) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "Dropping policy service message %s: it does not answer reqId %lld under __rpcs.%s%s%s\n", key,
+                   (long long)req_id, device_ns, dot, SSHNP_NS);
+    } else if (atsign_equals(from, params->policy)) {
       // Config pushes and stale rpc responses from the policy service are
       // routine while a check is in flight - not worth a warning
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG,

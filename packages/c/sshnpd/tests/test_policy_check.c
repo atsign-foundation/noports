@@ -332,8 +332,8 @@ static bool answered_only_under(const char *device, bool narrow, const char *own
     fake_answer_key(500 + (int64_t)i * 100, others[i]);
   }
   check_outcome refused = run_check(device, narrow);
-  bool others_decide_nothing =
-      refused.result == 0 && !refused.authorized && fake.answers_read == others_len && fake.now == POLICY_WAIT_MS;
+  bool others_decide_nothing = refused.result == 0 && !refused.authorized && fake.answers_read == others_len &&
+                               fake.now == POLICY_WAIT_MS && logged("WARN", others[0]);
 
   fake_init();
   fake_answer_key(500, own);

@@ -1230,10 +1230,9 @@ void NoPortsDaemon::_handleNotification(void *msg) {
   atclient_monitor_message *message = (atclient_monitor_message *)msg;
 
   // -----------------------------------------------------------------------
-  // Fast-path: policy-service RPC response
-  // These notifications have keys like:
-  //   @device:<type>.<reqId>.auth_checks.__rpcs.sshnp@policy_atsign
-  //   @device:<type>.<reqId>.auth_checks.__rpcs.<device>.sshnp@policy_atsign
+  // Fast-path: policy-service RPC response, under the namespace this daemon
+  // asks in (_policy_ns):
+  //   @device:<type>.<reqId>.auth_checks.__rpcs.<_policy_ns>@policy_atsign
   // They do NOT match the "device.sshnp@" tail pattern used by the rest of
   // the dispatch, so we intercept them here before that logic runs.
   // -----------------------------------------------------------------------
@@ -1250,6 +1249,13 @@ void NoPortsDaemon::_handleNotification(void *msg) {
       return;
     }
     _handlePolicyResponse(msg);
+    return;
+  }
+  if (_policy_ns && message->notification->key &&
+      strstr(message->notification->key, ".auth_checks.__rpcs.") != nullptr &&
+      _atsign_equals(message->notification->from, _config.policy_atsign)) {
+    NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
+                 message->notification->key, _policy_ns);
     return;
   }
 
