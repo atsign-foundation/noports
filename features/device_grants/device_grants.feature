@@ -78,9 +78,10 @@ Feature: A device's enrollment covers only its own keys
     device's name.
   - Forgery, who can answer a policy check: a daemon takes an answer only
     from its policy Atsign, which the atServer attests as the sender, and
-    only for the check's own request id (scenario 34). It cannot tell which
-    enrollment on the policy Atsign sent it. So a device keyfile enrolled
-    on the policy Atsign, which that Atsign's owner approved, can answer:
+    only for the check's own request id, under the namespace it asked in
+    (scenario 34). It cannot tell which enrollment on the policy Atsign
+    sent it. So a device keyfile enrolled on the policy Atsign, which that
+    Atsign's owner approved, can answer:
     one holding all of "sshnp" any check, as today, and one enrolled narrow
     as "pump" only the checks of narrow daemons for devices named "pump".
     The rule for operators is that a service's Atsign hosts no devices and
@@ -362,8 +363,9 @@ Feature: A device's enrollment covers only its own keys
       the policy Atsign naming any other request id, such as an earlier
       check's
     Then it decides nothing, and the check goes on waiting
-    And the policy Atsign's first answer naming "<id>" decides the request,
-      and the daemon ignores a repeat of it
+    And the policy Atsign's first answer naming "<id>" under the namespace
+      its check asked in decides the request, and the daemon ignores a
+      repeat of it
 
   @dos @impersonation
   Scenario: 33 A narrow device whose daemon takes its enrollment as wide is refused by its atServer
