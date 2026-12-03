@@ -85,13 +85,6 @@ Future<void> main(List<String> args) async {
 /// cause rather than throwing, so the menu can be shown again.
 Future<void> runMenuOption(String option, NppClient nppClient) async {
   try {
-    await _runMenuOption(option, nppClient);
-  } catch (e) {
-    print(chalk.red('\n✗ Request failed: $e'));
-  }
-}
-
-Future<void> _runMenuOption(String option, NppClient nppClient) async {
   switch(option) {
     case '1': { // ping
       print(chalk.blue('\nSending ping request...'));
@@ -733,6 +726,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       print(chalk.red('✗ Invalid option: $option'));
       break;
     }
+  }
+  } catch (e) {
+    print(chalk.red('\n✗ Request failed: $e'));
   }
 }
 
