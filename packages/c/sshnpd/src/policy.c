@@ -294,8 +294,8 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
   const char *first_ns = device_named ? params->device : "";
   const char *first_dot = device_named ? "." : "";
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-               "Sent auth check for %s to policy service %s under __rpcs.%s%s" SSHNP_NS " (reqId %lld)\n",
-               client_atsign, params->policy, first_ns, first_dot, (long long)req_ids[0]);
+               "Sent auth check for %s to policy service %s under __rpcs.%s%s%s (reqId %lld)\n", client_atsign,
+               params->policy, first_ns, first_dot, SSHNP_NS, (long long)req_ids[0]);
 
   const int64_t asked = io->now_ms();
   bool may_ask_again = device_named;
@@ -309,19 +309,19 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     if (step == POLICY_WAIT_ASK_AGAIN) {
       may_ask_again = false;
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                   "No decision on %s has come from policy service %s under __rpcs.%s." SSHNP_NS " after %d seconds\n",
-                   client_atsign, params->policy, params->device, POLICY_ASK_AGAIN_MS / 1000);
+                   "No decision on %s has come from policy service %s under __rpcs.%s.%s after %d seconds\n",
+                   client_atsign, params->policy, params->device, SSHNP_NS, POLICY_ASK_AGAIN_MS / 1000);
       int64_t req_id = io->new_req_id();
       if (io->send(io->ctx, req_id, false) == 0) {
         req_ids[asks++] = req_id;
         atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-                     "Asked policy service %s about %s again under __rpcs." SSHNP_NS " (reqId %lld)\n", params->policy,
-                     client_atsign, (long long)req_id);
+                     "Asked policy service %s about %s again under __rpcs.%s (reqId %lld)\n", params->policy,
+                     client_atsign, SSHNP_NS, (long long)req_id);
       } else {
         second_unsent = true;
         atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                     "Could not ask policy service %s about %s under __rpcs." SSHNP_NS "\n", params->policy,
-                     client_atsign);
+                     "Could not ask policy service %s about %s under __rpcs.%s\n", params->policy, client_atsign,
+                     SSHNP_NS);
       }
       continue;
     }
@@ -362,18 +362,17 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
 
   if (!device_named) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs." SSHNP_NS " - denying %s\n", params->policy,
+                 "No answer came from policy service %s under __rpcs.%s - denying %s\n", params->policy, SSHNP_NS,
                  client_atsign);
   } else if (second_unsent) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs.%s." SSHNP_NS
-                 ", and it could not be asked under __rpcs." SSHNP_NS " - denying %s\n",
-                 params->policy, params->device, client_atsign);
+                 "No answer came from policy service %s under __rpcs.%s.%s, and it could not be asked under "
+                 "__rpcs.%s - denying %s\n",
+                 params->policy, params->device, SSHNP_NS, SSHNP_NS, client_atsign);
   } else {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "No answer came from policy service %s under __rpcs.%s." SSHNP_NS ", nor under __rpcs." SSHNP_NS
-                 " - denying %s\n",
-                 params->policy, params->device, client_atsign);
+                 "No answer came from policy service %s under __rpcs.%s.%s, nor under __rpcs.%s - denying %s\n",
+                 params->policy, params->device, SSHNP_NS, SSHNP_NS, client_atsign);
   }
   policy_decision_free(decision);
   return 0;
