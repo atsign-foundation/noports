@@ -36,14 +36,14 @@ Feature: A device's enrollment covers only its own keys
 
   A wide daemon on the new release works with a policy service, an events
   receiver and relays on any release, as today's daemons do (scenario 40).
-  Before a device is enrolled narrow, upgrade its policy service, its events
-  receiver and its relays to the new release, and every daemon of that
-  device (Races). Older ones do not read a narrow daemon's key names: an
-  older policy service never answers its policy checks, so the daemon
-  refuses every client but its managers (scenario 16), and shares it no
-  events config it can read (scenario 32); an older events receiver records
-  none of its events (scenario 27); an older relay logs no events for its
-  sessions (scenario 23).
+  Before a device is enrolled narrow, upgrade its policy service and its
+  events receiver to the new release, its relays to r5.20.0 or later, and
+  every daemon of that device (Races). Older ones do not read a narrow
+  daemon's key names: an older policy service never answers its policy
+  checks, so the daemon refuses every client but its managers (scenario
+  16), and shares it no events config it can read (scenario 32); an older
+  events receiver records none of its events (scenario 27); a relay older
+  than r5.20.0 logs no events for its sessions (scenario 23).
 
   Threats:
   - Forgery and impersonation, who can write under a device's name: on @d,
@@ -303,7 +303,8 @@ Feature: A device's enrollment covers only its own keys
   @race @dos
   Scenario: 12 A daemon whose enrollment cannot write its device's lock declines the session
     Given a daemon for "pump" whose enrollment cannot write
-      "<sid>.session_mutexes.pump.sshnp"
+      "<sid>.session_mutexes.pump.sshnp" (for a daemon whose name keeps the
+      shared names, its device's lock is today's)
     When a session request arrives
     Then it declines the request, and logs that the atServer refused the lock
       as unauthorised
@@ -426,8 +427,8 @@ Feature: A device's enrollment covers only its own keys
 
   Scenario: 23 A narrow daemon sends its logging config in its device's relay namespace, whatever the relay serves
     Given a narrow daemon for "pump" on the new release, with event logging
-    And a relay "@r" that does not serve "relays.sshnp", being on a release
-      before this one or enrolled with only "sshrvd:rw"
+    And a relay "@r" that does not serve "relays.sshnp", being older than
+      r5.20.0 or enrolled with only "sshrvd:rw"
     When a session request names the relay "@r"
     Then the daemon sends "logging.<sid>.pump.sessions.relays.sshnp" to "@r",
       sends nothing as "logging.<sid>.sessions.sshrvd", and logs nothing
