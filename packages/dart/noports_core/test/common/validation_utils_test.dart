@@ -70,11 +70,14 @@ void main() {
         final int start = lines.indexWhere(
           (l) => l.startsWith('  Scenario: 29 '),
         );
+        expect(start, isNot(-1), reason: 'the spec has no scenario 29');
         final int end = lines.indexWhere(
           (l) => l.startsWith('    And '),
           start,
         );
+        expect(end, isNot(-1), reason: 'scenario 29 has no And step');
         final String given = lines.sublist(start + 1, end).join(' ');
+        expect(given, contains('one of'), reason: 'scenario 29 has no list');
         final Set<String> spec = RegExp(r'"([^"]+)"')
             .allMatches(given.substring(given.indexOf('one of')))
             .map((m) => m.group(1)!)
