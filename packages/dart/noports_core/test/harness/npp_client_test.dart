@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:at_client/at_client.dart';
 import 'package:noports_core/npp.dart' show NPPCLIParamsDefaults, NppClient;
 import 'package:test/test.dart';
