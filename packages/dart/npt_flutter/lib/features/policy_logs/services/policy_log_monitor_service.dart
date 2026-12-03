@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:at_client_flutter/at_client_flutter.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:noports_core/npa.dart'
-    show NPAAuthCheckRequest, NPAAuthCheckResponse;
+    show NPAAuthCheckRequest, NPAAuthCheckResponse, heartbeatDeviceName;
 import 'package:npt_flutter/app.dart';
 
 class PolicyLogEntry {
@@ -81,10 +81,10 @@ class PolicyLogEntry {
         }
       }
     } else {
+      deviceName = heartbeatDeviceName(notification.key) ?? '';
       if (notification.value != null && notification.value!.isNotEmpty) {
         try {
           final Map<String, dynamic> data = jsonDecode(notification.value!);
-          deviceName = data['devicename'] ?? 'unknown';
           deviceGroup = data['deviceGroupName'] ?? '';
           if (data['allowedServices'] != null &&
               data['allowedServices'] is List) {
@@ -98,11 +98,6 @@ class PolicyLogEntry {
             '[ERROR] PolicyLogEntry.fromNotification: Failed to parse device log payload: $e'
                 .loggable,
           );
-          final keyParts = notification.key.split(':');
-          if (keyParts.length > 1) {
-            final devicePart = keyParts[1].split('.devices.policy.sshnp')[0];
-            deviceName = devicePart;
-          }
           allowedServices = 'Parse error: ${e.toString()}';
         }
       }
@@ -214,7 +209,7 @@ class PolicyLogMonitorService {
     try {
       final AtClient atClient = _client;
 
-      const deviceRegex = r'[^:]*\.devices\.policy\.sshnp';
+      const deviceRegex = r'[^:]*\.devices\.policy\.sshnp@';
       const policyLogRegex = 'logs\\.policy\\.sshnp';
 
       const monitorRegex = '($deviceRegex|$policyLogRegex)';
