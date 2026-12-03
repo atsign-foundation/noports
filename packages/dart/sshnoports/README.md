@@ -101,7 +101,7 @@ To run your own rendezvous service, simply run the `srvd` script, which runs `at
 ./srvd --atsign <@your_srvd_atsign> --manager <@manager_atsign> --ip <FQDN/IP address sent to clients>  
 ```
 
-If the relay runs with an enrollment rather than its Atsign's primary keys, enroll it for `sshrvd:rw` and `relays.sshnp:rw`. A daemon sends each session's logging config to the relay under `relays.sshnp`, or under `sshrvd` when its device name has a dot, starts with `__`, or is a label NoPorts keys use, so a relay enrolled without `relays.sshnp` logs no events for most daemons' sessions.
+If the relay runs with an enrollment rather than its Atsign's primary keys, enroll it for `sshrvd:rw` and `relays.sshnp:rw`. A daemon whose enrollment covers only its own device's namespaces sends each session's logging config to the relay under `relays.sshnp`, and every other daemon under `sshrvd`, so a relay enrolled without `relays.sshnp` logs no events for the sessions of daemons enrolled for their device alone.
 
 If you can now login using sshnp then you can now turn off sshd from listening on all external interfaces, and instead have ssh listen only on 127.0.0.1.
 
