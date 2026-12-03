@@ -103,12 +103,16 @@ Feature: A device's enrollment covers only its own keys
     and device; it shares the config every device of an Atsign reads once for
     each Atsign in a run of the policy service, as today.
   - Denial of service: any Atsign can send a daemon a request and cause a
-    policy check, as today. A check is one ask, and the daemon gives up on
-    it as today: 10 seconds after the ask, or in the C and Arduino daemons
-    10 seconds after the policy service's last acknowledgement and 30
-    seconds at most. What bounds repeats is as today: each of those two
-    remembers an unanswered check as a refusal for 15 seconds, and the Dart
-    daemon shares one check among a client's requests for 15 seconds.
+    policy check, as today. A check is one ask, with one request id, and
+    the daemon gives up on it as today: 10 seconds after the ask, or in the
+    C and Arduino daemons 10 seconds after the policy service's last
+    acknowledgement and 30 seconds at most. The C and Arduino daemons send
+    an ask once, and give up on it at once if it cannot be sent; the Dart
+    daemon sends it up to 4 times, and when none is taken refuses the
+    request, naming the cause, about 6 seconds after the ask. What bounds
+    repeats is as today: the C and Arduino daemons each remember an
+    unanswered check as a refusal for 15 seconds, and the Dart daemon
+    shares one check among a client's requests for 15 seconds.
     Nothing bounds how many different Atsigns ask, as today. The grants
     read is one request from the Dart daemon to its own atServer when it
     starts, given up after 10 seconds; no other party can cause it. A
