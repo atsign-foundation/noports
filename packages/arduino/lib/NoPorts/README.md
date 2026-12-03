@@ -185,6 +185,9 @@ struct NoPortsConfig {
                                      // (default 10; 0 turns it off)
   bool     require_enrollment_signature; // Refuse requests not signed with the
                                          // client's enrollment key
+  bool     narrow_enrollment;   // The enrollment has access only to this device's
+                                // own namespaces: policy checks ask under
+                                // "<device_name>.sshnp" (default false)
 
   // Callbacks (optional)
   void (*on_tunnel_open)(const char *host, uint16_t port, const char *session_id);

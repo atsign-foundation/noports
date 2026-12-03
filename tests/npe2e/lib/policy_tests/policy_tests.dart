@@ -8,12 +8,14 @@ import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/language.dart';
 import 'package:npe2e/noports_version.dart';
+import 'package:npe2e/policy_tests/policy_flow_shared.dart';
 import 'package:npe2e/policy_tests/policy_test_case.dart';
 import 'package:npe2e/policy_tests/policy_tests_print_utils.dart';
 import 'package:npe2e/policy_tests/policy_tests_context.dart';
 import 'package:npe2e/policy_tests/policy_tests_docker_utils.dart';
 import 'package:npe2e/policy_tests/policy_tests_params.dart';
 import 'package:npe2e/policy_tests/policy_tests_test_result.dart';
+import 'package:npe2e/policy_tests/tests/narrow_device_test.dart';
 import 'package:npe2e/policy_tests/tests/npp_atserver_test.dart';
 import 'package:npe2e/policy_tests/tests/npp_test.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -123,6 +125,9 @@ Future<void> _policyTests(
         binariesDirectory: binariesDirectory,
       );
 
+  final String narrowDeviceName = getNarrowDeviceName(testRunId);
+  late final File narrowDaemonApkamKeysFile;
+  late final File readOnlyDaemonApkamKeysFile;
   final Future<Map<String, File>> apkamKeysFuture = Future.microtask(() async {
     final List<ClientBinary> clientBinaries = await clientBinariesFuture;
     final ClientBinary atActivateClientBinary = clientBinaries.firstWhere(
@@ -153,7 +158,7 @@ Future<void> _policyTests(
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
@@ -161,12 +166,53 @@ Future<void> _policyTests(
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
     );
+    final ApkamAtsign narrow = (
+      which: narrowDaemonApkamWhich,
+      atsign: params.daemonAtsign,
+    );
+    final ApkamAtsign readOnly = (
+      which: readOnlyDaemonApkamWhich,
+      atsign: params.daemonAtsign,
+    );
+    revocations.add(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: [narrow, readOnly],
+      rootDomain: params.rootDomain,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+    );
+    narrowDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: narrow.atsign,
+      which: narrow.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: narrowDeviceNamespaces(narrowDeviceName),
+    );
+    readOnlyDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: readOnly.atsign,
+      which: readOnly.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: readOnlyDeviceNamespaces(narrowDeviceName),
+    );
+    return keys;
   });
 
   // 5. Set up Flow 2
   final Future<List<DockerImage>> dockerImagesFuture =
       ensureDockerImagesVersionBuiltParallel(
-        versions: [...daemonVersions, ...nppVersions, ...nppAtServerVersions],
+        versions: [
+          ...daemonVersions,
+          ...nppVersions,
+          ...nppAtServerVersions,
+          ...narrowDeviceImageVersions(daemonVersions),
+        ],
       );
 
   // 6. Run Flow 1 and Flow 2 in parallel
@@ -192,6 +238,14 @@ Future<void> _policyTests(
   for (final String atsign in apkamKeys.keys) {
     transcript.info('    $atsign: ${apkamKeys[atsign]!.path}');
   }
+  transcript.info(
+    '    ${params.daemonAtsign} narrow, device $narrowDeviceName: '
+    '${narrowDaemonApkamKeysFile.path}',
+  );
+  transcript.info(
+    '    ${params.daemonAtsign} read-only, device $narrowDeviceName: '
+    '${readOnlyDaemonApkamKeysFile.path}',
+  );
 
   transcript.info('Docker images ready (${allDockerImages.length}):');
   for (final DockerImage dockerImage in allDockerImages) {
@@ -207,6 +261,9 @@ Future<void> _policyTests(
     nppLogsDirectory: nppLogsDirectory,
     nppAtServerLogsDirectory: nppAtServerLogsDirectory,
     apkamKeys: apkamKeys,
+    narrowDeviceName: narrowDeviceName,
+    narrowDaemonApkamKeysFile: narrowDaemonApkamKeysFile,
+    readOnlyDaemonApkamKeysFile: readOnlyDaemonApkamKeysFile,
     clientBinaries: clientBinaries,
     dockerImages: allDockerImages,
     clientAtsign: params.clientAtsign,
@@ -229,6 +286,12 @@ Future<void> _policyTests(
         daemonVersions: daemonVersions,
         nppVersions: nppVersions,
       );
+  final List<PolicyTestCase> narrowTestCases = getNarrowDeviceTestCases(
+    context: context,
+    clientVersions: clientVersions,
+    daemonVersions: daemonVersions,
+    nppVersions: nppVersions,
+  );
   final List<PolicyTestCase> nppAtServerTestCases = getNppAtServerTestFactories(
     context: context,
     clientVersions: clientVersions,
@@ -236,12 +299,15 @@ Future<void> _policyTests(
     nppAtServerVersions: nppAtServerVersions,
   );
 
+  final int nppTestCount = nppTestCaseBatches.fold<int>(
+    0,
+    (sum, batch) => sum + batch.length,
+  );
   final int plannedTestCount =
-      nppTestCaseBatches.fold<int>(0, (sum, batch) => sum + batch.length) +
-      nppAtServerTestCases.length;
+      nppTestCount + narrowTestCases.length + nppAtServerTestCases.length;
   transcript.info(
     'planned tests: $plannedTestCount '
-    '(npp: ${plannedTestCount - nppAtServerTestCases.length}, '
+    '(npp: $nppTestCount, narrow device: ${narrowTestCases.length}, '
     'npp_atserver: ${nppAtServerTestCases.length}); '
     'batchSize=${params.batchSize} maxRetries=${params.maxRetries} '
     'testTimeout=${params.testTimeoutSeconds}s',
@@ -263,6 +329,13 @@ Future<void> _policyTests(
         maxRetries: params.maxRetries,
         testTimeout: testTimeout,
       );
+  final List<PolicyTestResult> narrowResults = await runPolicyTestCases(
+    narrowTestCases,
+    transcript: transcript,
+    batchSize: params.batchSize,
+    maxRetries: params.maxRetries,
+    testTimeout: testTimeout,
+  );
   final List<PolicyTestResult> nppAtServerResults = await runPolicyTestCases(
     nppAtServerTestCases,
     transcript: transcript,
@@ -272,6 +345,7 @@ Future<void> _policyTests(
   );
   final List<PolicyTestResult> testResults = [
     ...nppResults,
+    ...narrowResults,
     ...nppAtServerResults,
   ];
   testExecutionStopwatch.stop();

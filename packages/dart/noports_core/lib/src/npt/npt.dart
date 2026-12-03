@@ -353,7 +353,6 @@ class _NptImpl extends NptBase
       relayAtsign: _srvdChannel.supportsEventLogging
           ? params.srvdAtSign.toAtsign()
           : null,
-      relayNamespaces: _srvdChannel.relayNamespaces,
     );
     final notifyPayload = await signAndWrapRequest(
       atClient,

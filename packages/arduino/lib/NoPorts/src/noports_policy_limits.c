@@ -1,6 +1,9 @@
 #include "noports/noports_policy_limits.h"
+#include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static const char *const reserved_characters = "!*'`();:&=+$,/?#[]{}";
 
@@ -201,6 +204,109 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
 
 bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms) {
   return now_ms - progress_ms > NOPORTS_POLICY_WAIT_MS || now_ms - started_ms > NOPORTS_POLICY_WAIT_CAP_MS;
+}
+
+const char *const noports_reserved_device_names[] = {
+    "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
+};
+const size_t noports_reserved_device_names_len =
+    sizeof(noports_reserved_device_names) / sizeof(noports_reserved_device_names[0]);
+
+bool noports_device_has_own_namespace(const char *device_name) {
+  if (device_name == NULL || device_name[0] == '\0' || strchr(device_name, '.') != NULL ||
+      strncmp(device_name, "__", 2) == 0) {
+    return false;
+  }
+  for (size_t i = 0; i < noports_reserved_device_names_len; i++) {
+    const char *a = device_name;
+    const char *b = noports_reserved_device_names[i];
+    while (*a != '\0' && tolower((unsigned char)*a) == *b) {
+      a++;
+      b++;
+    }
+    if (*a == '\0' && *b == '\0') {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool noports_policy_names_device(const char *device_name, bool narrow_enrollment) {
+  return narrow_enrollment && noports_device_has_own_namespace(device_name);
+}
+
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+  if (device_name == NULL) {
+    return -1;
+  }
+  if (!noports_policy_names_device(device_name, narrow_enrollment)) {
+    return snprintf(out, out_len, "sshnp");
+  }
+  size_t needed = strlen(device_name) + strlen(".sshnp");
+  if (out != NULL && out_len > 0) {
+    size_t o = 0;
+    for (const char *p = device_name; *p != '\0' && o + 1 < out_len; p++) {
+      out[o++] = (char)tolower((unsigned char)*p);
+    }
+    out[o] = '\0';
+    snprintf(out + o, out_len - o, ".sshnp");
+  }
+  return (int)needed;
+}
+
+bool noports_policy_is_answer_key(const char *key, const char *ns) {
+  static const char *const types[] = {"ack.", "nack.", "success.", "error."};
+  static const char infix[] = ".auth_checks.__rpcs.";
+  const char *at = key != NULL ? strrchr(key, '@') : NULL;
+  if (at == NULL || ns == NULL) {
+    return false;
+  }
+  const char *colon = strchr(key, ':');
+  const char *p = colon != NULL && colon < at ? colon + 1 : key;
+  size_t type_len = 0;
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]) && type_len == 0; i++) {
+    type_len = strncasecmp(p, types[i], strlen(types[i])) == 0 ? strlen(types[i]) : 0;
+  }
+  const char *digits = p + type_len;
+  for (p = digits; type_len > 0 && p < at && isdigit((unsigned char)*p); p++) {
+  }
+  const size_t infix_len = sizeof(infix) - 1;
+  const size_t ns_len = strlen(ns);
+  return p > digits && (size_t)(at - p) == infix_len + ns_len && strncasecmp(p, infix, infix_len) == 0 &&
+         strncasecmp(p + infix_len, ns, ns_len) == 0;
+}
+
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+  if (device_name == NULL) {
+    return -1;
+  }
+  char ns[128];
+  noports_policy_ask_namespace(ns, sizeof(ns), device_name, narrow_enrollment);
+  const char *which = noports_policy_names_device(device_name, narrow_enrollment)
+                          ? "narrow, as narrow_enrollment sets"
+                      : noports_device_has_own_namespace(device_name)
+                          ? "taken as wide, as narrow_enrollment is not set"
+                          : "taken as wide, as its device name keeps the names every device shares";
+  return snprintf(out, out_len, "The enrollment is %s: policy checks ask under __rpcs.%s", which, ns);
+}
+
+int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent) {
+  return snprintf(out, out_len, sent ? "no answer came under __rpcs.%s" : "could not ask under __rpcs.%s", ns);
+}
+
+bool noports_policy_hint_narrow(const char *device_name, bool narrow_enrollment) {
+  return !narrow_enrollment && noports_device_has_own_namespace(device_name);
+}
+
+noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
+                                               uint32_t pending_id) {
+  if (!noports_atsign_equals(from, policy_atsign)) {
+    return NOPORTS_POLICY_ANSWER_NOT_POLICY;
+  }
+  if (req_id == 0 || req_id != pending_id) {
+    return NOPORTS_POLICY_ANSWER_OTHER_ID;
+  }
+  return NOPORTS_POLICY_ANSWER_PENDING;
 }
 
 bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {
