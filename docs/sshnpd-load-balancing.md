@@ -50,7 +50,7 @@ Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) ar
 ### Error Handling
 - If the session ID can't be extracted, or isn't a UUID, the request is refused and logged at warning, before the mutex is attempted
 - If the atServer refuses the first lock record as unauthorized, because the daemon's enrollment doesn't cover it, the request isn't handled and the refusal is logged at shout
-- If the atServer refuses the second lock record as unauthorized, as it does an enrollment that covers only the device's namespace, the request is handled under the first lock alone, and that is logged at info once for each run of the daemon
+- If the atServer refuses the second lock record as unauthorized, as it does an enrollment that covers only the device's namespace, the request is handled under the first lock alone, and that is logged at info once for each run of the daemon. For the rest of that run the daemon takes the first lock alone and does not ask for the second
 - If a lock can't be taken for any other reason, such as an atServer older than p3.13.0, which doesn't accept `:nc`, the request proceeds and the failure is logged at warning
 - Only a lock record that already exists, or a refusal of the first lock, makes an instance ignore the request
 

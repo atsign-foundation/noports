@@ -132,9 +132,8 @@ class SshnpdImpl
   };
 
   /// Decides whether a client that is not a manager may connect. A test seam:
-  /// with a [policyManagerAtsign], [run] replaces it with a checker that asks
-  /// that policy service, so a given one serves only a daemon that has none
-  /// or is never run.
+  /// when none is given and there is a [policyManagerAtsign], [run] builds one
+  /// that asks that policy service.
   AuthChecker? authChecker;
 
   /// Whether this daemon takes a session lock named for its device: false
@@ -151,7 +150,10 @@ class SshnpdImpl
   @visibleForTesting
   Duration ownGrantsTimeout = const Duration(seconds: 10);
 
-  bool _loggedDeviceLockAlone = false;
+  /// Whether the atServer has refused this daemon the session lock every
+  /// device shares as unauthorized, so it takes its device's lock alone for
+  /// the rest of its run.
+  bool _deviceLockAlone = false;
 
   late final Map<String, dynamic> pingResponse;
 
@@ -377,8 +379,9 @@ class SshnpdImpl
       grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
     } catch (e) {
       logger.shout(
-        'Using today\'s key names: could not read this daemon\'s grants ($e);'
-        ' if its enrollment is narrow, its keys will be refused under them',
+        'Using the key names every device shares: could not read this'
+        ' daemon\'s grants ($e); if its enrollment is narrow, its keys will'
+        ' be refused under those names',
       );
       return false;
     }
@@ -391,7 +394,7 @@ class SshnpdImpl
     logger.info(
       narrow
           ? 'Naming keys for device $device: $holding'
-          : 'Using today\'s key names: $holding',
+          : 'Using the key names every device shares: $holding',
     );
     return narrow;
   }
@@ -414,7 +417,7 @@ class SshnpdImpl
     }
 
     if (policyManagerAtsign != null) {
-      authChecker = _NPAAuthChecker(this);
+      authChecker ??= _NPAAuthChecker(this);
     }
 
     await _shareUsername();
@@ -743,7 +746,9 @@ class SshnpdImpl
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
   /// A device-named daemon takes the lock named for its device, then the
   /// lock named for no device, which an instance that names no lock for its
-  /// device also takes; any other daemon takes only the second.
+  /// device also takes; any other daemon takes only the second. Once the
+  /// atServer has refused it the second as unauthorized, a device-named daemon
+  /// takes only the first for the rest of its run.
   /// Returns true if every lock was acquired (this instance should handle the request),
   /// false if another instance already holds one (this instance should ignore the request)
   /// or the atServer refused the first lock as unauthorized,
@@ -778,6 +783,7 @@ class SshnpdImpl
     for (int i = 0; i < mutexKeys.length; i++) {
       final AtKey mutexKey = mutexKeys[i];
       final bool first = i == 0;
+      if (!first && _deviceLockAlone) continue;
       try {
         final lease = await atClient.tryAcquireServerMutex(
           mutexKey,
@@ -800,8 +806,8 @@ class SshnpdImpl
           );
           return false;
         }
-        if (!_loggedDeviceLockAlone) {
-          _loggedDeviceLockAlone = true;
+        if (!_deviceLockAlone) {
+          _deviceLockAlone = true;
           logger.info(
             'Taking the session mutex for device $device alone: the atServer'
             ' refuses $mutexKey to this daemon\'s enrollment as unauthorized',

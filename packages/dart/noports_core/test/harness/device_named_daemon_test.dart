@@ -43,6 +43,23 @@ class _Capturing implements LoggingHandler {
   void call(LogRecord record) => records.add(record);
 }
 
+/// A checker that allows every client it is asked about, and records them.
+class _GivenChecker implements AuthChecker {
+  final List<String> asked = [];
+
+  @override
+  Future<NPAAuthCheckResponse> mayConnect({
+    required String clientAtsign,
+  }) async {
+    asked.add(clientAtsign);
+    return NPAAuthCheckResponse(
+      authorized: true,
+      message: 'the given checker',
+      permitOpen: ['*:*'],
+    );
+  }
+}
+
 void main() {
   const client = NoPortsHarness.clientAtSign;
   const daemon = NoPortsHarness.daemonAtSign;
@@ -518,7 +535,9 @@ void main() {
             .where(
               (r) =>
                   r.message.contains('Naming keys for device harness: ') ||
-                  r.message.contains('Using today\'s key names: '),
+                  r.message.contains(
+                    'Using the key names every device shares: ',
+                  ),
             )
             .toList();
         expect(said, hasLength(1), reason: grants);
@@ -526,7 +545,7 @@ void main() {
           said.single.message,
           narrow
               ? startsWith('Naming keys for device harness: ')
-              : startsWith('Using today\'s key names: '),
+              : startsWith('Using the key names every device shares: '),
           reason: grants,
         );
         expect(
@@ -601,7 +620,8 @@ void main() {
           expect(
             said.single.message,
             contains(
-              'if its enrollment is narrow, its keys will be refused under them',
+              'if its enrollment is narrow, its keys will be refused under'
+              ' those names',
             ),
             reason: fails,
           );
@@ -637,6 +657,41 @@ void main() {
       },
       timeout: long,
     );
+  });
+
+  group('Given a daemon built with its own AuthChecker and a policy Atsign', () {
+    test('when it runs, then the given checker decides a client that is not a'
+        ' manager, and the daemon builds none of its own', () async {
+      final harness = newHarness();
+      final given = _GivenChecker();
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        enrollment: enrollment(harness, wide),
+        configure: (d) => d.authChecker = given,
+      );
+
+      final answer = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      expect(answer.authorized, isTrue, reason: 'the given checker decides');
+      expect(answer.message, 'the given checker');
+      expect(given.asked, [client]);
+      expect(
+        identical(sshnpd.authChecker, given),
+        isTrue,
+        reason: 'the daemon builds no checker of its own',
+      );
+      expect(
+        sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),
+        isEmpty,
+        reason: 'and asks its policy service nothing',
+      );
+    }, timeout: long);
   });
 
   group('Given a wide replica and a replica enrolled "sshnp:r" of the daemon'

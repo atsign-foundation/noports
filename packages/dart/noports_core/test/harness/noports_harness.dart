@@ -163,6 +163,7 @@ class NoPortsHarness {
   /// unless `SRV_INLINE` is set. It looks public records up over HTTP on
   /// [daemonHttp]. With [addSshPublicKeys] it adds the ssh public keys its
   /// clients send, with [sshPublicKeyPermissions]. It runs as [device].
+  /// [configure] is handed the daemon before it reads its grants.
   Future<SshnpdImpl> startDaemon({
     required List<String> permitOpen,
     String atSign = daemonAtSign,
@@ -181,6 +182,7 @@ class NoPortsHarness {
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     bool addSshPublicKeys = false,
     String sshPublicKeyPermissions = '',
+    void Function(SshnpdImpl daemon)? configure,
   }) async {
     final atClient = await openClient(
       atSign,
@@ -217,6 +219,7 @@ class NoPortsHarness {
     (daemon.pingResponse['supportedFeatures'] as Map)[
         DaemonFeature.supportsRamEscr.name] = advertisesEscr;
     if (!advertisesEscr) daemon.pingResponse.remove('publicSigningKeyUri');
+    configure?.call(daemon);
     await daemon.init();
     await daemon.run();
     return daemon;

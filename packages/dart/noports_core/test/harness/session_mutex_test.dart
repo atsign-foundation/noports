@@ -347,8 +347,10 @@ void main() {
         final sub = daemon.logger.logger.onRecord.listen(records.add);
         addTearDown(sub.cancel);
 
-        for (var i = 0; i < 2; i++) {
+        final List<String> sessionIds = [];
+        for (var i = 0; i < 3; i++) {
           final sessionId = Uuid().v4();
+          sessionIds.add(sessionId);
           expect(
             await daemon.tryAcquireSessionMutex(
               nptRequest(sessionId),
@@ -363,6 +365,26 @@ void main() {
           );
           expect(server.recordAt(lockFor(sessionId).toString()), isNull);
         }
+        List<String> asked(String Function(String) lock) => [
+          for (final c in harness.server.connections)
+            for (final command in c.commands)
+              for (final sessionId in sessionIds)
+                if (command.startsWith('update:') &&
+                    command.contains(lock(sessionId)))
+                  sessionId,
+        ];
+        expect(
+          asked((id) => deviceLockFor(id).toString()),
+          sessionIds,
+          reason: 'it asks for its device\'s lock for every session',
+        );
+        expect(
+          asked((id) => lockFor(id).toString()),
+          [sessionIds.first],
+          reason:
+              'after the first refusal it sends no write for the lock every'
+              ' device shares',
+        );
         expect(
           records.where(
             (r) =>

@@ -198,6 +198,68 @@ void main() {
       });
     });
 
+    group('Given a wide daemon whose atServer takes both session locks', () {
+      test('when it handles several sessions, then it asks for both locks for'
+          ' each', () async {
+        when(() => remote.executeVerb(any())).thenAnswer((_) async => '-1');
+        final sessionIds = [Uuid().v4(), Uuid().v4(), Uuid().v4()];
+
+        for (final sessionId in sessionIds) {
+          expect(
+            await sshnpd.tryAcquireSessionMutex(
+                nptRequest(sessionId), 'npt_request'),
+            isTrue,
+          );
+        }
+        expect(
+          verify(() => remote.executeVerb(captureAny()))
+              .captured
+              .cast<UpdateVerbBuilder>()
+              .map((l) => l.atKey.toString()),
+          [
+            for (final sessionId in sessionIds) ...[
+              '$sessionId.session_mutexes.testdevice.sshnp@testdevice',
+              '$sessionId.session_mutexes.sshnp@testdevice',
+            ],
+          ],
+        );
+      });
+    });
+
+    group('Given the shared session lock failed for a reason other than'
+        ' authorization', () {
+      test('when the next session arrives, then the daemon asks for the'
+          ' shared lock again', () async {
+        when(() => remote.executeVerb(any())).thenAnswer((invocation) async {
+          final lock = invocation.positionalArguments.first as UpdateVerbBuilder;
+          if (lock.atKey.toString().contains('.session_mutexes.sshnp@')) {
+            throw AtTimeoutException('no answer from the atServer');
+          }
+          return '-1';
+        });
+        final sessionIds = [Uuid().v4(), Uuid().v4()];
+
+        for (final sessionId in sessionIds) {
+          expect(
+            await sshnpd.tryAcquireSessionMutex(
+                nptRequest(sessionId), 'npt_request'),
+            isTrue,
+          );
+        }
+        expect(
+          verify(() => remote.executeVerb(captureAny()))
+              .captured
+              .cast<UpdateVerbBuilder>()
+              .map((l) => l.atKey.toString())
+              .where((k) => !k.contains('.testdevice.')),
+          [
+            for (final sessionId in sessionIds)
+              '$sessionId.session_mutexes.sshnp@testdevice',
+          ],
+        );
+      });
+    });
+
     group('Given another sshnpd instance holds the session lock', () {
       test('when sshnpd receives the request, then it does not handle it',
           () async {
