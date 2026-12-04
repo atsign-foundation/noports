@@ -254,16 +254,16 @@ Feature: A device's enrollment covers only its own keys
       namespaces scenario 1 lists for "pump", or "sshnp:rw,sshrvd:rw"
     Then it is a wide daemon: it reports as "pump.devices.policy.sshnp" and
       asks its policy check as "request.<id>.auth_checks.__rpcs.sshnp"
-    And it logs at start that it uses today's key names whatever its
-      enrollment holds
+    And it logs at start that it uses the key names every device shares,
+      whatever its enrollment holds
 
   Scenario: 39 The Arduino daemon is a wide daemon whatever its enrollment holds
     Given an Arduino daemon for "pump" with a policy service
     When it starts, whatever its enrollment holds
     Then it is a wide daemon: it asks its policy check as
       "request.<id>.auth_checks.__rpcs.sshnp"
-    And it logs at start that it uses today's key names whatever its
-      enrollment holds
+    And it logs at start that it uses the key names every device shares,
+      whatever its enrollment holds
 
   Scenario: 40 A wide daemon on the new release works with an older policy service, events receiver and relay
     Given a wide daemon for "pump" on the new release
