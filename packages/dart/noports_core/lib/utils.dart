@@ -5,4 +5,5 @@ export 'src/common/cli_help.dart';
 export 'src/common/default_args.dart';
 
 export 'src/common/types.dart';
+export 'src/common/unix_socket.dart';
 export 'src/common/validation_utils.dart';

@@ -32,6 +32,9 @@ class SshnpdParams {
   final int clientKeyCheckSecs;
   final bool requireEnrollmentSignature;
 
+  /// Whether requests to connect to a unix socket are entertained at all
+  final bool unixSockets;
+
   SshnpdParams({
     required this.device,
     required this.username,
@@ -58,6 +61,7 @@ class SshnpdParams {
     required this.strict,
     required this.clientKeyCheckSecs,
     required this.requireEnrollmentSignature,
+    this.unixSockets = false,
   }) {
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
@@ -179,8 +183,10 @@ class SshnpdParams {
       strict:
           c.optionalValue(SshnpdOption.strict) ?? policyManagerAtsign != null,
       clientKeyCheckSecs: c.value(SshnpdOption.clientKeyCheckSecs),
-      requireEnrollmentSignature:
-          c.value(SshnpdOption.requireEnrollmentSignature),
+      requireEnrollmentSignature: c.value(
+        SshnpdOption.requireEnrollmentSignature,
+      ),
+      unixSockets: c.value(SshnpdOption.unixSockets),
     );
   }
 }

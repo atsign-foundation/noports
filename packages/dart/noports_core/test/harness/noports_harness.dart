@@ -176,6 +176,7 @@ class NoPortsHarness {
     Duration clientKeyCheckInterval =
         const Duration(seconds: DefaultSshnpdArgs.clientKeyCheckSecs),
     bool requireEnrollmentSignature = false,
+    bool unixSockets = false,
     bool inline = true,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
@@ -211,6 +212,7 @@ class NoPortsHarness {
       strict: strict,
       clientKeyCheckInterval: clientKeyCheckInterval,
       requireEnrollmentSignature: requireEnrollmentSignature,
+      unixSockets: unixSockets,
       inline: inline,
       publicLookup: lookupOn(daemonHttp, atClient),
     );
