@@ -109,15 +109,17 @@ Feature: A device's enrollment covers only its own keys
     the latest ask or the policy service's last acknowledgement, and 30
     seconds after the first ask at most. When an ask cannot be sent, the C
     and Arduino daemons do not send it again and give up on the check at
-    once; the Dart daemon sends it up to 4 times, with the same request id,
-    and when none is taken refuses the request, naming the cause, about 6
-    seconds after the ask. As today, the Arduino daemon also sends a pending
-    check's ask again, with a new request id, each time a notification from
-    the policy service cannot be decrypted; only the policy service can
-    cause that, within the same 30 seconds. What bounds
-    repeats is as today: the C and Arduino daemons each remember an
-    unanswered check as a refusal for 15 seconds, and the Dart daemon
-    shares one check among a client's requests for 15 seconds.
+    once; the Dart daemon sends it up to 4 times, with the same request id.
+    An answer that arrives meanwhile decides the check at once. When no send
+    is confirmed and no answer has come, it refuses the request, naming the
+    cause, about 6 seconds after the ask when each send fails at once, or at
+    10 seconds, without the cause, when sends hang. As today, the Arduino
+    daemon also sends a pending check's ask again, with a new request id,
+    each time a notification from the policy service cannot be decrypted;
+    only the policy service can cause that, within the same 30 seconds. What
+    bounds repeats is as today: the C and Arduino daemons each remember an
+    unanswered check as a refusal for 15 seconds, and the Dart daemon shares
+    one check among a client's requests for 15 seconds.
     Nothing bounds how many different Atsigns ask, as today. The grants
     read is one request from the Dart daemon to its own atServer when it
     starts, given up after 10 seconds; no other party can cause it. A
