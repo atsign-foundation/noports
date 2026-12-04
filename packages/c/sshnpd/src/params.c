@@ -80,10 +80,6 @@ bool sshnpd_device_uses_shared_names(const char *device) {
   return false;
 }
 
-bool sshnpd_names_keys_for_device(const char *device, bool narrow) {
-  return narrow && !sshnpd_device_uses_shared_names(device);
-}
-
 void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->key_file = NULL;
   params->atsign = NULL;

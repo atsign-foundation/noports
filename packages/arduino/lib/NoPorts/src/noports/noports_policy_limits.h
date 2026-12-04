@@ -149,21 +149,13 @@ extern const size_t noports_reserved_device_names_len;
 bool noports_device_has_own_namespace(const char *device_name);
 
 /**
- * @brief Whether a daemon for device_name asks its policy checks under its
- * device's namespace: only when narrow, its enrollment holding only the
- * device's own namespaces, and the name may name its own namespace.
- */
-bool noports_policy_names_device(const char *device_name, bool narrow);
-
-/**
  * @brief Write the namespace a daemon for device_name asks its policy checks
- * under to out, snprintf-style: "<device_name>.sshnp", lower-cased, when
- * noports_policy_names_device, else "sshnp".
+ * under to out, snprintf-style: "sshnp", the name every device shares.
  *
  * @return int the length needed without its NUL, or -1 when device_name is
  * NULL
  */
-int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow);
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name);
 
 /**
  * @brief Whether key answers a policy check asked under "__rpcs.<ns>": a
@@ -179,7 +171,7 @@ bool noports_policy_is_answer_key(const char *key, const char *ns);
  * @return int the length needed without its NUL, or -1 when device_name is
  * NULL
  */
-int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow);
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name);
 
 /**
  * @brief Write why a policy check refused its client to out, snprintf-style:
@@ -194,10 +186,10 @@ int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, boo
 
 /**
  * @brief Whether a daemon whose ask could not be sent logs
- * NOPORTS_POLICY_NARROW_HINT: only when it asked under the names every device
- * shares and its device's name may name its own namespace.
+ * NOPORTS_POLICY_NARROW_HINT: only when its device's name may name its own
+ * namespace.
  */
-bool noports_policy_hint_narrow(const char *device_name, bool narrow);
+bool noports_policy_hint_narrow(const char *device_name);
 
 typedef enum {
   NOPORTS_POLICY_ANSWER_NOT_POLICY = 0,

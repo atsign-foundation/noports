@@ -61,20 +61,11 @@ extern const char *const sshnpd_reserved_device_names[];
 extern const size_t sshnpd_reserved_device_names_len;
 
 /**
- * @brief Whether a daemon for device leaves the device's name out of its key
- * names and uses the names every device shares: true when the name, compared
- * lower-cased, holds a '.', starts with "__", or is one of
- * sshnpd_reserved_device_names.
+ * @brief Whether device's name is one enrolling refuses as a device's own
+ * namespace: true when the name, compared lower-cased, holds a '.', starts
+ * with "__", or is one of sshnpd_reserved_device_names.
  */
 bool sshnpd_device_uses_shared_names(const char *device);
-
-/**
- * @brief Whether policy asks and reports for device carry the device's name:
- * only when narrow, its enrollment holding only the device's own namespaces,
- * and the device's name is not one sshnpd_device_uses_shared_names holds to
- * the shared names.
- */
-bool sshnpd_names_keys_for_device(const char *device, bool narrow);
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv);
 
 #endif

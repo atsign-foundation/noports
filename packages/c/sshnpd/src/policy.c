@@ -189,32 +189,16 @@ static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, c
   return 0;
 }
 
-// The device whose name the policy check's ask and the report carry, or NULL
-// when they use the names every device shares
-static const char *named_device(const sshnpd_params *params, bool narrow) {
-  return sshnpd_names_keys_for_device(params->device, narrow) ? params->device : NULL;
-}
-
 // Whether key, from the policy atsign, answers req_id under the namespace the
-// check asked in: '<ack|nack|success|error>.<req_id>.auth_checks.__rpcs[.<device>].sshnp@<policy>'
-static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, bool narrow,
-                               int64_t req_id) {
+// check asked in: '<ack|nack|success|error>.<req_id>.auth_checks.__rpcs.sshnp@<policy>'
+static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, int64_t req_id) {
   const char *at = strrchr(key, '@');
   if (!atsign_equals(from, params->policy) || at == NULL) {
     return false;
   }
-  const char *device = named_device(params, narrow);
-  const char *device_ns = device != NULL ? device : "";
-  const char *dot = device != NULL ? "." : "";
-  const int len = snprintf(NULL, 0, ".%lld" POLICY_RPC_INFIX ".%s%s" SSHNP_NS, (long long)req_id, device_ns, dot);
-  char *tail = len > 0 ? malloc((size_t)len + 1) : NULL;
-  if (tail == NULL) {
-    return false;
-  }
-  snprintf(tail, (size_t)len + 1, ".%lld" POLICY_RPC_INFIX ".%s%s" SSHNP_NS, (long long)req_id, device_ns, dot);
-  const bool asked_here = at - key >= len && strncasecmp(at - len, tail, (size_t)len) == 0;
-  free(tail);
-  if (!asked_here) {
+  char tail[64];
+  const int len = snprintf(tail, sizeof(tail), ".%lld" POLICY_RPC_INFIX "." SSHNP_NS, (long long)req_id);
+  if (len < 0 || (size_t)len >= sizeof(tail) || at - key < len || strncasecmp(at - len, tail, (size_t)len) != 0) {
     return false;
   }
   static const char *const types[] = {"ack", "nack", "success", "error"};
@@ -247,42 +231,22 @@ static bool names_check(const char *key, int64_t req_id) {
   return false;
 }
 
-void policy_log_key_names(const sshnpd_params *params) { policy_log_key_names_for_enrollment(params, false); }
-
-void policy_log_key_names_for_enrollment(const sshnpd_params *params, bool narrow) {
+void policy_log_key_names(const sshnpd_params *params) {
   if (params->policy == NULL) {
     return;
   }
-  const char *device = named_device(params, narrow);
-  const char *which = device != NULL ? "key names that carry its device's name"
-                      : narrow       ? "the key names every device shares, as its device name keeps them"
-                                     : "the key names every device shares, whatever its enrollment holds";
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-               "This daemon uses %s: policy checks ask under __rpcs.%s%s%s and reports go as %s%s.devices.policy.%s\n",
-               which, device != NULL ? device : "", device != NULL ? "." : "", SSHNP_NS, device != NULL ? "report." : "",
-               params->device, SSHNP_NS);
+               "This daemon uses the key names every device shares, whatever its enrollment holds: policy checks ask "
+               "under __rpcs.%s and reports go as %s.devices.policy.%s\n",
+               SSHNP_NS, params->device, SSHNP_NS);
 }
 
 int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id) {
-  return policy_ask_atkey_for_enrollment(key, params, false, req_id);
-}
-
-int policy_ask_atkey_for_enrollment(atclient_atkey *key, const sshnpd_params *params, bool narrow, int64_t req_id) {
-  if (named_device(params, narrow) != NULL) {
-    return create_shared_key(key, params, "request.%lld" POLICY_RPC_INFIX ".%s", (long long)req_id, params->device);
-  }
   return create_shared_key(key, params, "request.%lld" POLICY_RPC_INFIX, (long long)req_id);
 }
 
 int policy_report_atkey(atclient_atkey *key, const sshnpd_params *params) {
-  return policy_report_atkey_for_enrollment(key, params, false);
-}
-
-int policy_report_atkey_for_enrollment(atclient_atkey *key, const sshnpd_params *params, bool narrow) {
-  if (named_device(params, narrow) == NULL) {
-    return create_shared_key(key, params, "%s.devices.policy", params->device);
-  }
-  return create_shared_key(key, params, "report.%s.devices.policy", params->device);
+  return create_shared_key(key, params, "%s.devices.policy", params->device);
 }
 
 static int send_auth_check_request(atclient *worker, const sshnpd_params *params, const char *client_atsign,
@@ -346,22 +310,14 @@ exit:
 
 int policy_run_check(const policy_check_io *io, const sshnpd_params *params, const char *client_atsign,
                      sshnpd_policy_decision *decision) {
-  return policy_run_check_for_enrollment(io, params, false, client_atsign, decision);
-}
-
-int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_params *params, bool narrow,
-                                    const char *client_atsign, sshnpd_policy_decision *decision) {
   memset(decision, 0, sizeof(*decision));
 
-  const char *device = named_device(params, narrow);
-  const char *device_ns = device != NULL ? device : "";
-  const char *dot = device != NULL ? "." : "";
   const int64_t req_id = io->new_req_id();
   if (io->send(io->ctx, req_id) != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                 "Could not ask policy service %s about %s under __rpcs.%s%s%s - denying %s\n", params->policy,
-                 client_atsign, device_ns, dot, SSHNP_NS, client_atsign);
-    if (device == NULL && !sshnpd_device_uses_shared_names(params->device)) {
+                 "Could not ask policy service %s about %s under __rpcs.%s - denying %s\n", params->policy,
+                 client_atsign, SSHNP_NS, client_atsign);
+    if (!sshnpd_device_uses_shared_names(params->device)) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
                    "This daemon uses only the key names every device shares. A device whose enrollment has access "
                    "only to its own namespaces needs the Dart daemon.\n");
@@ -369,8 +325,8 @@ int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_para
     return 1; // fail closed
   }
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
-               "Sent auth check for %s to policy service %s under __rpcs.%s%s%s (reqId %lld)\n", client_atsign,
-               params->policy, device_ns, dot, SSHNP_NS, (long long)req_id);
+               "Sent auth check for %s to policy service %s under __rpcs.%s (reqId %lld)\n", client_atsign,
+               params->policy, SSHNP_NS, (long long)req_id);
 
   const int64_t started = io->now_ms();
   int64_t last_progress = started;
@@ -391,7 +347,7 @@ int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_para
       continue; // let the deadline decide; the main loop repairs the monitor
     }
     char resp_type[16] = "";
-    if (is_policy_response(from, key, params, narrow, req_id) &&
+    if (is_policy_response(from, key, params, req_id) &&
         policy_parse_response_value(value, req_id, decision, resp_type, sizeof(resp_type)) == 0) {
       if (strcmp(resp_type, "ack") == 0) {
         atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
@@ -404,8 +360,8 @@ int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_para
     }
     if (atsign_equals(from, params->policy) && names_check(key, req_id)) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                   "Dropping policy service message %s: it does not answer reqId %lld under __rpcs.%s%s%s\n", key,
-                   (long long)req_id, device_ns, dot, SSHNP_NS);
+                   "Dropping policy service message %s: it does not answer reqId %lld under __rpcs.%s\n", key,
+                   (long long)req_id, SSHNP_NS);
     } else if (atsign_equals(from, params->policy)) {
       // Config pushes and stale rpc responses from the policy service are
       // routine while a check is in flight - not worth a warning
@@ -418,8 +374,8 @@ int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_para
   }
 
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-               "No answer came from policy service %s under __rpcs.%s%s%s - denying %s\n", params->policy, device_ns,
-               dot, SSHNP_NS, client_atsign);
+               "No answer came from policy service %s under __rpcs.%s - denying %s\n", params->policy, SSHNP_NS,
+               client_atsign);
   policy_decision_free(decision);
   return 0;
 }

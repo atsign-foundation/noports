@@ -1,6 +1,5 @@
 // Given an Arduino daemon for device "pump" with policy service @policy: where
-// its policy checks ask and what it logs at start, as the daemon passes
-// narrow (false) to the rules
+// its policy checks ask and what it logs at start
 #include "noports/noports_config.h"
 #include <stdio.h>
 
@@ -17,7 +16,7 @@ static void check(bool ok, const char *what) {
 
 static bool names_line_is(const NoPortsConfig &cfg, const char *expected) {
   char line[256];
-  noports_policy_names_line(line, sizeof(line), cfg.device_name, false);
+  noports_policy_names_line(line, sizeof(line), cfg.device_name);
   bool ok = strcmp(line, expected) == 0;
   if (!ok) {
     printf("  line is [%s], expected [%s]\n", line, expected);
@@ -27,7 +26,7 @@ static bool names_line_is(const NoPortsConfig &cfg, const char *expected) {
 
 static bool asks_under(const NoPortsConfig &cfg, const char *expected) {
   char ns[64];
-  noports_policy_ask_namespace(ns, sizeof(ns), cfg.device_name, false);
+  noports_policy_ask_namespace(ns, sizeof(ns), cfg.device_name);
   bool ok = strcmp(ns, expected) == 0;
   if (!ok) {
     printf("  asks under [%s], expected [%s]\n", ns, expected);
