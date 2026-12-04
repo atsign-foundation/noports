@@ -30,6 +30,11 @@ dependencies:
 
 dependency_overrides:
   pointycastle: ^4.0.0
+  # NOTE: the half-close fix, socket_connector issue 47, ahead of its release
+  socket_connector:
+    git:
+      url: https://github.com/atsign-foundation/socket_connector.git
+      ref: 0292ea1bccabfac4cc34a1453fa84f765c601ad5
   alfred:
     git:
       ref: cc-directory-4-windows

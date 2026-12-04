@@ -1132,6 +1132,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       timeout: timeout,
       verbose: Platform.environment['SRV_TRACE'] == 'true',
       logger: _connectorLogSink(),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
 
     // - create control channel and listen for requests
@@ -1402,6 +1403,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       multi: multi,
       timeout: timeout,
       beforeJoining: beforeJoining,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
     if (_localIsUnix) {
       try {
@@ -1451,6 +1453,7 @@ class SrvImplDart implements Srv<SocketConnector> {
     SocketConnector socketConnector = SocketConnector(
       verbose: verbose,
       logger: _connectorLogSink(),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
     if (verbose) {
       logSink.writeln(
