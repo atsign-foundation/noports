@@ -111,7 +111,7 @@ noports/packages/arduino/
   quick.
 - **If a build fails with `[check_tls13] ERROR`**, delete the project's
   generated `sdkconfig.defaults` and build again. This happens after building
-  a different project or chip, because they share one copy of those
+  a different project, because the projects share one copy of those
   libraries.
 
 ### CYD Quick Start

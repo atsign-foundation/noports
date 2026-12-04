@@ -99,6 +99,11 @@ pio run -t uploadfs
 
 This writes `data/atkeys.json` to the ESP32's LittleFS partition.
 
+> **Upgrading a board flashed before TLS 1.3?** The partition table changed
+> (`min_spiffs.csv`, for the larger firmware), which moves the filesystem.
+> Run `pio run -t uploadfs` again after flashing, or the firmware will not
+> find `atkeys.json`.
+
 ### 6. Flash and Monitor
 
 ```bash
