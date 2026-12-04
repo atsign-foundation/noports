@@ -354,6 +354,56 @@ void main() {
     );
   });
 
+  group('Given a daemon for "${NoPortsHarness.device}" whose grants let it'
+      ' write the lock every device shares, which its atServer refuses', () {
+    test(
+      'Races: a daemon refused the lock every device shares as unauthorized'
+      ' handles the session and warns',
+      () async {
+        final harness = NoPortsHarness.create();
+        harness.server[NoPortsHarness.daemonAtSign].enrollFetchFault = (
+          delay: Duration.zero,
+          error: null,
+          namespace: const {'sshnp': 'rw', 'sshrvd': 'rw'},
+        );
+        final records = <LogRecord>[];
+        final daemon = await daemonOn(
+          await enrolledAs(harness, 'narrow', narrow),
+          onRecord: records.add,
+        );
+        final sessionId = Uuid().v4();
+
+        expect(
+          await daemon.tryAcquireSessionMutex(
+            nptRequest(sessionId),
+            'npt_request',
+          ),
+          isTrue,
+        );
+        expect(
+          harness.server[NoPortsHarness.daemonAtSign].recordAt(
+            deviceLockFor(sessionId).toString(),
+          ),
+          isNotNull,
+          reason: 'it holds its device\'s lock',
+        );
+        expect(
+          records.where(
+            (r) =>
+                r.level == Level.WARNING &&
+                r.message.contains(
+                  'without session mutex ${lockFor(sessionId)}, which could'
+                  ' not be taken',
+                ),
+          ),
+          hasLength(1),
+          reason: 'it warns that it handles the session without the lock'
+              ' every device shares',
+        );
+      },
+    );
+  });
+
   group('Given "${NoPortsHarness.device}" enrolled narrow, with or without a'
       ' policy service', () {
     test(
