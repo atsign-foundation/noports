@@ -12,6 +12,7 @@ import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:test/test.dart';
+import 'package:uuid/uuid.dart';
 
 import 'fake_atserver.dart';
 import 'noports_harness.dart';
@@ -301,7 +302,11 @@ void main() {
         matches(RegExp('^$relay:logging\\.$uuid\\.sessions\\.sshrvd$daemon\$')),
       ]);
       final held = locks(harness);
-      expect(held, hasLength(2));
+      expect(
+        held,
+        hasLength(2),
+        reason: 'it takes its device\'s lock, then the one every device shares',
+      );
       final sid = held.first.split('.').first;
       expect(held, [
         '$sid.session_mutexes.harness.sshnp$daemon',
@@ -465,6 +470,19 @@ void main() {
         narrowFor(device),
         device: device,
       );
+      final managed = await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+        device: device,
+        enrollment: narrowGrants,
+      );
+      expect(
+        grantsRequests(harness, narrowGrants),
+        0,
+        reason: 'without a policy service it does not read its grants',
+      );
+      expect(managed.narrow, isFalse);
+      await managed.stop();
+      await managed.atClient.stop();
       harness.server[daemon].enrollFetchFault = (
         delay: Duration.zero,
         error: 'refused by the test',
@@ -502,117 +520,161 @@ void main() {
     }, timeout: long);
   });
 
-  group('Given a Dart daemon for "harness" with a policy service', () {
+  group('Given a Dart daemon for "harness", with or without a policy'
+      ' service', () {
     late Duration limit;
     setUp(() => limit = ownGrantsLimit);
     tearDown(() => ownGrantsLimit = limit);
 
-    test('36 A Dart daemon with a policy service learns its own grants when it'
-        ' starts, to learn whether its enrollment is narrow', () async {
+    /// Whether [sshnpd], handling a session request, sends its atServer a
+    /// write for the lock every device shares.
+    Future<bool> writesSharedLock(
+      NoPortsHarness harness,
+      SshnpdImpl sshnpd,
+    ) async {
+      final sessionId = Uuid().v4();
+      await sshnpd.tryAcquireSessionMutex(
+        AtNotification(
+          'notification-1',
+          '$daemon:npt_request.${NoPortsHarness.device}.sshnp$client',
+          client,
+          daemon,
+          DateTime.now().millisecondsSinceEpoch,
+          'key',
+          true,
+          value: jsonEncode({
+            'payload': {'sessionId': sessionId, 'direct': true},
+            'signature': 'test-signature',
+            'hashingAlgo': 'sha256',
+            'signingAlgo': 'rsa2048',
+          }),
+        ),
+        'npt_request',
+      );
+      return harness.server.connections
+          .expand((c) => c.commands)
+          .any(
+            (c) =>
+                c.startsWith('update') &&
+                c.contains('$sessionId.session_mutexes.sshnp$daemon'),
+          );
+    }
+
+    test('36 A Dart daemon learns its own grants when it starts, to learn'
+        ' whether its enrollment is narrow and whether it takes the lock every'
+        ' device shares', () async {
       final harness = newHarness();
       final records = logsFromStart();
       final primary = harness.server[daemon].primaryEnrollment;
-      final rows = <(String, FakeEnrollment Function(), bool)>[
-        ('"sshnp:rw,sshrvd:rw"', () => enrollment(harness, wide), false),
-        ('"sshnp:rw" alone', () => enrollment(harness, {'sshnp': 'rw'}), false),
-        ('"*:rw"', () => enrollment(harness, {'*': 'rw'}), false),
-        ('none: it runs on its Atsign\'s primary keys', () => primary, false),
-        ('an empty list', () => enrollment(harness, {}), false),
+      final rows = <(String, FakeEnrollment Function(), bool, bool)>[
+        ('"sshnp:rw,sshrvd:rw"', () => enrollment(harness, wide), false, true),
+        (
+          '"sshnp:rw" alone',
+          () => enrollment(harness, {'sshnp': 'rw'}),
+          false,
+          true,
+        ),
+        ('"*:rw"', () => enrollment(harness, {'*': 'rw'}), false, true),
+        (
+          'none: it runs on its Atsign\'s primary keys',
+          () => primary,
+          false,
+          true,
+        ),
+        ('an empty list', () => enrollment(harness, {}), false, false),
         (
           'the three namespaces scenario 1 lists for "harness"',
           () => enrollment(harness, narrowFor(NoPortsHarness.device)),
           true,
+          false,
         ),
         (
           '"harness.sshnp:rw" alone',
           () => enrollment(harness, {'harness.sshnp': 'rw'}),
           true,
+          false,
         ),
         (
           'the three namespaces scenario 1 would list for "valve"',
           () => enrollment(harness, narrowFor('valve')),
           false,
+          false,
         ),
-        ('"sshnp:r"', () => enrollment(harness, {'sshnp': 'r'}), false),
+        (
+          '"sshnp:r"',
+          () => enrollment(harness, {'sshnp': 'r'}),
+          false,
+          false,
+        ),
       ];
-      for (final recorded in [false, true]) {
-        for (final (grants, enrol, narrow) in rows) {
-          final held = enrol();
-          if (recorded && held == primary) continue;
-          final String row =
-              '$grants, ${recorded ? 'recorded in' : 'not in'} its keys';
-          held.keysRecordGrants = recorded;
-          records.clear();
-          final sshnpd = await harness.startDaemon(
-            permitOpen: ['*:*'],
-            managerAtsigns: const [],
-            policyAtSign: policy,
-            enrollment: held,
-          );
-          expect(sshnpd.narrow, narrow, reason: row);
-          expect(
-            grantsRequests(harness, held),
-            recorded || held == primary ? 0 : 1,
-            reason:
-                '$row: keys that record its grants answer with no request,'
-                ' and otherwise its atServer is asked once',
-          );
-          final said = records
-              .where(
-                (r) =>
-                    r.message.contains('Naming keys for device harness: ') ||
-                    r.message.contains(
-                      'Using the key names every device shares: ',
-                    ),
-              )
-              .toList();
-          expect(said, hasLength(1), reason: row);
-          expect(
-            said.single.message,
-            narrow
-                ? startsWith('Naming keys for device harness: ')
-                : startsWith('Using the key names every device shares: '),
-            reason: row,
-          );
-          expect(
-            said.single.message,
-            held == primary
-                ? endsWith('it runs on its Atsign\'s primary keys')
-                : endsWith('its enrollment holds ${held.namespaces}'),
-            reason: row,
-          );
-          await sshnpd.stop();
-          expect(sshnpd.narrow, narrow, reason: '$row: it stays so');
+      for (final policed in [true, false]) {
+        for (final recorded in [false, true]) {
+          for (final (grants, enrol, narrow, sharedLock) in rows) {
+            final held = enrol();
+            if (recorded && held == primary) continue;
+            final String row =
+                '$grants, ${recorded ? 'recorded in' : 'not in'} its keys,'
+                ' ${policed ? 'with' : 'without'} a policy service';
+            held.keysRecordGrants = recorded;
+            records.clear();
+            final requestsBefore = grantsRequests(harness, held);
+            final sshnpd = await harness.startDaemon(
+              permitOpen: ['*:*'],
+              managerAtsigns: policed ? const [] : const [client],
+              policyAtSign: policed ? policy : null,
+              enrollment: held,
+            );
+            expect(sshnpd.narrow, narrow, reason: row);
+            expect(
+              grantsRequests(harness, held) - requestsBefore,
+              recorded || held == primary ? 0 : 1,
+              reason:
+                  '$row: keys that record its grants answer with no request,'
+                  ' and otherwise its atServer is asked once',
+            );
+            final said = records
+                .where(
+                  (r) =>
+                      r.message.startsWith('Naming keys for device harness; ') ||
+                      r.message.startsWith(
+                        'Using the key names every device shares; ',
+                      ),
+                )
+                .toList();
+            expect(said, hasLength(1), reason: row);
+            expect(
+              said.single.message,
+              startsWith(
+                '${narrow ? 'Naming keys for device harness' : 'Using the key names every device shares'}'
+                '; taking the session lock for device harness'
+                '${sharedLock ? ', then the one every device shares' : ' alone'}'
+                ': ',
+              ),
+              reason: '$row: it logs which it is and which locks it takes',
+            );
+            expect(
+              said.single.message,
+              held == primary
+                  ? endsWith('it runs on its Atsign\'s primary keys')
+                  : endsWith('its enrollment holds ${held.namespaces}'),
+              reason: row,
+            );
+            for (var session = 0; session < 2; session++) {
+              expect(
+                await writesSharedLock(harness, sshnpd),
+                sharedLock,
+                reason:
+                    '$row: it takes the lock every device shares only when'
+                    ' its grants let it write it',
+              );
+            }
+            await sshnpd.stop();
+            await sshnpd.atClient.stop();
+            expect(sshnpd.narrow, narrow, reason: '$row: it stays so');
+          }
         }
       }
-    }, timeout: long);
-
-    test('a Dart daemon with no policy service does not read its grants, so'
-        ' it starts though they cannot be learnt', () async {
-      final harness = newHarness();
-      final unpoliced = enrollment(harness, narrowFor(NoPortsHarness.device));
-      harness.server[daemon].enrollFetchFault = (
-        delay: Duration.zero,
-        error: 'refused by the test',
-        namespace: null,
-      );
-      final records = logsFromStart();
-      final managed = await harness.startDaemon(
-        permitOpen: ['*:*'],
-        enrollment: unpoliced,
-      );
-      expect(managed.initialized, isTrue);
-      expect(managed.narrow, isFalse);
-      expect(
-        records.where(
-          (r) =>
-              r.message.contains('Naming keys for device') ||
-              r.message.contains('Using the key names every device shares'),
-        ),
-        isEmpty,
-        reason: 'it learnt no grants, so it says nothing about them',
-      );
-    }, timeout: long);
+    }, timeout: const Timeout(Duration(minutes: 4)));
 
     final faults =
         <(String, ({Duration delay, String? error, Object? namespace}), String)>[
@@ -643,15 +705,20 @@ void main() {
       () async {
         final harness = newHarness();
         ownGrantsLimit = const Duration(milliseconds: 500);
-        for (final (fails, fault, why) in faults) {
+        for (final (policed, (failure, fault, why)) in [
+          for (final policed in [true, false])
+            for (final fault in faults) (policed, fault),
+        ]) {
+          final String fails =
+              '$failure, ${policed ? 'with' : 'without'} a policy service';
           harness.server[daemon].enrollFetchFault = fault;
           final held = enrollment(harness, narrowFor(NoPortsHarness.device));
           final reported = sent(harness, to: policy);
           await expectLater(
             harness.startDaemon(
               permitOpen: ['*:*'],
-              managerAtsigns: const [],
-              policyAtSign: policy,
+              managerAtsigns: policed ? const [] : const [client],
+              policyAtSign: policed ? policy : null,
               enrollment: held,
             ),
             throwsA(
@@ -684,8 +751,8 @@ void main() {
           )..keysRecordGrants = true;
           final sshnpd = await harness.startDaemon(
             permitOpen: ['*:*'],
-            managerAtsigns: const [],
-            policyAtSign: policy,
+            managerAtsigns: policed ? const [] : const [client],
+            policyAtSign: policed ? policy : null,
             enrollment: recording,
           );
           expect(

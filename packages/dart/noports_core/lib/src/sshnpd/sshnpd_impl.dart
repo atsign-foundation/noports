@@ -136,8 +136,9 @@ class SshnpdImpl
   /// that asks that policy service.
   AuthChecker? authChecker;
 
-  /// Whether this daemon takes a session lock named for its device: false
-  /// only for a device name [reservedDeviceNameRule] refuses.
+  /// Whether this daemon takes a session lock named for its device and
+  /// learns its own grants in [init]: false only for a device name
+  /// [reservedDeviceNameRule] refuses.
   late final bool deviceNamed = reservedDeviceNameRule(device) == null;
 
   /// Whether this daemon names its report, policy asks, events, events config
@@ -146,10 +147,10 @@ class SshnpdImpl
   bool get narrow => _narrow;
   bool _narrow = false;
 
-  /// Whether the atServer has refused this daemon the session lock every
-  /// device shares as unauthorized, so it takes its device's lock alone for
-  /// the rest of its run.
-  bool _deviceLockAlone = false;
+  /// Whether a [deviceNamed] daemon also takes the session lock every device
+  /// shares: only when the grants [init] learns let it write that lock, as a
+  /// wide daemon does until then.
+  bool _takesSharedLock = true;
 
   late final Map<String, dynamic> pingResponse;
 
@@ -362,35 +363,41 @@ class SshnpdImpl
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
-    _narrow = policyManagerAtsign != null && deviceNamed && await _learnNarrow();
+    if (deviceNamed) await _learnGrants();
 
     initialized = true;
   }
 
-  /// Whether this daemon's own grants let it write its device's policy ask
-  /// and not the ask every device shares; throws when they cannot be learnt.
-  Future<bool> _learnNarrow() async {
+  /// Sets [narrow] and whether this daemon takes the session lock every
+  /// device shares from its own grants; throws when they cannot be learnt.
+  Future<void> _learnGrants() async {
     final grants = await learnOwnGrants(atClient, program: 'daemon');
-    bool writes(String namespace) => writesAll(
+    bool writes(String key) => writesAll(
           grants.namespaces,
-          [_askKey(namespace)],
+          [key],
           atSign: deviceAtsign,
         );
-    final bool narrow = writes('$device.${DefaultArgs.namespace}') &&
-        !writes(DefaultArgs.namespace);
+    _narrow = writes(_askKey('$device.${DefaultArgs.namespace}')) &&
+        !writes(_askKey(DefaultArgs.namespace));
+    _takesSharedLock = writes(_sharedLockKey);
     final String holding = grants.isPrimary
         ? 'it runs on its Atsign\'s primary keys'
         : 'its enrollment holds ${grants.namespaces}';
-    logger.info(
-      narrow
-          ? 'Naming keys for device $device: $holding'
-          : 'Using the key names every device shares: $holding',
-    );
-    return narrow;
+    final String names = _narrow
+        ? 'Naming keys for device $device'
+        : 'Using the key names every device shares';
+    final String locks = _takesSharedLock
+        ? 'taking the session lock for device $device, then the one every'
+            ' device shares'
+        : 'taking the session lock for device $device alone';
+    logger.info('$names; $locks: $holding');
   }
 
   static String _askKey(String namespace) =>
       'request.1.auth_checks.__rpcs.$namespace';
+
+  static const String _sharedLockKey =
+      '1.session_mutexes.${DefaultArgs.namespace}';
 
   Future<void> _loadEnvelopeSigningKey() async {
     try {
@@ -734,17 +741,14 @@ class SshnpdImpl
   };
 
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
-  /// A device-named daemon takes the lock named for its device, then the
-  /// lock named for no device, which an instance that names no lock for its
-  /// device also takes; any other daemon takes only the second. Once the
-  /// atServer has refused it the second as unauthorized, a device-named daemon
-  /// takes only the first for the rest of its run.
+  /// A [deviceNamed] daemon takes the lock named for its device, then, when
+  /// the grants [init] learnt let it write it, the lock named for no device,
+  /// which an instance that names no lock for its device also takes; any
+  /// other daemon takes only the second.
   /// Returns true if every lock was acquired (this instance should handle the request),
   /// false if another instance already holds one (this instance should ignore the request)
   /// or the atServer refused the first lock as unauthorized,
-  /// and true when a lock could not be taken for any other reason, or when
-  /// the atServer refused the second lock, the one named for no device, to a
-  /// device-named daemon.
+  /// and true when any later lock could not be taken for another reason.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
     AtNotification notification,
@@ -765,15 +769,15 @@ class SshnpdImpl
         AtKey.fromString(
           '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
         ),
-      AtKey.fromString(
-        '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
-      ),
+      if (!deviceNamed || _takesSharedLock)
+        AtKey.fromString(
+          '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+        ),
     ];
     final List<AtKey> held = [];
     for (int i = 0; i < mutexKeys.length; i++) {
       final AtKey mutexKey = mutexKeys[i];
       final bool first = i == 0;
-      if (!first && _deviceLockAlone) continue;
       try {
         final lease = await atClient.tryAcquireServerMutex(
           mutexKey,
@@ -787,8 +791,8 @@ class SshnpdImpl
           return false;
         }
         held.add(mutexKey);
-      } on UnAuthorizedException catch (err) {
-        if (first) {
+      } catch (err) {
+        if (first && err is UnAuthorizedException) {
           logger.shout(
             'Will not handle $notificationKey request from ${notification.from}'
             '; the atServer refused its session mutex $mutexKey as'
@@ -796,14 +800,6 @@ class SshnpdImpl
           );
           return false;
         }
-        if (!_deviceLockAlone) {
-          _deviceLockAlone = true;
-          logger.info(
-            'Taking the session mutex for device $device alone: the atServer'
-            ' refuses $mutexKey to this daemon\'s enrollment as unauthorized',
-          );
-        }
-      } catch (err) {
         logger.warning(
           'Will handle $notificationKey request from ${notification.from}'
           ' without session mutex $mutexKey, which could not be taken: $err',
