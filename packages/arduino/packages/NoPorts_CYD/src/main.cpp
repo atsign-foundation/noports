@@ -1017,8 +1017,18 @@ void setup() {
     g_reboot_reason.magic = 0;
   }
 
-  // Hardware watchdog — IDF 4.x API (seconds, not ms struct like IDF 5.x)
-  esp_task_wdt_init(60, true);  // 60 s timeout, panic+reboot on trigger
+  // Hardware watchdog: 60 s timeout, panic+reboot on trigger.
+  // NOTE ESP-IDF 5 starts the task watchdog before setup() runs, so it is
+  // reconfigured here; a second esp_task_wdt_init() would fail and leave the
+  // startup timeout in force.
+  const esp_task_wdt_config_t wdt_config = {
+      .timeout_ms = 60000,
+      .idle_core_mask = 0,
+      .trigger_panic = true,
+  };
+  if (esp_task_wdt_reconfigure(&wdt_config) != ESP_OK) {
+    esp_task_wdt_init(&wdt_config);
+  }
   esp_task_wdt_add(NULL);       // subscribe the Arduino loop task
   Serial.println("[wdt] Hardware watchdog: 60 s");
 

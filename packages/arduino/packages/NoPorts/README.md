@@ -14,12 +14,15 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 
 | Item | Details |
 |---|---|
-| **ESP32 dev board** | ESP32-WROOM-32, ESP32-S3, ESP32-C3, or similar |
+| **ESP32 dev board** | ESP32-WROOM-32 with 4 MB flash (the `esp32dev` environment). Other chips need their own environment in `platformio.ini`. |
 | **PlatformIO** | [Install guide](https://docs.platformio.org/en/latest/core/installation.html) — PlatformIO IDE (VS Code) or CLI |
 | **Two atSigns** | One for the ESP32 ("device"), one for your laptop ("manager"). Get free atSigns at [atsign.com](https://atsign.com) |
 | **Activated atKeys** | Use the [at_activate](https://pub.dev/packages/at_activate) tool or the `at_authenticate` example in this repo to create your `.atKeys` file |
 | **WiFi network** | 2.4 GHz (ESP32 does not support 5 GHz) |
 | **npt client** | Install on your laptop: `dart pub global activate noports_core` or download from [noports releases](https://github.com/atsign-foundation/noports/releases) |
+
+> **Status:** this example builds with TLS 1.3, but has not been run on a
+> board since the move to arduino-esp32 3.x. Treat it as untested.
 
 ---
 
@@ -96,6 +99,11 @@ pio run -t uploadfs
 
 This writes `data/atkeys.json` to the ESP32's LittleFS partition.
 
+> **Upgrading a board flashed before TLS 1.3?** The partition table changed
+> (`min_spiffs.csv`, for the larger firmware), which moves the filesystem.
+> Run `pio run -t uploadfs` again after flashing, or the firmware will not
+> find `atkeys.json`.
+
 ### 6. Flash and Monitor
 
 ```bash
@@ -149,7 +157,7 @@ packages/NoPorts/
 
 ```ini
 [env:esp32dev]
-platform = espressif32
+platform = https://github.com/pioarduino/.../platform-espressif32.zip
 board = esp32dev
 framework = arduino
 board_build.filesystem = littlefs      # Filesystem for atkeys.json
@@ -159,9 +167,18 @@ build_flags =
 lib_extra_dirs =
   ../../lib                            # Local NoPorts library
 lib_deps =
-  atsign-foundation/at_client          # atSDK for ESP32 (external repo)
+  atsign/at_client@^1.0.2              # atSDK for ESP32 (external repo)
   NoPorts                              # Pulls in NoPorts daemon
+custom_sdkconfig =                     # Rebuilds the framework with TLS 1.3
+  CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
+  ...
+extra_scripts = post:../../tools/check_tls13.py
 ```
+
+The `platform`, `custom_sdkconfig` and `extra_scripts` lines are what give the
+firmware TLS 1.3; `platformio.ini` has the full values and the reason for each.
+They need PlatformIO Core 6.2 or newer, and make the first build take several
+minutes (see the [build notes](../../README.md#build-notes)).
 
 The `lib_extra_dirs` path points to the local NoPorts library.
 `at_client` is fetched from the [at_client_arduino](https://github.com/atsign-foundation/at_client_arduino)

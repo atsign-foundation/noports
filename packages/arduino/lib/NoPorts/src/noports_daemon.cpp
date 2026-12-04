@@ -26,6 +26,8 @@
 #include <stdarg.h>
 #include <sys/time.h>     // gettimeofday() for the policy reqId seed
 #include <mbedtls/platform_util.h> // mbedtls_platform_zeroize
+#include <mbedtls/ssl.h>   // mbedtls_ssl_get_version(), _get_ciphersuite()
+#include <WiFiClientSecure.h> // the client at_client's TLS socket wraps
 #include <esp_system.h>   // esp_restart(), esp_random()
 #include <esp_heap_caps.h> // heap_caps_get_largest_free_block()
 #include <esp_timer.h>     // esp_timer_get_time()
@@ -154,6 +156,35 @@ NoPortsDaemon::NoPortsDaemon()
 // daemon safe with either SDK.
 static void _freeAtServerConnection(atclient *ctx) {
   if (ctx) atclient_connection_free(&ctx->atserver_connection);
+}
+
+// Reaches the Mbed TLS session inside a WiFiClientSecure, which keeps it
+// protected and has no accessor for what was negotiated. Naming the member
+// through a derived class is the access the language allows; no object is
+// cast to a type it is not.
+struct TlsClientSessionAccess : WiFiClientSecure {
+  static const mbedtls_ssl_context *of(WiFiClientSecure &client) {
+    auto &session = client.*(&TlsClientSessionAccess::sslclient);
+    return session ? &session->ssl_ctx : nullptr;
+  }
+};
+
+// Logs the TLS version and cipher suite an atclient's atServer connection
+// negotiated, once per connection. The atServers are to refuse TLS 1.2
+// (at_server#2896) and nothing here sets a minimum version, so this line is
+// what shows, on a device in the field, that TLS 1.3 was negotiated and not
+// only compiled in.
+// NOTE this reads at_client's Arduino socket (atsdk_socket.h), whose
+// wifi_client is the WiFiClientSecure the connection runs on. at_client has
+// no call for it; if it gains one, use that.
+static void _logTlsSession(const char *name, atclient *ctx) {
+  if (!ctx) return;
+  WiFiClientSecure *client =
+    (WiFiClientSecure *)ctx->atserver_connection._socket.wifi_client;
+  const mbedtls_ssl_context *ssl = client ? TlsClientSessionAccess::of(*client) : nullptr;
+  if (!ssl) return;
+  NOPORTS_LOGI(TAG, "%s connection: %s, %s", name, mbedtls_ssl_get_version(ssl),
+               mbedtls_ssl_get_ciphersuite(ssl));
 }
 
 void NoPortsDaemon::_freeResources() {
@@ -951,6 +982,7 @@ bool NoPortsDaemon::_authenticate() {
     return false;
   }
   NOPORTS_LOGI(TAG, "Monitor client authenticated");
+  _logTlsSession("Monitor", (atclient *)_monitor_ctx);
 
   // Set the monitor read timeout AFTER authentication, because
   // atclient_tls_socket_configure (called during pkam_authenticate) 
@@ -993,6 +1025,7 @@ bool NoPortsDaemon::_authenticate() {
     return false;
   }
   NOPORTS_LOGI(TAG, "Worker client authenticated");
+  _logTlsSession("Worker", (atclient *)_worker_ctx);
 
   return true;
 }
@@ -2933,6 +2966,7 @@ bool NoPortsDaemon::_reconnectMonitor() {
   _monitor_noop_sent = false;
   _last_monitor_msg_ms = _now_ms();
   NOPORTS_LOGI(TAG, "Monitor reconnected (TLS failure counter reset)");
+  _logTlsSession("Monitor", monitor);
   return true;
 }
 
@@ -2990,6 +3024,7 @@ bool NoPortsDaemon::_reconnectWorker() {
   }
 
   NOPORTS_LOGI(TAG, "Worker reconnected");
+  _logTlsSession("Worker", worker);
   _worker_last_used_ms = millis();
   _worker_check_due = false;
   // The counter is consecutive failures across both sessions, so a success on
