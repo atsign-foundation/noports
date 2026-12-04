@@ -53,8 +53,13 @@ const String scenario16 =
     '16 A narrow daemon behind an older policy service refuses its clients, '
     'and says why';
 const String scenario33 =
-    '33 A narrow device whose daemon takes its enrollment as wide is refused '
-    'by its atServer';
+    '33 A narrow device whose daemon is a wide daemon is refused by its '
+    'atServer';
+
+/// What the C daemon logs when its atServer refuses its policy ask.
+const String cDaemonNarrowHint =
+    'This daemon uses only the key names every device shares. A device whose '
+    'enrollment has access only to its own namespaces needs the Dart daemon.';
 
 /// A device name enrolling refuses, so its daemon names keys as today's do.
 const String reservedDeviceName = 'policy';
@@ -72,12 +77,13 @@ final NoPortsVersion _current = NoPortsVersion(
   version: 'current',
 );
 
-/// The narrow-device cases: scenario 14 for each daemon on this release,
-/// scenario 33 with the C daemon on this release, and scenarios 5, 11, 12,
-/// 15, 16, 17, 24, 27, 29 and 30 with the Dart daemon on this release, the
-/// last three with [narrowDeviceOlderRelease]. Each needs a client on this
-/// release; 17, 24, 27 and 29 use the npp_atserver Atsign as their events
-/// receiver.
+/// The narrow-device cases: scenario 33 with the C daemon on this release,
+/// and scenarios 5, 11, 12, 14, 15, 16, 17, 24, 27, 29 and 30 with the Dart
+/// daemon on this release, the last three with [narrowDeviceOlderRelease].
+/// None but 33 runs with the C daemon, which is a wide daemon whatever its
+/// enrollment holds, so never asks or reports under its device's name. Each
+/// needs a client on this release; 17, 24, 27 and 29 use the npp_atserver
+/// Atsign as their events receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
   required final PolicyTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -124,11 +130,11 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
   final NoPortsVersion older = narrowDeviceOlderRelease;
   for (final NoPortsVersion daemonVersion in daemonVersions) {
     if (daemonVersion.version != 'current') continue;
-    add(scenario14, 's14', daemonVersion, _answersItsOwnCheck);
     if (daemonVersion.language == Language.c) {
-      add(scenario33, 's33', daemonVersion, _wideTakenNarrowIsRefused);
+      add(scenario33, 's33', daemonVersion, _wideDaemonIsRefused);
     }
     if (daemonVersion.language != Language.dart) continue;
+    add(scenario14, 's14', daemonVersion, _answersItsOwnCheck);
     add(scenario5, 's5', daemonVersion, _cannotAnswerForAnother);
     add(scenario15, 's15', daemonVersion, _refusesAnotherDevice);
     add(scenario17, 's17', daemonVersion, _sharesDeviceEventsConfig);
@@ -625,10 +631,10 @@ Future<void> _olderPolicyServiceRefuses(
   }
 }
 
-Future<void> _wideTakenNarrowIsRefused(_NarrowRig rig) async {
+Future<void> _wideDaemonIsRefused(_NarrowRig rig) async {
   await rig.startNpp(eventLogging: false);
   await rig.allowSsh();
-  final DockerInstance daemon = await rig.startDaemon(narrowEnrollment: false);
+  final DockerInstance daemon = await rig.startDaemon();
   await rig.expectSession(daemon, expectSuccess: false);
 
   rig.stage = 'daemon refused the client';
@@ -644,7 +650,7 @@ Future<void> _wideTakenNarrowIsRefused(_NarrowRig rig) async {
     'the daemon denying $client, naming $sharedUnder',
   );
   final String logs = await _logsOf(daemon);
-  _expectLine(logs, 'taken as wide, without --narrow-enrollment', 'the start');
+  _expectLine(logs, cDaemonNarrowHint, 'the refused ask');
   _expectNoLine(logs, 'under __rpcs.${rig.device}.sshnp', 'the ask');
   _expectNoLine(logs, 'Sent auth check for $client', 'the ask');
 }
@@ -867,9 +873,7 @@ class _NarrowRig {
 
   /// Starts a daemon for [deviceName], or this rig's device: on [version],
   /// or this case's, with [keys], or the narrow keyfile, asking the policy
-  /// service when [policy], and accepting [managers] without asking. A C
-  /// daemon on this release given the narrow keyfile is told its enrollment
-  /// is narrow unless [narrowEnrollment] is false.
+  /// service when [policy], and accepting [managers] without asking.
   Future<DockerInstance> startDaemon({
     String? name,
     NoPortsVersion? version,
@@ -877,7 +881,6 @@ class _NarrowRig {
     String? deviceName,
     bool policy = true,
     String? managers,
-    bool narrowEnrollment = true,
   }) async {
     stage = 'daemon startup${name == null ? '' : ' ($name)'}';
     final NoPortsVersion v = version ?? daemonVersion;
@@ -892,11 +895,6 @@ class _NarrowRig {
       managerAtsigns: managers,
       deviceName: deviceName ?? device,
       apkamKeysFile: keys ?? context.narrowDaemonApkamKeysFile,
-      narrowEnrollment:
-          narrowEnrollment &&
-          keys == null &&
-          v.language == Language.c &&
-          v.version == 'current',
     );
     _containers.add(daemon);
     return daemon;
