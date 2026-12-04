@@ -179,6 +179,38 @@ Future<DockerImage> ensureDockerImageVersion({
   return dockerImage;
 }
 
+/// Pulls the production relay [image] by its digest within [timeout], and
+/// throws when the pull fails or overruns: it is never built here.
+Future<DockerImage> pullProductionRelayImage(
+  final DockerImage image, {
+  final Duration timeout = const Duration(minutes: 5),
+  final Future<Process> Function(DockerImage) pull = _pullQuietly,
+}) async {
+  final Process process = await pull(image);
+  final Future<(String, String)> output = _captureProcessOutput(process);
+  final int exitCode = await process.exitCode.timeout(
+    timeout,
+    onTimeout: () {
+      process.kill(ProcessSignal.sigkill);
+      return -1;
+    },
+  );
+  if (exitCode != 0) {
+    final (String stdout, String stderr) = await output;
+    throw Exception(
+      exitCode == -1
+          ? 'Pulling the production relay ${image.fullImageName} did not '
+                'finish within ${timeout.inSeconds} s'
+          : 'Pulling the production relay ${image.fullImageName} failed '
+                '(exit $exitCode): ${stdout.trim()} ${stderr.trim()}',
+    );
+  }
+  return image;
+}
+
+Future<Process> _pullQuietly(final DockerImage image) =>
+    image.pull(quiet: true);
+
 Future<List<DockerImage>> ensureDockerImagesVersionBuiltParallel({
   required final List<NoPortsVersion> versions,
   final bool skipBuildCurrent = false,

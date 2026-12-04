@@ -192,7 +192,7 @@ run `tests/tools/ve/teardown_ve.sh` first.
 | `--client-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current` | Comma-separated `language:version` |
 | `--daemon-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current` | Comma-separated `language:version` |
 | `--batch-size` | `4` | Tests run concurrently per batch |
-| `--max-retries` | `3` | Retries for a failing test |
+| `--max-retries` | `3` | Retries for a failing test; relay cells through the production relay get none |
 | `--test-timeout-seconds` | `300` | Per-test timeout before fail/retry |
 | `--test-run-id` | short git hash | Overrides the run directory name |
 | `--[no-]prime-shared-keys` | `true` | Core and relay only. Creates every shared key among the pack's Atsigns before the pack starts any daemon, and needs each one's keyfile; see [Shared keys on a fresh VE](#shared-keys-on-a-fresh-ve) |
