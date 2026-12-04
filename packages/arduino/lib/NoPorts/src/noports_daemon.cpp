@@ -1164,16 +1164,6 @@ bool NoPortsDaemon::_publishDeviceInfo() {
 // Private: Notification handling (from daemon.c)
 // ============================================================================
 
-// Compare two atSigns for equality, tolerating an optional leading '@' on
-// either operand.  Returns false if either is NULL.  Used to authenticate the
-// sender of policy-service RPC responses.
-static bool _atsign_equals(const char *a, const char *b) {
-  if (a == nullptr || b == nullptr) return false;
-  if (*a == '@') a++;
-  if (*b == '@') b++;
-  return strcmp(a, b) == 0;
-}
-
 // Strictly parse a TCP port from a NUL-terminated string. Returns the port in
 // 1..65535, or -1 if the string is not a fully-numeric in-range port. atoi/atol
 // and strtoul-without-end-pointer silently wrap out-of-range values (70000 ->
@@ -1241,7 +1231,7 @@ void NoPortsDaemon::_handleNotification(void *msg) {
       _policy_ns && noports_policy_is_answer_key(message->notification->key, _policy_ns)) {
     // NOTE: only the policy atSign, which the atServer attests as the sender,
     // may answer a policy check.
-    if (!_atsign_equals(message->notification->from, _config.policy_atsign)) {
+    if (!noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response-shaped notification from "
                         "non-policy atSign '%s' (expected '%s')",
                    message->notification->from ? message->notification->from : "null",
@@ -1253,7 +1243,7 @@ void NoPortsDaemon::_handleNotification(void *msg) {
   }
   if (_policy_ns && message->notification->key &&
       strstr(message->notification->key, ".auth_checks.__rpcs.") != nullptr &&
-      _atsign_equals(message->notification->from, _config.policy_atsign)) {
+      noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
     if (_policy_pending.in_use && noports_policy_names_check(message->notification->key, _policy_pending.req_id)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
                    message->notification->key, _policy_ns);
