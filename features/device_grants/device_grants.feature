@@ -430,9 +430,9 @@ Feature: A device's enrollment covers only its own keys
       of the check it is waiting on, under a namespace it did not ask in,
       and of a notification shaped like an answer from an Atsign other than
       the policy Atsign
-    And a C daemon also warns of any other notification it drops while it
-      waits, and an Arduino daemon of a ping or session request it refuses
-      while its check is in flight
+    And a C daemon also warns of any notification from an Atsign other than
+      the policy Atsign that it drops while it waits, and an Arduino daemon
+      of a ping or session request it refuses while its check is in flight
 
   @dos @impersonation
   Scenario: 33 A narrow device whose daemon is a wide daemon is refused by its atServer
