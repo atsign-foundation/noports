@@ -125,8 +125,12 @@ Feature: A device's enrollment covers only its own keys
     while its policy service is on an older release (scenario 16), and
     while its daemon takes its enrollment as wide (scenario 33), which
     lasts until that daemon is started again knowing. A narrow daemon makes
-    one refused lock write for each session, logged once (scenario 31).
-    Scenarios 12, 13, 16, 17, 33, 37. The policy service shares an events
+    one refused lock write in each run, or one for each session request
+    already under way when the first is refused, logged once (scenario 31).
+    A daemon logs the policy service's answer to another daemon's check no
+    higher than debug, so the checks any Atsign can cause on one device do
+    not fill the log of another on its Atsign (scenario 43). Scenarios 12,
+    13, 16, 17, 31, 33, 37, 43. The policy service shares an events
     config only on a report from an Atsign it has rules for: the one every
     device of an Atsign reads once for each Atsign in a run, as today, and a
     device's own at most once every 12 hours, for at most 1,000 devices per
@@ -319,7 +323,7 @@ Feature: A device's enrollment covers only its own keys
     Then it declines the request, and logs that the atServer refused the lock
       as unauthorised
 
-  @race
+  @race @dos
   Scenario: 31 A narrow daemon handles a session under its device's lock alone
     Given "pump" enrolled narrow
     When a session request arrives, and the atServer refuses
@@ -328,6 +332,8 @@ Feature: A device's enrollment covers only its own keys
       "<sid>.session_mutexes.pump.sshnp"
     And it logs, once for each run of the daemon, that it takes its device's
       lock alone
+    And for the rest of that run it takes only its device's lock, and sends
+      no write for "<sid>.session_mutexes.sshnp"
 
   # Messages that are not requests
 
@@ -375,6 +381,19 @@ Feature: A device's enrollment covers only its own keys
     And the policy Atsign's first answer naming "<id>" under the namespace
       its check asked in decides the request, and the daemon ignores a
       repeat of it
+
+  @dos
+  Scenario: 43 A daemon logs no warning for the policy service's answer to another daemon's check
+    Given a wide daemon for "pump" and a daemon for "valve", wide or narrow,
+      on one Atsign, each with a policy service
+    When the policy Atsign's answer to a check valve's daemon asked reaches
+      pump's daemon, whether or not pump's daemon is waiting on a check
+    Then pump's daemon decides nothing by it, and logs it no higher than
+      debug
+    And a C or Arduino daemon warns only of an answer that names the request
+      id of the check it is waiting on, under a namespace it did not ask in,
+      and of a notification shaped like an answer from an Atsign other than
+      the policy Atsign
 
   @dos @impersonation
   Scenario: 33 A narrow device whose daemon takes its enrollment as wide is refused by its atServer
