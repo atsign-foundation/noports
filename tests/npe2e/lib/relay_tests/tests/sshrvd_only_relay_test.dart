@@ -123,11 +123,14 @@ Future<String?> _discoverFailure(
     final NotificationResult sent = await client.notificationService.notify(
       NotificationParams.forUpdate(
         AtKey()
-          ..key = 'discover_request'
-          ..namespace = 'sshrvd'
+          ..key = 'discover_request.sshrvd'
           ..sharedBy = client.getCurrentAtSign()
           ..sharedWith = relay
-          ..metadata = (Metadata()..ttl = 10000),
+          ..metadata = (Metadata()
+            ..ttl = 10000
+            ..isPublic = false
+            ..isEncrypted = true
+            ..namespaceAware = false),
         value: jsonEncode({
           'items': ['namespaces'],
         }),
