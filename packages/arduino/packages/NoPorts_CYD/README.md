@@ -37,8 +37,8 @@ supported, from firmware 1.3.0.
   and the TLS 1.3 firmware needs more RAM. The S3 boards keep their TLS
   buffers in PSRAM; these boards have none, and the firmware only just fitted
   before.
-- **What remains:** the `cyd` and `cyd2usb` environments are still in
-  `platformio.ini` for reference. They have not been run on the new platform.
+- **What remains:** nothing to build. The `cyd` and `cyd2usb` environments
+  were removed from `platformio.ini`; they were never run on the new platform.
 
 ## Memory Optimization
 
