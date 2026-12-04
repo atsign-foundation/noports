@@ -25,6 +25,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # A build_only target that fails to build on a tag does not hold back the
+    # release of the firmware that is released; on a pull request it fails.
+    continue-on-error: ${{ matrix.build_only == true && startsWith(github.ref, 'refs/tags/') }}
     strategy:
       fail-fast: false
       matrix:
