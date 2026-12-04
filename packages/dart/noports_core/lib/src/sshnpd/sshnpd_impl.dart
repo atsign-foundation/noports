@@ -2599,14 +2599,16 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
       ' under $under : $request',
     );
-    try {
-      await rpc.sendRequest(
-        toAtSign: sshnpd.policyManagerAtsign!,
-        request: request,
-      );
-    } catch (e, st) {
-      if (!completer.isCompleted) completer.completeError(e, st);
-    }
+    unawaited(
+      rpc
+          .sendRequest(toAtSign: sshnpd.policyManagerAtsign!, request: request)
+          .then<void>(
+            (_) {},
+            onError: (Object e, StackTrace st) {
+              if (!completer.isCompleted) completer.completeError(e, st);
+            },
+          ),
+    );
     return completer.future;
   }
 

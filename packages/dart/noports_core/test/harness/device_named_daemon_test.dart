@@ -1163,34 +1163,51 @@ void main() {
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
     test('when its answer arrives before the daemon\'s send gives up, the'
-        ' client gets the answer and nothing escapes', () async {
+        ' daemon applies the answer as soon as it arrives, and nothing'
+        ' escapes', () async {
       final harness = newHarness();
       await startPolicyService(harness);
       final echo = await startEchoServer();
       final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
+      final logs = logsOf(sshnpd);
       harness.server[daemon].deliverThenFail = (key) =>
           key.contains('.auth_checks.');
+      int asks() => [
+        for (final c in harness.server.connections)
+          if (c.atSign.atSign == daemon)
+            for (final command in c.commands)
+              if (command.startsWith('notify:') &&
+                  command.contains('.auth_checks.'))
+                command,
+      ].length;
 
       final answer = await sshnpd.authCheck(
         AtNotification.empty()
           ..from = client
           ..to = daemon,
       );
+      final decided = DateTime.now();
 
-      expect(
-        [
-          for (final c in harness.server.connections)
-            if (c.atSign.atSign == daemon)
-              for (final command in c.commands)
-                if (command.startsWith('notify:') &&
-                    command.contains('.auth_checks.'))
-                  command,
-        ].length,
-        greaterThan(1),
-        reason: 'each reply was lost, so the ask was sent again',
-      );
       expect(answer.authorized, isTrue, reason: 'the answer decides the check');
       expect(answer.message, 'allowed');
+      final arrived = logs
+          .firstWhere((r) => r.message.contains('Got auth check response'))
+          .time;
+      expect(
+        decided.difference(arrived),
+        lessThan(const Duration(seconds: 1)),
+        reason: 'the answer is applied when it arrives, not when the send'
+            ' gives up',
+      );
+
+      await until(() => asks() == 4, within: const Duration(seconds: 15));
+      expect(
+        asks(),
+        4,
+        reason: 'each reply was lost, so the ask was sent again until the send'
+            ' gave up',
+      );
+      await Future.delayed(const Duration(seconds: 1));
     }, timeout: long);
 
     test('a client\'s policy decision serves its checks for 15 seconds from'
