@@ -17,20 +17,25 @@ import 'noports_harness.dart';
 
 /// Rules naming [daemons], granting every check they are asked.
 class _Rules implements NPARequestHandler {
-  _Rules(this.daemons);
+  _Rules(this.daemons, {this.held});
 
   final Set<Atsign> daemons;
+
+  /// When given, a check about `@other` is answered only once it completes.
+  final Future<void>? held;
 
   @override
   bool hasRulesFor(Atsign daemonAtsign) => daemons.contains(daemonAtsign);
 
   @override
-  Future<NPAAuthCheckResponse> doAuthCheck(NPAAuthCheckRequest request) async =>
-      NPAAuthCheckResponse(
-        authorized: true,
-        message: 'allowed',
-        permitOpen: ['*:*'],
-      );
+  Future<NPAAuthCheckResponse> doAuthCheck(NPAAuthCheckRequest request) async {
+    if (request.clientAtsign == '@other') await held;
+    return NPAAuthCheckResponse(
+      authorized: true,
+      message: 'allowed',
+      permitOpen: ['*:*'],
+    );
+  }
 }
 
 /// Keeps every log record it is handed.
@@ -121,7 +126,10 @@ void main() {
   /// Starts an events receiver on [events] sharing its config with [policy],
   /// and a policy service on [policy] on this release granting every check
   /// about [daemon].
-  Future<void> startPolicyService(NoPortsHarness harness) async {
+  Future<void> startPolicyService(
+    NoPortsHarness harness, {
+    Future<void>? held,
+  }) async {
     final listener = AtEventListenerService(
       atClient: await harness.openClient(
         events,
@@ -142,7 +150,7 @@ void main() {
         namespace: DefaultArgs.namespace,
       ),
       homeDirectory: harness.home.path,
-      handler: _Rules({daemon.toAtsign()}),
+      handler: _Rules({daemon.toAtsign()}, held: held),
       eventLoggingAtsign: events.toAtsign(),
     ).run();
   }
@@ -657,6 +665,134 @@ void main() {
       },
       timeout: long,
     );
+  });
+
+  /// Starts a policy service and wide daemons for "harness" and "valve" on
+  /// one Atsign, each asking it; returns them with the first's log. The
+  /// service answers a check about `@other` only once [held] completes.
+  Future<(SshnpdImpl, SshnpdImpl, List<LogRecord>)> siblings({
+    Future<void>? held,
+  }) async {
+    final harness = newHarness();
+    await startPolicyService(harness, held: held);
+    final pump = await harness.startDaemon(
+      permitOpen: ['*:*'],
+      managerAtsigns: const [],
+      policyAtSign: policy,
+      enrollment: enrollment(harness, wide),
+    );
+    final valve = await harness.startDaemon(
+      permitOpen: ['*:*'],
+      managerAtsigns: const [],
+      policyAtSign: policy,
+      device: 'valve',
+      enrollment: enrollment(harness, wide),
+    );
+    return (pump, valve, logsOf(pump));
+  }
+
+  /// The request id of the last check [records] show their daemon asking.
+  Future<int> askedId(List<LogRecord> records) async {
+    final pattern = RegExp(r'Sending auth check request.*"reqId":(\d+)');
+    await until(() => records.any((r) => pattern.hasMatch(r.message)));
+    final asked = records.lastWhere((r) => pattern.hasMatch(r.message));
+    return int.parse(pattern.firstMatch(asked.message)![1]!);
+  }
+
+  /// Checks that [records] show the answer to request [id] reached their
+  /// daemon, and that it logged that answer no higher than finer.
+  Future<void> heardAtFiner(List<LogRecord> records, int id) async {
+    bool names(LogRecord r) => r.message.contains('request id $id;');
+    await until(() => records.any(names));
+    final naming = [
+      for (final r in records)
+        if (r.message.contains('$id')) r,
+    ];
+    expect(
+      naming.where(names),
+      isNotEmpty,
+      reason: 'the answer to $id reached this daemon',
+    );
+    expect(
+      naming.where((r) => r.level > Level.FINER).map((r) => r.message),
+      isEmpty,
+      reason: 'and it logged that answer no higher than finer',
+    );
+  }
+
+  group('Given a wide Dart daemon for "harness" and a wide Dart daemon for'
+      ' "valve" on one Atsign, each with a policy service', () {
+    test('43 A daemon logs no warning for the policy service\'s answer to'
+        ' another daemon\'s check', () async {
+      final release = Completer<void>();
+      final (pump, valve, pumpLogs) = await siblings(held: release.future);
+      final valveLogs = logsOf(valve);
+
+      var ownDecided = false;
+      final own = pump.authCheck(
+        AtNotification.empty()
+          ..from = other
+          ..to = daemon,
+      );
+      unawaited(own.then((_) => ownDecided = true));
+      final ownId = await askedId(pumpLogs);
+      final valveAnswer = await valve.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      final valveId = await askedId(valveLogs);
+      expect(valveAnswer.authorized, isTrue);
+
+      await heardAtFiner(pumpLogs, valveId);
+      expect(ownDecided, isFalse, reason: 'it was waiting on its own check');
+      release.complete();
+      expect(
+        (await own).authorized,
+        isTrue,
+        reason: 'its own check is decided by its own answer',
+      );
+      expect(
+        pumpLogs.where(
+          (r) =>
+              r.message.contains('Got auth check response') &&
+              r.message.contains('$ownId'),
+        ),
+        hasLength(1),
+      );
+    }, timeout: long);
+  });
+
+  group('Given a wide Dart daemon that holds no check with an answer\'s'
+      ' request id', () {
+    test('when the policy Atsign\'s answer arrives, then it decides nothing'
+        ' and logs no higher than finer', () async {
+      final (pump, valve, pumpLogs) = await siblings();
+      final valveLogs = logsOf(valve);
+
+      await valve.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+      await heardAtFiner(pumpLogs, await askedId(valveLogs));
+      expect(
+        pumpLogs.where((r) => r.message.contains('Got auth check response')),
+        isEmpty,
+        reason: 'it decides nothing by the answer',
+      );
+      expect(
+        pumpLogs
+            .where(
+              (r) =>
+                  r.level > Level.FINER &&
+                  r.message.toLowerCase().contains('response'),
+            )
+            .map((r) => r.message),
+        isEmpty,
+        reason: 'holding no check, it logs no answer above finer',
+      );
+    }, timeout: long);
   });
 
   group('Given a daemon built with its own AuthChecker and a policy Atsign', () {

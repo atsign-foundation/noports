@@ -309,6 +309,23 @@ noports_policy_answer noports_policy_answer_of(const char *from, const char *pol
   return NOPORTS_POLICY_ANSWER_PENDING;
 }
 
+bool noports_policy_names_check(const char *key, uint32_t pending_id) {
+  if (key == NULL || pending_id == 0) {
+    return false;
+  }
+  char needle[48];
+  const int n = snprintf(needle, sizeof(needle), ".%lu.auth_checks.__rpcs.", (unsigned long)pending_id);
+  if (n < 0 || (size_t)n >= sizeof(needle)) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, needle, (size_t)n) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {
   return pending && noports_atsign_equals(from, policy_atsign);
 }

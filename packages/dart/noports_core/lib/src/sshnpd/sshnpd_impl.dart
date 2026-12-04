@@ -2618,16 +2618,16 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
 
   @override
   Future<void> handleResponse(AtRpcResp response) async {
-    sshnpd.logger.info('Got response ${response.payload}');
-
     if (!completerMap.containsKey(response.reqId)) {
-      sshnpd.logger.warning(
-        'Ignoring auth check response (completerMap has been cleared)'
-        ' from ${sshnpd.policyManagerAtsign}'
-        ' : $response',
+      sshnpd.logger.finer(
+        'Ignoring auth check response from ${sshnpd.policyManagerAtsign}'
+        ' : this daemon holds no check with request id ${response.reqId};'
+        ' it answers another daemon\'s check on this Atsign, or one of its'
+        ' own that has already ended : $response',
       );
       return;
     }
+    sshnpd.logger.info('Got response ${response.payload}');
 
     Completer<NPAAuthCheckResponse> completer = completerMap[response.reqId]!;
 

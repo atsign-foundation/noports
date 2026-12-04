@@ -1254,8 +1254,13 @@ void NoPortsDaemon::_handleNotification(void *msg) {
   if (_policy_ns && message->notification->key &&
       strstr(message->notification->key, ".auth_checks.__rpcs.") != nullptr &&
       _atsign_equals(message->notification->from, _config.policy_atsign)) {
-    NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
-                 message->notification->key, _policy_ns);
+    if (_policy_pending.in_use && noports_policy_names_check(message->notification->key, _policy_pending.req_id)) {
+      NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
+                   message->notification->key, _policy_ns);
+    } else {
+      NOPORTS_LOGD(TAG, "Policy RPC: dropping response %s, which answers no check of this daemon's",
+                   message->notification->key);
+    }
     return;
   }
 
@@ -1781,10 +1786,6 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
 
-  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
-               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
-               message->notification->from ? message->notification->from : "?");
-
   // NOTE an answer counts only from the policy atSign, and for the pending
   // check's request id
   const noports_policy_answer answer =
@@ -1796,15 +1797,19 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
   if (!_policy_pending.in_use) {
-    NOPORTS_LOGW(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
+    NOPORTS_LOGD(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
                  (unsigned long)rpc_resp.req_id);
     return;
   }
   if (answer != NOPORTS_POLICY_ANSWER_PENDING) {
-    NOPORTS_LOGW(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
+    NOPORTS_LOGD(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
                  (unsigned long)_policy_pending.req_id, (unsigned long)rpc_resp.req_id);
     return;
   }
+
+  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
+               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
+               message->notification->from ? message->notification->from : "?");
 
   // ACK = server received the request; reset timeout and wait for the decision.
   if (rpc_resp.resp_type == ATCLIENT_RPC_RESP_ACK) {

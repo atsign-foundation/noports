@@ -128,6 +128,7 @@ static void test_wait_cap(void) {
 #define S29 "29 A daemon whose device name enrolling refuses never names a key or a lock for its device"
 #define S33 "33 A narrow device whose daemon takes its enrollment as wide is refused by its atServer"
 #define S34 "34 Only the policy Atsign's answer to a check's own request id decides it"
+#define S43 "43 A daemon logs no warning for the policy service's answer to another daemon's check"
 
 static bool ask_namespace_is(const char *device, bool narrow, const char *expected) {
   char ns[64];
@@ -349,6 +350,29 @@ static void test_answers_under_its_own_namespace(void) {
                                     "asked in, then the answer decides nothing");
 }
 
+static void test_names_the_pending_check(void) {
+  check(noports_policy_names_check("@d:success.123.auth_checks.__rpcs.sshnp@p", 123) &&
+            noports_policy_names_check("@d:success.123.auth_checks.__rpcs.valve.sshnp@p", 123) &&
+            noports_policy_names_check("@d:NACK.123.AUTH_CHECKS.__RPCS.pump.sshnp@p", 123),
+        "when an answer names the pending check's id, then it matches under any namespace");
+  check(!noports_policy_names_check("@d:success.1234.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.0123.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.12.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.123.auth_checkz.__rpcs.sshnp@p", 123),
+        "when an answer names another id, then it does not match");
+  check(!noports_policy_names_check("@d:success.0.auth_checks.__rpcs.sshnp@p", 0) &&
+            !noports_policy_names_check(NULL, 123),
+        "when no check is pending, then nothing matches");
+  const char *siblings[] = {"@d:success.77.auth_checks.__rpcs.sshnp@policy",
+                            "@d:ack.77.auth_checks.__rpcs.valve.sshnp@policy"};
+  bool debug_only = true;
+  for (size_t i = 0; i < sizeof(siblings) / sizeof(siblings[0]); i++) {
+    debug_only = debug_only && noports_policy_answer_of("@policy", "@policy", 77, 5) != NOPORTS_POLICY_ANSWER_PENDING &&
+                 !noports_policy_names_check(siblings[i], 5) && !noports_policy_names_check(siblings[i], 0);
+  }
+  check(debug_only, S43);
+}
+
 static void test_reserved_names_match_the_spec(void) {
   bool all = spec_reserved_names_are(noports_reserved_device_names, noports_reserved_device_names_len);
   for (size_t i = 0; i < noports_reserved_device_names_len; i++) {
@@ -375,6 +399,7 @@ int main(void) {
   test_wide_ask_refused();
   test_answers_to_its_own_id();
   test_answers_under_its_own_namespace();
+  test_names_the_pending_check();
   test_oldest_dropped_when_full();
   test_size_zero();
   test_size_cap();

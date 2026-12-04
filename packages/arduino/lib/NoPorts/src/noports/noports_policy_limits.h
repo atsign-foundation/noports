@@ -213,6 +213,13 @@ noports_policy_answer noports_policy_answer_of(const char *from, const char *pol
                                                uint32_t pending_id);
 
 /**
+ * @brief Whether key names the pending check, whose request id is pending_id,
+ * under any namespace: it holds ".<pending_id>.auth_checks.__rpcs.", compared
+ * folded. False when pending_id is 0, as when no check is pending.
+ */
+bool noports_policy_names_check(const char *key, uint32_t pending_id);
+
+/**
  * @brief Whether a notification from `from` that couldn't be decrypted should
  * have the pending policy check sent again: only when one is pending and
  * `from` is the policy atSign.
