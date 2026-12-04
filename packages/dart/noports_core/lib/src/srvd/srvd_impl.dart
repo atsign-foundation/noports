@@ -61,6 +61,11 @@ class SrvdImpl
   @override
   final int localBindPort443;
 
+  /// The port this relay's discover answer names when set, in place of 443
+  /// with [bind443] and none without it.
+  @visibleForTesting
+  int? discoverPort;
+
   /// How often to re-check that the signing keys each live session's ESCR
   /// sockets were accepted with haven't been withdrawn; [Duration.zero] turns
   /// the check off, [reportedSigningKeyCheckInterval]'s included.
@@ -1077,7 +1082,7 @@ class SrvdImpl
         case 'ipaddr':
           response['ipaddr'] = ipAddress;
         case 'port':
-          response['port'] = bind443 ? 443 : null;
+          response['port'] = discoverPort ?? (bind443 ? 443 : null);
         case 'namespaces':
           response['namespaces'] = servedNamespaces;
       }

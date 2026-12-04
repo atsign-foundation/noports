@@ -59,6 +59,10 @@ class NoPortsHarness {
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
 
+  /// A loopback port that accepts connections and closes them, standing in
+  /// for the relay's own listener when its latency is measured.
+  ServerSocket? relayListener;
+
   /// The public records the last daemon started has asked for over HTTP.
   late FakeHttpSurface daemonHttp;
 
@@ -112,7 +116,9 @@ class NoPortsHarness {
   /// Starts srvd on [atSign] as [enrollment] (by default its first),
   /// re-checking live sessions' signing keys every
   /// [signingKeyCheckInterval], and looking public records up over HTTP on
-  /// [relayHttp], each lookup giving up after [lookupTimeout].
+  /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
+  /// answer names [relayListener]'s port, so clients and daemons can measure
+  /// it.
   Future<SrvdImpl> startRelay({
     String atSign = relayAtSign,
     FakeEnrollment? enrollment,
@@ -130,6 +136,11 @@ class NoPortsHarness {
     );
     relayHttp = await server.serveHttp();
     _surfaces.add(relayHttp);
+    final listener = relayListener = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    listener.listen((socket) => socket.destroy());
     final relay = this.relay = SrvdImpl(
       atClient: atClient,
       atSign: atSign.toAtsign(),
@@ -143,7 +154,7 @@ class NoPortsHarness {
       localBindPort443: 443,
       signingKeyCheckInterval: signingKeyCheckInterval,
       publicLookup: lookupOn(relayHttp, atClient, timeout: lookupTimeout),
-    );
+    )..discoverPort = listener.port;
     await relay.init();
     await relay.run();
     return relay;
@@ -228,6 +239,7 @@ class NoPortsHarness {
   Future<void> _tearDown() async {
     await daemon?.stop();
     await relay?.stop();
+    await relayListener?.close();
     for (final surface in _surfaces) {
       await surface.close();
     }

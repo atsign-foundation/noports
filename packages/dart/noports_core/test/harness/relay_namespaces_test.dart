@@ -44,8 +44,8 @@ void main() {
 
   /// A relay selector for [atClient] whose latency measurement gives each
   /// relay 1 ms, counting each measurement in [measured].
-  RelaySelector selectorFor(AtClient atClient, List<int> measured) =>
-      RelaySelector(
+  _ReportRecordingSelector selectorFor(AtClient atClient, List<int> measured) =>
+      _ReportRecordingSelector(
         atClient: atClient,
         clientAtSign: client,
         sshnpdAtSign: NoPortsHarness.daemonAtSign,
@@ -94,11 +94,11 @@ void main() {
     return received.toString();
   }
 
-  /// Chooses [relay] through a relay selector, as a caller choosing among
-  /// relays does, before the daemon starts, so the choice rests on the
-  /// client's latency alone; then runs an npt through it in the namespace
-  /// the selector picks, as [callerEnrollment] when given; returns that
-  /// namespace.
+  /// Starts the daemon, then chooses [relay] through a relay selector, as a
+  /// caller choosing among relays does, on the client's latency and the
+  /// daemon's report of its own; then runs an npt through it in the
+  /// namespace the selector picks, as [callerEnrollment] when given; returns
+  /// that namespace.
   Future<String> sessionThroughSelectedNamespace(
     NoPortsHarness harness, {
     FakeEnrollment? callerEnrollment,
@@ -108,17 +108,17 @@ void main() {
       namespace: DefaultArgs.namespace,
       enrollment: callerEnrollment,
     );
-    final selector = selectorFor(atClient, []);
-    expect(
-      await selector.selectBestRelay(
-        rvAtSigns: [relay.toAtsign()],
-        deviceLatencyTimeout: Duration.zero,
-      ),
-      relay,
-    );
-    final namespace = selector.namespaceFor(relay);
     final echo = await startEchoServer();
     await harness.startDaemon(permitOpen: ['127.0.0.1:${echo.port}']);
+    final selector = selectorFor(atClient, []);
+    expect(
+      await selector.selectBestRelay(rvAtSigns: [relay.toAtsign()]),
+      relay,
+    );
+    expect(selector.deviceReports, [
+      containsPair(relay, greaterThanOrEqualTo(0)),
+    ], reason: "the choice used the daemon's measurement of the relay");
+    final namespace = selector.namespaceFor(relay);
     final npt = Npt.create(
       params: NptParams(
         clientAtSign: client,
@@ -493,4 +493,29 @@ void main() {
       }
     });
   });
+}
+
+/// A [RelaySelector] that records each report of the daemon's latencies it
+/// chooses a relay with.
+class _ReportRecordingSelector extends RelaySelector {
+  _ReportRecordingSelector({
+    required super.atClient,
+    required super.clientAtSign,
+    required super.sshnpdAtSign,
+    required super.device,
+    required super.rootDomain,
+    super.latencyMeasurer,
+  });
+
+  /// The daemon's latency reports this selector has chosen with.
+  final List<Map<String, int>> deviceReports = [];
+
+  @override
+  Atsign lowestAverageLatency(
+    Map<String, int> daemonLatencies,
+    Map<String, int> clientLatencies,
+  ) {
+    deviceReports.add(daemonLatencies);
+    return super.lowestAverageLatency(daemonLatencies, clientLatencies);
+  }
 }
