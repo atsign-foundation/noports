@@ -18,32 +18,38 @@ Feature: A device's enrollment covers only its own keys
 
   A daemon names its keys for its device only when it knows its enrollment
   is narrow; otherwise it uses today's key names. A Dart daemon with a
-  policy service reads its own enrollment's grants from its atServer when
-  it starts (scenarios 36, 37); without a policy service it writes none of
-  the keys that depend on them. The C and Arduino daemons do not read
-  theirs, so each is told: the C daemon by the option "--narrow-enrollment",
-  the Arduino daemon by "narrow_enrollment" in its configuration, and each
-  takes its enrollment as wide unless told (scenarios 38, 39). In these
-  scenarios a "narrow daemon" is one that knows its enrollment is narrow,
-  and a "wide daemon" is any other. The session lock does not follow this:
-  every daemon takes its device's lock first, unless its device has a name
-  that enrolling refuses (scenarios 4, 29, 31).
+  policy service learns its own enrollment's grants when it starts: from
+  its keys when they record them, and otherwise from its atServer
+  (scenarios 36, 37); without a policy service it writes none of the keys
+  that depend on them. A relay learns the namespaces it serves, and a
+  client that chooses among relays whether it can use "relays.sshnp", the
+  same way (scenarios 19, 20). One that cannot learn its grants does not
+  start (scenarios 37, 44). No daemon, relay or client takes an option or a
+  configuration field that says what its enrollment holds. The C and
+  Arduino daemons do not yet read theirs, so each is a wide daemon whatever
+  its enrollment holds (scenarios 38, 39), and a device enrolled narrow
+  needs the Dart daemon. In these scenarios a "narrow daemon" is a Dart
+  daemon whose grants show its enrollment narrow for its device, and a
+  "wide daemon" is any other. The session lock does not follow this: every
+  daemon takes its device's lock first, unless its device has a name that
+  enrolling refuses (scenarios 4, 29, 31).
 
   The Dart daemon writes every key these scenarios name. The C daemon takes
   no session lock and sends no events or logging config; the Arduino daemon
   also sends no report to the policy service. A scenario about a key applies
-  to the daemons that write it.
+  to the daemons that write it. A scenario about a narrow daemon applies to
+  the Dart daemon alone.
 
   A wide daemon on the new release works with a policy service, an events
   receiver and relays on any release, as today's daemons do (scenario 40).
   Before a device is enrolled narrow, upgrade its policy service and its
-  events receiver to the new release, its relays to r5.20.0 or later, and
+  events receiver to the new release, its relays to v6.0.0 or later, and
   every daemon of that device (Races). Older ones do not read a narrow
   daemon's key names: an older policy service never answers its policy
   checks, so the daemon refuses every client but its managers (scenario
   16), and shares it no events config it can read (scenario 32); an older
   events receiver records none of its events (scenario 27); a relay older
-  than r5.20.0 logs no events for its sessions (scenario 23).
+  than v6.0.0 logs no events for its sessions (scenario 23).
 
   Threats:
   - Forgery and impersonation, who can write under a device's name: on @d,
@@ -58,15 +64,17 @@ Feature: A device's enrollment covers only its own keys
     a daemon believes only chooses which names it writes. The atServer
     checks every write against the enrollment itself, so a daemon that
     misjudges can only fail, never write a key its enrollment does not
-    cover. One that takes a narrow enrollment as wide has its report and
-    its asks refused (scenario 33). One that takes a wide enrollment as
-    narrow uses names that an older policy service, events receiver or
-    relay does not read. Who can cause it: for the Dart daemon, its own
-    atServer, which answers the grants read and already decides every
-    write, or whoever can stop that answer arriving, who can stop
-    everything else the daemon sends; for the C daemon whoever starts it,
-    and for the Arduino daemon whoever writes its stored configuration,
-    each of whom holds the device's keys.
+    cover.
+    A C or Arduino daemon takes every enrollment as wide, so one given a
+    narrow enrollment has its report and its asks refused in every run
+    (scenario 33). Only a Dart daemon can take a wide enrollment as narrow,
+    and it then uses names that an older policy service, events receiver or
+    relay does not read. Who can cause it: whoever writes the grants its
+    keys record, which is the tool that enrolled it, writing what the
+    enrollment asked for, or someone who already holds its keys; and, for
+    keys that record none, its own atServer, which already decides every
+    write. The same holds for a relay and for a client that chooses among
+    relays (scenarios 19, 20, 36, 37, 44).
   - Impersonation, a narrow device acting for another device: a narrow
     enrollment can write only keys in its own device's namespaces
     (scenario 5), and the policy service refuses a check asked under one
@@ -96,10 +104,11 @@ Feature: A device's enrollment covers only its own keys
   - Replay: an answer decides a check only if it names the request id of
     the check's latest ask, as today. An answer naming any other id, such
     as an earlier check's, decides nothing, and a repeated answer is
-    ignored (scenario 34). An enrollment's grants cannot change
-    once it is approved, so an old answer to the grants read says what a
-    new one would. The relay takes only the first logging config for a
-    session, as today. A replayed report makes the policy service share a
+    ignored (scenario 34).
+    An enrollment's grants cannot change once it is approved, so the grants
+    a program's keys record, an older copy of those keys, and an old answer
+    from its atServer all say what a new answer would. The relay takes only
+    the first logging config for a session, as today. A replayed report makes the policy service share a
     device's events config again at most once every 12 hours for each Atsign
     and device; it shares the config every device of an Atsign reads once for
     each Atsign in a run of the policy service, as today.
@@ -120,30 +129,36 @@ Feature: A device's enrollment covers only its own keys
     bounds repeats is as today: the C and Arduino daemons each remember an
     unanswered check as a refusal for 15 seconds, and the Dart daemon shares
     one check among a client's requests for 15 seconds.
-    Nothing bounds how many different Atsigns ask, as today. The grants
-    read is one request from the Dart daemon to its own atServer when it
-    starts, given up after 10 seconds; no other party can cause it. A
+    Nothing bounds how many different Atsigns ask, as today.
+    A Dart daemon with a policy service and a relay learn their grants when
+    they start, and a client that chooses among relays before it measures
+    any. Keys that record them answer with no request. Keys that record
+    none cost one request to the program's own atServer, given up after 10
+    seconds; no other party can cause it and nothing repeats it, and a
+    program that gets no answer does not start (scenarios 20, 37, 44). A
     narrow device's clients, other than its managers, are all refused
     while its policy service is on an older release (scenario 16), and
-    while its daemon takes its enrollment as wide (scenario 33), which
-    lasts until that daemon is started again knowing. A narrow daemon makes
-    one refused lock write in each run, or one for each session request
+    while its daemon takes its enrollment as wide (scenario 33),
+    which lasts, for a C or Arduino daemon, in every run. A narrow daemon
+    makes one refused lock write in each run, or one for each session request
     already under way when the first is refused, logged once (scenario 31).
     A daemon logs the policy service's answer to another daemon's check no
     higher than debug, so the checks any Atsign can cause on one device do
     not fill the log of another on its Atsign (scenario 43). Scenarios 12,
-    13, 16, 17, 31, 33, 37, 43. The policy service shares an events
+    13, 16, 17, 31, 33, 37, 43, 44. The policy service shares an events
     config only on a report from an Atsign it has rules for: the one every
     device of an Atsign reads once for each Atsign in a run, as today, and a
     device's own at most once every 12 hours, for at most 1,000 devices per
     Atsign (scenario 17), so its writes are bounded by the
     Atsigns it has rules for, times their devices, times two a day.
-  - Races: scenarios 11, 12, 21, 30, 31, 36. A daemon decides whether it is
+  - Races: scenarios 11, 12, 19, 21, 30, 31, 36. A daemon decides whether it is
     narrow once, before it handles its first request, and keeps the answer
     for its whole run, so no session and no policy check uses both sets of
     names; an enrollment's grants cannot change once it is approved, so the
-    answer cannot go stale. A narrow daemon and a replica on an older
-    release share no lock, since the first cannot write today's and the
+    answer cannot go stale.
+    A relay decides the namespaces it serves the same way, before it serves
+    anything, and they do not change while it runs. A narrow daemon and a
+    replica on an older release share no lock, since the first cannot write today's and the
     second does not take the device's, so both may handle one session, and
     in that case the session fails, as it did between replicas before
     session locks; the device's operator runs both. A lock that cannot be
@@ -197,11 +212,12 @@ Feature: A device's enrollment covers only its own keys
       "<sid>.session_mutexes.sshnp"
 
   @race
-  Scenario: 36 A Dart daemon with a policy service reads its own grants when it starts, to learn whether its enrollment is narrow
+  Scenario: 36 A Dart daemon with a policy service learns its own grants when it starts, to learn whether its enrollment is narrow
     Given a Dart daemon for "pump" with a policy service
     When it starts
-    Then it reads its own enrollment's grants from its atServer once, before
-      it handles any request
+    Then it learns its own enrollment's grants once, before it handles any
+      request: from its keys when they record them, sending its atServer no
+      request for them, and otherwise from its atServer
     And it is a narrow daemon only when its grants let it write
       "request.<id>.auth_checks.__rpcs.pump.sshnp" and do not let it write
       "request.<id>.auth_checks.__rpcs.sshnp"; otherwise it is a wide daemon:
@@ -210,6 +226,7 @@ Feature: A device's enrollment covers only its own keys
       | "sshnp:rw" alone                                        | wide   |
       | "*:rw"                                                  | wide   |
       | none: it runs on its Atsign's primary keys              | wide   |
+      | an empty list                                           | wide   |
       | the three namespaces scenario 1 lists for "pump"        | narrow |
       | "pump.sshnp:rw" alone                                   | narrow |
       | the three namespaces scenario 1 would list for "valve"  | wide   |
@@ -219,34 +236,34 @@ Feature: A device's enrollment covers only its own keys
     And a Dart daemon with no policy service does not read its grants
 
   @dos
-  Scenario: 37 A Dart daemon that cannot read its grants uses today's key names
-    Given a Dart daemon for "pump" with a policy service, whose grants read
-      fails: its atServer gives no answer within 10 seconds, answers with an
-      error, or lists no record for its enrollment
+  Scenario: 37 A Dart daemon that cannot learn its grants does not start
+    Given a Dart daemon for "pump" with a policy service, whose keys record
+      no grants for its enrollment
+    And its atServer gives no answer to its request for them within 10
+      seconds, answers with an error, or answers with anything but a list
+      of namespaces and access
     When it starts
-    Then it starts as a wide daemon, and says once, at a level it prints by
-      default, that it could not read its grants, why, and that a narrow
-      enrollment's keys will be refused under today's names
-    And it does not read its grants again during that run
+    Then it does not start, and says why
+    And it does not run as a wide daemon instead
+    And a daemon whose keys record its grants starts whatever its atServer
+      would answer
 
-  Scenario: 38 The C daemon takes its enrollment as wide unless it is started with "--narrow-enrollment"
+  Scenario: 38 The C daemon is a wide daemon whatever its enrollment holds
     Given a C daemon for "pump" with a policy service
-    When it is started without "--narrow-enrollment"
+    When it is started with keys for an enrollment that holds the three
+      namespaces scenario 1 lists for "pump", or "sshnp:rw,sshrvd:rw"
     Then it is a wide daemon: it reports as "pump.devices.policy.sshnp" and
       asks its policy check as "request.<id>.auth_checks.__rpcs.sshnp"
-    And started with "--narrow-enrollment" it is a narrow daemon: it reports
-      as "report.pump.devices.policy.sshnp" and asks as
-      "request.<id>.auth_checks.__rpcs.pump.sshnp"
-    And either way it logs at start which it is
+    And it logs at start that it uses today's key names whatever its
+      enrollment holds
 
-  Scenario: 39 The Arduino daemon takes its enrollment as wide unless its configuration sets "narrow_enrollment"
+  Scenario: 39 The Arduino daemon is a wide daemon whatever its enrollment holds
     Given an Arduino daemon for "pump" with a policy service
-    When its configuration does not set "narrow_enrollment"
+    When it starts, whatever its enrollment holds
     Then it is a wide daemon: it asks its policy check as
       "request.<id>.auth_checks.__rpcs.sshnp"
-    And with "narrow_enrollment" set it is a narrow daemon: it asks as
-      "request.<id>.auth_checks.__rpcs.pump.sshnp"
-    And either way it logs at start which it is
+    And it logs at start that it uses today's key names whatever its
+      enrollment holds
 
   Scenario: 40 A wide daemon on the new release works with an older policy service, events receiver and relay
     Given a wide daemon for "pump" on the new release
@@ -307,8 +324,7 @@ Feature: A device's enrollment covers only its own keys
       sends events as "<rand>.events.logging.sshnp"
       and sends its logging config to "@r" as
       "logging.<sid>.sessions.sshrvd"
-    And it does the same whatever its enrollment holds, and whether or not
-      it is told its enrollment is narrow
+    And it does the same whatever its enrollment holds
 
   # Session lock
 
@@ -407,17 +423,17 @@ Feature: A device's enrollment covers only its own keys
       the policy Atsign
 
   @dos @impersonation
-  Scenario: 33 A narrow device whose daemon takes its enrollment as wide is refused by its atServer
+  Scenario: 33 A narrow device whose daemon is a wide daemon is refused by its atServer
     Given "pump" enrolled narrow, with a policy service on the new release
-    And its daemon is a wide daemon: a C daemon started without
-      "--narrow-enrollment", an Arduino daemon whose configuration does not
-      set "narrow_enrollment", or a Dart daemon that could not read its
-      grants
+    And its daemon is a C or Arduino daemon, which is a wide daemon
+      whatever its enrollment holds
     When a client that is not one of the daemon's managers sends a request
     Then the atServer refuses the daemon's ask,
       "request.<id>.auth_checks.__rpcs.sshnp", as unauthorised
     And the daemon refuses the request, asks under no other name, and logs
       "__rpcs.sshnp" as where it asked or could not ask
+    And it says that it uses only the key names every device shares, and
+      that a device enrolled narrow needs the Dart daemon
 
   @dos
   Scenario: 17 The policy service shares an events config for each device, up to a limit
@@ -441,12 +457,32 @@ Feature: A device's enrollment covers only its own keys
     And it ignores the same message from any other Atsign, or naming any
       other device
 
-  Scenario: 19 A relay's discovery answer lists the namespaces it serves
-    Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw"
-    When a client's discovery request asks for "namespaces"
-    Then it answers "sshrvd" and "relays.sshnp"
-    And a relay enrolled with only "sshrvd:rw" answers "sshrvd", and ignores
-      messages in "relays.sshnp"
+  Scenario: 19 A relay learns the namespaces it serves from its own grants when it starts, and lists them
+    Given a relay whose grants let it write every relay key in "sshrvd" and
+      in "relays.sshnp", as "sshrvd:rw" with "relays.sshnp:rw" does, or
+      "sshrvd:rw" with "sshnp:rw", or its Atsign's primary keys
+    When it starts
+    Then it learns its own enrollment's grants once, before it serves
+      anything: from its keys when they record them, and otherwise from its
+      atServer
+    And it serves "sshrvd" and "relays.sshnp" for its whole run, and answers
+      a client's discovery request for "namespaces" with both
+    And a relay whose grants let it write every relay key in "sshrvd" and
+      not every relay key in "relays.sshnp" serves "sshrvd" alone, ignores
+      messages in "relays.sshnp", and says once, at a level it prints by
+      default, that its enrollment needs "relays.sshnp:rw", naming the keys
+      its grants do not cover
+    And a relay whose grants do not let it write every relay key in
+      "sshrvd" does not start, and names the keys its grants do not cover
+
+  @dos
+  Scenario: 44 A relay that cannot learn its grants does not start
+    Given a relay whose keys record no grants for its enrollment, and whose
+      request to its atServer for them fails in one of the ways scenario 37
+      lists
+    When it starts
+    Then it does not start, and says why
+    And it serves nothing and starts no timer
 
   Scenario: 20 A client choosing among several relays uses relays.sshnp only when the chosen relay lists it
     Given a client on the new release choosing among several relays
@@ -456,9 +492,16 @@ Feature: A device's enrollment covers only its own keys
       "relays.sshnp"
     Then the request, the reply and the relay authentication modes all use
       "relays.sshnp"
+    And it learns its own enrollment's grants once, before it measures any
+      relay: from its keys when they record them, and otherwise from its
+      atServer
     And they use "sshrvd" when the chosen relay does not list it, when the
       user names one relay, or when its enrollment cannot send and receive
       there
+    And a client whose keys record no grants, and whose request for them
+      fails in one of the ways scenario 37 lists, stops before it measures
+      any relay, and says why
+    And a client whose user names one relay does not read its grants
 
   @race
   Scenario: 21 Old and new relay instances on one Atsign handle a request once
@@ -469,7 +512,7 @@ Feature: A device's enrollment covers only its own keys
   Scenario: 23 A narrow daemon sends its logging config in its device's relay namespace, whatever the relay serves
     Given a narrow daemon for "pump" on the new release, with event logging
     And a relay "@r" that does not serve "relays.sshnp", being older than
-      r5.20.0 or enrolled with only "sshrvd:rw"
+      v6.0.0 or enrolled with only "sshrvd:rw"
     When a session request names the relay "@r"
     Then the daemon sends "logging.<sid>.pump.sessions.relays.sshnp" to "@r",
       sends nothing as "logging.<sid>.sessions.sshrvd", and logs nothing
