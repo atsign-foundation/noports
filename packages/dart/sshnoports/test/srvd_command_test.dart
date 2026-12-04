@@ -47,7 +47,10 @@ void main() {
     );
   });
 
-  test('srvd deletes its per-session storage when it cannot start', () async {
+  /// Runs srvd in a child process whose atClient fails as [failure] names,
+  /// and checks that it exits naming [error] and leaves no per-session
+  /// storage behind.
+  Future<void> failsToStart(String failure, String error) async {
     final Directory home = Directory(
       Directory.systemTemp
           .createTempSync('srvd_failed_start')
@@ -61,6 +64,7 @@ void main() {
       Platform.resolvedExecutable,
       [
         path.join('test', 'srvd_failed_start.dart'),
+        failure,
         '-a',
         '@relay',
         '-k',
@@ -74,7 +78,7 @@ void main() {
     final String output = '${result.stdout}${result.stderr}';
 
     expect(result.exitCode, 1, reason: output);
-    expect(output, contains("Could not learn this relay's grants"));
+    expect(output, contains(error));
     final Match? used =
         RegExp(r"Using local storage directory Directory: '([^']+)'")
             .firstMatch(output);
@@ -83,5 +87,15 @@ void main() {
     expect(path.isWithin(home.path, storage.path), isTrue, reason: output);
     expect(storage.existsSync(), isFalse,
         reason: 'per-session storage left behind: ${storage.path}');
+  }
+
+  test('srvd deletes its per-session storage when it cannot start', () async {
+    await failsToStart('init', "Could not learn this relay's grants");
+  });
+
+  test(
+      'srvd deletes its per-session storage when its atClient cannot be'
+      ' created', () async {
+    await failsToStart('client', 'Error: the keys file could not be loaded');
   });
 }
