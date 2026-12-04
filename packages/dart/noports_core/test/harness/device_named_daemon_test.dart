@@ -903,8 +903,105 @@ void main() {
     }, timeout: long);
   });
 
+  group('Given a wide daemon for "harness" whose atServer refuses its policy'
+      ' asks', () {
+    test('a daemon denies at once, naming the cause, a second request from'
+        ' the same client within 15 seconds of its first request, and does'
+        ' not send again', () async {
+      final harness = newHarness();
+      final enrolled = enrollment(harness, {...wide});
+      final sshnpd = await harness.startDaemon(
+        permitOpen: ['*:*'],
+        managerAtsigns: const [],
+        policyAtSign: policy,
+        enrollment: enrolled,
+      );
+      expect(sshnpd.narrow, isFalse);
+      expect(
+        (sshnpd.authChecker as dynamic).rpc.answererNameSpace,
+        isNull,
+        reason: 'a wide daemon\'s checker names no answerer namespace',
+      );
+      enrolled.namespaces['sshnp'] = 'r';
+      int asks() => [
+        for (final c in harness.server.connections)
+          if (c.enrollment == enrolled)
+            for (final command in c.commands)
+              if (command.startsWith('notify:') &&
+                  command.contains('.auth_checks.'))
+                command,
+      ].length;
+      Future<NPAAuthCheckResponse> check() => sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      final first = await check();
+      expect(first.authorized, isFalse);
+      expect(
+        first.message,
+        allOf(
+          startsWith('Could not ask the authorizer: '),
+          contains('is not authorized to notify key: $policy:request.'),
+          contains('.auth_checks.__rpcs.sshnp$daemon'),
+        ),
+        reason: 'the failed send is the cause, not a timeout',
+      );
+      final asked = asks();
+      expect(
+        asked,
+        isPositive,
+        reason: 'the refused asks reached the atServer',
+      );
+
+      final second = Stopwatch()..start();
+      final again = await check();
+      second.stop();
+      expect(asks(), asked, reason: 'nothing is sent again');
+      expect(again.authorized, isFalse);
+      expect(again.message, first.message, reason: 'it names the same cause');
+      expect(
+        second.elapsed,
+        lessThan(const Duration(seconds: 1)),
+        reason: 'the second request is denied at once',
+      );
+    }, timeout: long);
+  });
+
   group('Given a wide daemon for "harness" whose policy service on the new'
       ' release grants every check', () {
+    test('when its answer arrives before the daemon\'s send gives up, the'
+        ' client gets the answer and nothing escapes', () async {
+      final harness = newHarness();
+      await startPolicyService(harness);
+      final echo = await startEchoServer();
+      final sshnpd = await startPolicedDaemon(harness, echo.port, wide);
+      harness.server[daemon].deliverThenFail = (key) =>
+          key.contains('.auth_checks.');
+
+      final answer = await sshnpd.authCheck(
+        AtNotification.empty()
+          ..from = client
+          ..to = daemon,
+      );
+
+      expect(
+        [
+          for (final c in harness.server.connections)
+            if (c.atSign.atSign == daemon)
+              for (final command in c.commands)
+                if (command.startsWith('notify:') &&
+                    command.contains('.auth_checks.'))
+                  command,
+        ].length,
+        greaterThan(1),
+        reason: 'each reply was lost, so the ask was sent again',
+      );
+      expect(answer.authorized, isTrue, reason: 'the answer decides the check');
+      expect(answer.message, 'allowed');
+    }, timeout: long);
+
     test('a client\'s policy decision serves its checks for 15 seconds from'
         ' its ask, and a later check asks again', () async {
       final harness = newHarness();
@@ -1143,16 +1240,12 @@ void main() {
       expect(result.authorized, isFalse);
       expect(
         result.message,
-        anyOf(
-          'Timed out waiting for authorizer response: no answer came from'
-          ' $policy under __rpcs.sshnp',
-          allOf(
-            startsWith('Could not ask the authorizer: '),
-            contains('is not authorized to notify key: $policy:request.'),
-            contains('.auth_checks.__rpcs.sshnp$daemon'),
-          ),
+        allOf(
+          startsWith('Could not ask the authorizer: '),
+          contains('is not authorized to notify key: $policy:request.'),
+          contains('.auth_checks.__rpcs.sshnp$daemon'),
         ),
-        reason: 'the denial names __rpcs.sshnp as where it asked',
+        reason: 'the denial names __rpcs.sshnp as where it could not ask',
       );
       expect(
         sent(harness, to: policy).where((k) => k.contains('.auth_checks.')),

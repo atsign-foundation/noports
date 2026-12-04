@@ -53,10 +53,10 @@ packages:
     dependency: transitive
     description:
       name: at_auth
-      sha256: d23b7a75970c6c45e08f10312fc6fa185232a02f5dec875e550fea6184d0c5cc
+      sha256: "67b84bb5b8408ddb04bb8931863e9ad35d33942d6d3ec88ab8f59da4ab5da313"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0-rc.2"
+    version: "4.1.0"
   at_base2e15:
     dependency: transitive
     description:
@@ -69,34 +69,34 @@ packages:
     dependency: transitive
     description:
       name: at_chops
-      sha256: d2f5926e9532e9b9ea142f65ef47357bc66c7977e42cfef384dafb15e89b7faf
+      sha256: a8e0dad534ff115c75e9f379a2d674c36c54b0fbf05ddd60936e0f06faf6ce11
       url: "https://pub.dev"
     source: hosted
-    version: "3.8.0-rc.1"
+    version: "3.8.0"
   at_client:
     dependency: transitive
     description:
       name: at_client
-      sha256: "971d8288c6df7894ebcd86945c5e27ba9adf5362d677e759dff3f94e1e78194d"
+      sha256: "49e2c7a994eea519b0201f58b7b6f57d254e32554a0552a0f0a7ea12031e347e"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0-rc.2"
+    version: "4.1.0"
   at_client_cli:
     dependency: transitive
     description:
       name: at_client_cli
-      sha256: "92b148abf669f8890d1f814ed8ef3bea6e13b133a18a4a130ece0f8205bb2860"
+      sha256: d8f0ba6d0c4d703430b4fce789994ac6e0206a2acc146b1dee07fde3fbf9d48e
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.0-rc.1"
+    version: "1.1.0"
   at_client_flutter:
     dependency: "direct main"
     description:
       name: at_client_flutter
-      sha256: "0efffda92e4fd2c8adc7c0dc3a003b6cb132606e5cd139ded4c8505140c8f597"
+      sha256: cb5c38f6505b15cd92b7425ae74e1ba3e9faa5439fe3e6098445041404c42af2
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.0"
+    version: "2.1.0"
   at_commons:
     dependency: transitive
     description:
@@ -109,10 +109,10 @@ packages:
     dependency: transitive
     description:
       name: at_lookup
-      sha256: "4f274ec00f545d177c286b3fa4de19c9d66c3f53fbd2a3dec13a72b923ebfe60"
+      sha256: "8522de029890024e726ef1aed76ae5d6502b9d0ee9540d76bd6e79ede2aacb62"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0-rc.1"
+    version: "4.1.0"
   at_persistence_secondary_server:
     dependency: transitive
     description:

@@ -2599,7 +2599,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
         request: request,
       );
     } catch (e, st) {
-      completer.completeError(e, st);
+      if (!completer.isCompleted) completer.completeError(e, st);
     }
     return completer.future;
   }
