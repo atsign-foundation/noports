@@ -53,8 +53,11 @@ class NoPortsHarness {
 
   final List<AtClient> _clients = [];
   final List<FakeHttpSurface> _surfaces = [];
-  SshnpdImpl? daemon;
+  final List<SshnpdImpl> _daemons = [];
   SrvdImpl? relay;
+
+  /// The last daemon started.
+  SshnpdImpl? get daemon => _daemons.lastOrNull;
 
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
@@ -204,7 +207,7 @@ class NoPortsHarness {
     );
     daemonHttp = await server.serveHttp();
     _surfaces.add(daemonHttp);
-    final daemon = this.daemon = SshnpdImpl(
+    final daemon = SshnpdImpl(
       atClient: atClient,
       username: 'harness',
       homeDirectory: home.path,
@@ -227,6 +230,7 @@ class NoPortsHarness {
       inline: inline,
       publicLookup: lookupOn(daemonHttp, atClient),
     );
+    _daemons.add(daemon);
     (daemon.pingResponse['supportedFeatures'] as Map)[
         DaemonFeature.supportsRamEscr.name] = advertisesEscr;
     if (!advertisesEscr) daemon.pingResponse.remove('publicSigningKeyUri');
@@ -237,7 +241,9 @@ class NoPortsHarness {
   }
 
   Future<void> _tearDown() async {
-    await daemon?.stop();
+    for (final daemon in _daemons.reversed) {
+      await daemon.stop();
+    }
     await relay?.stop();
     await relayListener?.close();
     for (final surface in _surfaces) {
