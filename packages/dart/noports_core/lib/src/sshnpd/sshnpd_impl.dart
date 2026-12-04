@@ -142,13 +142,9 @@ class SshnpdImpl
 
   /// Whether this daemon names its report, policy asks, events, events config
   /// and relay logging config for its device: only when [deviceNamed] and the
-  /// grants [init] reads show its enrollment narrow; false until then.
+  /// grants [init] learns show its enrollment narrow; false until then.
   bool get narrow => _narrow;
   bool _narrow = false;
-
-  /// How long [init] waits to read this daemon's own grants.
-  @visibleForTesting
-  Duration ownGrantsTimeout = const Duration(seconds: 10);
 
   /// Whether the atServer has refused this daemon the session lock every
   /// device shares as unauthorized, so it takes its device's lock alone for
@@ -366,31 +362,25 @@ class SshnpdImpl
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
-    _narrow = policyManagerAtsign != null && deviceNamed && await _readNarrow();
+    _narrow = policyManagerAtsign != null && deviceNamed && await _learnNarrow();
 
     initialized = true;
   }
 
   /// Whether this daemon's own grants let it write its device's policy ask
-  /// and not the ask every device shares; false when they can't be read.
-  Future<bool> _readNarrow() async {
-    final Map<String, String>? grants;
-    try {
-      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
-    } catch (e) {
-      logger.shout(
-        'Using the key names every device shares: could not read this'
-        ' daemon\'s grants ($e); if its enrollment is narrow, its keys will'
-        ' be refused under those names',
-      );
-      return false;
-    }
-    final bool narrow =
-        writesAll(grants, [_askKey('$device.${DefaultArgs.namespace}')]) &&
-        !writesAll(grants, [_askKey(DefaultArgs.namespace)]);
-    final String holding = grants == null
+  /// and not the ask every device shares; throws when they cannot be learnt.
+  Future<bool> _learnNarrow() async {
+    final grants = await learnOwnGrants(atClient, program: 'daemon');
+    bool writes(String namespace) => writesAll(
+          grants.namespaces,
+          [_askKey(namespace)],
+          atSign: deviceAtsign,
+        );
+    final bool narrow = writes('$device.${DefaultArgs.namespace}') &&
+        !writes(DefaultArgs.namespace);
+    final String holding = grants.isPrimary
         ? 'it runs on its Atsign\'s primary keys'
-        : 'its enrollment holds $grants';
+        : 'its enrollment holds ${grants.namespaces}';
     logger.info(
       narrow
           ? 'Naming keys for device $device: $holding'

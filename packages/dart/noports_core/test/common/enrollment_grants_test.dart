@@ -1,176 +1,166 @@
+import 'dart:async';
+
 import 'package:at_client/at_client.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/enrollment_grants.dart';
+import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:test/test.dart';
+
+import 'own_grants_stub.dart';
 
 class MockAtClient extends Mock implements AtClient {}
 
-class MockEnrollmentService extends Mock implements EnrollmentService {}
-
 void main() {
-  group('accessTo, as the atServer decides a key', () {
-    test('a grant equal to the key\'s last label covers it', () {
-      expect(
-        accessTo({'sshnp': 'rw'}, 'pump.request_ports.relays.sshnp'),
-        'rw',
-      );
-    });
-
-    test('a grant the key ends with after a dot covers it', () {
-      expect(
-        accessTo({'relays.sshnp': 'rw'}, 'pump.request_ports.relays.sshnp'),
-        'rw',
-      );
-      expect(accessTo({'pump.sshnp': 'rw'}, 'npt_request.pump.sshnp'), 'rw');
-    });
-
-    test('a grant covers no key in another namespace', () {
-      expect(
-        accessTo({'sshrvd': 'rw'}, 'pump.request_ports.relays.sshnp'),
-        isNull,
-      );
-      expect(
-        accessTo({'pump.sshnp': 'rw'}, 's1.session_mutexes.sshnp'),
-        isNull,
-      );
-    });
-
-    test('a grant does not cover the key that is the grant itself', () {
-      expect(accessTo({'pump.sshnp': 'rw'}, 'pump.sshnp'), isNull);
-    });
-
-    test('the last label wins over a longer grant and over *', () {
-      expect(
-        accessTo({
-          'relays.sshnp': 'rw',
-          'sshnp': 'r',
-          '*': 'rw',
-        }, 'x.request_ports.relays.sshnp'),
-        'r',
-      );
-    });
-
-    test('of two longer grants the key ends with, the first listed wins', () {
-      const key = 'logging.s1.pump.sessions.relays.sshnp';
-      expect(
-        accessTo({'sessions.relays.sshnp': 'r', 'relays.sshnp': 'rw'}, key),
-        'r',
-      );
-      expect(
-        accessTo({'relays.sshnp': 'rw', 'sessions.relays.sshnp': 'r'}, key),
-        'rw',
-      );
-    });
-
-    test('* covers what no other grant does', () {
-      expect(accessTo({'*': 'rw'}, 'x.request_ports.sshrvd'), 'rw');
-      expect(accessTo({'buzz': 'rw', '*': 'r'}, 'x.request_ports.sshrvd'), 'r');
-    });
-
-    test('a key with no namespace is covered only by *', () {
-      expect(accessTo({'sshnp': 'rw'}, 'sshnp'), isNull);
-      expect(accessTo({'*': 'rw'}, 'sshnp'), 'rw');
-    });
-
-    test('no grants at all (the primary credential) give rw', () {
-      expect(accessTo(null, 'x.request_ports.relays.sshnp'), 'rw');
-    });
-
+  group('writesAll and readsAll', () {
     test('writesAll needs an access holding w on every key', () {
       expect(
         writesAll(
           {'relays.sshnp': 'rw'},
-          ['a.request_ports.relays.sshnp', 's1.relays.sshnp'],
+          ['s1.relays.sshnp', 'x.session_mutexes.relays.sshnp'],
+          atSign: '@relay',
         ),
         isTrue,
       );
       expect(
         writesAll(
-          {'request_ports.relays.sshnp': 'rw'},
-          ['a.request_ports.relays.sshnp', 's1.relays.sshnp'],
+          {'relays.sshnp': 'rw'},
+          ['s1.relays.sshnp', 's1.sshrvd'],
+          atSign: '@relay',
         ),
         isFalse,
       );
-      expect(writesAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp']), isFalse);
-      expect(writesAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp']), isTrue);
+      expect(
+        writesAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp'], atSign: '@relay'),
+        isFalse,
+      );
+      expect(
+        writesAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp'], atSign: '@relay'),
+        isTrue,
+      );
     });
 
     test('readsAll needs an access holding r on every key', () {
-      expect(readsAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp']), isTrue);
-      expect(readsAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp']), isFalse);
+      expect(
+        readsAll({'relays.sshnp': 'r'}, ['s1.relays.sshnp'], atSign: '@relay'),
+        isTrue,
+      );
+      expect(
+        readsAll({'relays.sshnp': 'w'}, ['s1.relays.sshnp'], atSign: '@relay'),
+        isFalse,
+      );
       expect(
         readsAll(
-          {'nack.s1.relays.sshnp': 'w', 'relays.sshnp': 'rw'},
-          ['s1.relays.sshnp', 'x.nack.s1.relays.sshnp'],
+          {'relays.sshnp': 'rw'},
+          ['s1.relays.sshnp', 's1.sshrvd'],
+          atSign: '@relay',
         ),
         isFalse,
       );
     });
+
+    test('a device\'s grant covers its own key and not the shared one', () {
+      const grants = {'pump.sshnp': 'rw'};
+      expect(
+        writesAll(grants, [
+          'request.1.auth_checks.__rpcs.pump.sshnp',
+        ], atSign: '@d'),
+        isTrue,
+      );
+      expect(
+        writesAll(grants, ['request.1.auth_checks.__rpcs.sshnp'], atSign: '@d'),
+        isFalse,
+      );
+    });
+
+    test('no grants cover no key', () {
+      expect(writesAll({}, ['s1.sshrvd'], atSign: '@relay'), isFalse);
+      expect(readsAll({}, ['s1.sshrvd'], atSign: '@relay'), isFalse);
+    });
   });
 
-  group('ownGrants', () {
+  group('learnOwnGrants', () {
     late MockAtClient atClient;
-    late MockEnrollmentService enrollments;
+    late Duration limit;
 
     setUp(() {
       atClient = MockAtClient();
-      enrollments = MockEnrollmentService();
-      when(() => atClient.enrollmentService).thenReturn(enrollments);
+      limit = ownGrantsLimit;
+    });
+    tearDown(() => ownGrantsLimit = limit);
+
+    test('a program waits 10 seconds for its grants', () {
+      expect(ownGrantsLimit, const Duration(seconds: 10));
     });
 
-    Enrollment enrollment(String id, Map<String, dynamic> namespaces) =>
-        Enrollment()
-          ..enrollmentId = id
-          ..namespace = namespaces;
-
-    test('the primary credential has no grants to read', () async {
-      for (final id in [null, '', 'primary']) {
-        when(() => atClient.enrollmentId).thenReturn(id);
-        expect(await ownGrants(atClient), isNull, reason: '$id');
-      }
-      verifyNever(
-        () => enrollments.fetchEnrollmentRequests(
-          enrollmentListParams: any(named: 'enrollmentListParams'),
-        ),
-      );
+    test('primary keys give every namespace, with nothing read', () async {
+      final grants = await learnOwnGrants(atClient, program: 'relay');
+      expect(grants.isPrimary, isTrue);
+      expect(grants.namespaces, {'*': 'rw', '__manage': 'rw'});
+      verifyNever(() => atClient.getLocalSecondary());
     });
 
-    test('an enrollment reads its own record, in its order', () async {
-      when(() => atClient.enrollmentId).thenReturn('e1');
-      when(
-        () => enrollments.fetchEnrollmentRequests(
-          enrollmentListParams: any(named: 'enrollmentListParams'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          enrollment('e0', {'*': 'rw'}),
-          enrollment('e1', {'sshrvd': 'rw', 'relays.sshnp': 'rw'}),
-        ],
-      );
-      expect(
-        (await ownGrants(atClient))!.entries.map((e) => '${e.key}:${e.value}'),
-        ['sshrvd:rw', 'relays.sshnp:rw'],
-      );
+    test('an enrollment gives its grants, in their order', () async {
+      stubOwnGrants(atClient, {'sshrvd': 'rw', 'relays.sshnp': 'r'});
+      final grants = await learnOwnGrants(atClient, program: 'relay');
+      expect(grants.isPrimary, isFalse);
+      expect(grants.namespaces.entries.map((e) => '${e.key}:${e.value}'), [
+        'sshrvd:rw',
+        'relays.sshnp:r',
+      ]);
     });
 
-    test('an enrollment whose record is not listed throws', () async {
-      when(() => atClient.enrollmentId).thenReturn('e1');
-      when(
-        () => enrollments.fetchEnrollmentRequests(
-          enrollmentListParams: any(named: 'enrollmentListParams'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          enrollment('e0', {'*': 'rw'}),
-        ],
-      );
+    test(
+      'grants that cannot be read fail, naming the program and the cause',
+      () async {
+        stubOwnGrantsRead(
+          atClient,
+          () async => throw AtClientException.message('the atServer refused'),
+        );
+        await expectLater(
+          learnOwnGrants(atClient, program: 'daemon'),
+          throwsA(
+            isA<SshnpException>().having(
+              (e) => '$e',
+              'message',
+              'Could not learn this daemon\'s grants: the atServer refused',
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'a record holding no namespaces fails, and is not taken as no limit',
+      () async {
+        stubOwnGrantsRead(atClient, () async => Enrollment());
+        await expectLater(
+          learnOwnGrants(atClient, program: 'relay'),
+          throwsA(
+            isA<SshnpException>().having(
+              (e) => '$e',
+              'message',
+              allOf(
+                startsWith('Could not learn this relay\'s grants: '),
+                contains('holds no namespaces'),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('grants not learnt within the limit fail, naming the wait', () async {
+      final never = Completer<Enrollment?>();
+      stubOwnGrantsRead(atClient, () => never.future);
+      ownGrantsLimit = const Duration(milliseconds: 50);
       await expectLater(
-        ownGrants(atClient),
+        learnOwnGrants(atClient, program: 'client'),
         throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
+          isA<SshnpException>().having(
+            (e) => '$e',
             'message',
-            'the atServer listed no record for enrollment e1',
+            'Could not learn this client\'s grants: its atServer gave no'
+                ' answer in 0 seconds',
           ),
         ),
       );

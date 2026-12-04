@@ -1,53 +1,61 @@
+import 'dart:async';
+
 import 'package:at_client/at_client.dart';
+import 'package:meta/meta.dart';
+import 'package:noports_core/src/common/noports_exception.dart';
 
-/// The grants the enrollment [atClient] authenticates as holds, read from its
-/// own enrollment record, or null when it authenticates as the atSign's
-/// primary credential, whose grants limit nothing.
+/// How long a program waits, when it starts, to learn its own grants. Only a
+/// test changes it.
+@visibleForTesting
+Duration ownGrantsLimit = const Duration(seconds: 10);
+
+/// The grants of the credential [atClient] authenticates with, as its
+/// `ownGrants()` gives them, for the [program] named: "daemon", "relay" or
+/// "client".
 ///
-/// Throws when the record can't be read.
-Future<Map<String, String>?> ownGrants(AtClient atClient) async {
-  final id = atClient.enrollmentId;
-  if (id == null ||
-      id.isEmpty ||
-      id == EnrollmentConstants.primaryEnrollmentId) {
-    return null;
+/// Throws an [SshnpException] naming the cause when they cannot be learnt,
+/// or are not learnt within [ownGrantsLimit].
+Future<({bool isPrimary, Map<String, String> namespaces})> learnOwnGrants(
+  AtClient atClient, {
+  required String program,
+}) async {
+  final Duration limit = ownGrantsLimit;
+  try {
+    return await atClient.ownGrants().timeout(limit);
+  } on TimeoutException {
+    throw SshnpException(
+      'Could not learn this $program\'s grants: its atServer gave no answer'
+      ' in ${limit.inSeconds} seconds',
+    );
+  } catch (e) {
+    throw SshnpException(
+      'Could not learn this $program\'s grants:'
+      ' ${e is AtException ? e.message : e}',
+      error: e,
+    );
   }
-  final mine = (await atClient.enrollmentService!.fetchEnrollmentRequests())
-      .where((e) => e.enrollmentId == id)
-      .toList();
-  if (mine.isEmpty) {
-    throw StateError('the atServer listed no record for enrollment $id');
-  }
-  return {
-    for (final MapEntry(:key, :value) in (mine.first.namespace ?? {}).entries)
-      key: '$value',
-  };
 }
 
-/// The access [grants] give to [key], a key name ending in its namespace,
-/// with no atSigns, or null when they give none; null [grants] give `rw`.
-///
-/// Decided as an atServer decides it: a grant equal to the key's last label,
-/// else the first grant, in the order [grants] lists them, that the key ends
-/// with after a dot, else `*`.
-String? accessTo(Map<String, String>? grants, String key) {
-  if (grants == null) return 'rw';
-  if (!key.contains('.')) return grants[EnrollmentConstants.allNamespaces];
-  final lastLabel = key.substring(key.lastIndexOf('.') + 1);
-  final onLastLabel = grants[lastLabel];
-  if (onLastLabel != null) return onLastLabel;
-  for (final MapEntry(key: granted, value: access) in grants.entries) {
-    if (key.endsWith('.$granted')) return access;
-  }
-  return grants[EnrollmentConstants.allNamespaces];
-}
+/// Whether [grants] let their holder write every one of [keyNames], each a
+/// key name ending in its namespace: an access holding `w`, as an atServer
+/// reads it. [atSign] completes each name into a whole key, which the
+/// matching rule needs.
+bool writesAll(
+  Map<String, String> grants,
+  Iterable<String> keyNames, {
+  required String atSign,
+}) => keyNames.every(
+  (name) =>
+      grantCovering(grants, '$name$atSign')?.access.contains('w') ?? false,
+);
 
-/// Whether [grants] let their holder write every one of [keys]: an access
-/// holding `w`, as an atServer reads it.
-bool writesAll(Map<String, String>? grants, Iterable<String> keys) =>
-    keys.every((key) => accessTo(grants, key)?.contains('w') ?? false);
-
-/// Whether [grants] let their holder read every one of [keys]: an access
-/// holding `r`, as an atServer reads it.
-bool readsAll(Map<String, String>? grants, Iterable<String> keys) =>
-    keys.every((key) => accessTo(grants, key)?.contains('r') ?? false);
+/// Whether [grants] let their holder read every one of [keyNames]: an access
+/// holding `r`, as an atServer reads it. [atSign] is as for [writesAll].
+bool readsAll(
+  Map<String, String> grants,
+  Iterable<String> keyNames, {
+  required String atSign,
+}) => keyNames.every(
+  (name) =>
+      grantCovering(grants, '$name$atSign')?.access.contains('r') ?? false,
+);
