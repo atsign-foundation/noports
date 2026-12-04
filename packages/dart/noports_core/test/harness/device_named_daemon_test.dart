@@ -478,7 +478,8 @@ void main() {
       expect(
         grantsRequests(harness, narrowGrants),
         0,
-        reason: 'without a policy service it does not read its grants',
+        reason: 'its device name enrolling refuses, so it does not read its'
+            ' grants',
       );
       expect(managed.narrow, isFalse);
       await managed.stop();
