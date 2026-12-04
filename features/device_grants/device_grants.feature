@@ -286,9 +286,18 @@ Feature: A device's enrollment covers only its own keys
   @impersonation
   Scenario: 29 A daemon whose device name enrolling refuses never names a key or a lock for its device
     Given a daemon on the new release, enrolled with "sshnp:rw,sshrvd:rw",
-      whose device name has a dot in it, starts with "__", or is one of
-      "policy", "__rpcs", "logging", "relays", "session_mutexes",
-      "profiles", "cached_pks", "policy_v2" and "heartbeat"
+      whose device name has a dot in it, starts with "__", or is one of the
+      labels in this table:
+      | label           |
+      | policy          |
+      | __rpcs          |
+      | logging         |
+      | relays          |
+      | session_mutexes |
+      | profiles        |
+      | cached_pks      |
+      | policy_v2       |
+      | heartbeat       |
     And a policy service with event logging
     When a session request arrives that names the relay "@r"
     Then the daemon asks its policy check only as

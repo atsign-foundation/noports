@@ -482,6 +482,62 @@ static void test_reserved_names_match_the_spec(void) {
              "shares");
 }
 
+// Given the device grants spec: its reader of scenario 29's table
+static void test_spec_reader(void) {
+  static const char table[] = "Feature: f\n"
+                              "  Scenario: 29 A title\n"
+                              "    Given a name that is one of the labels in this table:\n"
+                              "      | label  |\n"
+                              "      | policy |\n"
+                              "      |  __rpcs|\n"
+                              "    And a step\n"
+                              "      | other |\n"
+                              "      | x     |\n"
+                              "\n"
+                              "  @tag\n"
+                              "  Scenario: 30 Next\n";
+  char names[32][32];
+  size_t count = spec_table_labels(table, names, 32);
+  check(count == 2 && strcmp(names[0], "policy") == 0 && strcmp(names[1], "__rpcs") == 0,
+        "when scenario 29's first step has a table of labels, then the reader gives its labels in order");
+
+  static const char *const stops[] = {"@tag",         "Scenario: 30 Next", "Scenario Outline: Next",
+                                      "Rule: r",      "Examples:",         "Given a step",
+                                      "When a step",  "Then a step",       "And a step",
+                                      "But a step"};
+  bool all_stop = spec_table_labels("Feature: f\n  Scenario: 30 No 29\n      | label |\n      | x |\n", names, 32) == 0;
+  for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); i++) {
+    char text[256];
+    snprintf(text, sizeof(text), "\n  Scenario: 29 T\n    Given a step\n    %s\n      | label |\n      | x |\n",
+             stops[i]);
+    if (spec_table_labels(text, names, 32) != 0) {
+      printf("  a table after \"%s\" was read\n", stops[i]);
+      all_stop = false;
+    }
+  }
+  check(all_stop, "when scenario 29's first step has no table of labels, then the reader refuses the spec");
+
+  char rows[34 * 16 + 128];
+  size_t at = (size_t)snprintf(rows, sizeof(rows), "\n  Scenario: 29 T\n      | label |\n");
+  for (int i = 0; i < 33; i++) {
+    at += (size_t)snprintf(rows + at, sizeof(rows) - at, "      | l%d |\n", i);
+  }
+  static const char long_label[] = "\n  Scenario: 29 T\n      | label |\n"
+                                   "      | abcdefghijklmnopqrstuvwxyz012345 |\n";
+  static const char unclosed[] = "\n  Scenario: 29 T\n      | label |\n      | policy\n";
+  check(spec_table_labels(rows, names, 32) == 0 && spec_table_labels(long_label, names, 32) == 0 &&
+            spec_table_labels(unclosed, names, 32) == 0,
+        "when scenario 29's table has a 33rd row, a label of 32 bytes or more, or a row with no closing \"|\", then "
+        "the reader refuses the spec");
+
+  static char whole[65536];
+  char part[16];
+  check(spec_read(DEVICE_GRANTS_FEATURE, whole, sizeof(whole)) &&
+            !spec_read(DEVICE_GRANTS_FEATURE, part, sizeof(part)) &&
+            !spec_read(DEVICE_GRANTS_FEATURE ".missing", whole, sizeof(whole)),
+        "when the spec does not fit the reader's buffer, or cannot be read, then the reader refuses it");
+}
+
 // Whether the check's read timeouts were, in order, the count given
 static bool timeouts_are(int count, const int *expected) {
   bool ok = fake.timeouts_len == count;
@@ -614,6 +670,7 @@ int main(void) {
   test_hint_only_where_the_option_helps();
   test_uses_shared_names();
   test_reserved_names_match_the_spec();
+  test_spec_reader();
   test_read_timeouts();
   test_monitor_notification();
   test_answer_names_the_rpc();
