@@ -52,8 +52,6 @@ typedef struct {
   // Refuse requests not signed with the client's enrollment key, or whose
   // signature can't be checked
   bool require_enrollment_signature;
-  // The device's enrollment holds only the device's own namespaces
-  bool narrow_enrollment;
 } sshnpd_params;
 
 void apply_default_values_to_sshnpd_params(sshnpd_params *params);
@@ -71,11 +69,12 @@ extern const size_t sshnpd_reserved_device_names_len;
 bool sshnpd_device_uses_shared_names(const char *device);
 
 /**
- * @brief Whether the daemon's policy ask and report carry its device's name:
- * only when it was started with --narrow-enrollment and its device's name is
- * not one sshnpd_device_uses_shared_names holds to the shared names.
+ * @brief Whether policy asks and reports for device carry the device's name:
+ * only when narrow, its enrollment holding only the device's own namespaces,
+ * and the device's name is not one sshnpd_device_uses_shared_names holds to
+ * the shared names.
  */
-bool sshnpd_names_keys_for_device(const sshnpd_params *params);
+bool sshnpd_names_keys_for_device(const char *device, bool narrow);
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv);
 
 #endif

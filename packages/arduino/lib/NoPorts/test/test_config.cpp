@@ -1,5 +1,6 @@
-// Given an Arduino daemon for device "pump" with policy service @policy: the
-// configuration noports_config_init gives it, and what it logs at start
+// Given an Arduino daemon for device "pump" with policy service @policy: where
+// its policy checks ask and what it logs at start, as the daemon passes
+// narrow (false) to the rules
 #include "noports/noports_config.h"
 #include <stdio.h>
 
@@ -16,7 +17,7 @@ static void check(bool ok, const char *what) {
 
 static bool names_line_is(const NoPortsConfig &cfg, const char *expected) {
   char line[256];
-  noports_policy_names_line(line, sizeof(line), cfg.device_name, cfg.narrow_enrollment);
+  noports_policy_names_line(line, sizeof(line), cfg.device_name, false);
   bool ok = strcmp(line, expected) == 0;
   if (!ok) {
     printf("  line is [%s], expected [%s]\n", line, expected);
@@ -26,7 +27,7 @@ static bool names_line_is(const NoPortsConfig &cfg, const char *expected) {
 
 static bool asks_under(const NoPortsConfig &cfg, const char *expected) {
   char ns[64];
-  noports_policy_ask_namespace(ns, sizeof(ns), cfg.device_name, cfg.narrow_enrollment);
+  noports_policy_ask_namespace(ns, sizeof(ns), cfg.device_name, false);
   bool ok = strcmp(ns, expected) == 0;
   if (!ok) {
     printf("  asks under [%s], expected [%s]\n", ns, expected);
@@ -40,15 +41,10 @@ int main() {
   noports_config_init(&cfg);
   cfg.device_name = "pump";
   cfg.policy_atsign = "@policy";
-  bool wide = !cfg.narrow_enrollment && asks_under(cfg, "sshnp") &&
-              names_line_is(cfg, "The enrollment is taken as wide, as narrow_enrollment is not set: policy checks ask "
-                                 "under __rpcs.sshnp");
-  cfg.narrow_enrollment = true;
-  bool narrow = asks_under(cfg, "pump.sshnp") &&
-                names_line_is(cfg, "The enrollment is narrow, as narrow_enrollment sets: policy checks ask under "
-                                   "__rpcs.pump.sshnp");
-  check(wide && narrow,
-        "39 The Arduino daemon takes its enrollment as wide unless its configuration sets \"narrow_enrollment\"");
+  bool wide = asks_under(cfg, "sshnp") &&
+              names_line_is(cfg, "This daemon uses the key names every device shares, whatever its enrollment "
+                                 "holds: policy checks ask under __rpcs.sshnp");
+  check(wide, "39 The Arduino daemon is a wide daemon whatever its enrollment holds");
   if (failures > 0) {
     printf("%d check(s) failed\n", failures);
     return 1;

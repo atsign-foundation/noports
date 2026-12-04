@@ -126,7 +126,7 @@ static void test_wait_cap(void) {
 #define S7 "7 A narrow daemon uses key names that carry its device's name"
 #define S16 "16 A narrow daemon behind an older policy service refuses its clients, and says why"
 #define S29 "29 A daemon whose device name enrolling refuses never names a key or a lock for its device"
-#define S33 "33 A narrow device whose daemon takes its enrollment as wide is refused by its atServer"
+#define S33 "33 A narrow device whose daemon is a wide daemon is refused by its atServer"
 #define S34 "34 Only the policy Atsign's answer to a check's own request id decides it"
 #define S43 "43 A daemon logs no warning for the policy service's answer to another daemon's check"
 
@@ -184,7 +184,7 @@ static void test_refused_device_names(void) {
   char line[256];
   noports_policy_names_line(line, sizeof(line), "relays", true);
   check(shared && named &&
-            text_is(line, "The enrollment is taken as wide, as its device name keeps the names every device shares: "
+            text_is(line, "This daemon uses the key names every device shares, as its device name keeps them: "
                           "policy checks ask under __rpcs.sshnp"),
         S29);
 }
@@ -195,11 +195,15 @@ static void test_wide_ask_refused(void) {
   char unanswered[96];
   noports_policy_refusal_reason(unanswered, sizeof(unanswered), "sshnp", true);
   check(ask_namespace_is("pump", false, "sshnp") && text_is(unsent, "could not ask under __rpcs.sshnp") &&
-            text_is(unanswered, "no answer came under __rpcs.sshnp") && noports_policy_hint_narrow("pump", false),
+            text_is(unanswered, "no answer came under __rpcs.sshnp") && noports_policy_hint_narrow("pump", false) &&
+            text_is(NOPORTS_POLICY_NARROW_HINT, "This daemon uses only the key names every device shares. A device "
+                                                "whose enrollment has access only to its own namespaces needs the "
+                                                "Dart daemon."),
         S33);
   check(!noports_policy_hint_narrow("pump", true) && !noports_policy_hint_narrow("relays", false) &&
             !noports_policy_hint_narrow("relays", true),
-        "when narrow_enrollment would not change where the daemon asks, then a refused ask's log names no setting");
+        "when the daemon asks under its device's name, or its device's name keeps the names every device shares, "
+        "then a refused ask's log does not point to the Dart daemon");
 }
 
 static void test_answers_to_its_own_id(void) {

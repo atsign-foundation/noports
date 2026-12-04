@@ -311,14 +311,14 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
     return false;
   }
   {
-    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name, _config.narrow_enrollment);
+    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name, false);
     _policy_ns = (char *)malloc((size_t)ns_len + 1);
     if (!_policy_ns) {
       _setError("Out of memory for the policy namespace");
       _state = DAEMON_ERROR;
       return false;
     }
-    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name, _config.narrow_enrollment);
+    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name, false);
   }
   if (!_config.pkam_private_key_base64 ||
       !_config.encrypt_private_key_base64 ||
@@ -334,7 +334,7 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
   }
   if (_config.policy_atsign && _config.policy_atsign[0] != '\0') {
     char names[256];
-    noports_policy_names_line(names, sizeof(names), _config.device_name, _config.narrow_enrollment);
+    noports_policy_names_line(names, sizeof(names), _config.device_name, false);
     NOPORTS_LOGI(TAG, "%s", names);
   }
 
@@ -1763,7 +1763,7 @@ void NoPortsDaemon::_sendPolicyRpcRequest(const char *client_atsign) {
     char reason[96];
     noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, false);
     NOPORTS_LOGE(TAG, "Policy RPC: %s (%d) — cancelling the check for %s", reason, res, client_atsign);
-    if (noports_policy_hint_narrow(_config.device_name, _config.narrow_enrollment)) {
+    if (noports_policy_hint_narrow(_config.device_name, false)) {
       NOPORTS_LOGW(TAG, "%s", NOPORTS_POLICY_NARROW_HINT);
     }
     _cleanupPolicyPending();

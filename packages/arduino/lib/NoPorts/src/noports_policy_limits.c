@@ -231,15 +231,15 @@ bool noports_device_has_own_namespace(const char *device_name) {
   return true;
 }
 
-bool noports_policy_names_device(const char *device_name, bool narrow_enrollment) {
-  return narrow_enrollment && noports_device_has_own_namespace(device_name);
+bool noports_policy_names_device(const char *device_name, bool narrow) {
+  return narrow && noports_device_has_own_namespace(device_name);
 }
 
-int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow) {
   if (device_name == NULL) {
     return -1;
   }
-  if (!noports_policy_names_device(device_name, narrow_enrollment)) {
+  if (!noports_policy_names_device(device_name, narrow)) {
     return snprintf(out, out_len, "sshnp");
   }
   size_t needed = strlen(device_name) + strlen(".sshnp");
@@ -276,26 +276,24 @@ bool noports_policy_is_answer_key(const char *key, const char *ns) {
          strncasecmp(p + infix_len, ns, ns_len) == 0;
 }
 
-int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow) {
   if (device_name == NULL) {
     return -1;
   }
   char ns[128];
-  noports_policy_ask_namespace(ns, sizeof(ns), device_name, narrow_enrollment);
-  const char *which = noports_policy_names_device(device_name, narrow_enrollment)
-                          ? "narrow, as narrow_enrollment sets"
-                      : noports_device_has_own_namespace(device_name)
-                          ? "taken as wide, as narrow_enrollment is not set"
-                          : "taken as wide, as its device name keeps the names every device shares";
-  return snprintf(out, out_len, "The enrollment is %s: policy checks ask under __rpcs.%s", which, ns);
+  noports_policy_ask_namespace(ns, sizeof(ns), device_name, narrow);
+  const char *which = noports_policy_names_device(device_name, narrow) ? "key names that carry its device's name"
+                      : narrow ? "the key names every device shares, as its device name keeps them"
+                               : "the key names every device shares, whatever its enrollment holds";
+  return snprintf(out, out_len, "This daemon uses %s: policy checks ask under __rpcs.%s", which, ns);
 }
 
 int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent) {
   return snprintf(out, out_len, sent ? "no answer came under __rpcs.%s" : "could not ask under __rpcs.%s", ns);
 }
 
-bool noports_policy_hint_narrow(const char *device_name, bool narrow_enrollment) {
-  return !narrow_enrollment && noports_device_has_own_namespace(device_name);
+bool noports_policy_hint_narrow(const char *device_name, bool narrow) {
+  return !narrow && noports_device_has_own_namespace(device_name);
 }
 
 noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
