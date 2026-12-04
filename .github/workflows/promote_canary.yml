@@ -17,6 +17,11 @@ on:
           - npt_sshnpd
           - sshnpd-slim
           - srvd
+      source:
+        type: string
+        description: Tag of the image to promote (canary, prod-rX.Y.Z or prod-wd-ghaN)
+        default: canary
+        required: true
 
 permissions: # added using https://github.com/step-security/secure-workflows
   contents: read
@@ -37,23 +42,42 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Promote canary to latest
+      - name: Promote source to latest
+        env:
+          IMAGE: ${{ github.event.inputs.image }}
+          SOURCE: ${{ github.event.inputs.source }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          docker buildx imagetools create -t \
-            atsigncompany/${{ github.event.inputs.image }}:latest \
-            atsigncompany/${{ github.event.inputs.image }}:canary
-          docker buildx imagetools create -t \
-            atsigncompany/${{ github.event.inputs.image }}:prod \
-            atsigncompany/${{ github.event.inputs.image }}:canary
-          docker buildx imagetools create -t \
-            atsigncompany/${{ github.event.inputs.image }}:prod-wd-gha${{ github.run_number }} \
-            atsigncompany/${{ github.event.inputs.image }}:canary
-          LATEST="atsigncompany/${{ github.event.inputs.image }}:latest"
+          set -euo pipefail
+          if [[ ! "${SOURCE}" =~ ^(canary|prod-r[0-9]+\.[0-9]+\.[0-9]+|prod-wd-gha[0-9]+)$ ]]; then
+            printf '::error::source %q must be canary, prod-r<major>.<minor>.<patch> or prod-wd-gha<run>\n' "${SOURCE}"
+            exit 1
+          fi
+          REPO="atsigncompany/${IMAGE}"
+          SOURCE_DIGEST=$(docker buildx imagetools inspect "${REPO}:${SOURCE}" \
+            --format "{{json .Manifest}}" | jq -r .digest) || SOURCE_DIGEST=""
+          if [[ "${SOURCE_DIGEST}" != sha256:* ]]; then
+            echo "::error::${REPO}:${SOURCE} not found or has no manifest digest"
+            exit 1
+          fi
+          OLD_LATEST_DIGEST=$(docker buildx imagetools inspect "${REPO}:latest" \
+            --format "{{json .Manifest}}" | jq -r .digest) || OLD_LATEST_DIGEST="none"
+          echo "Promoting ${REPO}:${SOURCE} (${SOURCE_DIGEST})"
+          echo "Previous ${REPO}:latest was ${OLD_LATEST_DIGEST}"
+          for TAG in latest prod "prod-wd-gha${RUN_NUMBER}"; do
+            docker buildx imagetools create -t "${REPO}:${TAG}" \
+              "${REPO}@${SOURCE_DIGEST}"
+          done
+          LATEST="${REPO}:latest"
           LATEST_DIGEST=$(docker buildx imagetools inspect ${LATEST} \
             --format "{{json .Manifest}}" | jq -r .digest)
+          if [[ "${LATEST_DIGEST}" != "${SOURCE_DIGEST}" ]]; then
+            echo "::error::${LATEST} is ${LATEST_DIGEST}, not ${SOURCE_DIGEST}; it changed during this run"
+            exit 1
+          fi
           IMAGES="${LATEST}@${LATEST_DIGEST}"
-          IMAGES+=" atsigncompany/${{ github.event.inputs.image }}:prod@${LATEST_DIGEST}"
-          IMAGES+=" atsigncompany/${{ github.event.inputs.image }}:prod-wd-gha${{ github.run_number }}@${LATEST_DIGEST}"
+          IMAGES+=" ${REPO}:prod@${LATEST_DIGEST}"
+          IMAGES+=" ${REPO}:prod-wd-gha${RUN_NUMBER}@${LATEST_DIGEST}"
           cosign sign --yes ${IMAGES}
 
   multi:

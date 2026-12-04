@@ -36,13 +36,25 @@ class NPAImpl
 
   final Set<Atsign> _sharedElcWith = {};
 
+  /// How long a device's events config this service shares lasts, on the
+  /// daemon's atServer as on this one, unless shared again.
+  static const Duration eventsConfigTtl = Duration(hours: 24);
+
+  /// How old this service's last share of a device's events config must be
+  /// before a report shares it again.
+  static const Duration eventsConfigReshareAfter = Duration(hours: 12);
+
   /// The most devices of one Atsign this service shares a per-device events
   /// config with, per run of the service.
   final int deviceConfigsPerAtsign;
 
-  /// The devices, by Atsign, this service has shared a per-device events
-  /// config with.
-  final Map<Atsign, Set<String>> _sharedDeviceElcWith = {};
+  /// When this service last shared each device's events config, by Atsign
+  /// and device.
+  final Map<Atsign, Map<String, DateTime>> _sharedDeviceElcAt = {};
+
+  /// The time now, for deciding whether a share is old enough to share
+  /// again.
+  final DateTime Function() _now;
 
   /// The Atsigns whose device limit has been logged.
   final Set<Atsign> _deviceLimitLogged = {};
@@ -57,7 +69,8 @@ class NPAImpl
     required this.handler,
     required this.eventLoggingAtsign,
     @visibleForTesting this.deviceConfigsPerAtsign = 1000,
-  }) {
+    @visibleForTesting DateTime Function() now = DateTime.now,
+  }) : _now = now {
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
   }
@@ -151,43 +164,74 @@ class NPAImpl
           }
         }
 
-        final String? device = _deviceAskingForEventsConfig(n);
-        if (device != null) await _shareDeviceEventsConfig(from, device);
+        final ({String device, bool asks})? report = _deviceReport(n);
+        if (report != null) {
+          await _shareDeviceEventsConfig(from, report.device, report.asks);
+        }
       },
     );
   }
 
-  static final RegExp _deviceReport = RegExp(
+  static final RegExp _deviceReportName = RegExp(
     '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
     '\\.${DefaultArgs.namespace}\$',
   );
 
-  /// The device a heartbeat [n] names, when it is a device-named report,
-  /// `report.<device>.devices.policy.sshnp`, asking for an events config;
-  /// null otherwise.
-  String? _deviceAskingForEventsConfig(AtNotification n) {
+  /// The device a heartbeat [n] names, and whether it asks for an events
+  /// config, when it is a device-named report,
+  /// `report.<device>.devices.policy.sshnp`, holding JSON; null otherwise.
+  ({String device, bool asks})? _deviceReport(AtNotification n) {
     var name = n.key.toLowerCase();
     name = name.substring(name.indexOf(':') + 1);
     final int at = name.lastIndexOf('@');
     if (at >= 0) name = name.substring(0, at);
-    final match = _deviceReport.firstMatch(name);
+    final match = _deviceReportName.firstMatch(name);
     if (match == null) return null;
     try {
       final Object? heartbeat = jsonDecode(n.value!);
-      return heartbeat is Map && heartbeat['needEventLoggingConfig'] == true
-          ? match.group(1)
-          : null;
+      if (heartbeat is! Map) return null;
+      return (
+        device: match.group(1)!,
+        asks: heartbeat['needEventLoggingConfig'] == true,
+      );
     } on FormatException {
       return null;
     }
   }
 
-  /// Shares the events config with [atSign] for [device] alone, once, while
-  /// [atSign] has fewer than [deviceConfigsPerAtsign] such shares.
-  Future<void> _shareDeviceEventsConfig(Atsign atSign, String device) async {
-    final shared = _sharedDeviceElcWith.putIfAbsent(atSign, () => {});
-    if (shared.contains(device)) return;
-    if (shared.length >= deviceConfigsPerAtsign) {
+  /// Whether a config last shared at [sharedAt], or never, is due to be
+  /// shared again.
+  bool _dueForShare(DateTime? sharedAt) =>
+      sharedAt == null ||
+      _now().difference(sharedAt) > eventsConfigReshareAfter;
+
+  /// Puts [device]'s time in [times] back to [before], or removes it when
+  /// there was none.
+  static void _restore(
+    Map<String, DateTime> times,
+    String device,
+    DateTime? before,
+  ) {
+    if (before == null) {
+      times.remove(device);
+    } else {
+      times[device] = before;
+    }
+  }
+
+  /// Shares the events config with [atSign] for [device] alone: when the
+  /// report [asks] for one and this run has not shared it, or when this
+  /// run's last share is older than [eventsConfigReshareAfter]; and only
+  /// while [atSign] has fewer than [deviceConfigsPerAtsign] devices shared.
+  Future<void> _shareDeviceEventsConfig(
+    Atsign atSign,
+    String device,
+    bool asks,
+  ) async {
+    final shared = _sharedDeviceElcAt.putIfAbsent(atSign, () => {});
+    final DateTime? sharedAt = shared[device];
+    if (sharedAt == null ? !asks : !_dueForShare(sharedAt)) return;
+    if (sharedAt == null && shared.length >= deviceConfigsPerAtsign) {
       if (_deviceLimitLogged.add(atSign)) {
         logger.shout(
           'Not sharing an events config for device $device with $atSign:'
@@ -197,16 +241,17 @@ class NPAImpl
       }
       return;
     }
-    shared.add(device);
+    shared[device] = _now();
     try {
       logger.info('Sharing the events config for device $device with $atSign');
       await shareEventLoggingConfigWithAtsigns(
         config: elc!,
         atSigns: [atSign],
         namespace: DefaultArgs.deviceEventLoggingNamespace(device),
+        ttl: eventsConfigTtl,
       );
     } catch (e) {
-      shared.remove(device);
+      _restore(shared, device, sharedAt);
       logger.warning(
         'Failed to share the events config for device $device'
         ' with $atSign: $e',

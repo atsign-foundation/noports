@@ -18,6 +18,7 @@ import 'package:noports_core/src/common/relay_latency_checker.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/src/srv/relay_authenticators.dart';
+import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show ApskSignatureException, verifyEnrollmentSignature;
 import 'package:noports_core/src/common/public_lookup.dart';
@@ -130,7 +131,27 @@ class SshnpdImpl
     'relay_latency_request',
   };
 
+  /// Decides whether a client that is not a manager may connect. A test seam:
+  /// with a [policyManagerAtsign], [run] replaces it with a checker that asks
+  /// that policy service, so a given one serves only a daemon that has none
+  /// or is never run.
   AuthChecker? authChecker;
+
+  /// Whether this daemon takes a session lock named for its device: false
+  /// only for a device name [reservedDeviceNameRule] refuses.
+  late final bool deviceNamed = reservedDeviceNameRule(device) == null;
+
+  /// Whether this daemon names its report, policy asks, events, events config
+  /// and relay logging config for its device: only when [deviceNamed] and the
+  /// grants [init] reads show its enrollment narrow; false until then.
+  bool get narrow => _narrow;
+  bool _narrow = false;
+
+  /// How long [init] waits to read this daemon's own grants.
+  @visibleForTesting
+  Duration ownGrantsTimeout = const Duration(seconds: 10);
+
+  bool _loggedDeviceLockAlone = false;
 
   late final Map<String, dynamic> pingResponse;
 
@@ -206,10 +227,6 @@ class SshnpdImpl
 
     if (sshKeyPermissionsLeavingOutFrom(sshPublicKeyPermissions).fromLeftOut) {
       logger.warning(sshKeyPermissionsFromLeftOutMsg);
-    }
-
-    if (authChecker == null && policyManagerAtsign != null) {
-      authChecker = _NPAAuthChecker(this);
     }
 
     if (addSshPublicKeys) {
@@ -347,8 +364,40 @@ class SshnpdImpl
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
+    _narrow = policyManagerAtsign != null && deviceNamed && await _readNarrow();
+
     initialized = true;
   }
+
+  /// Whether this daemon's own grants let it write its device's policy ask
+  /// and not the ask every device shares; false when they can't be read.
+  Future<bool> _readNarrow() async {
+    final Map<String, String>? grants;
+    try {
+      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
+    } catch (e) {
+      logger.shout(
+        'Using today\'s key names: could not read this daemon\'s grants ($e);'
+        ' if its enrollment is narrow, its keys will be refused under them',
+      );
+      return false;
+    }
+    final bool narrow =
+        writesAll(grants, [_askKey('$device.${DefaultArgs.namespace}')]) &&
+        !writesAll(grants, [_askKey(DefaultArgs.namespace)]);
+    final String holding = grants == null
+        ? 'it runs on its Atsign\'s primary keys'
+        : 'its enrollment holds $grants';
+    logger.info(
+      narrow
+          ? 'Naming keys for device $device: $holding'
+          : 'Using today\'s key names: $holding',
+    );
+    return narrow;
+  }
+
+  static String _askKey(String namespace) =>
+      'request.1.auth_checks.__rpcs.$namespace';
 
   Future<void> _loadEnvelopeSigningKey() async {
     try {
@@ -362,6 +411,10 @@ class SshnpdImpl
   Future<void> run() async {
     if (!initialized) {
       throw StateError('Cannot run() - not initialized');
+    }
+
+    if (policyManagerAtsign != null) {
+      authChecker = _NPAAuthChecker(this);
     }
 
     await _shareUsername();
@@ -516,6 +569,13 @@ class SshnpdImpl
 
       // NOTE: only a type the switch below handles names a request.
       if (!_requestTypes.contains(messageType)) {
+        if (_isOwnTraffic(notification, messageType)) {
+          logger.finer(
+            'Leaving $messageType from ${notification.from} to the listener'
+            ' it is for',
+          );
+          return;
+        }
         logger.warning(
           'Ignoring $messageType from ${notification.from},'
           ' which names no request this daemon handles',
@@ -549,7 +609,7 @@ class SshnpdImpl
           messageType,
         );
         if (!mutexAcquired) {
-          return; // Another sshnpd instance will handle this request
+          return;
         }
       }
 
@@ -601,13 +661,38 @@ class SshnpdImpl
     }
   }
 
+  /// Whether [messageType] from [notification]'s sender is traffic this
+  /// daemon's device-named keys bring to its request subscription: its policy
+  /// service's answers and events config share, or events it sends itself.
+  bool _isOwnTraffic(AtNotification notification, String messageType) {
+    final Atsign? from = canonicalAtsign(notification.from);
+    if (from == null) return false;
+    if (from == policyManagerAtsign &&
+        (messageType.endsWith('.auth_checks.__rpcs') ||
+            messageType == 'config.events.logging')) {
+      return true;
+    }
+    return from == deviceAtsign && messageType.endsWith('.events.logging');
+  }
+
   Future<void> _logEvent(Map<String, dynamic> event) async {
     if (elc != null) {
-      // Log the session requested event
-      await logEvent(elc!, event);
+      await logEvent(
+        narrow
+            ? AtEventConfig(
+                atSign: elc!.atSign,
+                topic: deviceEventTopic(elc!.topic, device),
+                ttln: elc!.ttln,
+              )
+            : elc!,
+        event,
+      );
     }
   }
 
+  /// Whether [notification]'s sender may use this daemon: a manager without
+  /// asking, otherwise the policy service's answer, denied when it cannot be
+  /// asked or does not answer within 10 seconds.
   Future<NPAAuthCheckResponse> authCheck(AtNotification notification) async {
     const authTimeoutSeconds = 10;
     String clientAtsign = notification.from;
@@ -622,81 +707,121 @@ class SshnpdImpl
       );
     }
 
-    if (authChecker != null) {
-      late NPAAuthCheckResponse resp;
-      try {
-        logger.info(
-          'Asking $policyManagerAtsign'
-          ' whether $clientAtsign may connect to this daemon',
-        );
-        resp = await authChecker!
-            .mayConnect(clientAtsign: clientAtsign)
-            .timeout(const Duration(seconds: authTimeoutSeconds));
-      } on TimeoutException {
-        resp = NPAAuthCheckResponse(
-          authorized: false,
-          message: 'Timed out waiting for authorizer response',
-          permitOpen: [],
-        );
-      }
-
-      return resp;
+    if (authChecker == null) {
+      return _denied('$clientAtsign is not in --managers list');
     }
 
-    return NPAAuthCheckResponse(
-      authorized: false,
-      message: '$clientAtsign is not in --managers list',
-      permitOpen: [],
+    logger.info(
+      'Asking $policyManagerAtsign'
+      ' whether $clientAtsign may connect to this daemon',
     );
+    try {
+      return await authChecker!
+          .mayConnect(clientAtsign: clientAtsign)
+          .timeout(
+            const Duration(seconds: authTimeoutSeconds),
+            onTimeout: () => _denied(
+              'Timed out waiting for authorizer response$_noAnswerUnder',
+            ),
+          );
+    } on Exception catch (e) {
+      return _denied('Could not ask the authorizer: $e');
+    }
   }
 
+  static NPAAuthCheckResponse _denied(String message) =>
+      NPAAuthCheckResponse(authorized: false, message: message, permitOpen: []);
+
+  /// Where the policy check this daemon builds itself asks, for a refusal
+  /// with no answer; empty for any other [AuthChecker].
+  String get _noAnswerUnder => switch (authChecker) {
+    _NPAAuthChecker(:final under) =>
+      ': no answer came from $policyManagerAtsign under $under',
+    _ => '',
+  };
+
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
-  /// Returns true if mutex was acquired (this instance should handle the request),
-  /// false if another instance already acquired the mutex (this instance should ignore the request),
-  /// and true when the mutex could not be taken for any other reason.
+  /// A device-named daemon takes the lock named for its device, then the
+  /// lock named for no device, which an instance that names no lock for its
+  /// device also takes; any other daemon takes only the second.
+  /// Returns true if every lock was acquired (this instance should handle the request),
+  /// false if another instance already holds one (this instance should ignore the request)
+  /// or the atServer refused the first lock as unauthorized,
+  /// and true when a lock could not be taken for any other reason, or when
+  /// the atServer refused the second lock, the one named for no device, to a
+  /// device-named daemon.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
     AtNotification notification,
     String notificationKey,
   ) async {
-    try {
-      // Extract session ID from the notification payload
-      String? sessionId = await extractSessionId(notification, notificationKey);
-      if (sessionId == null) {
-        logger.warning(
-          'Could not extract session ID from $notificationKey notification, proceeding without mutex',
-        );
-        return true; // Proceed without mutex for backward compatibility
-      }
-
-      var mutexKey = AtKey.fromString(
-        '$sessionId'
-        '.session_mutexes.${DefaultArgs.namespace}'
-        '${atClient.getCurrentAtSign()!}',
-      );
-      final lease = await atClient.tryAcquireServerMutex(
-        mutexKey,
-        ttl: DefaultArgs.sessionMutexTtl,
-      );
-      if (lease == null) {
-        logger.info(
-          '🤷‍♂️ Will not handle $notificationKey request from ${notification.from}'
-          '; did not acquire session mutex (another sshnpd instance will handle this)',
-        );
-        return false;
-      }
-      logger.info(
-        '😎 Will handle $notificationKey request from ${notification.from}'
-        '; acquired mutex $mutexKey',
-      );
-      return true;
-    } catch (err) {
+    // Extract session ID from the notification payload
+    String? sessionId = await extractSessionId(notification, notificationKey);
+    if (sessionId == null) {
       logger.warning(
-        'Will handle $notificationKey request from ${notification.from}'
-        ' without a session mutex, which could not be taken: $err',
+        'Could not extract session ID from $notificationKey notification, proceeding without mutex',
       );
-      return true;
+      return true; // Proceed without mutex for backward compatibility
     }
+
+    final String atSign = atClient.getCurrentAtSign()!;
+    final List<AtKey> mutexKeys = [
+      if (deviceNamed)
+        AtKey.fromString(
+          '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
+        ),
+      AtKey.fromString(
+        '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+      ),
+    ];
+    final List<AtKey> held = [];
+    for (int i = 0; i < mutexKeys.length; i++) {
+      final AtKey mutexKey = mutexKeys[i];
+      final bool first = i == 0;
+      try {
+        final lease = await atClient.tryAcquireServerMutex(
+          mutexKey,
+          ttl: DefaultArgs.sessionMutexTtl,
+        );
+        if (lease == null) {
+          logger.info(
+            '🤷 Will not handle $notificationKey request from ${notification.from}'
+            '; did not acquire session mutex $mutexKey (another sshnpd instance will handle this)',
+          );
+          return false;
+        }
+        held.add(mutexKey);
+      } on UnAuthorizedException catch (err) {
+        if (first) {
+          logger.shout(
+            'Will not handle $notificationKey request from ${notification.from}'
+            '; the atServer refused its session mutex $mutexKey as'
+            ' unauthorized: $err',
+          );
+          return false;
+        }
+        if (!_loggedDeviceLockAlone) {
+          _loggedDeviceLockAlone = true;
+          logger.info(
+            'Taking the session mutex for device $device alone: the atServer'
+            ' refuses $mutexKey to this daemon\'s enrollment as unauthorized',
+          );
+        }
+      } catch (err) {
+        logger.warning(
+          'Will handle $notificationKey request from ${notification.from}'
+          ' without session mutex $mutexKey, which could not be taken: $err',
+        );
+      }
+    }
+    final String locks = held.isEmpty
+        ? ' without a session mutex'
+        : '; acquired mutex ${held.join(' and ')}';
+    logger.info(
+      '😎 Will handle $notificationKey request from ${notification.from}'
+      '$locks',
+    );
+    return true;
   }
 
   /// Returns false if session request [notification], of type [messageType],
@@ -1024,9 +1149,7 @@ class SshnpdImpl
         'relayAtsign ${req.relayAtsign}'
         ' eventLoggingConfig $elc',
       );
-      final keyForRelay = AtKey.fromString(
-        '${req.relayAtsign}:logging.${req.sessionId}.sessions.${Srvd.namespace}$deviceAtsign',
-      )..metadata.namespaceAware = false;
+      final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.info('Sending session logging config to relay : $keyForRelay');
       await notify(
         keyForRelay,
@@ -1036,6 +1159,19 @@ class SshnpdImpl
         ttln: Duration(minutes: 1),
       );
     }
+  }
+
+  /// The key this daemon sends [relayAtsign] the logging config for session
+  /// [sessionId] under: in [Srvd.sshnpNamespace], named for its device, when
+  /// [narrow], whatever namespaces the relay serves.
+  AtKey _relayLoggingKey(String relayAtsign, String sessionId) {
+    return AtKey.fromString(
+      narrow
+          ? '$relayAtsign:logging.$sessionId.$device.sessions'
+                '.${Srvd.sshnpNamespace}$deviceAtsign'
+          : '$relayAtsign:logging.$sessionId.sessions.${Srvd.namespace}'
+                '$deviceAtsign',
+    )..metadata.namespaceAware = false;
   }
 
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
@@ -1350,9 +1486,7 @@ class SshnpdImpl
     }
 
     if (req.relayAtsign != null && elc != null) {
-      final keyForRelay = AtKey.fromString(
-        '${req.relayAtsign}:logging.${req.sessionId}.sessions.${Srvd.namespace}$deviceAtsign',
-      )..metadata.namespaceAware = false;
+      final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.shout('Sending session logging config to relay : $keyForRelay');
       await notify(
         keyForRelay,
@@ -1401,7 +1535,6 @@ class SshnpdImpl
       relayAuthAesKey: null,
       twinKeys: false,
       relayAtsign: null,
-      relayNamespaces: null,
     );
 
     String requested = '$localSshdHost:$localSshdPort';
@@ -2086,6 +2219,9 @@ class SshnpdImpl
       case 'config':
         await handlePolicyConfigNotification(notification);
         break;
+      case 'report' when canonicalAtsign(notification.from) == deviceAtsign:
+        logger.finer('Leaving this daemon\'s own report to its policy service');
+        break;
       default:
         logger.warning(
           'unknown "$messageType" message received from ${notification.from}'
@@ -2129,7 +2265,9 @@ class SshnpdImpl
     try {
       elc = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
-        namespace: DefaultArgs.eventLoggingNamespace,
+        namespace: narrow
+            ? DefaultArgs.deviceEventLoggingNamespace(device)
+            : DefaultArgs.eventLoggingNamespace,
       );
       _loggedElcMiss = false;
       logger.info('Fetched event logging config: $elc');
@@ -2148,7 +2286,9 @@ class SshnpdImpl
       return;
     }
     var atKey = AtKey()
-      ..key = '$device.devices.policy'
+      ..key = narrow
+          ? 'report.$device.devices.policy'
+          : '$device.devices.policy'
       ..sharedBy = deviceAtsign
       ..sharedWith = policyManagerAtsign
       ..namespace = DefaultArgs.namespace
@@ -2391,16 +2531,26 @@ abstract interface class AuthChecker {
   Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign});
 }
 
+/// Asks the policy service whether a client may connect, under [under].
 class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
-  final Sshnpd sshnpd;
+  final SshnpdImpl sshnpd;
   late final AtRpc rpc;
   final Map<String, int> authCheckCache = {};
   final Map<int, Completer<NPAAuthCheckResponse>> completerMap = {};
 
+  /// Where this checker asks: `__rpcs.<device>.sshnp` for a
+  /// [SshnpdImpl.narrow] daemon, else `__rpcs.sshnp`.
+  late final String under = '__rpcs.$_baseNameSpace';
+
+  late final String _baseNameSpace = sshnpd.narrow
+      ? '${sshnpd.device}.${DefaultArgs.namespace}'
+      : DefaultArgs.namespace;
+
   _NPAAuthChecker(this.sshnpd) {
     rpc = AtRpc(
       atClient: sshnpd.atClient,
-      baseNameSpace: DefaultArgs.namespace,
+      baseNameSpace: _baseNameSpace,
+      answererNameSpace: sshnpd.narrow ? DefaultArgs.namespace : null,
       domainNameSpace: 'auth_checks',
       allowList: {sshnpd.policyManagerAtsign!},
       callbacks: this,
@@ -2414,7 +2564,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
   Future<NPAAuthCheckResponse> mayConnect({
     required String clientAtsign,
   }) async {
-    // We're caching auth checks for 30 seconds so we don't bombard the
+    // We're caching auth checks for 15 seconds so we don't bombard the
     // auth server unnecessarily.
     if (authCheckCache.containsKey(clientAtsign)) {
       return completerMap[authCheckCache[clientAtsign]!]!.future;
@@ -2428,7 +2578,8 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       ).toJson(),
     );
 
-    completerMap[request.reqId] = Completer<NPAAuthCheckResponse>();
+    final completer = Completer<NPAAuthCheckResponse>();
+    completerMap[request.reqId] = completer;
     authCheckCache[clientAtsign] = request.reqId;
 
     // To keep memory tidy, we'll clear this request and its cached response
@@ -2439,13 +2590,18 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     });
 
     sshnpd.logger.info(
-      'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign} : $request',
+      'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
+      ' under $under : $request',
     );
-    await rpc.sendRequest(
-      toAtSign: sshnpd.policyManagerAtsign!,
-      request: request,
-    );
-    return completerMap[request.reqId]!.future;
+    try {
+      await rpc.sendRequest(
+        toAtSign: sshnpd.policyManagerAtsign!,
+        request: request,
+      );
+    } catch (e, st) {
+      completer.completeError(e, st);
+    }
+    return completer.future;
   }
 
   /// We only send requests

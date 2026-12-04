@@ -80,9 +80,12 @@ int main(void) {
 
   daemon_init(&d, true, POLICY_CACHE_DEFAULT_SIZE);
   const char *not_requests[][2] = {
-      {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@p", "@p"}, {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@c", "@c"},
-      {"@d:x.ping.pump.sshnp@c", "@c"},                   {"@d:pump.sshnp@c", "@c"},
+      {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@p", "@p"},
+      {"@d:ack.1.auth_checks.__rpcs.pump.sshnp@c", "@c"},
+      {"@d:x.ping.pump.sshnp@c", "@c"},
+      {"@d:pump.sshnp@c", "@c"},
       {"@d:.pump.sshnp@c", "@c"},
+      {"@d:ack.1.auth_checks.__rpcs.sshnp@p", "@p"},
   };
   bool all_ignored = true;
   for (size_t i = 0; i < sizeof(not_requests) / sizeof(not_requests[0]); i++) {

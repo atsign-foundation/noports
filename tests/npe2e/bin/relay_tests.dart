@@ -70,8 +70,13 @@ void _printLoadedParameters(RelayTestsParams params) {
   print('    help: ${params.help}');
   print('    client-atsign: ${params.clientAtsign}');
   print('    daemon-atsign: ${params.daemonAtsign}');
-  print('    prod-relay: ${params.prodRelayAtsign}');
+  print('    bootstrap-relay: ${params.bootstrapRelayAtsign}');
   print('    self-relay-atsigns: ${params.selfRelayAtsigns}');
+  print('    production-relay-atsigns: ${params.productionRelayAtsigns}');
+  print('    production-relay-digest: ${params.productionRelayDigest}');
+  print('    released-version: ${params.releasedVersion}');
+  print('    pq-client-atsign: ${params.pqClientAtsign}');
+  print('    pq-daemon-atsign: ${params.pqDaemonAtsign}');
   print('    root-domain: ${params.rootDomain}');
   print('    verbose: ${params.verbose}');
   print('    base-directory: ${params.baseDirectory}');

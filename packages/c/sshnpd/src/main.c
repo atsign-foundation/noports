@@ -27,6 +27,7 @@
 #include <sshnpd/file_utils.h>
 #include <sshnpd/handler_commons.h>
 #include <sshnpd/client_sessions.h>
+#include <sshnpd/policy.h>
 #include <sshnpd/public_lookup.h>
 #include <sshnpd/run_srv_process.h>
 #include <srv/params.h>
@@ -405,6 +406,7 @@ int main(int argc, char **argv) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Policy Manager: NULL\n");
   } else {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Policy Manager: %s\n", params.policy);
+    policy_log_key_names(&params);
   }
 
   if (!should_run) {

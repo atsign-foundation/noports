@@ -94,3 +94,11 @@ How often, in seconds, to check that the enrollment each client signed its sessi
 ### --\[no-]require-enrollment-signature
 
 Refuse session requests that aren't signed with the client's enrollment key, or whose signature can't be checked because the client's atServer can't be reached. Older clients, and clients whose enrollment holds no signing key, don't sign them.
+
+### --narrow-enrollment
+
+The C daemon only. Set it when the device's enrollment has access only to the device's own namespaces, such as `<device>.sshnp`. The daemon then asks its policy service as `request.<id>.auth_checks.__rpcs.<device>.sshnp` and reports to it as `report.<device>.devices.policy.sshnp`, so its policy service must be on a release that answers checks under a device's name.
+
+Without it the daemon takes its enrollment as wide, with access to all of `sshnp`, and uses the names every device shares: it asks as `request.<id>.auth_checks.__rpcs.sshnp` and reports as `<device>.devices.policy.sshnp`. The atServer refuses those to an enrollment with access only to its device's namespaces, so the daemon refuses every client but its managers.
+
+A device whose name holds a dot, starts with `__`, or is one of `policy`, `__rpcs`, `logging`, `relays`, `session_mutexes`, `profiles`, `cached_pks`, `policy_v2` and `heartbeat` uses the names every device shares with or without this option. The daemon logs at start which names it uses. The Dart daemon reads its enrollment from its atServer instead, and takes no such option.

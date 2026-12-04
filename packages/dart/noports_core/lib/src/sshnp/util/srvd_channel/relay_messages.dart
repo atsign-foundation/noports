@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:noports_core/sshnp_foundation.dart';
-import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 
 class RelayResponse {
   final String address;
@@ -23,10 +22,6 @@ class RelayResponse {
   /// from the response when false.
   final bool appliedRelayAuthModes;
 
-  /// The relay namespaces this relay serves, as [Srvd.namespacesFrom] reads
-  /// its answer; null when the answer has no namespace list.
-  final List<String>? namespaces;
-
   RelayResponse({
     required this.address,
     required this.portA,
@@ -35,7 +30,6 @@ class RelayResponse {
     required this.supportsEventLogging,
     this.autoDetectsRelayAuth = false,
     this.appliedRelayAuthModes = false,
-    this.namespaces,
   });
 
   Map<String, dynamic> toJson() => {
@@ -46,7 +40,6 @@ class RelayResponse {
     'supportsEventLogging': supportsEventLogging,
     'autoDetectsRelayAuth': autoDetectsRelayAuth,
     if (appliedRelayAuthModes) 'appliedRelayAuthModes': true,
-    if (namespaces != null) 'namespaces': namespaces,
   };
 
   factory RelayResponse.fromJson(Map<String, dynamic> json) {
@@ -58,7 +51,6 @@ class RelayResponse {
       supportsEventLogging: json['supportsEventLogging'],
       autoDetectsRelayAuth: json['autoDetectsRelayAuth'] ?? false,
       appliedRelayAuthModes: json['appliedRelayAuthModes'] == true,
-      namespaces: Srvd.namespacesFrom(json['namespaces']),
     );
   }
 }

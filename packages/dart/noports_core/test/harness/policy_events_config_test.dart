@@ -48,9 +48,40 @@ class _GatedShares extends NPAImpl {
     required AtEventConfig config,
     required List<Atsign> atSigns,
     required String namespace,
+    Duration? ttl,
   }) async {
     namespaces.add(namespace);
     await gate.future;
+  }
+}
+
+/// A policy service whose events config shares throw while [refuse] is set.
+class _RefusableShares extends NPAImpl {
+  _RefusableShares({
+    required super.atClient,
+    required super.homeDirectory,
+    required super.handler,
+    required super.eventLoggingAtsign,
+    super.deviceConfigsPerAtsign,
+    super.now,
+  });
+
+  bool refuse = false;
+
+  @override
+  Future<void> shareEventLoggingConfigWithAtsigns({
+    required AtEventConfig config,
+    required List<Atsign> atSigns,
+    required String namespace,
+    Duration? ttl,
+  }) async {
+    if (refuse) throw Exception('share refused');
+    await super.shareEventLoggingConfigWithAtsigns(
+      config: config,
+      atSigns: atSigns,
+      namespace: namespace,
+      ttl: ttl,
+    );
   }
 }
 
@@ -83,9 +114,11 @@ void main() {
     const events = '@events';
 
     late NoPortsHarness harness;
-    late NPAImpl npa;
+    late _RefusableShares npa;
+    late DateTime now;
 
     setUp(() async {
+      now = DateTime.utc(2026, 12, 2, 9);
       harness = NoPortsHarness.create(
         atSigns: {policy, daemon, other, second, events},
       );
@@ -103,7 +136,7 @@ void main() {
         atSigns: [policy.toAtsign()],
         namespace: DefaultArgs.eventLoggingNamespace,
       );
-      npa = NPAImpl(
+      npa = _RefusableShares(
         atClient: await harness.openClient(
           policy,
           namespace: DefaultArgs.namespace,
@@ -112,6 +145,7 @@ void main() {
         handler: _Rules({daemon.toAtsign(), second.toAtsign()}),
         eventLoggingAtsign: events.toAtsign(),
         deviceConfigsPerAtsign: 2,
+        now: () => now,
       );
       await npa.run();
     });
@@ -219,6 +253,79 @@ void main() {
       );
     });
 
+    test('a device\'s events config expires after 24 hours, and the config'
+        ' every device reads does not', () async {
+      await reportFrom('pump', needsConfig: true);
+
+      final device = harness.server[policy].recordAt(
+        '$daemon:config.events.logging.pump.sshnp$policy',
+      );
+      expect(device, isNotNull);
+      expect(device!.metadata['ttl'], 24 * 60 * 60 * 1000);
+      expect(device.metadata['ttr'], -1);
+      final every = harness.server[policy].recordAt(
+        '$daemon:config.${DefaultArgs.eventLoggingNamespace}$policy',
+      );
+      expect(every, isNotNull);
+      expect(every!.metadata['ttl'], isNull);
+      expect(every.metadata['ttr'], -1);
+    });
+
+    test('a report shares a device\'s config again once its last share is'
+        ' more than 12 hours old, and the config every device reads only once'
+        ' a run', () async {
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 1);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      now = now.add(const Duration(hours: 12));
+      await reportFrom('pump', needsConfig: true);
+      expect(
+        sharesIn('events.logging.pump.sshnp'),
+        1,
+        reason: 'exactly 12 hours is not more than 12',
+      );
+
+      now = now.add(const Duration(milliseconds: 1));
+      await reportFrom('pump', needsConfig: false);
+      expect(
+        sharesIn('events.logging.pump.sshnp'),
+        2,
+        reason: 'any report renews a share more than 12 hours old',
+      );
+      expect(
+        sharesIn(DefaultArgs.eventLoggingNamespace),
+        1,
+        reason: 'the config every device reads is shared once a run',
+      );
+      expect(
+        sharesIn('events.logging.meter.sshnp'),
+        0,
+        reason: 'a device never shared still needs a report that asks',
+      );
+
+      now = now.add(const Duration(hours: 1));
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn(DefaultArgs.eventLoggingNamespace), 1);
+      expect(sharesIn('events.logging.pump.sshnp'), 2);
+    });
+
+    test('a device shared again does not count toward the device limit',
+        () async {
+      await reportFrom('pump', needsConfig: true);
+      await reportFrom('valve', needsConfig: true);
+      now = now.add(const Duration(hours: 13));
+      await reportFrom('pump', needsConfig: false);
+
+      expect(sharesIn('events.logging.pump.sshnp'), 2);
+      expect(
+        logs.records.where(
+          (r) => r.message.contains('Not sharing an events config'),
+        ),
+        isEmpty,
+      );
+    });
+
     test('a heartbeat in another shape gets no per-device config', () async {
       for (final name in [
         'pump.devices.policy.sshnp',
@@ -317,6 +424,25 @@ void main() {
       },
     );
 
+    test('a renewal that fails is tried again on the next report, which'
+        ' need not ask', () async {
+      await reportFrom('pump', needsConfig: true);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      now = now.add(const Duration(hours: 12, milliseconds: 1));
+      npa.refuse = true;
+      await reportFrom('pump', needsConfig: false);
+      expect(sharesIn('events.logging.pump.sshnp'), 1);
+
+      npa.refuse = false;
+      await reportFrom('pump', needsConfig: false);
+      expect(
+        sharesIn('events.logging.pump.sshnp'),
+        2,
+        reason: 'a failed renewal keeps the device as shared, and due',
+      );
+    });
+
     test(
       'a report naming a device the pattern refuses gets no config',
       () async {
@@ -335,6 +461,17 @@ void main() {
         );
       },
     );
+
+    test('a report whose value is JSON but not an object gets no config,'
+        ' and the report after it is served', () async {
+      for (final body in ['[1]', '"x"', '7', 'null', 'true']) {
+        await reportFrom('pump', needsConfig: true, value: body);
+      }
+      expect(sharesIn('events.logging.pump.sshnp'), 0);
+
+      await reportFrom('valve', needsConfig: true);
+      expect(sharesIn('events.logging.valve.sshnp'), 1);
+    });
 
     test('a report whose value is not JSON gets no config', () async {
       await reportFrom('pump', needsConfig: true, value: 'this is not json');

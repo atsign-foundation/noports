@@ -59,8 +59,8 @@ class NoPortsHarness {
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
 
-  /// The public records the daemon has asked for over HTTP.
-  late final FakeHttpSurface daemonHttp;
+  /// The public records the last daemon started has asked for over HTTP.
+  late FakeHttpSurface daemonHttp;
 
   /// A [DirectPublicLookup] for [atClient] that finds every atSign on
   /// [surface], with each lookup giving up after [timeout].
@@ -162,10 +162,11 @@ class NoPortsHarness {
   /// [inline] false it runs each session's srv as a process, as it does
   /// unless `SRV_INLINE` is set. It looks public records up over HTTP on
   /// [daemonHttp]. With [addSshPublicKeys] it adds the ssh public keys its
-  /// clients send, with [sshPublicKeyPermissions].
+  /// clients send, with [sshPublicKeyPermissions]. It runs as [device].
   Future<SshnpdImpl> startDaemon({
     required List<String> permitOpen,
     String atSign = daemonAtSign,
+    String device = NoPortsHarness.device,
     List<String> managerAtsigns = const [clientAtSign],
     String? policyAtSign,
     FakeEnrollment? enrollment,

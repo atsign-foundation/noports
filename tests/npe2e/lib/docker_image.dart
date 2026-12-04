@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:npe2e/build_resolution.dart'
+    show imageDigestPattern, productionRelayRepository;
 import 'package:npe2e/process_utils.dart';
 import 'package:path/path.dart' as path;
 import 'package:npe2e/language.dart';
@@ -7,6 +9,7 @@ enum DockerImageType {
   release, // "v5.9.4", "v5.11.3", "c0.0.1"
   branch, // "trunk", *commithash*
   current, // represents the current code on the machine (latest)
+  production, // the srvd image atsigncompany/srvd:latest names, by digest
 }
 
 class DockerImage {
@@ -44,6 +47,19 @@ class DockerImage {
       language: language,
       imageType: DockerImageType.current,
       tag: 'current',
+    );
+  }
+
+  /// The srvd image `atsigncompany/srvd:latest` names, by its [digest].
+  /// It holds srvd only and is never built here.
+  factory DockerImage.production({required final String digest}) {
+    if (!imageDigestPattern.hasMatch(digest)) {
+      throw ArgumentError.value(digest, 'digest', 'is not an image digest');
+    }
+    return DockerImage._(
+      language: Language.dart,
+      imageType: DockerImageType.production,
+      tag: digest,
     );
   }
 
@@ -126,10 +142,38 @@ String _getDockerfilesPath() {
   return 'tests/npe2e/tools/dockerfiles';
 }
 
+/// The environment variable naming the Docker tag that `current` images are
+/// built and run under.
+const String currentImageTagVariable = 'NPE2E_CURRENT_IMAGE_TAG';
+
+final RegExp _dockerTag = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$');
+
+/// The Docker tag for `current` images: [currentImageTagVariable] from
+/// [environment], or `current` when it is unset or empty.
+String currentImageTag([final Map<String, String>? environment]) {
+  final String? value =
+      (environment ?? Platform.environment)[currentImageTagVariable];
+  if (value == null || value.isEmpty) return 'current';
+  if (!_dockerTag.hasMatch(value)) {
+    throw ArgumentError.value(
+      value,
+      currentImageTagVariable,
+      'is not a valid Docker tag',
+    );
+  }
+  return value;
+}
+
 String _getFullImageName({
   required final Language language,
   required final DockerImageType imageType,
   required final String tag,
 }) {
-  return 'atsigncompany/noports_npe2e_${language.name}:$tag';
+  if (imageType == DockerImageType.production) {
+    return '$productionRelayRepository@$tag';
+  }
+  final String imageTag = imageType == DockerImageType.current
+      ? currentImageTag()
+      : tag;
+  return 'atsigncompany/noports_npe2e_${language.name}:$imageTag';
 }

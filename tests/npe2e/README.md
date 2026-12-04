@@ -143,6 +143,20 @@ same commit:
 
 Either clear both, or pass a fresh `--test-run-id`.
 
+## Running packs at the same time
+
+Each pack rebuilds its `current` images at setup and tags them
+`atsigncompany/noports_npe2e_<language>:current`, so a pack started from
+another checkout, or later, replaces the images a running pack uses. To run
+packs side by side, give each its own tag with `NPE2E_CURRENT_IMAGE_TAG`, which
+defaults to `current`:
+
+```
+NPE2E_CURRENT_IMAGE_TAG=run-a dart run tests/npe2e/bin/policy_tests.dart ...
+```
+
+Each run also needs its own `--test-run-id` and Atsigns.
+
 ## Shared keys on a fresh VE
 
 Before the pack starts any daemon or relay of its own, core and relay create
@@ -178,7 +192,7 @@ run `tests/tools/ve/teardown_ve.sh` first.
 | `--client-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current` | Comma-separated `language:version` |
 | `--daemon-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current` | Comma-separated `language:version` |
 | `--batch-size` | `4` | Tests run concurrently per batch |
-| `--max-retries` | `3` | Retries for a failing test |
+| `--max-retries` | `3` | Retries for a failing test; relay cells through the production relay get none |
 | `--test-timeout-seconds` | `300` | Per-test timeout before fail/retry |
 | `--test-run-id` | short git hash | Overrides the run directory name |
 | `--[no-]prime-shared-keys` | `true` | Core and relay only. Creates every shared key among the pack's Atsigns before the pack starts any daemon, and needs each one's keyfile; see [Shared keys on a fresh VE](#shared-keys-on-a-fresh-ve) |

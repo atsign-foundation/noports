@@ -137,6 +137,27 @@ class FakeAtSign {
   /// The approved enrollment every atSign starts with, granted everything.
   late final FakeEnrollment firstEnrollment;
 
+  /// When set, this atSign's atServer answers each `enroll:list` only after
+  /// its `delay`, and then with its `error` as an AT0011 error, or with no
+  /// records when that is null.
+  ({Duration delay, String? error})? enrollListFault;
+
+  /// The enrollment standing for this atSign's primary keys, made on first
+  /// use: a client holding its keys authenticates with no enrollment id.
+  late final FakeEnrollment primaryEnrollment = () {
+    final keyPair = RsaKeyPair.generate();
+    return enrollments[EnrollmentConstants.primaryEnrollmentId] =
+        FakeEnrollment._(
+      this,
+      EnrollmentConstants.primaryEnrollmentId,
+      appName: 'primary',
+      deviceName: 'primary',
+      namespaces: const {'__manage': 'rw', '*': 'rw'},
+      apkamPublicKey: keyPair.atPublicKey.publicKey,
+      apkamKeyPair: keyPair,
+    );
+  }();
+
   /// An approved enrollment of this atSign with [namespaces].
   FakeEnrollment enroll({
     required String appName,
@@ -488,7 +509,8 @@ class FakeConnection {
   }
 
   Future<void> _pkam(Map<String, String?> params) async {
-    final id = params['enrollmentId']?.trim().toLowerCase();
+    final id = params['enrollmentId']?.trim().toLowerCase() ??
+        EnrollmentConstants.primaryEnrollmentId;
     final enrollment = atSign.enrollments[id];
     if (enrollment == null) {
       throw _VerbError('AT0028', 'enrollment_id: $id is expired or invalid',
@@ -929,7 +951,7 @@ class FakeConnection {
     _socket.serverSends('notification: ${notification.toJson()}\n');
   }
 
-  void _enroll(String command, Map<String, String?> params) {
+  Future<void> _enroll(String command, Map<String, String?> params) async {
     final Map<String, dynamic> body =
         jsonDecode(params['enrollParams'] ?? '{}');
     final namespace = params['listNamespace'] ?? '';
@@ -1177,7 +1199,12 @@ class FakeConnection {
     _data(jsonEncode({'enrollmentId': self.id, 'status': 'approved'}));
   }
 
-  void _enrollList(Map<String, dynamic> body) {
+  Future<void> _enrollList(Map<String, dynamic> body) async {
+    if (atSign.enrollListFault case (:final delay, :final error)?) {
+      await Future.delayed(delay);
+      if (error != null) throw _VerbError('AT0011', error);
+      return _data(jsonEncode({}));
+    }
     final caller = enrollment!;
     final manages = caller.namespaces.containsKey('__manage');
     final statuses =

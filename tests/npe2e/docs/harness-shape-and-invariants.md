@@ -17,9 +17,10 @@ third actor.
 The npe2e harness is split into three packs rather than one runner because the
 packs differ in every dimension that would otherwise become a union type: actor
 sets (`policy_tests` adds npp and npp_atServer atSigns; `relay_tests` requires
-`selfRelayVersions.length * 2` distinct self-relay atSigns, validated at
-`lib/relay_tests/relay_tests.dart:53`), result shape (`PolicyTestResult` carries
-a policy version, `RelayTestResult` carries relay kind and 443 flags), and CI
+`selfRelayVersions.length * 2` distinct self-relay atSigns, two production
+relay atSigns and a pqActive client and daemon, validated in `_relayTests`),
+result shape (`PolicyTestResult` carries a policy version, `RelayTestResult`
+the client, daemon and relay builds and the client and relay modes), and CI
 budget (`policy_tests` runs with `--test-timeout-seconds 480`, the others take
 the 300s default). Each pack owns its `bin/` entrypoint, params, context,
 logging, print utils and result type; mechanics shared by all packs — Docker
@@ -36,8 +37,8 @@ own.
 
 **`testRunId` is derived per run+attempt in CI, not from the git hash.** The
 default is the short git hash (`lib/core_tests/core_tests.dart:68`,
-`lib/policy_tests/policy_tests.dart:56`,
-`lib/relay_tests/relay_tests.dart:75`); CI overrides it with
+`lib/policy_tests/policy_tests.dart:56`, `_relayTests` in
+`lib/relay_tests/relay_tests.dart`); CI overrides it with
 `md5(run_id-run_attempt)` truncated to 8 chars (`TEST_RUN_ID` in
 `.github/workflows/e2e_all.yaml`), so each run and attempt gets its own run
 directory, device names and container names.
@@ -75,13 +76,15 @@ client, a stop at the end of the batch, and an EE run with two or more
 permutations to prove, and leaves those tests sharing one notification-based
 admin RPC channel.
 
-**Bootstrap failures are hard stops, not just failures.** `core_tests` abandons
-the run when any `001_minus_s_flag` test fails
-(`lib/core_tests/core_tests.dart:283-302`), and `relay_tests` skips its npt tests
-when SSH-key setup fails (`lib/relay_tests/relay_tests.dart:255,295-299`).
-Downstream tests cannot distinguish "the daemon never came up" from a real
-regression, so letting them run buries the one useful failure under dozens of
-derived ones.
+**A failed bootstrap stops the tests that depend on it.** `core_tests` shares
+its daemons across every test, so it abandons the run when any
+`001_minus_s_flag` test fails (`lib/core_tests/core_tests.dart:283-302`).
+`relay_tests` blocks only the cells whose daemon's SSH-key setup failed
+(`blockCellsOfFailedSetups`): each is reported failed, naming that setup,
+without running, and every other cell runs, so a broken pqActive or released
+daemon does not hide the production relay results. A downstream test cannot
+distinguish "the daemon never came up" from a real regression, so running it
+would bury the one useful failure under derived ones.
 
 **Each pack revokes the APKAM enrolments it made, however the run ends.**
 They carry sshnp and sshrvd access on shared atSigns, so none outlives its run.
@@ -92,10 +95,29 @@ not thrown, so it cannot mask the run's own result.
 
 **Tests are `Future<T> Function()` factories, not futures.** Each pack's runner
 (`lib/core_tests/core_tests.dart:459`, `lib/policy_tests/policy_tests.dart:358`,
-`lib/relay_tests/relay_tests.dart:384`) takes factories so a retry re-invokes
+`_runFuturesWithConcurrency` in `lib/relay_tests/relay_tests.dart`) takes factories so a retry re-invokes
 the test rather than re-awaiting a settled future, and so nothing starts before
 its concurrency slot opens. Runners keep `batchSize` tests in flight, stagger
-starts by 1s, and retry on either a timeout or a failed status.
+starts by 1s, and retry on either a timeout or a failed status. `relay_tests`
+gives a cell through the production relay no outer retry
+(`outerRetriesFor`), only the cell's own second attempt, so a production relay
+that fails every session reports within the job's time limit.
+
+**`relay_tests` runs the production relay by digest, in the cells the
+scenarios name.** `features/srvd/production_relay.feature` states what the
+pack proves, and each test that proves a scenario takes its title. CI's
+resolve step (`bin/resolve_builds.dart`) names `atsigncompany/srvd:latest`
+by digest and the Latest `v` release once, before the VE starts, and the pack
+takes both as required options, so a promotion during a job changes nothing
+in it and a failed lookup runs no scenario. The production image is pulled by
+digest and never built. It runs only the cells of scenarios 1 to 6 and 10
+(`productionRelayCells`), not the branch relay matrix's cross product. Every container's command is checked before
+`docker run` (`_admitContainer`): one naming the production atDirectory,
+another atDirectory, a NoPorts program with no `--root-domain`, or an atSign
+the run did not enroll is refused, since the production image's own default
+is the production atDirectory. The cells a relay must refuse run one at a
+time after the rest (`scheduleRelayCells`), because the relay's refusal line
+names no session, so only then is the line in a cell's log window its own.
 
 **An image build is tried three times, and each failure is printed.**
 `buildImageWithRetries` (`lib/docker_utils.dart`) builds with
@@ -130,8 +152,7 @@ one failure then fails three).
 - **`core_tests` and `policy_tests` leave their containers running on exit.**
   Containers start with `--rm` (`lib/docker_instance.dart:78-91`) so they vanish
   once stopped, but only `relay_tests` stops them, via
-  `stopNptRelayEnvironment` in a `finally`
-  (`lib/relay_tests/relay_tests.dart:300-302`).
+  `stopNptRelayEnvironment` in a `finally` in `_relayTests`.
 
 ## Reference
 
