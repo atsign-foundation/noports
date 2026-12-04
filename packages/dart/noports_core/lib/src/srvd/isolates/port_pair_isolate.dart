@@ -39,6 +39,11 @@ class PortPairWorker extends RelayWorker {
   /// How long a socket has to authenticate before the connector closes it.
   final Duration authTimeout;
 
+  /// How long a connection stays open with nothing relayed once one of its
+  /// sides has ended; zero closes it as soon as either side ends. At most
+  /// [tunnelHalfCloseTimeout]. See [SocketConnector.halfCloseTimeout].
+  final Duration halfCloseTimeout;
+
   /// Set when we start the session
   int? portA;
 
@@ -63,7 +68,8 @@ class PortPairWorker extends RelayWorker {
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
     this.authTimeout = SocketConnector.defaultTimeout,
-  }) {
+    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
     reqHandlers['end'] = end;
@@ -144,7 +150,7 @@ class PortPairWorker extends RelayWorker {
       timeout: connectorTimeout,
       authTimeout: authTimeout,
       closeFlushTimeout: closeFlushTimeout,
-      halfCloseTimeout: tunnelHalfCloseTimeout,
+      halfCloseTimeout: halfCloseTimeout,
     );
 
     tracker = ConnectionTracker(

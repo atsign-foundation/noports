@@ -725,8 +725,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "183dd4b4e869ffafdcd02c42a1a2e9bf55e9efff"
-      resolved-ref: "183dd4b4e869ffafdcd02c42a1a2e9bf55e9efff"
+      ref: "0292ea1bccabfac4cc34a1453fa84f765c601ad5"
+      resolved-ref: "0292ea1bccabfac4cc34a1453fa84f765c601ad5"
       url: "https://github.com/atsign-foundation/socket_connector.git"
     source: git
     version: "2.8.0"

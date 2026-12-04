@@ -57,6 +57,11 @@ class SinglePortWorker extends RelayWorker {
   /// connections before closing itself once none is established.
   final Duration connectorTimeout;
 
+  /// How long a connection stays open with nothing relayed once one of its
+  /// sides has ended; zero closes it as soon as either side ends. At most
+  /// [tunnelHalfCloseTimeout]. See [SocketConnector.halfCloseTimeout].
+  final Duration halfCloseTimeout;
+
   SinglePortWorker({
     required super.toMain,
     required super.logTraffic,
@@ -68,7 +73,8 @@ class SinglePortWorker extends RelayWorker {
     this.closeFlushTimeout = SocketConnector.defaultCloseFlushTimeout,
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
-  }) {
+    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
     reqHandlers['endSession'] = endSession;
@@ -306,7 +312,7 @@ class SinglePortWorker extends RelayWorker {
       logger: ioSinkForLogger(sessionLogger),
       timeout: connectorTimeout,
       closeFlushTimeout: closeFlushTimeout,
-      halfCloseTimeout: tunnelHalfCloseTimeout,
+      halfCloseTimeout: halfCloseTimeout,
     );
     final tracker = ConnectionTracker(
       sessionId: params.sessionId,
