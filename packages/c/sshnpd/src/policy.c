@@ -229,6 +229,24 @@ static bool is_policy_response(const char *from, const char *key, const sshnpd_p
   return false;
 }
 
+// Whether key holds '.<req_id>.auth_checks.__rpcs.', compared folded
+static bool names_check(const char *key, int64_t req_id) {
+  if (key == NULL) {
+    return false;
+  }
+  char this_check[48];
+  const int n = snprintf(this_check, sizeof(this_check), ".%lld" POLICY_RPC_INFIX ".", (long long)req_id);
+  if (n < 0 || (size_t)n >= sizeof(this_check)) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, this_check, (size_t)n) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void policy_log_key_names(const sshnpd_params *params) { policy_log_key_names_for_enrollment(params, false); }
 
 void policy_log_key_names_for_enrollment(const sshnpd_params *params, bool narrow) {
@@ -384,9 +402,7 @@ int policy_run_check_for_enrollment(const policy_check_io *io, const sshnpd_para
       }
       return 0; // definite decision (success / nack / error)
     }
-    char this_check[48];
-    snprintf(this_check, sizeof(this_check), ".%lld" POLICY_RPC_INFIX ".", (long long)req_id);
-    if (atsign_equals(from, params->policy) && key != NULL && strstr(key, this_check) != NULL) {
+    if (atsign_equals(from, params->policy) && names_check(key, req_id)) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
                    "Dropping policy service message %s: it does not answer reqId %lld under __rpcs.%s%s%s\n", key,
                    (long long)req_id, device_ns, dot, SSHNP_NS);

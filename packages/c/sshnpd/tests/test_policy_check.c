@@ -631,6 +631,16 @@ static void test_answer_names_the_rpc(void) {
         "when the policy Atsign's answer for the check's id is not an auth_checks rpc, then it decides nothing");
 }
 
+static void test_own_id_folded_warns(void) {
+  fake_init();
+  fake_answer_key(500, "@d:SUCCESS.1001.AUTH_CHECKS.__RPCS.valve.sshnp@p");
+  check_outcome outcome = run_daemon_check("pump");
+  check(outcome.result == 0 && !outcome.authorized && fake.answers_read == 1 && fake.now == POLICY_WAIT_MS &&
+            logged("WARN", "Dropping policy service message @d:SUCCESS.1001.AUTH_CHECKS.__RPCS.valve.sshnp@p"),
+        "when the policy Atsign's answer names the check's request id in other letter case under another "
+        "namespace, then it is dropped at warning");
+}
+
 static void test_logs_while_waiting(void) {
   fake_init();
   fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
@@ -687,6 +697,7 @@ int main(void) {
   test_read_timeouts();
   test_monitor_notification();
   test_answer_names_the_rpc();
+  test_own_id_folded_warns();
   test_logs_while_waiting();
   test_keys_are_private();
   if (failures > 0) {
