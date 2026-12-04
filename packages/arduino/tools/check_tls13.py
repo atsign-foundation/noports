@@ -38,6 +38,19 @@ import subprocess
 _FIX = "Delete the project's generated sdkconfig.defaults and build again."
 
 
+def _same_value(wanted, built):
+    """Whether a custom_sdkconfig value and a sdkconfig.h one are the same.
+
+    Numbers are compared as numbers, so that 0X10 and 0x10 are equal.
+    """
+    if wanted is None or built is None:
+        return wanted is built
+    try:
+        return int(wanted, 0) == int(built, 0)
+    except ValueError:
+        return wanted == built
+
+
 def _wanted_settings(env):
     """The CONFIG_ settings custom_sdkconfig asks for, as {name: value}.
 
@@ -57,6 +70,8 @@ def _wanted_settings(env):
         if not setting:
             continue
         name, value = setting.groups()
+        # NOTE the platform drops single quotes from these lines too
+        value = value.replace("'", "").strip()
         if value == "y":
             value = "1"
         elif value == "n":
@@ -100,11 +115,16 @@ def _check_sdkconfig(source, target, env):
             define = re.match(r"#define\s+(CONFIG_\w+)\s+(.*)", line)
             if define:
                 built[define.group(1)] = define.group(2).strip()
+    # NOTE sdkconfig.h ends with the old names of renamed options, each
+    # defined as its new name; a setting may be asked for under either.
+    for name, value in built.items():
+        if value in built:
+            built[name] = built[value]
     wrong = [
         f"  {name}: wanted {'off' if value is None else value}, "
         f"libraries have {built.get(name, 'off')}"
         for name, value in wanted.items()
-        if built.get(name) != value
+        if not _same_value(value, built.get(name))
     ]
     if wrong:
         print(
