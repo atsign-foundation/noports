@@ -35,6 +35,7 @@ typedef struct {
   const char *from;
   char key[128];
   char value[256];
+  const char *heap_key;
 } answer;
 
 typedef struct {
@@ -91,7 +92,7 @@ static int fake_read(void *ctx, int64_t timeout_ms, const char **from, const cha
       fake.now = a->at_ms;
     }
     *from = a->from;
-    *key = a->key;
+    *key = a->heap_key != NULL ? a->heap_key : a->key;
     *value = a->value;
     return 0;
   }
@@ -584,6 +585,21 @@ static void test_own_id_folded_warns(void) {
         "namespace, then it is dropped at warning");
 }
 
+static void test_short_key_decides_nothing(void) {
+  // On the heap, so that a memory checker sees any read before its start
+  char *short_key = strdup("@d:x@p");
+  fake_init();
+  fake_answer(500, "@p", "success", "", FIRST_REQ_ID, "success", true);
+  fake.answers[0].heap_key = short_key;
+  fake_answer(1000, "@p", "success", "", FIRST_REQ_ID, "success", true);
+  check_outcome outcome = run_check("pump");
+  bool ok = short_key != NULL && outcome.result == 0 && outcome.authorized && fake.answers_read == 2 &&
+            fake.now == 1000;
+  free(short_key);
+  check(ok, "when the policy Atsign sends a key shorter than an answer's name, then it decides nothing and the "
+            "check waits on for the answer");
+}
+
 static void test_unshaped_stranger_warns(void) {
   fake_init();
   fake_answer_key(500, "@d:ping.pump.sshnp@c");
@@ -644,6 +660,7 @@ int main(void) {
   test_monitor_notification();
   test_answer_names_the_rpc();
   test_own_id_folded_warns();
+  test_short_key_decides_nothing();
   test_unshaped_stranger_warns();
   test_logs_while_waiting();
   test_keys_are_private();
