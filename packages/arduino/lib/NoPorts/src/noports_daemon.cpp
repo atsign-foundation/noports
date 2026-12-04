@@ -162,9 +162,9 @@ static void _freeAtServerConnection(atclient *ctx) {
 // protected and has no accessor for what was negotiated. Naming the member
 // through a derived class is the access the language allows; no object is
 // cast to a type it is not.
-struct _TlsClientSession : WiFiClientSecure {
+struct TlsClientSessionAccess : WiFiClientSecure {
   static const mbedtls_ssl_context *of(WiFiClientSecure &client) {
-    auto &session = client.*(&_TlsClientSession::sslclient);
+    auto &session = client.*(&TlsClientSessionAccess::sslclient);
     return session ? &session->ssl_ctx : nullptr;
   }
 };
@@ -181,7 +181,7 @@ static void _logTlsSession(const char *name, atclient *ctx) {
   if (!ctx) return;
   WiFiClientSecure *client =
     (WiFiClientSecure *)ctx->atserver_connection._socket.wifi_client;
-  const mbedtls_ssl_context *ssl = client ? _TlsClientSession::of(*client) : nullptr;
+  const mbedtls_ssl_context *ssl = client ? TlsClientSessionAccess::of(*client) : nullptr;
   if (!ssl) return;
   NOPORTS_LOGI(TAG, "%s connection: %s, %s", name, mbedtls_ssl_get_version(ssl),
                mbedtls_ssl_get_ciphersuite(ssl));
