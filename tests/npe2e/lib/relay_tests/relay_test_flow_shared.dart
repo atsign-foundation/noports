@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:npe2e/docker_image.dart';
@@ -7,6 +8,9 @@ import 'package:npe2e/language.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
+import 'package:npe2e/relay_tests/isolation.dart';
+import 'package:npe2e/relay_tests/relay_scenarios.dart';
+import 'package:npe2e/relay_tests/relay_session_checks.dart';
 import 'package:npe2e/relay_tests/relay_tests_context.dart';
 import 'package:npe2e/relay_tests/relay_tests_logging.dart';
 import 'package:npe2e/relay_tests/relay_tests_test_result.dart';
@@ -19,6 +23,22 @@ const String relay001MinusSFlagTestName = '001_minus_s_flag';
 const String payloadRelayAuthMode = 'payload';
 const String escrRelayAuthMode = 'escr';
 const String _remoteUsername = 'atsign';
+const Duration _clientTimeout = Duration(seconds: 90);
+
+/// The production relay's version in log and container names.
+final NoPortsVersion productionRelayVersion = NoPortsVersion(
+  language: Language.dart,
+  version: 'production',
+);
+
+/// How a relay case's client reaches the daemon.
+enum RelayClientStyle {
+  /// `npt --exit-when-connected`, then one ssh through the port it prints.
+  npt,
+
+  /// `sshnp -x`, then the ssh command it prints.
+  sshnp,
+}
 
 class RelayInstanceCase {
   final NoPortsVersion relayVersion;
@@ -28,6 +48,9 @@ class RelayInstanceCase {
   final String relayAlias;
   final String metadata;
 
+  /// This relay's build, as the report names it.
+  final String build;
+
   const RelayInstanceCase({
     required this.relayVersion,
     required this.relayAtsign,
@@ -35,9 +58,13 @@ class RelayInstanceCase {
     required this.relayInstance,
     required this.relayAlias,
     required this.metadata,
+    required this.build,
   });
 
-  String get optionName => relayOnly443 ? 'self_443' : 'self_normal';
+  bool get isProduction => relayVersion == productionRelayVersion;
+
+  String get optionName =>
+      '${isProduction ? 'production' : 'self'}_${relayOnly443 ? '443' : 'normal'}';
 }
 
 class RelayVersionPair {
@@ -57,10 +84,16 @@ class RelayDaemonTarget {
   final String deviceName;
   final DockerInstance daemonInstance;
 
+  /// The daemon's atSign, and the atSign of its manager, the client.
+  final String daemonAtsign;
+  final String clientAtsign;
+
   const RelayDaemonTarget({
     required this.daemonVersion,
     required this.deviceName,
     required this.daemonInstance,
+    required this.daemonAtsign,
+    required this.clientAtsign,
   });
 }
 
@@ -71,6 +104,10 @@ class NptRelayCase {
   final String relayAuthMode;
   final bool relayUses443;
   final bool expectSuccess;
+  final RelayClientStyle clientStyle;
+
+  /// The mode the scenarios name this case by; null for a refusal.
+  final RelayMode? mode;
 
   const NptRelayCase({
     required this.name,
@@ -79,6 +116,8 @@ class NptRelayCase {
     required this.relayAuthMode,
     required this.relayUses443,
     required this.expectSuccess,
+    required this.mode,
+    this.clientStyle = RelayClientStyle.npt,
   });
 
   String get testName => '${nptRelayTestName}_$metadata';
@@ -86,16 +125,98 @@ class NptRelayCase {
   String get optionName => metadata;
 }
 
+/// One session the pack runs: its title, its parties, its relay and case,
+/// and what it checks beyond the session working.
+class RelayCell {
+  final String title;
+  final NoPortsVersion clientVersion;
+  final RelayDaemonTarget daemonTarget;
+  final RelayInstanceCase relay;
+  final NptRelayCase relayCase;
+
+  /// Whether the relay's own log must record this session's port request.
+  final bool checksPortRequest;
+
+  /// Whether both sides must have authenticated to the relay with ESCR.
+  final bool checksEscr;
+
+  /// Why the cell cannot run, when a precondition failed.
+  final String? blockedBy;
+
+  const RelayCell({
+    required this.title,
+    required this.clientVersion,
+    required this.daemonTarget,
+    required this.relay,
+    required this.relayCase,
+    this.checksPortRequest = false,
+    this.checksEscr = false,
+    this.blockedBy,
+  });
+
+  /// This cell, blocked by [reason].
+  RelayCell blocked(String reason) => RelayCell(
+    title: title,
+    clientVersion: clientVersion,
+    daemonTarget: daemonTarget,
+    relay: relay,
+    relayCase: relayCase,
+    checksPortRequest: checksPortRequest,
+    checksEscr: checksEscr,
+    blockedBy: reason,
+  );
+}
+
 class NptRelayEnvironment {
   final String networkName;
+
+  /// The daemons of `--daemon-versions`, for the branch relay matrix.
   final List<RelayDaemonTarget> daemonTargets;
+
+  /// The self-run relays of `--self-relay-versions`.
   final List<RelayVersionPair> relayPairs;
+
+  final RelayVersionPair productionRelay;
+
+  /// The daemons the production relay scenarios name.
+  final RelayDaemonTarget branchDaemon;
+  final RelayDaemonTarget releasedDaemon;
+  final RelayDaemonTarget branchCDaemon;
+  final RelayDaemonTarget pqDaemon;
 
   const NptRelayEnvironment({
     required this.networkName,
     required this.daemonTargets,
     required this.relayPairs,
+    required this.productionRelay,
+    required this.branchDaemon,
+    required this.releasedDaemon,
+    required this.branchCDaemon,
+    required this.pqDaemon,
   });
+
+  /// Every daemon this environment started, each once.
+  List<RelayDaemonTarget> get allDaemonTargets {
+    final Map<String, RelayDaemonTarget> byContainer = {};
+    for (final RelayDaemonTarget target in [
+      ...daemonTargets,
+      branchDaemon,
+      releasedDaemon,
+      branchCDaemon,
+      pqDaemon,
+    ]) {
+      byContainer[target.daemonInstance.containerName] = target;
+    }
+    return byContainer.values.toList();
+  }
+
+  /// The branch relay pair, built from the checkout.
+  RelayVersionPair get branchRelay => relayPairs.firstWhere(
+    (pair) => pair.relayVersion.version == 'current',
+    orElse: () => throw StateError(
+      'the self relay versions must include d:current, the branch relay',
+    ),
+  );
 }
 
 class _RelayStartPlan {
@@ -130,7 +251,7 @@ Future<NptRelayEnvironment> startNptRelayEnvironment({
     context: context,
     selfRelayVersions: selfRelayVersions,
   );
-  final List<RelayVersionPair> relayPairs = await Future.wait([
+  final Future<List<RelayVersionPair>> relayPairs = Future.wait([
     for (final _RelayStartPlan plan in relayStartPlans)
       _startRelayVersionPair(
         context: context,
@@ -141,25 +262,95 @@ Future<NptRelayEnvironment> startNptRelayEnvironment({
         networkName: networkName,
       ),
   ]);
+  final Future<RelayVersionPair> productionRelay = _startRelayVersionPair(
+    context: context,
+    testLogger: testLogger,
+    relayVersion: productionRelayVersion,
+    normalRelayAtsign: context.productionRelayAtsigns[0],
+    relay443Atsign: context.productionRelayAtsigns[1],
+    networkName: networkName,
+  );
 
-  final List<RelayDaemonTarget> daemonTargets = await Future.wait([
-    for (final NoPortsVersion daemonVersion in daemonVersions)
-      _startDaemonTarget(
-        context: context,
-        testLogger: testLogger,
-        daemonVersion: daemonVersion,
-        networkName: networkName,
-      ),
-  ]);
+  Future<RelayDaemonTarget> startDaemon(
+    NoPortsVersion version, {
+    String? daemonAtsign,
+    String? clientAtsign,
+    String nameSuffix = '',
+  }) => _startDaemonTarget(
+    context: context,
+    testLogger: testLogger,
+    daemonVersion: version,
+    networkName: networkName,
+    daemonAtsign: daemonAtsign ?? context.daemonAtsign,
+    clientAtsign: clientAtsign ?? context.clientAtsign,
+    nameSuffix: nameSuffix,
+  );
 
+  final Map<String, Future<RelayDaemonTarget>> daemons = {
+    for (final NoPortsVersion version in daemonVersions)
+      _versionKey(version): startDaemon(version),
+  };
+  Future<RelayDaemonTarget> daemonFor(NoPortsVersion version) =>
+      daemons[_versionKey(version)] ??= startDaemon(version);
+
+  final NoPortsVersion branchDart = NoPortsVersion(
+    language: Language.dart,
+    version: 'current',
+  );
+  final NoPortsVersion branchC = NoPortsVersion(
+    language: Language.c,
+    version: 'current',
+  );
+  final Future<RelayDaemonTarget> branchDaemon = daemonFor(branchDart);
+  final Future<RelayDaemonTarget> releasedDaemon = daemonFor(
+    context.releasedVersion,
+  );
+  final Future<RelayDaemonTarget> branchCDaemon = daemonFor(branchC);
+  final Future<RelayDaemonTarget> pqDaemon = startDaemon(
+    branchDart,
+    daemonAtsign: context.pqDaemonAtsign,
+    clientAtsign: context.pqClientAtsign,
+    nameSuffix: '_pq',
+  );
+
+  final (
+    List<RelayVersionPair> startedRelayPairs,
+    RelayVersionPair startedProductionRelay,
+    List<RelayDaemonTarget> startedDaemonTargets,
+    RelayDaemonTarget startedBranchDaemon,
+    RelayDaemonTarget startedReleasedDaemon,
+    RelayDaemonTarget startedBranchCDaemon,
+    RelayDaemonTarget startedPqDaemon,
+  ) = await (
+    relayPairs,
+    productionRelay,
+    Future.wait([
+      for (final NoPortsVersion version in daemonVersions) daemonFor(version),
+    ]),
+    branchDaemon,
+    releasedDaemon,
+    branchCDaemon,
+    pqDaemon,
+  ).wait;
   return NptRelayEnvironment(
     networkName: networkName,
-    daemonTargets: daemonTargets,
-    relayPairs: relayPairs,
+    relayPairs: startedRelayPairs,
+    productionRelay: startedProductionRelay,
+    daemonTargets: startedDaemonTargets,
+    branchDaemon: startedBranchDaemon,
+    releasedDaemon: startedReleasedDaemon,
+    branchCDaemon: startedBranchCDaemon,
+    pqDaemon: startedPqDaemon,
   );
 }
 
-List<Future<RelayTestResult> Function()> runRelay001MinusSFlagSetup({
+String _versionKey(NoPortsVersion version) =>
+    '${version.language.name}:${version.version}';
+
+/// The `sshnp -s` setup for each daemon the environment started, with that
+/// daemon.
+List<({RelayDaemonTarget daemonTarget, Future<RelayTestResult> Function() run})>
+runRelay001MinusSFlagSetup({
   required RelayTestsContext context,
   required NptRelayEnvironment environment,
 }) {
@@ -173,13 +364,16 @@ List<Future<RelayTestResult> Function()> runRelay001MinusSFlagSetup({
   );
 
   return [
-    for (final RelayDaemonTarget daemonTarget in environment.daemonTargets)
-      () => _runRelay001MinusSFlagSetup(
-        context: context,
-        testLogger: testLogger,
-        environment: environment,
-        clientVersion: clientVersion,
+    for (final RelayDaemonTarget daemonTarget in environment.allDaemonTargets)
+      (
         daemonTarget: daemonTarget,
+        run: () => _runRelay001MinusSFlagSetup(
+          context: context,
+          testLogger: testLogger,
+          environment: environment,
+          clientVersion: clientVersion,
+          daemonTarget: daemonTarget,
+        ),
       ),
   ];
 }
@@ -189,9 +383,12 @@ Future<void> stopNptRelayEnvironment(NptRelayEnvironment? environment) async {
     return;
   }
   await Future.wait([
-    for (final RelayDaemonTarget daemonTarget in environment.daemonTargets)
+    for (final RelayDaemonTarget daemonTarget in environment.allDaemonTargets)
       stopDockerInstanceQuietly(daemonTarget.daemonInstance),
-    for (final RelayVersionPair relayPair in environment.relayPairs) ...[
+    for (final RelayVersionPair relayPair in [
+      ...environment.relayPairs,
+      environment.productionRelay,
+    ]) ...[
       stopDockerInstanceQuietly(relayPair.normalRelay.relayInstance),
       stopDockerInstanceQuietly(relayPair.relay443.relayInstance),
     ],
@@ -199,52 +396,100 @@ Future<void> stopNptRelayEnvironment(NptRelayEnvironment? environment) async {
   await removeDockerNetwork(environment.networkName);
 }
 
-List<Future<RelayTestResult> Function()> runNptRelayCaseTests({
+/// The branch relay matrix's cells for [relayCase]: every client in
+/// [clientVersions], daemon of `--daemon-versions` and self relay, with at
+/// least one of the three built from the checkout.
+List<RelayCell> branchRelayMatrixCells({
   required RelayTestsContext context,
   required NptRelayEnvironment environment,
   required List<NoPortsVersion> clientVersions,
   required NptRelayCase relayCase,
 }) {
-  final RelayTestLogger testLogger = RelayTestLogger(
-    logsDirectory: context.logsDirectory,
-    testName: relayCase.testName,
-  );
-  final List<Future<RelayTestResult> Function()> testFactories = [];
+  return [
+    for (final NoPortsVersion clientVersion in clientVersions)
+      for (final RelayDaemonTarget daemonTarget in environment.daemonTargets)
+        for (final RelayVersionPair relayPair in environment.relayPairs)
+          if (_hasCurrentVersion(
+                clientVersion,
+                daemonTarget.daemonVersion,
+                relayPair.relayVersion,
+              ) &&
+              _supportsRelayCase(
+                clientVersion,
+                daemonTarget.daemonVersion,
+                relayPair.relayVersion,
+                relayCase,
+              ))
+            RelayCell(
+              title:
+                  branchRelayMatrixTitle(
+                    clientIsBranch: clientVersion.version == 'current',
+                    daemonIsBranch:
+                        daemonTarget.daemonVersion.version == 'current',
+                    relayIsBranch: relayPair.relayVersion.version == 'current',
+                    mode: relayCase.mode,
+                  ) ??
+                  relayCase.testName,
+              clientVersion: clientVersion,
+              daemonTarget: daemonTarget,
+              relay: relayCase.relayUses443
+                  ? relayPair.relay443
+                  : relayPair.normalRelay,
+              relayCase: relayCase,
+            ),
+  ];
+}
 
-  for (final NoPortsVersion clientVersion in clientVersions) {
-    for (final RelayDaemonTarget daemonTarget in environment.daemonTargets) {
-      for (final RelayVersionPair relayPair in environment.relayPairs) {
-        if (!_hasCurrentVersion(
-          clientVersion,
-          daemonTarget.daemonVersion,
-          relayPair.relayVersion,
-        )) {
-          continue;
-        }
-        if (!_supportsRelayCase(
-          clientVersion,
-          daemonTarget.daemonVersion,
-          relayPair.relayVersion,
-          relayCase,
-        )) {
-          continue;
-        }
-        testFactories.add(
-          () => _runNptRelayTest(
-            context: context,
-            testLogger: testLogger,
-            environment: environment,
-            clientVersion: clientVersion,
-            daemonTarget: daemonTarget,
-            relayPair: relayPair,
-            relayCase: relayCase,
-          ),
-        );
-      }
-    }
-  }
+/// [cells], each whose daemon's `sshnp -s` setup failed blocked by that
+/// failure; [failedSetups] maps a daemon's container name to its failure.
+List<RelayCell> blockCellsOfFailedSetups(
+  List<RelayCell> cells,
+  Map<String, String> failedSetups,
+) => [
+  for (final RelayCell cell in cells)
+    switch (failedSetups[cell.daemonTarget.daemonInstance.containerName]) {
+      final String failure when cell.blockedBy == null => cell.blocked(failure),
+      _ => cell,
+    },
+];
 
-  return testFactories;
+/// The outer retries [cell] gets: none through the production relay, so a
+/// relay that fails every session reports within the job's time limit, and
+/// [maxRetries] otherwise.
+int outerRetriesFor(RelayCell cell, int maxRetries) =>
+    cell.relay.isProduction ? 0 : maxRetries;
+
+/// [cells] split into those that may run together and those that run one at
+/// a time after them: a refusal, whose relay logs no session id beside it, is
+/// then the only session its relay sees.
+({List<RelayCell> together, List<RelayCell> alone}) scheduleRelayCells(
+  List<RelayCell> cells,
+) => (
+  together: [
+    for (final RelayCell cell in cells)
+      if (cell.relayCase.expectSuccess) cell,
+  ],
+  alone: [
+    for (final RelayCell cell in cells)
+      if (!cell.relayCase.expectSuccess) cell,
+  ],
+);
+
+/// Runs each of [cells] as one test, numbering them so their logs stay apart.
+List<Future<RelayTestResult> Function()> runRelayCells({
+  required RelayTestsContext context,
+  required NptRelayEnvironment environment,
+  required List<RelayCell> cells,
+}) {
+  return [
+    for (final (int index, RelayCell cell) in cells.indexed)
+      () => _runRelayCell(
+        context: context,
+        environment: environment,
+        cell: cell,
+        cellNumber: index + 1,
+      ),
+  ];
 }
 
 bool _hasCurrentVersion(
@@ -344,6 +589,9 @@ Future<RelayInstanceCase> _startRelayInstanceCase({
     relayInstance: relay,
     relayAlias: relayAlias,
     metadata: metadata,
+    build: relayVersion == productionRelayVersion
+        ? 'production ${context.productionRelayImage.fullImageName}'
+        : buildName(relayVersion, context.releasedVersion),
   );
 }
 
@@ -352,6 +600,9 @@ Future<RelayDaemonTarget> _startDaemonTarget({
   required RelayTestLogger testLogger,
   required NoPortsVersion daemonVersion,
   required String networkName,
+  required String daemonAtsign,
+  required String clientAtsign,
+  String nameSuffix = '',
 }) async {
   final String deviceName = _daemonDeviceName(context, daemonVersion);
   final DockerInstance daemon = await _startDaemon(
@@ -360,47 +611,149 @@ Future<RelayDaemonTarget> _startDaemonTarget({
     daemonVersion: daemonVersion,
     networkName: networkName,
     deviceName: deviceName,
+    daemonAtsign: daemonAtsign,
+    clientAtsign: clientAtsign,
+    nameSuffix: nameSuffix,
   );
   await waitForLogMessage(daemon, 'monitor started');
   return RelayDaemonTarget(
     daemonVersion: daemonVersion,
     deviceName: deviceName,
     daemonInstance: daemon,
+    daemonAtsign: daemonAtsign,
+    clientAtsign: clientAtsign,
   );
 }
 
-Future<RelayTestResult> _runNptRelayTest({
-  required RelayTestsContext context,
-  required RelayTestLogger testLogger,
-  required NptRelayEnvironment environment,
-  required NoPortsVersion clientVersion,
-  required RelayDaemonTarget daemonTarget,
-  required RelayVersionPair relayPair,
-  required NptRelayCase relayCase,
+/// The part of a container's log written after [start], read from the
+/// files that hold its whole life.
+class _LogWindow {
+  final List<(File, int)> _starts;
+
+  _LogWindow._(this._starts);
+
+  static Future<_LogWindow> start(
+    DockerInstance instance,
+  ) async => _LogWindow._([
+    for (final File? file in [instance.stdoutLogFile, instance.stderrLogFile])
+      if (file != null) (file, await file.exists() ? await file.length() : 0),
+  ]);
+
+  Future<String> read() async {
+    final StringBuffer text = StringBuffer();
+    for (final (File file, int offset) in _starts) {
+      if (!await file.exists()) continue;
+      final List<int> bytes = await file.readAsBytes();
+      if (bytes.length > offset) {
+        text.write(utf8.decode(bytes.sublist(offset), allowMalformed: true));
+      }
+    }
+    return text.toString();
+  }
+}
+
+/// Runs [check] until it returns null or [within] passes, returning its last
+/// answer, so a log line written just after a client exits still counts.
+Future<String?> _eventually(
+  Future<String?> Function() check, {
+  Duration within = const Duration(seconds: 5),
 }) async {
-  final RelayInstanceCase relayInstanceCase = relayCase.relayUses443
-      ? relayPair.relay443
-      : relayPair.normalRelay;
+  final Stopwatch stopwatch = Stopwatch()..start();
+  while (true) {
+    final String? failure = await check();
+    if (failure == null || stopwatch.elapsed >= within) return failure;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+Future<String> _readLog(File? file) async =>
+    file != null && await file.exists() ? await file.readAsString() : '';
+
+/// Why a session that worked does not pass [cell]'s checks of the relay's
+/// log, or null when it does.
+Future<String?> _sessionLogFailure({
+  required RelayCell cell,
+  required DockerInstance client,
+  required _LogWindow relayLog,
+}) async {
+  if (!cell.checksPortRequest && !cell.checksEscr) return null;
+  return _eventually(() async {
+    final String? sessionId = connectedSessionId(
+      await _readLog(client.stderrLogFile),
+    );
+    if (sessionId == null) {
+      return 'the client\'s log names no connected session';
+    }
+    final String log = await relayLog.read();
+    if (!relayRecordsPortRequest(log, sessionId)) {
+      return 'the ${cell.relay.optionName} relay\'s log records no port '
+          'request for session $sessionId';
+    }
+    if (cell.checksEscr) {
+      final Set<String> sides = escrVerifiedSides(
+        log,
+        sessionId: sessionId,
+        atSignA: cell.daemonTarget.clientAtsign,
+        atSignB: cell.daemonTarget.daemonAtsign,
+      );
+      if (sides.length != 2) {
+        return 'the ${cell.relay.optionName} relay\'s log shows ESCR verified '
+            'for ${sides.isEmpty ? 'neither side' : 'side ${sides.join()} only'}'
+            ' of session $sessionId';
+      }
+    }
+    return null;
+  });
+}
+
+Future<RelayTestResult> _runRelayCell({
+  required RelayTestsContext context,
+  required NptRelayEnvironment environment,
+  required RelayCell cell,
+  required int cellNumber,
+}) async {
+  final RelayTestLogger testLogger = RelayTestLogger(
+    logsDirectory: context.logsDirectory,
+    testName: cell.relayCase.testName,
+  );
+  final RelayDaemonTarget daemonTarget = cell.daemonTarget;
+  final RelayInstanceCase relayInstanceCase = cell.relay;
+  final NptRelayCase relayCase = cell.relayCase;
   final String metadata = _metadata(
     context: context,
-    clientVersion: clientVersion,
+    cellNumber: cellNumber,
+    clientVersion: cell.clientVersion,
     daemonVersion: daemonTarget.daemonVersion,
     relayInstanceCase: relayInstanceCase,
     relayCase: relayCase,
   );
-  final String extra = _extra(
-    clientVersion: clientVersion,
-    daemonVersion: daemonTarget.daemonVersion,
-    relayInstanceCase: relayInstanceCase,
-    relayCase: relayCase,
+  RelayTestResult result({
+    required bool passed,
+    int exitCode = 1,
+    String? why,
+  }) => _relayTestResult(
+    context: context,
+    cell: cell,
+    status: passed ? TestStatus.passed : TestStatus.failed,
+    exitCode: exitCode,
+    failure: why,
   );
-  printTestStart(testName: relayCase.testName, extra: extra);
+  final String extra = result(passed: false).extra;
+  printTestStart(testName: cell.title, extra: extra);
+
+  if (cell.blockedBy != null) {
+    final RelayTestResult blocked = result(passed: false, why: cell.blockedBy);
+    printTestResult(testResult: blocked, extra: extra);
+    print('Not run: ${cell.blockedBy}');
+    return blocked;
+  }
 
   DockerInstance? client;
   LogFragment? daemonLogFragment;
   LogFragment? relayLogFragment;
   try {
     int exitCode = 1;
+    String? failure;
     for (int attempt = 1; attempt <= 2; attempt++) {
       final String attemptMetadata = attempt == 1
           ? metadata
@@ -417,50 +770,67 @@ Future<RelayTestResult> _runNptRelayTest({
       );
       await daemonLogFragment.start();
       await relayLogFragment.start();
+      final _LogWindow relayLog = await _LogWindow.start(
+        relayInstanceCase.relayInstance,
+      );
       client = await _runClientCommand(
         context: context,
         testLogger: testLogger,
-        clientVersion: clientVersion,
-        daemonVersion: daemonTarget.daemonVersion,
+        clientVersion: cell.clientVersion,
+        daemonTarget: daemonTarget,
         relayInstanceCase: relayInstanceCase,
         relayCase: relayCase,
         networkName: environment.networkName,
-        deviceName: daemonTarget.deviceName,
         metadata: attemptMetadata,
       );
       exitCode = await client.process!.exitCode.timeout(
-        const Duration(seconds: 90),
+        _clientTimeout,
         onTimeout: () {
           client!.process!.kill(ProcessSignal.sigterm);
           return 124;
         },
       );
+      if (relayCase.expectSuccess) {
+        failure = exitCode == 0
+            ? await _sessionLogFailure(
+                cell: cell,
+                client: client,
+                relayLog: relayLog,
+              )
+            : 'the session did not work (client exit $exitCode)';
+      } else {
+        final DockerInstance refused = client;
+        failure = await _eventually(
+          () async => refusalFailure(
+            containerExitCode: exitCode,
+            clientStdout: await _readLog(refused.stdoutLogFile),
+            relayLog: await relayLog.read(),
+          ),
+        );
+      }
       await daemonLogFragment.stop();
       await relayLogFragment.stop();
-      if (relayCase.expectSuccess && exitCode != 0 && attempt < 2) {
-        print(
-          'Retrying ${relayCase.testName} $extra after client command exit code $exitCode',
-        );
+      if (relayCase.expectSuccess && failure != null && attempt < 2) {
+        print('Retrying ${cell.title} $extra: $failure');
         await stopDockerInstanceQuietly(client);
         client = null;
         await Future<void>.delayed(const Duration(seconds: 3));
         continue;
       }
+      if (failure == null && attempt > 1) {
+        print('${cell.title} $extra passed on attempt $attempt');
+      }
       break;
     }
 
-    final bool passed = relayCase.expectSuccess ? exitCode == 0 : exitCode != 0;
-    final RelayTestResult result = _relayTestResult(
-      testName: relayCase.testName,
-      clientVersion: clientVersion,
-      daemonVersion: daemonTarget.daemonVersion,
-      relayInstanceCase: relayInstanceCase,
-      relayCase: relayCase,
-      status: passed ? TestStatus.passed : TestStatus.failed,
+    final RelayTestResult outcome = result(
+      passed: failure == null,
       exitCode: exitCode,
+      why: failure,
     );
-    printTestResult(testResult: result, extra: extra);
-    if (!passed) {
+    printTestResult(testResult: outcome, extra: extra);
+    if (failure != null) {
+      print('Failed because $failure');
       await _printFailureLogs(
         client,
         daemonTarget.daemonInstance,
@@ -469,20 +839,12 @@ Future<RelayTestResult> _runNptRelayTest({
         relayLogFragment: relayLogFragment,
       );
     }
-    return result;
+    return outcome;
   } catch (e) {
     await _stopLogFragmentQuietly(daemonLogFragment);
     await _stopLogFragmentQuietly(relayLogFragment);
-    final RelayTestResult result = _relayTestResult(
-      testName: relayCase.testName,
-      clientVersion: clientVersion,
-      daemonVersion: daemonTarget.daemonVersion,
-      relayInstanceCase: relayInstanceCase,
-      relayCase: relayCase,
-      status: TestStatus.failed,
-      exitCode: 1,
-    );
-    printTestResult(testResult: result, extra: extra);
+    final RelayTestResult outcome = result(passed: false, why: '$e');
+    printTestResult(testResult: outcome, extra: extra);
     print('Relay test exception: $e');
     await _printFailureLogs(
       client,
@@ -491,7 +853,7 @@ Future<RelayTestResult> _runNptRelayTest({
       daemonLogFragment: daemonLogFragment,
       relayLogFragment: relayLogFragment,
     );
-    return result;
+    return outcome;
   } finally {
     await _stopLogFragmentQuietly(daemonLogFragment);
     await _stopLogFragmentQuietly(relayLogFragment);
@@ -506,25 +868,31 @@ Future<RelayTestResult> _runRelay001MinusSFlagSetup({
   required NoPortsVersion clientVersion,
   required RelayDaemonTarget daemonTarget,
 }) async {
-  const NptRelayCase bootstrapCase = NptRelayCase(
-    name: 'bootstrap ssh key setup',
-    metadata: 'bootstrap_ssh_key_setup',
-    clientUses443: false,
-    relayAuthMode: payloadRelayAuthMode,
-    relayUses443: false,
-    expectSuccess: true,
+  final String metadata = sanitizeForDockerName(
+    '${context.testRunId}_bootstrap'
+    '_c_${clientVersion.language.name}_${clientVersion.version}'
+    '_d_${daemonTarget.daemonVersion.language.name}'
+    '_${daemonTarget.daemonVersion.version}'
+    '_${daemonTarget.daemonAtsign}',
+    maxLength: 64,
   );
-  final String metadata = _prodRelayMetadata(
-    context: context,
-    clientVersion: clientVersion,
-    daemonVersion: daemonTarget.daemonVersion,
-    relayCase: bootstrapCase,
+  RelayTestResult result(TestStatus status, int exitCode) => RelayTestResult(
+    testName: relay001MinusSFlagTestName,
+    clientBuild:
+        '${buildName(clientVersion, context.releasedVersion)} '
+        '${daemonTarget.clientAtsign}',
+    daemonBuild:
+        '${buildName(daemonTarget.daemonVersion, context.releasedVersion)} '
+        '${daemonTarget.daemonAtsign}',
+    relayBuild: 'bootstrap ${context.bootstrapRelayAtsign}',
+    caseName: 'bootstrap_ssh_key_setup',
+    clientMode: payloadRelayAuthMode,
+    relayMode: 'normal',
+    expectedSuccess: true,
+    status: status,
+    exitCode: exitCode,
   );
-  final String extra = _prodRelayExtra(
-    context: context,
-    clientVersion: clientVersion,
-    daemonVersion: daemonTarget.daemonVersion,
-  );
+  final String extra = result(TestStatus.failed, 1).extra;
   printTestStart(testName: relay001MinusSFlagTestName, extra: extra);
 
   DockerInstance? client;
@@ -540,29 +908,23 @@ Future<RelayTestResult> _runRelay001MinusSFlagSetup({
       context: context,
       testLogger: testLogger,
       clientVersion: clientVersion,
-      daemonVersion: daemonTarget.daemonVersion,
-      relayAtsign: context.prodRelayAtsign,
+      daemonTarget: daemonTarget,
       networkName: environment.networkName,
-      deviceName: daemonTarget.deviceName,
       metadata: metadata,
     );
     final int exitCode = await client.process!.exitCode.timeout(
-      const Duration(seconds: 90),
+      _clientTimeout,
       onTimeout: () {
         client!.process!.kill(ProcessSignal.sigterm);
         return 124;
       },
     );
     await daemonLogFragment.stop();
-    final RelayTestResult result = _prodRelayTestResult(
-      testName: relay001MinusSFlagTestName,
-      clientVersion: clientVersion,
-      daemonVersion: daemonTarget.daemonVersion,
-      relayCase: bootstrapCase,
-      status: exitCode == 0 ? TestStatus.passed : TestStatus.failed,
-      exitCode: exitCode,
+    final RelayTestResult outcome = result(
+      exitCode == 0 ? TestStatus.passed : TestStatus.failed,
+      exitCode,
     );
-    printTestResult(testResult: result, extra: extra);
+    printTestResult(testResult: outcome, extra: extra);
     if (exitCode != 0) {
       await _printFailureLogs(
         client,
@@ -570,28 +932,58 @@ Future<RelayTestResult> _runRelay001MinusSFlagSetup({
         daemonLogFragment: daemonLogFragment,
       );
     }
-    return result;
+    return outcome;
   } catch (e) {
     await _stopLogFragmentQuietly(daemonLogFragment);
-    final RelayTestResult result = _prodRelayTestResult(
-      testName: relay001MinusSFlagTestName,
-      clientVersion: clientVersion,
-      daemonVersion: daemonTarget.daemonVersion,
-      relayCase: bootstrapCase,
-      status: TestStatus.failed,
-      exitCode: 1,
-    );
-    printTestResult(testResult: result, extra: extra);
+    final RelayTestResult outcome = result(TestStatus.failed, 1);
+    printTestResult(testResult: outcome, extra: extra);
     print('Relay $relay001MinusSFlagTestName exception: $e');
     await _printFailureLogs(
       client,
       daemonTarget.daemonInstance,
       daemonLogFragment: daemonLogFragment,
     );
-    return result;
+    return outcome;
   } finally {
     await _stopLogFragmentQuietly(daemonLogFragment);
     await stopDockerInstanceQuietly(client);
+  }
+}
+
+/// Records [command] for [containerName] and refuses it when it reaches
+/// outside the run, or, for a production relay, when it is not given the
+/// run's atDirectory, its relay atSign and that atSign's run keyfile.
+void _admitContainer(
+  RelayTestsContext context,
+  String containerName,
+  List<String> command, {
+  String? productionRelayAtsign,
+}) {
+  final List<String> violations = [
+    ...isolationViolations(
+      command,
+      rootDomain: context.rootDomain,
+      runAtsigns: context.runAtsigns,
+    ),
+    if (productionRelayAtsign != null)
+      ...productionRelayViolations(
+        command,
+        rootDomain: context.rootDomain,
+        relayAtsign: productionRelayAtsign,
+        keyfileName: path.basename(
+          context.apkamKeys[productionRelayAtsign]!.path,
+        ),
+      ),
+  ];
+  context.startedContainers.add((
+    containerName: containerName,
+    command: command,
+    violations: violations,
+  ));
+  if (violations.isNotEmpty) {
+    throw Exception(
+      'refused to start $containerName: ${violations.join('; ')}',
+    );
   }
 }
 
@@ -601,34 +993,41 @@ Future<DockerInstance> _startDaemon({
   required NoPortsVersion daemonVersion,
   required String networkName,
   required String deviceName,
+  required String daemonAtsign,
+  required String clientAtsign,
+  String nameSuffix = '',
 }) async {
   final DockerImage dockerImage = _dockerImageForVersion(
     context: context,
     version: daemonVersion,
   );
-  final File daemonApkamKeysFile = context.apkamKeys[context.daemonAtsign]!;
+  final File daemonApkamKeysFile = context.apkamKeys[daemonAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(daemonApkamKeysFile.path)}';
+  final String uniqueIdentifier =
+      '_relay_daemon_${daemonVersion.language.name}_${daemonVersion.version}'
+      '$nameSuffix';
+  final List<String> command = [
+    '/bin/bash',
+    '-c',
+    'sudo service ssh start && '
+        '/usr/local/bin/sshnpd '
+        '-a $daemonAtsign '
+        '-m $clientAtsign '
+        '-k $containerKeyFilePath '
+        '--root-domain ${context.rootDomain} '
+        '-d $deviceName '
+        '-v -s -u',
+  ];
+  _admitContainer(context, uniqueIdentifier, command);
   return runDockerInstance(
     dockerImage: dockerImage,
     testRunId: context.testRunId,
     logsDirectory: testLogger.daemonsDirectory,
-    uniqueIdentifier:
-        '_relay_daemon_${daemonVersion.language.name}_${daemonVersion.version}',
+    uniqueIdentifier: uniqueIdentifier,
     networkName: networkName,
     additionalDockerArgs: hostGatewayAddHostArgs(),
-    entrypoint: [
-      '/bin/bash',
-      '-c',
-      'sudo service ssh start && '
-          '/usr/local/bin/sshnpd '
-          '-a ${context.daemonAtsign} '
-          '-m ${context.clientAtsign} '
-          '-k $containerKeyFilePath '
-          '--root-domain ${context.rootDomain} '
-          '-d $deviceName '
-          '-v -s -u',
-    ],
+    entrypoint: command,
     volumeMappings: [
       VolumeMapping(
         local: daemonApkamKeysFile.absolute.path,
@@ -648,15 +1047,17 @@ Future<DockerInstance> _startSelfRelay({
   required String relayAlias,
   required String metadata,
 }) async {
-  final DockerImage dockerImage = _dockerImageForVersion(
-    context: context,
-    version: relayVersion,
-  );
+  final bool production = relayVersion == productionRelayVersion;
+  final DockerImage dockerImage = production
+      ? context.productionRelayImage
+      : _dockerImageForVersion(context: context, version: relayVersion);
   final File relayApkamKeysFile = context.apkamKeys[relayAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(relayApkamKeysFile.path)}';
-  final List<String> srvdArgs = [
-    '/usr/local/bin/srvd',
+  // NOTE the image atsigncompany/srvd:latest names has srvd as its
+  // entrypoint, so it takes the flags alone.
+  final List<String> command = [
+    if (!production) '/usr/local/bin/srvd',
     '-a',
     relayAtsign,
     '-k',
@@ -668,12 +1069,19 @@ Future<DockerInstance> _startSelfRelay({
     '-v',
     if (relayOnly443) ...['--443'],
   ];
+  final String uniqueIdentifier =
+      '_relay_${relayVersion.language.name}_${relayVersion.version}_$metadata';
+  _admitContainer(
+    context,
+    uniqueIdentifier,
+    command,
+    productionRelayAtsign: production ? relayAtsign : null,
+  );
   return runDockerInstance(
     dockerImage: dockerImage,
     testRunId: context.testRunId,
     logsDirectory: testLogger.relaysDirectory,
-    uniqueIdentifier:
-        '_relay_${relayVersion.language.name}_${relayVersion.version}_$metadata',
+    uniqueIdentifier: uniqueIdentifier,
     networkName: networkName,
     networkAlias: relayAlias,
     // NOTE the 443 relay needs --user root.
@@ -681,7 +1089,7 @@ Future<DockerInstance> _startSelfRelay({
       ...hostGatewayAddHostArgs(),
       if (relayOnly443) ...['--user', 'root'],
     ],
-    entrypoint: srvdArgs,
+    entrypoint: command,
     volumeMappings: [
       VolumeMapping(
         local: relayApkamKeysFile.absolute.path,
@@ -735,41 +1143,40 @@ Future<DockerInstance> _runClientCommand({
   required RelayTestsContext context,
   required RelayTestLogger testLogger,
   required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
+  required RelayDaemonTarget daemonTarget,
   required RelayInstanceCase relayInstanceCase,
   required NptRelayCase relayCase,
   required String networkName,
-  required String deviceName,
   required String metadata,
 }) {
   final DockerImage dockerImage = _dockerImageForVersion(
     context: context,
     version: clientVersion,
   );
-  final File clientApkamKeysFile = context.apkamKeys[context.clientAtsign]!;
+  final NoPortsVersion daemonVersion = daemonTarget.daemonVersion;
+  final File clientApkamKeysFile =
+      context.apkamKeys[daemonTarget.clientAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(clientApkamKeysFile.path)}';
   final String script = _clientScript(
     context: context,
+    daemonTarget: daemonTarget,
     relayInstanceCase: relayInstanceCase,
     relayCase: relayCase,
-    deviceName: deviceName,
     clientKeyPath: containerKeyFilePath,
   );
   final DockerInstance dockerInstance = DockerInstance(
     dockerImage: dockerImage,
     testRunId: context.testRunId,
-    uniqueIdentifier:
-        '_client_${clientVersion.language.name}_${clientVersion.version}'
-        '_daemon_${daemonVersion.language.name}_${daemonVersion.version}'
-        '_relay_${relayInstanceCase.relayVersion.language.name}_${relayInstanceCase.relayVersion.version}'
-        '_${relayCase.optionName}',
+    uniqueIdentifier: '_$metadata',
   );
+  final List<String> command = ['/bin/bash', '-c', script];
+  _admitContainer(context, dockerInstance.containerName, command);
   return dockerInstance
       .run(
         networkName: networkName,
         additionalDockerArgs: hostGatewayAddHostArgs(),
-        entrypoint: ['/bin/bash', '-c', script],
+        entrypoint: command,
         volumeMappings: [
           VolumeMapping(
             local: clientApkamKeysFile.absolute.path,
@@ -796,39 +1203,56 @@ Future<DockerInstance> _runSshnpPrimeCommand({
   required RelayTestsContext context,
   required RelayTestLogger testLogger,
   required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required String relayAtsign,
+  required RelayDaemonTarget daemonTarget,
   required String networkName,
-  required String deviceName,
   required String metadata,
 }) {
   final DockerImage dockerImage = _dockerImageForVersion(
     context: context,
     version: clientVersion,
   );
-  final File clientApkamKeysFile = context.apkamKeys[context.clientAtsign]!;
+  final NoPortsVersion daemonVersion = daemonTarget.daemonVersion;
+  final File clientApkamKeysFile =
+      context.apkamKeys[daemonTarget.clientAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(clientApkamKeysFile.path)}';
-  final String script = _sshnpPrimeScript(
-    context: context,
-    relayAtsign: relayAtsign,
-    clientVersion: clientVersion,
-    daemonVersion: daemonVersion,
-    deviceName: deviceName,
-    clientKeyPath: containerKeyFilePath,
-  );
+  final List<String> sshnpArgs = [
+    '/usr/local/bin/sshnp',
+    '-f',
+    daemonTarget.clientAtsign,
+    '-t',
+    daemonTarget.daemonAtsign,
+    '-i',
+    '/atsign/.ssh/id_ed25519',
+    '-d',
+    daemonTarget.deviceName,
+    '-h',
+    context.bootstrapRelayAtsign,
+    '-u',
+    _remoteUsername,
+    '--root-domain',
+    context.rootDomain,
+    '-s',
+    '-k',
+    containerKeyFilePath,
+    ..._sshnpNonInteractiveArgs(
+      clientVersion: clientVersion,
+      daemonVersion: daemonVersion,
+    ),
+  ];
+  final String script = 'set -e\n${sshnpArgs.map(_shellQuote).join(' ')}\n';
   final DockerInstance dockerInstance = DockerInstance(
     dockerImage: dockerImage,
     testRunId: context.testRunId,
-    uniqueIdentifier:
-        '_relay_001_client_${clientVersion.language.name}_${clientVersion.version}'
-        '_daemon_${daemonVersion.language.name}_${daemonVersion.version}',
+    uniqueIdentifier: '_$metadata',
   );
+  final List<String> command = ['/bin/bash', '-c', script];
+  _admitContainer(context, dockerInstance.containerName, command);
   return dockerInstance
       .run(
         networkName: networkName,
         additionalDockerArgs: hostGatewayAddHostArgs(),
-        entrypoint: ['/bin/bash', '-c', script],
+        entrypoint: command,
         volumeMappings: [
           VolumeMapping(
             local: clientApkamKeysFile.absolute.path,
@@ -851,19 +1275,62 @@ Future<DockerInstance> _runSshnpPrimeCommand({
 
 String _clientScript({
   required RelayTestsContext context,
+  required RelayDaemonTarget daemonTarget,
   required RelayInstanceCase relayInstanceCase,
   required NptRelayCase relayCase,
-  required String deviceName,
   required String clientKeyPath,
 }) {
+  final List<String> relayAuthArgs = [
+    if (relayCase.relayAuthMode == escrRelayAuthMode) ...[
+      '--relay-auth-mode',
+      'escr',
+    ],
+    if (relayCase.clientUses443) '--443',
+  ];
+  if (relayCase.clientStyle == RelayClientStyle.sshnp) {
+    final List<String> sshnpArgs = [
+      '/usr/local/bin/sshnp',
+      '-f',
+      daemonTarget.clientAtsign,
+      '-t',
+      daemonTarget.daemonAtsign,
+      '-d',
+      daemonTarget.deviceName,
+      '-h',
+      relayInstanceCase.relayAtsign,
+      '-u',
+      _remoteUsername,
+      '-i',
+      '/atsign/.ssh/id_ed25519',
+      '--root-domain',
+      context.rootDomain,
+      '--ssh-client',
+      'openssh',
+      '-x',
+      '--verbose',
+      '-k',
+      clientKeyPath,
+      ...relayAuthArgs,
+    ];
+    return '''
+set -e
+CMD=\$(${sshnpArgs.map(_shellQuote).join(' ')})
+echo "sshnp printed: \$CMD"
+case "\$CMD" in
+  "ssh "*) ;;
+  *) echo "sshnp printed no ssh command"; exit 1 ;;
+esac
+eval "\$CMD -o StrictHostKeyChecking=accept-new echo TEST PASSED"
+''';
+  }
   final List<String> nptArgs = [
     '/usr/local/bin/npt',
     '-f',
-    context.clientAtsign,
+    daemonTarget.clientAtsign,
     '-t',
-    context.daemonAtsign,
+    daemonTarget.daemonAtsign,
     '-d',
-    deviceName,
+    daemonTarget.deviceName,
     '-r',
     relayInstanceCase.relayAtsign,
     '--root-domain',
@@ -874,57 +1341,25 @@ String _clientScript({
     '--verbose',
     '-k',
     clientKeyPath,
-    if (relayCase.relayAuthMode == escrRelayAuthMode) ...[
-      '--relay-auth-mode',
-      'escr',
-    ],
-    if (relayCase.clientUses443) '--443',
+    ...relayAuthArgs,
   ];
   final String nptCommand = nptArgs.map(_shellQuote).join(' ');
+  if (!relayCase.expectSuccess) {
+    return '''
+OUT=\$($nptCommand)
+RC=\$?
+echo "$nptOutputBegins"
+echo "\$OUT"
+echo "$nptOutputEnds"
+echo "$nptExitCodePrefix\$RC"
+exit \$RC
+''';
+  }
   return '''
 set -e
 PORT=\$($nptCommand)
 echo "npt local port: \$PORT"
 ssh -p "\$PORT" -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -i /atsign/.ssh/id_ed25519 $_remoteUsername@localhost echo TEST PASSED
-''';
-}
-
-String _sshnpPrimeScript({
-  required RelayTestsContext context,
-  required String relayAtsign,
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required String deviceName,
-  required String clientKeyPath,
-}) {
-  final List<String> sshnpArgs = [
-    '/usr/local/bin/sshnp',
-    '-f',
-    context.clientAtsign,
-    '-t',
-    context.daemonAtsign,
-    '-i',
-    '/atsign/.ssh/id_ed25519',
-    '-d',
-    deviceName,
-    '-h',
-    relayAtsign,
-    '-u',
-    _remoteUsername,
-    '--root-domain',
-    context.rootDomain,
-    '-s',
-    '-k',
-    clientKeyPath,
-    ..._sshnpNonInteractiveArgs(
-      clientVersion: clientVersion,
-      daemonVersion: daemonVersion,
-    ),
-  ];
-  final String sshnpCommand = sshnpArgs.map(_shellQuote).join(' ');
-  return '''
-set -e
-$sshnpCommand
 ''';
 }
 
@@ -1022,89 +1457,63 @@ bool _supportsRelayCase(
       relayCase.relayAuthMode != escrRelayAuthMode) {
     return true;
   }
-  final NoPortsVersion earliestEscr = NoPortsVersion(
-    language: Language.dart,
-    version: 'v5.10.0',
-  );
-  return versionIsAtLeast(clientVersion, earliestEscr) &&
-      versionIsAtLeast(daemonVersion, earliestEscr) &&
-      versionIsAtLeast(relayVersion, earliestEscr);
+  return _supportsEscr(clientVersion) &&
+      _supportsEscr(daemonVersion) &&
+      _supportsEscr(relayVersion);
 }
+
+bool _supportsEscr(NoPortsVersion version) => versionIsAtLeast(
+  version,
+  NoPortsVersion(
+    language: version.language,
+    version: version.language == Language.c ? 'c1.1.0' : 'v5.10.0',
+  ),
+);
 
 RelayTestResult _relayTestResult({
-  required String testName,
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required RelayInstanceCase relayInstanceCase,
-  required NptRelayCase relayCase,
+  required RelayTestsContext context,
+  required RelayCell cell,
   required TestStatus status,
   required int exitCode,
+  String? failure,
 }) {
+  final NptRelayCase relayCase = cell.relayCase;
+  final String clientMode = [
+    relayCase.relayAuthMode,
+    if (relayCase.clientUses443) '443',
+    if (relayCase.clientStyle == RelayClientStyle.sshnp) 'sshnp',
+  ].join(',');
   return RelayTestResult(
-    testName: testName,
-    clientVersion: clientVersion,
-    daemonVersion: daemonVersion,
-    relayVersion: relayInstanceCase.relayVersion,
-    relayKind: 'self',
-    relayAuthMode: relayCase.relayAuthMode,
-    clientOnly443: relayCase.clientUses443,
-    relayOnly443: relayInstanceCase.relayOnly443,
+    testName: cell.title,
+    clientBuild:
+        '${buildName(cell.clientVersion, context.releasedVersion)} '
+        '${cell.daemonTarget.clientAtsign}',
+    daemonBuild:
+        '${buildName(cell.daemonTarget.daemonVersion, context.releasedVersion)} '
+        '${cell.daemonTarget.daemonAtsign}',
+    relayBuild: '${cell.relay.build} ${cell.relay.relayAtsign}',
     caseName: relayCase.metadata,
+    clientMode: clientMode,
+    relayMode: cell.relay.relayOnly443 ? '443' : 'normal',
     expectedSuccess: relayCase.expectSuccess,
     status: status,
     exitCode: exitCode,
-  );
-}
-
-RelayTestResult _prodRelayTestResult({
-  required String testName,
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required NptRelayCase relayCase,
-  required TestStatus status,
-  required int exitCode,
-}) {
-  return RelayTestResult(
-    testName: testName,
-    clientVersion: clientVersion,
-    daemonVersion: daemonVersion,
-    relayVersion: null,
-    relayKind: 'prod',
-    relayAuthMode: relayCase.relayAuthMode,
-    clientOnly443: relayCase.clientUses443,
-    relayOnly443: false,
-    caseName: relayCase.metadata,
-    expectedSuccess: relayCase.expectSuccess,
-    status: status,
-    exitCode: exitCode,
+    failure: failure,
   );
 }
 
 String _metadata({
   required RelayTestsContext context,
+  required int cellNumber,
   required NoPortsVersion clientVersion,
   required NoPortsVersion daemonVersion,
   required RelayInstanceCase relayInstanceCase,
   required NptRelayCase relayCase,
 }) {
   return sanitizeForDockerName(
-    '${context.testRunId}_${relayCase.metadata}'
+    '${context.testRunId}_$cellNumber'
+    '_${relayCase.metadata}'
     '_${relayInstanceCase.metadata}'
-    '_c_${clientVersion.language.name}_${clientVersion.version}'
-    '_d_${daemonVersion.language.name}_${daemonVersion.version}',
-    maxLength: 64,
-  );
-}
-
-String _prodRelayMetadata({
-  required RelayTestsContext context,
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required NptRelayCase relayCase,
-}) {
-  return sanitizeForDockerName(
-    '${context.testRunId}_${relayCase.metadata}'
-    '_prod'
     '_c_${clientVersion.language.name}_${clientVersion.version}'
     '_d_${daemonVersion.language.name}_${daemonVersion.version}',
     maxLength: 64,
@@ -1119,32 +1528,6 @@ String _daemonDeviceName(
   final String daemon =
       '${daemonVersion.language.name[0]}${_shortVersion(daemonVersion.version)}';
   return sanitizeForDeviceName('r${runId}_d$daemon', maxLength: 32);
-}
-
-String _extra({
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-  required RelayInstanceCase relayInstanceCase,
-  required NptRelayCase relayCase,
-}) {
-  final String clientMode = relayCase.clientUses443
-      ? '${relayCase.relayAuthMode},443'
-      : relayCase.relayAuthMode;
-  final String relayMode = relayInstanceCase.relayOnly443 ? '443' : 'normal';
-  return '(client: ${clientVersion.language.name[0]}:${clientVersion.version}, '
-      'daemon: ${daemonVersion.language.name[0]}:${daemonVersion.version}, '
-      'relay: self:${relayInstanceCase.relayVersion.language.name[0]}:${relayInstanceCase.relayVersion.version}, '
-      'case: ${relayCase.metadata}, clientMode: $clientMode, relayMode: $relayMode)';
-}
-
-String _prodRelayExtra({
-  required RelayTestsContext context,
-  required NoPortsVersion clientVersion,
-  required NoPortsVersion daemonVersion,
-}) {
-  return '(client: ${clientVersion.language.name[0]}:${clientVersion.version}, '
-      'daemon: ${daemonVersion.language.name[0]}:${daemonVersion.version}, '
-      'relay: ${context.prodRelayAtsign})';
 }
 
 String _shortVersion(String version) {

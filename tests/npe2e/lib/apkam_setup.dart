@@ -36,11 +36,15 @@ Future<File> setUpApkamKeyForAtsign({
   required final String testRunId,
   required final String apkamApp,
   final String namespaces = 'sshnp:rw,sshrvd:rw',
+  final String? posture,
 }) async {
   await _validateApkamSetupInputs(
     atActivateClientBinary: atActivateClientBinary,
     apkamKeysDirectory: apkamKeysDirectory,
   );
+  final List<String> postureArgs = posture == null
+      ? const []
+      : ['--posture', posture];
 
   final String apkamDeviceName = getApkamDeviceName(
     which: which,
@@ -120,6 +124,7 @@ Future<File> setUpApkamKeyForAtsign({
       rootDomain,
       '-n',
       namespaces,
+      ...postureArgs,
     ],
     stdoutLogFile: File('$apkamKeysPath.enroll.stdout.log'),
     stderrLogFile: File('$apkamKeysPath.enroll.stderr.log'),
@@ -139,6 +144,7 @@ Future<File> setUpApkamKeyForAtsign({
       apkamDeviceName,
       '-r',
       rootDomain,
+      ...postureArgs,
     ],
   );
   if (approveProcess.exitCode != 0) {
@@ -278,6 +284,8 @@ Future<Map<String, File>> setUpApkamKeys({
   return result;
 }
 
+/// As [setUpApkamKeys], all at once, enrolling each atSign [postures] names
+/// with that `--posture` and every other with none.
 Future<Map<String, File>> setUpApkamKeysParallel({
   required final ClientBinary atActivateClientBinary,
   required final List<ApkamAtsign> atsigns,
@@ -285,6 +293,7 @@ Future<Map<String, File>> setUpApkamKeysParallel({
   required final Directory apkamKeysDirectory,
   required final String testRunId,
   required final String apkamApp,
+  final Map<String, String> postures = const {},
 }) async {
   await _validateApkamSetupInputs(
     atActivateClientBinary: atActivateClientBinary,
@@ -300,6 +309,7 @@ Future<Map<String, File>> setUpApkamKeysParallel({
       apkamKeysDirectory: apkamKeysDirectory,
       testRunId: testRunId,
       apkamApp: apkamApp,
+      posture: postures[entry.atsign],
     ).then((file) => (entry.atsign, file));
   }).toList();
 
