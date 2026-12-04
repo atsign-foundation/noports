@@ -59,7 +59,7 @@ packages:
     source: hosted
     version: "2.13.1"
   at_auth:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: at_auth
       sha256: "67b84bb5b8408ddb04bb8931863e9ad35d33942d6d3ec88ab8f59da4ab5da313"
