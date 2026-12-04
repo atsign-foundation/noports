@@ -641,6 +641,18 @@ static void test_own_id_folded_warns(void) {
         "namespace, then it is dropped at warning");
 }
 
+static void test_unshaped_stranger_warns(void) {
+  fake_init();
+  fake_answer_key(500, "@d:ping.pump.sshnp@c");
+  fake.answers[0].from = "@c";
+  check_outcome outcome = run_daemon_check("pump");
+  check(outcome.result == 0 && !outcome.authorized && fake.answers_read == 1 && fake.now == POLICY_WAIT_MS &&
+            logged("WARN", "Dropping notification @d:ping.pump.sshnp@c received while waiting for the policy "
+                           "service"),
+        "when a check waits, then a notification from another Atsign that is not shaped like an answer is dropped "
+        "at warning");
+}
+
 static void test_logs_while_waiting(void) {
   fake_init();
   fake_answer(1000, "@other", "success", "pump.", FIRST_REQ_ID, "success", true);
@@ -698,6 +710,7 @@ int main(void) {
   test_monitor_notification();
   test_answer_names_the_rpc();
   test_own_id_folded_warns();
+  test_unshaped_stranger_warns();
   test_logs_while_waiting();
   test_keys_are_private();
   if (failures > 0) {
