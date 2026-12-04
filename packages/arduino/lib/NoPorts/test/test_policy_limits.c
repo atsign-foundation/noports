@@ -323,6 +323,14 @@ static void test_answers_under_its_own_namespace(void) {
                               "asked in, then the answer decides nothing");
 }
 
+static void test_check_keys_match_folded(void) {
+  check(noports_policy_is_check_key("@d:success.123.auth_checks.__rpcs.sshnp@p") &&
+            noports_policy_is_check_key("@d:NACK.123.AUTH_CHECKS.__RPCS.valve.sshnp@p") &&
+            !noports_policy_is_check_key("@d:success.123.auth_checkz.__rpcs.sshnp@p") &&
+            !noports_policy_is_check_key("@d:ping.pump.sshnp@c") && !noports_policy_is_check_key(NULL),
+        "when a key holds the policy check infix in any letter case, then it is shaped like a check's key");
+}
+
 static void test_names_the_pending_check(void) {
   check(noports_policy_names_check("@d:success.123.auth_checks.__rpcs.sshnp@p", 123) &&
             noports_policy_names_check("@d:success.123.auth_checks.__rpcs.valve.sshnp@p", 123) &&
@@ -370,6 +378,7 @@ int main(void) {
   test_wide_ask_refused();
   test_answers_to_its_own_id();
   test_answers_under_its_own_namespace();
+  test_check_keys_match_folded();
   test_names_the_pending_check();
   test_oldest_dropped_when_full();
   test_size_zero();

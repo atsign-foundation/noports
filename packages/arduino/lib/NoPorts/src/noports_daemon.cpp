@@ -1241,8 +1241,7 @@ void NoPortsDaemon::_handleNotification(void *msg) {
     _handlePolicyResponse(msg);
     return;
   }
-  if (_policy_ns && message->notification->key &&
-      strstr(message->notification->key, ".auth_checks.__rpcs.") != nullptr &&
+  if (_policy_ns && noports_policy_is_check_key(message->notification->key) &&
       noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
     if (_policy_pending.in_use && noports_policy_names_check(message->notification->key, _policy_pending.req_id)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",

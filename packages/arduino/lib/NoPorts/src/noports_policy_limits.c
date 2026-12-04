@@ -289,6 +289,19 @@ noports_policy_answer noports_policy_answer_of(const char *from, const char *pol
   return NOPORTS_POLICY_ANSWER_PENDING;
 }
 
+bool noports_policy_is_check_key(const char *key) {
+  static const char infix[] = ".auth_checks.__rpcs.";
+  if (key == NULL) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, infix, sizeof(infix) - 1) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool noports_policy_names_check(const char *key, uint32_t pending_id) {
   if (key == NULL || pending_id == 0) {
     return false;

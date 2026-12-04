@@ -205,6 +205,12 @@ noports_policy_answer noports_policy_answer_of(const char *from, const char *pol
                                                uint32_t pending_id);
 
 /**
+ * @brief Whether key is shaped like a policy check's key under any namespace:
+ * it holds ".auth_checks.__rpcs.", compared folded.
+ */
+bool noports_policy_is_check_key(const char *key);
+
+/**
  * @brief Whether key names the pending check, whose request id is pending_id,
  * under any namespace: it holds ".<pending_id>.auth_checks.__rpcs.", compared
  * folded. False when pending_id is 0, as when no check is pending.
