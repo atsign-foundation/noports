@@ -93,9 +93,10 @@ Feature: A device's enrollment covers only its own keys
     keys; "relays.sshnp", for one, is the namespace a relay's enrollment
     holds. A daemon with such a name never names a key or a lock for its
     device, whatever its enrollment holds, so it puts nothing under them.
-  - Replay: each check has one request id, as today. An answer naming any
-    other id, such as an earlier check's, decides nothing, and a repeated
-    answer is ignored (scenario 34). An enrollment's grants cannot change
+  - Replay: an answer decides a check only if it names the request id of
+    the check's latest ask, as today. An answer naming any other id, such
+    as an earlier check's, decides nothing, and a repeated answer is
+    ignored (scenario 34). An enrollment's grants cannot change
     once it is approved, so an old answer to the grants read says what a
     new one would. The relay takes only the first logging config for a
     session, as today. A replayed report makes the policy service share a
@@ -103,12 +104,20 @@ Feature: A device's enrollment covers only its own keys
     and device; it shares the config every device of an Atsign reads once for
     each Atsign in a run of the policy service, as today.
   - Denial of service: any Atsign can send a daemon a request and cause a
-    policy check, as today. A check is one ask, and the daemon gives up on
-    it as today: 10 seconds after the ask, or in the C and Arduino daemons
-    10 seconds after the policy service's last acknowledgement and 30
-    seconds at most. What bounds repeats is as today: each of those two
-    remembers an unanswered check as a refusal for 15 seconds, and the Dart
-    daemon shares one check among a client's requests for 15 seconds.
+    policy check, as today. The daemon gives up on a check as today: 10
+    seconds after the ask, or in the C and Arduino daemons 10 seconds after
+    the latest ask or the policy service's last acknowledgement, and 30
+    seconds after the first ask at most. When an ask cannot be sent, the C
+    and Arduino daemons do not send it again and give up on the check at
+    once; the Dart daemon sends it up to 4 times, with the same request id,
+    and when none is taken refuses the request, naming the cause, about 6
+    seconds after the ask. As today, the Arduino daemon also sends a pending
+    check's ask again, with a new request id, each time a notification from
+    the policy service cannot be decrypted; only the policy service can
+    cause that, within the same 30 seconds. What bounds
+    repeats is as today: the C and Arduino daemons each remember an
+    unanswered check as a refusal for 15 seconds, and the Dart daemon
+    shares one check among a client's requests for 15 seconds.
     Nothing bounds how many different Atsigns ask, as today. The grants
     read is one request from the Dart daemon to its own atServer when it
     starts, given up after 10 seconds; no other party can cause it. A
