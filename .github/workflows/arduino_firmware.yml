@@ -2,7 +2,8 @@ name: Arduino Firmware
 
 # Builds every firmware target on pull requests (build verification), and on
 # version tags additionally assembles single-file factory images and attaches
-# them to the GitHub release.
+# them to the GitHub release. The targets marked build_only are built and
+# nothing more: no factory image, SBOM or release asset.
 
 on:
   pull_request:
@@ -39,6 +40,17 @@ jobs:
           - name: NoPorts_CYD-crowpanel_adv7
             project: packages/arduino/packages/NoPorts_CYD
             pio_env: crowpanel_adv7
+          # Built so that a platform update is known to build everywhere, and
+          # not released: the example is a starting point for a sketch, and
+          # test_esp32s3 is NoPorts_PoE for a bench board.
+          - name: NoPorts-esp32dev
+            project: packages/arduino/packages/NoPorts
+            pio_env: esp32dev
+            build_only: true
+          - name: NoPorts_PoE-test_esp32s3
+            project: packages/arduino/packages/NoPorts_PoE
+            pio_env: test_esp32s3
+            build_only: true
 
     steps:
       - name: Checkout
@@ -75,6 +87,7 @@ jobs:
         run: pio run -e ${{ matrix.pio_env }}
 
       - name: Assemble factory image
+        if: ${{ !matrix.build_only }}
         working-directory: ${{ matrix.project }}
         run: |
           set -euo pipefail
@@ -90,6 +103,7 @@ jobs:
           ls -la "$OUT"
 
       - name: Sanitise GitHub ref
+        if: ${{ !matrix.build_only }}
         id: sanitise
         shell: bash
         run: |
@@ -98,7 +112,7 @@ jobs:
           echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Generate SBOM
-        if: github.actor != 'dependabot[bot]'
+        if: ${{ !matrix.build_only && github.actor != 'dependabot[bot]' }}
         uses: sbomify/github-action@c299cf552cb5744bad81e2a3caa55757d78d5ddd # v26.11.0
         env:
           TOKEN: ${{ secrets.SBOMIFY_TOKEN }}
@@ -112,6 +126,7 @@ jobs:
 
 
       - name: Upload artifact
+        if: ${{ !matrix.build_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
