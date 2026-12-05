@@ -347,8 +347,12 @@ Future<int> _conveyor(
             ' half of $atSign\'s key there; run any NoPorts v6 client on the'
             ' keyfile that first ran v6',
           );
-        } else if (result.outcome == AtReachability.published ||
-            await _publishedSince(client, atSign, namespace, startedAt)) {
+        } else if (await _publishedSince(
+          client,
+          atSign,
+          namespace,
+          startedAt,
+        )) {
           out.writeln('Minted $atSign\'s post-quantum key at "$namespace"');
         } else {
           out.writeln(
@@ -376,9 +380,8 @@ Future<int> _conveyor(
 }
 
 /// The grants of the enrollment [command]'s keyfile authenticates as: what
-/// the keyfile records, the primary keys' when it holds those, and otherwise
-/// the atServer's answer to a client [open] opens at the legacy posture,
-/// which publishes nothing.
+/// the keyfile records, and otherwise what a client [open] opens at the
+/// legacy posture, which publishes nothing, is told.
 Future<Map<String, String>> _grantsOf(
   ArgResults command,
   String atSign,
@@ -390,14 +393,9 @@ Future<Map<String, String>> _grantsOf(
     path: command[AuthCliArgs.argNameAtKeys],
     passPhrase: command[AuthCliArgs.argNamePassPhrase],
   ).read(atSign);
-  final String enrollmentId = keys.enrollmentToAuthenticateAs();
-  if (enrollmentId == EnrollmentConstants.primaryEnrollmentId) {
-    return const {
-      EnrollmentConstants.allNamespaces: 'rw',
-      EnrollmentConstants.enrollManageNamespace: 'rw',
-    };
-  }
-  final recorded = keys.enrollmentInfo(enrollmentId)?.namespaces;
+  final recorded = keys
+      .enrollmentInfo(keys.enrollmentToAuthenticateAs())
+      ?.namespaces;
   if (recorded != null) return recorded;
   final AtClient client = await open(PqPosture.legacy, waitForPqStartup: false);
   try {
