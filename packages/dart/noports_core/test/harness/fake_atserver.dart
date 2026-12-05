@@ -1014,12 +1014,22 @@ class FakeConnection {
   void _deliver(FakeNotification notification) {
     final regex = _monitorRegex;
     if (regex == null || isClosed) return;
-    if (!_authorized(notification.key.toLowerCase(), write: false)) return;
+    final key = notification.key.toLowerCase();
+    if (!_authorized(key, write: false) && !_monitorsManage(key)) return;
     if (!notification.key.contains(regex) &&
         !notification.from.replaceFirst('@', '').contains(regex)) {
       return;
     }
     _socket.serverSends('notification: ${notification.toJson()}\n');
+  }
+
+  /// Whether this connection's monitor is sent [key], a `__manage` key: only
+  /// when its enrollment holds `__manage` by name, as an atServer decides.
+  bool _monitorsManage(String key) {
+    final enrollment = this.enrollment!;
+    return enrollment.status == 'approved' &&
+        enrollment.namespaces.containsKey('__manage') &&
+        key.endsWith('.__manage${atSign.atSign}');
   }
 
   Future<void> _enroll(String command, Map<String, String?> params) async {
@@ -1327,6 +1337,22 @@ class FakeConnection {
       ..status = 'pending'
       .._request = body;
     atSign.enrollments[request.id] = request;
+    atSign._receive(FakeNotification(
+      id: Uuid().v4(),
+      from: atSign.atSign,
+      to: atSign.atSign,
+      key: '${request.id}.new.enrollments.__manage${atSign.atSign}',
+      value: jsonEncode({
+        'appName': request.appName,
+        'deviceName': request.deviceName,
+        'namespace': namespaces,
+        'encryptedAPKAMSymmetricKey': request.encryptedApkamSymmetricKey,
+      }),
+      operation: 'update',
+      messageType: 'key',
+      isEncrypted: false,
+      metadata: null,
+    ));
     await atSign.onEnrollmentRequest?.call(request);
     _data(jsonEncode({'enrollmentId': request.id, 'status': 'pending'}));
   }
