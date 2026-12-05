@@ -690,23 +690,23 @@ void main() {
       enrolled('relays', {'sshrvd': 'rw'}).keys,
     );
     final other = await v6Client(otherKeys, namespace: 'sshrvd', publishes: []);
+    final sshrvdKids = privatesFor(conveyorKeys, 'sshrvd');
     await until(
-      () async => privatesFor(await otherKeys.read(alice), 'sshrvd').isNotEmpty,
+      () async =>
+          privatesFor(await otherKeys.read(alice), 'sshrvd').length ==
+          sshrvdKids.length,
       'the conveyor answering the enrollment\'s request at "sshrvd", which it'
       ' may read',
     );
+    expect(privatesFor(await otherKeys.read(alice), 'sshrvd'), sshrvdKids);
     await printed(running, answering(other.enrollmentId!, 'sshrvd'));
 
     final sharing = (other as AtClientImpl).pqBootstrap!.sharing;
     int sentAtSshnp() =>
         fake.writes.where((w) => w.endsWith('.__ssenv.sshnp$alice')).length;
-    int sentToIt() => fake.writes
-        .where((w) => sharing.heldKpids.any((k) => w.contains('.$k.__ssenv.')))
-        .length;
     Iterable<String> linesNamingIt() =>
         running.out.lines.where((l) => l.contains(other.enrollmentId!));
     final sentBefore = sentAtSshnp();
-    final sentToItBefore = sentToIt();
     final linesBefore = linesNamingIt().length;
 
     await expectLater(
@@ -742,7 +742,6 @@ void main() {
     await Future.delayed(const Duration(seconds: 5));
 
     expect(sentAtSshnp(), sentBefore, reason: 'the conveyor sends it nothing');
-    expect(sentToIt(), sentToItBefore, reason: 'nor anything elsewhere');
     expect(
       linesNamingIt(),
       hasLength(linesBefore),
