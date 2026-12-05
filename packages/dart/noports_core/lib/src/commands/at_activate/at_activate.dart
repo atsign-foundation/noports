@@ -3,6 +3,7 @@
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -47,20 +48,41 @@ const String atActivateUsageNote =
 
 const String _defaultPostureName = 'pqActive';
 
+/// The command NoPorts adds to at_activate that conveys the private halves of
+/// the keys NoPorts clients publish.
+const String conveyorCommand = 'conveyor';
+
+/// What `at_activate conveyor --help` says the command does.
+const String conveyorUsage =
+    'Publishes the post-quantum keys NoPorts clients need at "sshnp" and'
+    ' "sshrvd", or waits until this keyfile holds their private halves, then'
+    ' sends those private halves to each other keyfile of the Atsign, granted'
+    ' those namespaces, that asks for them while it runs. Its keyfile needs'
+    ' read-write access to "sshnp" and "sshrvd". It runs until interrupted.';
+
+/// How often `conveyor` asks the Atsign's other enrollments again for a
+/// private half its keyfile does not hold. Only a test changes it.
+@visibleForTesting
+Duration conveyorAskInterval = const Duration(seconds: 60);
+
 /// Runs at_client_cli's at_activate with [arguments] as [program] at
 /// [programVersion], and answers its exit code: every command at
 /// [defaultEnrollingPosture] unless `--posture` names another, and every
 /// client it opens minting keys for, and sealing to, the KEMs `--kems` names.
 ///
-/// [openClient] opens an approving command's client and [settings] may
-/// replace the settings `onboard` and `enroll` run with; both are for a test.
+/// [openClient] opens an approving command's client, [settings] may replace
+/// the settings `onboard` and `enroll` run with, and [stopSignals] stands for
+/// the interrupt and termination signals `conveyor` stops on; all three are
+/// for a test.
 Future<int> runAtActivate(
   List<String> arguments, {
   required String program,
   required String programVersion,
   ApproverClientOpener openClient = createAtClient,
   auth_cli.EnrollerSettings Function(auth_cli.EnrollerSettings)? settings,
+  Stream<ProcessSignal>? stopSignals,
 }) async {
+  _addConveyorCommand();
   _addKemsOption();
   final implicit = auth_cli.withImplicitOnboard(arguments);
   ArgResults? command;
@@ -70,11 +92,23 @@ Future<int> runAtActivate(
     command = null;
   }
   final String? name = command?.name;
+  if (name == conveyorCommand &&
+      command!.wasParsed(AuthCliArgs.argNameHelp)) {
+    auth_cli.aca.parser.commands[conveyorCommand]!.printAllCommandsUsage(
+      header: 'Usage: $conveyorCommand',
+      showSubCommandParams: true,
+    );
+    auth_cli.aca.sharedArgsParser.printAllCommandsUsage();
+    stderr.writeln('\n$conveyorUsage\n');
+    stderr.writeln(atActivateUsageNote);
+    return 0;
+  }
   if (command == null ||
       command.wasParsed(AuthCliArgs.argNameHelp) ||
       (name == 'onboard' && command.wasParsed(AuthCliArgs.argNameVersion)) ||
       !(name == 'onboard' ||
           name == 'enroll' ||
+          name == conveyorCommand ||
           _clientCommands.containsKey(name))) {
     final code = await auth_cli.main(
       withDefaultPosture(arguments, command),
@@ -107,26 +141,36 @@ Future<int> runAtActivate(
       return settings?.call(at) ?? at;
     }
 
+    Future<AtClient> open(PqPosture at, {required bool waitForPqStartup}) =>
+        openClient(
+          atSign: command![AuthCliArgs.argNameAtSign],
+          atKeysFilePath: command[AuthCliArgs.argNameAtKeys],
+          rootDomain: command[AuthCliArgs.argNameRootServer],
+          passPhrase: command[AuthCliArgs.argNamePassPhrase],
+          posture: at,
+          waitForPqStartup: waitForPqStartup,
+          maxConnectAttempts: AuthCliArgs.maxConnectAttemptsIn(command),
+          appName: program,
+          appVersion: programVersion,
+        );
+
     switch (name) {
       case 'onboard':
         await _onboard(command, enrollerSettings);
       case 'enroll':
         await _enroll(command, enrollerSettings);
+      case conveyorCommand:
+        return await _conveyor(
+          command,
+          posture,
+          open,
+          stopSignals ?? _interruptOrTermination(),
+        );
       default:
         final (run, waitsForStartUp) = _clientCommands[name]!;
         await run(
           command,
-          await openClient(
-            atSign: command[AuthCliArgs.argNameAtSign],
-            atKeysFilePath: command[AuthCliArgs.argNameAtKeys],
-            rootDomain: command[AuthCliArgs.argNameRootServer],
-            passPhrase: command[AuthCliArgs.argNamePassPhrase],
-            posture: posture,
-            waitForPqStartup: waitsForStartUp,
-            maxConnectAttempts: AuthCliArgs.maxConnectAttemptsIn(command),
-            appName: program,
-            appVersion: programVersion,
-          ),
+          await open(posture, waitForPqStartup: waitsForStartUp),
         );
     }
   } on ArgumentError catch (e) {
@@ -173,6 +217,271 @@ void _addKemsOption() {
   addKemsOption(shared);
   for (final parser in auth_cli.aca.parser.commands.values) {
     addKemsOption(parser, hide: true);
+  }
+}
+
+/// Adds [conveyorCommand] to at_client_cli's parser, taking the arguments
+/// every command shares.
+void _addConveyorCommand() {
+  final parser = auth_cli.aca.parser;
+  if (parser.commands.containsKey(conveyorCommand)) return;
+  parser.addCommand(
+    conveyorCommand,
+    auth_cli.aca.createSharedArgParser(hide: true),
+  );
+}
+
+/// Interrupt signals, and termination signals where the platform has them.
+Stream<ProcessSignal> _interruptOrTermination() {
+  final List<StreamSubscription<ProcessSignal>> watching = [];
+  late final StreamController<ProcessSignal> signals;
+  signals = StreamController<ProcessSignal>(
+    onListen: () {
+      for (final signal in [
+        ProcessSignal.sigint,
+        if (!Platform.isWindows) ProcessSignal.sigterm,
+      ]) {
+        watching.add(signal.watch().listen(signals.add));
+      }
+    },
+    onCancel: () => Future.wait([for (final w in watching) w.cancel()]),
+  );
+  return signals.stream;
+}
+
+/// The name nskey privates go by in a secret store and in a request for them.
+const String _nskeySecretPrefix = '__nskey.';
+
+/// Runs `conveyor` on [command]'s keyfile, opened by [open] at [posture], until
+/// [stopSignals] gives a signal, and answers its exit code.
+///
+/// It refuses, publishing nothing, unless the keyfile's enrollment may read
+/// and write [clientPostQuantumNamespaces]. Otherwise it makes sure the
+/// Atsign publishes a key in each, asks the Atsign's other enrollments every
+/// [conveyorAskInterval] for a private half its keyfile does not hold, and
+/// says on stdout what it minted, holds and waits for, when it is ready, and
+/// each request it answers.
+Future<int> _conveyor(
+  ArgResults command,
+  PqPosture posture,
+  Future<AtClient> Function(PqPosture at, {required bool waitForPqStartup})
+  open,
+  Stream<ProcessSignal> stopSignals,
+) async {
+  if (command.wasParsed(AuthCliArgs.argNamePosture) &&
+      command[AuthCliArgs.argNamePosture] != _defaultPostureName) {
+    throw ArgumentError(
+      '--${AuthCliArgs.argNamePosture}: the conveyor runs at'
+      ' $_defaultPostureName only',
+    );
+  }
+  final IOSink out = stdout;
+  final String atSign = AtUtils.fixAtSign(command[AuthCliArgs.argNameAtSign]);
+  final stopped = Completer<void>();
+  final signals = stopSignals.listen((_) {
+    if (!stopped.isCompleted) stopped.complete();
+  });
+  try {
+    final grants = await _grantsOf(command, atSign, open);
+    if (!clientPostQuantumNamespaces.every(
+      (namespace) => _readsAndWrites(grants, namespace, atSign),
+    )) {
+      stderr.writeln(
+        'The conveyor needs read-write access to'
+        ' ${clientPostQuantumNamespaces.map((n) => '"$n"').join(' and ')};'
+        ' this keyfile\'s enrollment has'
+        ' ${grants.entries.map((g) => '${g.key}:${g.value}').join(', ')}',
+      );
+      return 1;
+    }
+
+    final DateTime startedAt = DateTime.now().toUtc();
+    final AtClient client = await open(posture, waitForPqStartup: false);
+    try {
+      if (client is! AtClientImpl || client.pqBootstrap == null) {
+        throw StateError('the conveyor\'s client has no post-quantum start-up');
+      }
+      final sharing = client.pqBootstrap!.sharing;
+      sharing.answerSecretRequests = (request, requester) {
+        final Object? want = request.payload['want'];
+        final Object? prefix = request.payload['namePrefix'];
+        final asked = sharing.secretStore
+            .listSecrets(
+              namespace: request.appNamespace,
+              namePrefix: prefix is String ? prefix : null,
+            )
+            .where(
+              (secret) =>
+                  secret.name.startsWith(_nskeySecretPrefix) &&
+                  (want is! List || want.contains(secret.name)),
+            );
+        if (asked.isNotEmpty) {
+          out.writeln(
+            'Answering enrollment ${request.fromEnrollmentId}: sending it the'
+            ' private half of $atSign\'s key at "${request.appNamespace}"',
+          );
+        }
+        return true;
+      };
+      await auth_cli.awaitStartupTail(client);
+      // NOTE: at_client folds a notification's namespace into this one, and
+      // an enrollment granted only "sshnp" and "sshrvd" is sent nothing
+      // notified in "at_activate".
+      client.getPreferences()!.namespace = null;
+
+      final Set<String> waiting = {};
+      for (final namespace in clientPostQuantumNamespaces) {
+        final result = await client.ensureReachable(namespace);
+        if (!result.isReachable) {
+          stderr.writeln(
+            'The conveyor could not publish $atSign\'s post-quantum key at'
+            ' "$namespace" (${result.outcome.name}'
+            '${result.error == null ? '' : ': ${result.error}'})',
+          );
+          return 1;
+        }
+        if (!result.holdsPrivate) {
+          waiting.add(namespace);
+          out.writeln(
+            'Waiting for "$namespace": this keyfile does not hold the private'
+            ' half of $atSign\'s key there; run any NoPorts v6 client on the'
+            ' keyfile that first ran v6',
+          );
+        } else if (result.outcome == AtReachability.published ||
+            await _publishedSince(client, atSign, namespace, startedAt)) {
+          out.writeln('Minted $atSign\'s post-quantum key at "$namespace"');
+        } else {
+          out.writeln(
+            'This keyfile holds the private half of $atSign\'s post-quantum'
+            ' key at "$namespace"',
+          );
+        }
+      }
+      if (stopped.isCompleted || !await _untilHeld(client, waiting, stopped)) {
+        return 0;
+      }
+
+      out.writeln(
+        'Ready: other keyfiles of $atSign can now start NoPorts v6; keep this'
+        ' running until each has run v6 once, then press Ctrl-C',
+      );
+      await stopped.future;
+      return 0;
+    } finally {
+      await client.stop();
+    }
+  } finally {
+    await signals.cancel();
+  }
+}
+
+/// The grants of the enrollment [command]'s keyfile authenticates as: what
+/// the keyfile records, the primary keys' when it holds those, and otherwise
+/// the atServer's answer to a client [open] opens at the legacy posture,
+/// which publishes nothing.
+Future<Map<String, String>> _grantsOf(
+  ArgResults command,
+  String atSign,
+  Future<AtClient> Function(PqPosture at, {required bool waitForPqStartup})
+  open,
+) async {
+  final AtKeys keys = await CliKeys.fileFor(
+    atSign,
+    path: command[AuthCliArgs.argNameAtKeys],
+    passPhrase: command[AuthCliArgs.argNamePassPhrase],
+  ).read(atSign);
+  final String enrollmentId = keys.enrollmentToAuthenticateAs();
+  if (enrollmentId == EnrollmentConstants.primaryEnrollmentId) {
+    return const {
+      EnrollmentConstants.allNamespaces: 'rw',
+      EnrollmentConstants.enrollManageNamespace: 'rw',
+    };
+  }
+  final recorded = keys.enrollmentInfo(enrollmentId)?.namespaces;
+  if (recorded != null) return recorded;
+  final AtClient client = await open(PqPosture.legacy, waitForPqStartup: false);
+  try {
+    return (await client.ownGrants()).namespaces;
+  } finally {
+    await client.stop();
+    auth_cli.deleteStorage();
+  }
+}
+
+/// Whether [grants] let their holder read and write [namespace] of [atSign].
+bool _readsAndWrites(
+  Map<String, String> grants,
+  String namespace,
+  String atSign,
+) {
+  final access = grantCovering(grants, 'conveyor.$namespace$atSign')?.access;
+  return access != null && access.contains('r') && access.contains('w');
+}
+
+/// Whether the key [atSign] publishes at [namespace] was minted at or after
+/// [since], as one this client's own start-up minted is.
+Future<bool> _publishedSince(
+  AtClientImpl client,
+  String atSign,
+  String namespace,
+  DateTime since,
+) async {
+  final published = await client.pqBootstrap!.ring.publishedAdvertisement(
+    atSign,
+    namespace,
+  );
+  return published != null && !published.createdAt.isBefore(since);
+}
+
+/// Waits until [client]'s keyfile holds the private half of the key at each
+/// of [waiting], asking the Atsign's other enrollments for it now and every
+/// [conveyorAskInterval]; false when [stopped] completes first.
+Future<bool> _untilHeld(
+  AtClientImpl client,
+  Set<String> waiting,
+  Completer<void> stopped,
+) async {
+  final bootstrap = client.pqBootstrap!;
+  var wake = Completer<void>();
+  void wakeUp() {
+    if (!wake.isCompleted) wake.complete();
+  }
+
+  final filed = bootstrap.filing?.privatesFiled.listen((_) => wakeUp());
+  try {
+    DateTime askAt = DateTime.now();
+    while (waiting.isNotEmpty) {
+      if (!DateTime.now().isBefore(askAt)) {
+        for (final namespace in waiting) {
+          try {
+            await bootstrap.sharing.requestSecretsFromNamespace(
+              namespace,
+              namePrefix: _nskeySecretPrefix,
+            );
+          } catch (e) {
+            stderr.writeln(
+              'Could not ask for the private half of the key at'
+              ' "$namespace"; asking again in'
+              ' ${conveyorAskInterval.inSeconds} seconds: $e',
+            );
+          }
+        }
+        askAt = DateTime.now().add(conveyorAskInterval);
+      }
+      final timer = Timer(askAt.difference(DateTime.now()), wakeUp);
+      await Future.any([wake.future, stopped.future]);
+      timer.cancel();
+      if (stopped.isCompleted) return false;
+      wake = Completer<void>();
+      for (final namespace in [...waiting]) {
+        if ((await client.ensureReachable(namespace)).holdsPrivate) {
+          waiting.remove(namespace);
+        }
+      }
+    }
+    return true;
+  } finally {
+    await filed?.cancel();
   }
 }
 
