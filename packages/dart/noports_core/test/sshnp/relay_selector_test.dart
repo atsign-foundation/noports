@@ -7,6 +7,8 @@ import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/relay_selector.dart';
+import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
+    show SshnpError;
 import 'package:noports_core/srvd.dart';
 import 'package:test/test.dart';
 
@@ -651,6 +653,50 @@ void main() {
 
         final result = await rs.fetchDeviceLatencies(rvServers);
         expect(result, expected);
+      });
+
+      test(
+          '14. Without the flag, a v6 client stops at once on a v5 daemon and'
+          ' says how to reach it: its relay latency ask', () async {
+        when(
+          () => mockNotificationService.notify(
+            any(),
+            checkForFinalDeliveryStatus: any(
+              named: 'checkForFinalDeliveryStatus',
+            ),
+            waitForFinalDeliveryStatus: any(
+              named: 'waitForFinalDeliveryStatus',
+            ),
+            onSuccess: any(named: 'onSuccess'),
+            onError: any(named: 'onError'),
+          ),
+        ).thenAnswer(
+          (_) async => NotificationResult()
+            ..atClientException = NamespaceKeyUnavailableException(
+              sshnpdAtSign,
+              '$device.sshnp',
+            ),
+        );
+
+        await expectLater(
+          rs
+              .fetchDeviceLatencies(
+                rvServers,
+                timeout: const Duration(minutes: 1),
+              )
+              .timeout(const Duration(seconds: 5)),
+          throwsA(
+            isA<SshnpError>().having(
+              (e) => '$e',
+              'says',
+              'Device "$device" on $sshnpdAtSign has no post-quantum key, so'
+                  ' nothing was sent to it; --allow-legacy-encryption allows'
+                  ' the session, sending with the encryption earlier releases'
+                  ' use',
+            ),
+          ),
+          reason: 'it does not wait for an answer',
+        );
       });
 
       test('throws TimeoutException when device never responds', () {
