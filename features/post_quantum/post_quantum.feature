@@ -39,9 +39,10 @@ Feature: NoPorts programs use post-quantum encryption
   flag send legacy. With the flag, a peer can make the answers to its own
   requests legacy, which it can already read; and whoever can remove a
   device key from @d's atServer can make clients send legacy to that
-  device, and already holds @d's atServer. Another device on @d cannot
-  publish a key at "pump.sshnp": its enrollment may not write there, which
-  the atServer enforces.
+  device, and already holds @d's atServer. An enrollment on @d whose
+  access does not cover "pump.sshnp" cannot publish, replace or delete @d's
+  key there: the atServer refuses the write. A wide enrollment on @d can,
+  as it can already read and write every device's keys.
 
   # Options
 
