@@ -46,7 +46,7 @@ class FakeLockStore {
 /// An srvd whose port pairs come from nowhere and whose every atSign has an
 /// atServer, recording the notifications it sends.
 class _Relay extends SrvdImpl {
-  _Relay({required super.atClient})
+  _Relay({required super.atClient, super.bind443 = false, this.onListen443})
     : super(
         atSign: '@relay'.toAtsign(),
         homeDirectory: Directory.current.path,
@@ -55,12 +55,24 @@ class _Relay extends SrvdImpl {
         ipAddress: '127.0.0.1',
         logTraffic: false,
         verbose: false,
-        bind443: false,
         localBindPort443: 0,
         signingKeyCheckInterval: Duration.zero,
       );
 
   final ReceivePort portPair = ReceivePort();
+
+  /// Called each time this relay starts its port-443 listener.
+  final void Function()? onListen443;
+
+  @override
+  Future<(PortPair, Isolate, SendPort)> spawnNewSinglePortIsolate(
+    String address,
+    bool useTLS,
+    int bindPort,
+  ) async {
+    onListen443?.call();
+    return ((443, 443), Isolate.current, portPair.sendPort);
+  }
 
   @override
   Future<(PortPair, Isolate, SendPort)> spawnNewPortPairIsolate(
@@ -81,12 +93,15 @@ void main() {
   late List<String> subscribed;
   late int grantsReads;
   int? grantsReadsWhenSubscribed;
+  late List<int> grantsReadsWhenListening443;
 
   /// A relay, not started, whose atClient authenticates as enrollment `e1`
   /// holding [grants], or on its Atsign's primary keys when [grants] is
   /// null; [readGrants], when given, answers each read of its enrollment
-  /// record instead. Its session locks go to [locks].
+  /// record instead. Its session locks go to [locks]. With [bind443] it
+  /// starts a port-443 listener when it starts.
   _Relay unstarted({
+    bool bind443 = false,
     Map<String, dynamic>? grants = const {
       'sshrvd': 'rw',
       'relays.sshnp': 'rw',
@@ -137,7 +152,12 @@ void main() {
       return NotificationResult()
         ..notificationStatusEnum = NotificationStatusEnum.delivered;
     });
-    final srvd = _Relay(atClient: atClient);
+    grantsReadsWhenListening443 = [];
+    final srvd = _Relay(
+      atClient: atClient,
+      bind443: bind443,
+      onListen443: () => grantsReadsWhenListening443.add(grantsReads),
+    );
     addTearDown(srvd.portPair.close);
     addTearDown(srvd.stop);
     return srvd;
@@ -507,7 +527,7 @@ void main() {
           in failures.entries) {
         fakeAsync((async) {
           subscribed = [];
-          final srvd = unstarted(readGrants: read);
+          final srvd = unstarted(readGrants: read, bind443: true);
           Object? failure;
           srvd.init().then((_) {}, onError: (Object e) {
             failure = e;
@@ -535,12 +555,23 @@ void main() {
           async.flushMicrotasks();
           expect(running, isStateError, reason: '$way: run refuses');
           expect(subscribed, isEmpty, reason: '$way: it serves nothing');
+          expect(grantsReadsWhenListening443, isEmpty,
+              reason: '$way: it starts no port-443 listener');
           expect(async.pendingTimers, isEmpty,
               reason: '$way: it starts no timer');
           expect(grantsReads, isPositive, reason: way);
         });
         grantsReads = 0;
       }
+    });
+
+    test('a relay starts its port-443 listener once it has learnt them',
+        () async {
+      final srvd = unstarted(bind443: true);
+
+      await srvd.init();
+
+      expect(grantsReadsWhenListening443, [1]);
     });
 
     test('a relay stopped while it learns them never serves', () async {
