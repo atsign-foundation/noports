@@ -25,13 +25,20 @@ class FakeAtServer {
   /// Every connection opened so far, oldest first.
   final List<FakeConnection> connections = [];
 
-  /// The atSign called [atSign], created with an approved first enrollment.
-  FakeAtSign addAtSign(String atSign) {
+  /// The atSign called [atSign], created with an approved first enrollment,
+  /// or, with a [cramSecret], not yet activated: no public key and no
+  /// enrollment until a client activates it with that secret.
+  FakeAtSign addAtSign(String atSign, {String? cramSecret}) {
     final name = atSign.toAtsign();
     if (_atSigns.containsKey(name)) {
       throw StateError('$name is already served by this FakeAtServer');
     }
-    return _atSigns[name] = FakeAtSign._(this, name, _atSigns.length + 1);
+    return _atSigns[name] = FakeAtSign._(
+      this,
+      name,
+      _atSigns.length + 1,
+      cramSecret: cramSecret,
+    );
   }
 
   /// The atSign called [atSign], which must have been added.
@@ -91,7 +98,8 @@ class FakeAtServer {
 /// One atSign this [FakeAtServer] serves: its key store, enrollments and
 /// notifications.
 class FakeAtSign {
-  FakeAtSign._(this.server, this.atSign, this.port) {
+  FakeAtSign._(this.server, this.atSign, this.port, {this.cramSecret}) {
+    if (cramSecret != null) return;
     _store('public:publickey$atSign',
         FakeRecord(encryptionKeyPair.atPublicKey.publicKey, _newMetadata()));
     firstEnrollment = enroll(
@@ -100,6 +108,10 @@ class FakeAtSign {
       namespaces: const {'__manage': 'rw', '*': 'rw'},
     );
   }
+
+  /// The secret a client activating this atSign presents; null for one that
+  /// is already activated.
+  final String? cramSecret;
 
   final FakeAtServer server;
   final String atSign;
@@ -144,8 +156,16 @@ class FakeAtSign {
   /// request in atProtocol, while still answering lookups.
   bool predatesHttp = false;
 
-  /// The approved enrollment every atSign starts with, granted everything.
+  /// The approved enrollment every atSign starts with, granted everything,
+  /// or the one its activation made.
   late final FakeEnrollment firstEnrollment;
+
+  /// The passcodes an enrollment request may present.
+  final Set<String> passcodes = {};
+
+  /// Called with each enrollment request filed with a passcode, and awaited
+  /// before the request is answered, as a manager deciding at once would.
+  Future<void> Function(FakeEnrollment request)? onEnrollmentRequest;
 
   /// When set, this atSign's atServer answers each `enroll:fetch` only
   /// after its `delay`, and then with its `error` as an AT0011 error, or,
@@ -263,6 +283,7 @@ class FakeEnrollment {
     this.signingAlgo = 'rsa2048',
     this.retrofitPredecessor,
     this.metadata,
+    this.encryptedApkamSymmetricKey,
     RsaKeyPair? apkamKeyPair,
   }) : _apkamKeyPair = apkamKeyPair;
 
@@ -280,6 +301,17 @@ class FakeEnrollment {
   final FakeEnrollment? retrofitPredecessor;
 
   Map<String, dynamic>? metadata;
+
+  /// The symmetric key a legacy request wrapped to the atSign's encryption
+  /// public key; null for one that advertised a key package instead.
+  final String? encryptedApkamSymmetricKey;
+
+  /// The `enroll:request` body, kept until the request is approved.
+  Map<String, dynamic>? _request;
+
+  /// What `enroll:approve` encrypted for this enrollment, by `keys:get` name.
+  final Map<String, Map<String, String?>> _approvedKeys = {};
+
   String status = 'approved';
   DateTime? revokedAt;
   DateTime? predecessorSettledAt;
@@ -368,7 +400,7 @@ extension on FakeEnrollment {
   Map<String, dynamic> _record() => {
         ..._roster(),
         'apkamPublicKey': apkamPublicKey,
-        'encryptedAPKAMSymmetricKey': null,
+        'encryptedAPKAMSymmetricKey': encryptedApkamSymmetricKey,
         if (metadata != null) 'metadata': metadata,
       };
 }
@@ -448,6 +480,9 @@ class FakeConnection {
   /// The enrollment this connection authenticated as, once it has.
   FakeEnrollment? enrollment;
 
+  /// Whether this connection logged in with the atSign's CRAM secret.
+  bool _cram = false;
+
   String? _challenge;
   RegExp? _monitorRegex;
   final StringBuffer _pending = StringBuffer();
@@ -499,8 +534,18 @@ class FakeConnection {
     if (_match(VerbSyntax.noOp, command) case final p?) return _noop(p);
     if (_match(VerbSyntax.info, command) != null) return _info();
     if (!isAuthenticated) {
+      if (_cramCommand.firstMatch(command) case final m?) return _cramIn(m[1]!);
+      if (_match(VerbSyntax.enroll, command) case final p?
+          when p['operation'] == 'request') {
+        final Map<String, dynamic> body = jsonDecode(p['enrollParams'] ?? '{}');
+        return _cram ? _enrollActivation(body) : _enrollPasscodeRequest(body);
+      }
+      if (_match(VerbSyntax.lookup, command) case final p?) {
+        return _publicLookup(p);
+      }
       throw _VerbError('AT0401', 'Command cannot be executed without auth');
     }
+    if (_keysGet.firstMatch(command) case final m?) return _keysGetOwn(m[1]!);
     if (_match(VerbSyntax.llookup, command) case final p?) {
       return _llookup(command, p);
     }
@@ -1013,6 +1058,10 @@ class FakeConnection {
             {'lastRevokedAt': revoked.lastOrNull?.toIso8601String()}));
       case 'link':
         return _enrollLink(body);
+      case 'approve':
+        return _enrollDecide(body, approve: true);
+      case 'deny':
+        return _enrollDecide(body, approve: false);
     }
     atSign.server.unhandled.add(command);
     throw _VerbError('AT0003', 'fake atServer has no handler for: $command');
@@ -1199,6 +1248,141 @@ class FakeConnection {
     if (value == null) return;
     atSign._store('public:_apsk.${e.id}.a.__e${atSign.atSign}',
         FakeRecord(value, atSign._newMetadata()));
+  }
+
+  static final RegExp _cramCommand = RegExp(r'^cram:(.+)$');
+
+  /// `cram:`, the digest of the atSign's CRAM secret and this connection's
+  /// challenge.
+  void _cramIn(String digest) {
+    final secret = atSign.cramSecret;
+    final challenge = _challenge;
+    _challenge = null;
+    if (secret == null ||
+        challenge == null ||
+        SHA512HashingAlgo().hash(utf8.encode('$secret$challenge')) != digest) {
+      throw _VerbError('AT0401', 'Exception: cram authentication failed');
+    }
+    _cram = true;
+    _data('success');
+  }
+
+  /// The enrollment an activation sends on its CRAM connection, approved at
+  /// once as the atSign's first and granted `__manage` and every namespace
+  /// on top of any it names, as an atServer grants it.
+  void _enrollActivation(Map<String, dynamic> body) {
+    final apkamPublicKey = body['apkamPublicKey'] as String?;
+    if (apkamPublicKey == null) {
+      throw _VerbError('AT0022', 'apkamPublicKey is mandatory');
+    }
+    final namespaces = {
+      ...?(body['namespaces'] as Map?)?.cast<String, String>(),
+      '__manage': 'rw',
+      '*': 'rw',
+    };
+    final first = FakeEnrollment._(
+      atSign,
+      Uuid().v4(),
+      appName: body['appName'] ?? '',
+      deviceName: body['deviceName'] ?? '',
+      namespaces: namespaces,
+      apkamPublicKey: apkamPublicKey,
+      signingAlgo: body['signingAlgo'] ?? 'rsa2048',
+      metadata: body['metadata'],
+    );
+    atSign
+      ..enrollments[first.id] = first
+      ..firstEnrollment = first;
+    _publishApsk(first, body);
+    _data(jsonEncode({'enrollmentId': first.id, 'status': 'approved'}));
+  }
+
+  /// An enrollment request presenting a passcode on a connection that has
+  /// not authenticated, filed as pending.
+  Future<void> _enrollPasscodeRequest(Map<String, dynamic> body) async {
+    if (!atSign.passcodes.contains(body['otp'])) {
+      throw _VerbError('AT0011', 'invalid otp');
+    }
+    final apkamPublicKey = body['apkamPublicKey'] as String?;
+    final namespaces = (body['namespaces'] as Map?)?.cast<String, String>();
+    if (body['appName'] == null ||
+        body['deviceName'] == null ||
+        apkamPublicKey == null ||
+        namespaces == null ||
+        namespaces.isEmpty) {
+      throw _VerbError('AT0022',
+          'appName, deviceName, namespaces and apkamPublicKey are mandatory');
+    }
+    final request = FakeEnrollment._(
+      atSign,
+      Uuid().v4(),
+      appName: body['appName'],
+      deviceName: body['deviceName'],
+      namespaces: namespaces,
+      apkamPublicKey: apkamPublicKey,
+      signingAlgo: body['signingAlgo'] ?? 'rsa2048',
+      metadata: body['metadata'],
+      encryptedApkamSymmetricKey: body['encryptedAPKAMSymmetricKey'],
+    )
+      ..status = 'pending'
+      .._request = body;
+    atSign.enrollments[request.id] = request;
+    await atSign.onEnrollmentRequest?.call(request);
+    _data(jsonEncode({'enrollmentId': request.id, 'status': 'pending'}));
+  }
+
+  /// A pending enrollment approved, storing the keys the approver encrypted
+  /// for it and publishing its `_apsk`, or denied.
+  void _enrollDecide(Map<String, dynamic> body, {required bool approve}) {
+    final id = (body['enrollmentId'] as String?)?.trim().toLowerCase();
+    final target = atSign.enrollments[id];
+    if (target == null || target.status != 'pending') {
+      throw _VerbError('AT0011', 'Enrollment $id is not pending');
+    }
+    if (!_mayApprove(enrollment!, target)) {
+      throw _VerbError('AT0009', 'Enrollment ${enrollment!.id} may not decide $id');
+    }
+    if (!approve) {
+      target.status = 'denied';
+      return _data(jsonEncode({'enrollmentId': target.id, 'status': 'denied'}));
+    }
+    target._approvedKeys
+      ..['default_enc_private_key'] = {
+        'value': body['encryptedDefaultEncryptionPrivateKey'],
+        'iv': body[AtConstants.apkamEncryptionPrivateKeyIV],
+      }
+      ..['default_self_enc_key'] = {
+        'value': body[AtConstants.apkamEncryptedDefaultSelfEncryptionKey],
+        'iv': body[AtConstants.apkamSelfEncryptionKeyIV],
+      };
+    target.status = 'approved';
+    _publishApsk(target, target._request ?? const {});
+    _data(jsonEncode({'enrollmentId': target.id, 'status': 'approved'}));
+  }
+
+  static final RegExp _keysGet = RegExp(
+      r'^keys:get:keyName:[^.]+\.(default_enc_private_key|default_self_enc_key)'
+      r'\.__manage@');
+
+  /// `keys:get` for one of the keys an approval encrypted for this
+  /// connection's own enrollment.
+  void _keysGetOwn(String name) {
+    final value = enrollment!._approvedKeys[name];
+    if (value == null) {
+      throw _VerbError('AT0015', 'key not found : $name');
+    }
+    _data(jsonEncode(value));
+  }
+
+  /// An unauthenticated `lookup`, which an atServer answers for this atSign's
+  /// public records alone.
+  void _publicLookup(Map<String, String?> params) {
+    final owner = '@${params['atSign']}'.toAtsign();
+    final key = 'public:${params['atKey']}$owner'.toLowerCase();
+    if (owner != atSign.atSign) {
+      throw _VerbError('AT0401', 'Command cannot be executed without auth');
+    }
+    _answerLookup(params['operation'], key, atSign.recordAt(key));
   }
 
   void _enrollUpdate(String command, Map<String, dynamic> body) {
