@@ -98,4 +98,16 @@ void main() {
       ' created', () async {
     await failsToStart('client', 'Error: the keys file could not be loaded');
   });
+
+  test(
+      'srvd deletes its per-session storage when creating its atClient'
+      ' throws an ArgumentError', () async {
+    await failsToStart('argument', 'Using local storage directory');
+  });
+
+  test(
+      'srvd deletes its per-session storage when creating its atClient'
+      ' throws any other exception', () async {
+    await failsToStart('other', 'Error: FormatException: the keys file is not');
+  });
 }
