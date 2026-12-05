@@ -233,11 +233,12 @@ Future<void> completePostQuantumStartUp(
       );
     }
     if (!result.holdsPrivate) {
+      final String atSign = atClient.getCurrentAtSign()!;
       logger.warning(
-        'This $program\'s post-quantum key at "$namespace" is'
-        ' published, but this enrollment does not yet hold its private'
-        ' half, so it cannot open what peers seal there until another'
-        ' enrollment of its Atsign conveys it',
+        '$atSign publishes a post-quantum key at "$namespace" whose private'
+        ' half this $program\'s keyfile does not hold, so this $program'
+        ' cannot open what peers seal there until a program on a keyfile of'
+        ' $atSign that holds the key has run; see the v6 upgrade guide',
       );
     }
   }
