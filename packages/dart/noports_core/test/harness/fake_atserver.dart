@@ -135,6 +135,11 @@ class FakeAtSign {
   /// error, as when the reply to a sent notification is lost.
   bool Function(String key)? deliverThenFail;
 
+  /// When it gives a future for a command, this atSign's atServer handles
+  /// that command, and every later one on its connection, only once the
+  /// future completes, as a hung atServer does.
+  Future<void>? Function(String command)? holdCommand;
+
   /// Whether this atSign's atServer predates HTTP GET, answering an HTTP
   /// request in atProtocol, while still answering lookups.
   bool predatesHttp = false;
@@ -469,6 +474,11 @@ class FakeConnection {
   Future<void> _handle(String command) async {
     if (isClosed) return;
     commands.add(command);
+    final Future<void>? hold = atSign.holdCommand?.call(command);
+    if (hold != null) {
+      await hold;
+      if (isClosed) return;
+    }
     final enrollment = this.enrollment;
     if (enrollment != null && enrollment.status != 'approved') {
       _close();
@@ -507,6 +517,7 @@ class FakeConnection {
     if (_match(VerbSyntax.enroll, command) case final p?) {
       return _enroll(command, p);
     }
+    if (_match(VerbSyntax.batch, command) case final p?) return _batch(p);
     atSign.server.unhandled.add(command);
     throw _VerbError('AT0003', 'fake atServer has no handler for: $command');
   }
@@ -583,11 +594,7 @@ class FakeConnection {
   void _settlePredecessor(FakeEnrollment enrollment) {
     final predecessor = enrollment.retrofitPredecessor;
     if (predecessor == null || enrollment.predecessorSettledAt != null) return;
-    if (!predecessor._isRoot) {
-      atSign.server.unhandled.add('superseding ${predecessor.id}');
-      throw _VerbError('AT0003',
-          'fake atServer does not model superseding a non-root predecessor');
-    }
+    if (!predecessor._isRoot) predecessor.revoke();
     enrollment.predecessorSettledAt = DateTime.now().toUtc();
   }
 
@@ -1366,7 +1373,43 @@ class FakeConnection {
 
   void _close() => _socket.destroy();
 
-  void _data(String value) => _socket.serverSends('data:$value\n$_prompt');
+  void _data(String value) {
+    if (_batching) {
+      _batched = value;
+      return;
+    }
+    _socket.serverSends('data:$value\n$_prompt');
+  }
+
+  bool _batching = false;
+  String? _batched;
+
+  /// `batch`, as an atServer answers it: one entry per listed command, by id,
+  /// holding its data or its error. Only `plookup` is answered here.
+  void _batch(Map<String, String?> params) {
+    final answers = [];
+    for (final request in jsonDecode(params['json']!) as List) {
+      final String command = request['command'];
+      Map<String, Object?> response;
+      final p = _match(VerbSyntax.plookup, command);
+      if (p == null) {
+        atSign.server.unhandled.add(command);
+        response = {'error_code': 'AT0003', 'error_message': command};
+      } else {
+        _batching = true;
+        try {
+          _plookup(p);
+          response = {'data': _batched};
+        } on _VerbError catch (e) {
+          response = {'error_code': e.code, 'error_message': e.description};
+        } finally {
+          _batching = false;
+        }
+      }
+      answers.add({'id': request['id'], 'response': response});
+    }
+    _data(jsonEncode(answers));
+  }
 
   void _error(String code, String description) => _socket.serverSends(
         'error:${jsonEncode({
