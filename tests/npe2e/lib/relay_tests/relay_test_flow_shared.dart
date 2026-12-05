@@ -475,11 +475,13 @@ int outerRetriesFor(RelayCell cell, int maxRetries) =>
   ],
 );
 
-/// Runs each of [cells] as one test, numbering them so their logs stay apart.
+/// Runs each of [cells] as one test, numbering them from [firstCellNumber]
+/// so their logs stay apart.
 List<Future<RelayTestResult> Function()> runRelayCells({
   required RelayTestsContext context,
   required NptRelayEnvironment environment,
   required List<RelayCell> cells,
+  int firstCellNumber = 1,
 }) {
   return [
     for (final (int index, RelayCell cell) in cells.indexed)
@@ -487,10 +489,32 @@ List<Future<RelayTestResult> Function()> runRelayCells({
         context: context,
         environment: environment,
         cell: cell,
-        cellNumber: index + 1,
+        cellNumber: firstCellNumber + index,
       ),
   ];
 }
+
+/// Starts a branch relay on normal ports as [relayAtsign] with the keyfile
+/// [keys], its container and logs named by [kind].
+Future<RelayInstanceCase> startBranchRelay({
+  required RelayTestsContext context,
+  required NptRelayEnvironment environment,
+  required String relayAtsign,
+  required File keys,
+  required String kind,
+}) => _startRelayInstanceCase(
+  context: context,
+  testLogger: RelayTestLogger(
+    logsDirectory: context.logsDirectory,
+    testName: nptRelayTestName,
+  ),
+  relayVersion: NoPortsVersion(language: Language.dart, version: 'current'),
+  relayAtsign: relayAtsign,
+  relayOnly443: false,
+  networkName: environment.networkName,
+  keys: keys,
+  kind: kind,
+);
 
 bool _hasCurrentVersion(
   NoPortsVersion clientVersion,
@@ -561,9 +585,11 @@ Future<RelayInstanceCase> _startRelayInstanceCase({
   required String relayAtsign,
   required bool relayOnly443,
   required String networkName,
+  File? keys,
+  String? kind,
 }) async {
   final String metadata = sanitizeForDockerName(
-    'self_${relayOnly443 ? '443' : 'normal'}'
+    'self_${kind ?? (relayOnly443 ? '443' : 'normal')}'
     '_r_${relayVersion.language.name}_${relayVersion.version}',
     maxLength: 48,
   );
@@ -580,6 +606,7 @@ Future<RelayInstanceCase> _startRelayInstanceCase({
     networkName: networkName,
     relayAlias: relayAlias,
     metadata: metadata,
+    keys: keys,
   );
   await waitForLogMessage(relay, 'monitor started');
   return RelayInstanceCase(
@@ -1046,12 +1073,13 @@ Future<DockerInstance> _startSelfRelay({
   required String networkName,
   required String relayAlias,
   required String metadata,
+  File? keys,
 }) async {
   final bool production = relayVersion == productionRelayVersion;
   final DockerImage dockerImage = production
       ? context.productionRelayImage
       : _dockerImageForVersion(context: context, version: relayVersion);
-  final File relayApkamKeysFile = context.apkamKeys[relayAtsign]!;
+  final File relayApkamKeysFile = keys ?? context.apkamKeys[relayAtsign]!;
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(relayApkamKeysFile.path)}';
   // NOTE the image atsigncompany/srvd:latest names has srvd as its

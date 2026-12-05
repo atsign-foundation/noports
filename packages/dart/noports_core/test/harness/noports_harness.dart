@@ -53,11 +53,18 @@ class NoPortsHarness {
 
   final List<AtClient> _clients = [];
   final List<FakeHttpSurface> _surfaces = [];
-  SshnpdImpl? daemon;
+  final List<SshnpdImpl> _daemons = [];
   SrvdImpl? relay;
+
+  /// The last daemon started.
+  SshnpdImpl? get daemon => _daemons.lastOrNull;
 
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
+
+  /// A loopback port that accepts connections and closes them, standing in
+  /// for the relay's own listener when its latency is measured.
+  ServerSocket? relayListener;
 
   /// The public records the last daemon started has asked for over HTTP.
   late FakeHttpSurface daemonHttp;
@@ -112,7 +119,9 @@ class NoPortsHarness {
   /// Starts srvd on [atSign] as [enrollment] (by default its first),
   /// re-checking live sessions' signing keys every
   /// [signingKeyCheckInterval], and looking public records up over HTTP on
-  /// [relayHttp], each lookup giving up after [lookupTimeout].
+  /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
+  /// answer names [relayListener]'s port, so clients and daemons can measure
+  /// it.
   Future<SrvdImpl> startRelay({
     String atSign = relayAtSign,
     FakeEnrollment? enrollment,
@@ -130,6 +139,11 @@ class NoPortsHarness {
     );
     relayHttp = await server.serveHttp();
     _surfaces.add(relayHttp);
+    final listener = relayListener = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    listener.listen((socket) => socket.destroy());
     final relay = this.relay = SrvdImpl(
       atClient: atClient,
       atSign: atSign.toAtsign(),
@@ -143,7 +157,7 @@ class NoPortsHarness {
       localBindPort443: 443,
       signingKeyCheckInterval: signingKeyCheckInterval,
       publicLookup: lookupOn(relayHttp, atClient, timeout: lookupTimeout),
-    );
+    )..discoverPort = listener.port;
     await relay.init();
     await relay.run();
     return relay;
@@ -163,6 +177,7 @@ class NoPortsHarness {
   /// unless `SRV_INLINE` is set. It looks public records up over HTTP on
   /// [daemonHttp]. With [addSshPublicKeys] it adds the ssh public keys its
   /// clients send, with [sshPublicKeyPermissions]. It runs as [device].
+  /// [configure] is handed the daemon before it reads its grants.
   Future<SshnpdImpl> startDaemon({
     required List<String> permitOpen,
     String atSign = daemonAtSign,
@@ -181,6 +196,7 @@ class NoPortsHarness {
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     bool addSshPublicKeys = false,
     String sshPublicKeyPermissions = '',
+    void Function(SshnpdImpl daemon)? configure,
   }) async {
     final atClient = await openClient(
       atSign,
@@ -191,7 +207,7 @@ class NoPortsHarness {
     );
     daemonHttp = await server.serveHttp();
     _surfaces.add(daemonHttp);
-    final daemon = this.daemon = SshnpdImpl(
+    final daemon = SshnpdImpl(
       atClient: atClient,
       username: 'harness',
       homeDirectory: home.path,
@@ -214,17 +230,22 @@ class NoPortsHarness {
       inline: inline,
       publicLookup: lookupOn(daemonHttp, atClient),
     );
+    _daemons.add(daemon);
     (daemon.pingResponse['supportedFeatures'] as Map)[
         DaemonFeature.supportsRamEscr.name] = advertisesEscr;
     if (!advertisesEscr) daemon.pingResponse.remove('publicSigningKeyUri');
+    configure?.call(daemon);
     await daemon.init();
     await daemon.run();
     return daemon;
   }
 
   Future<void> _tearDown() async {
-    await daemon?.stop();
+    for (final daemon in _daemons.reversed) {
+      await daemon.stop();
+    }
     await relay?.stop();
+    await relayListener?.close();
     for (final surface in _surfaces) {
       await surface.close();
     }

@@ -37,7 +37,7 @@ int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *
  * tells the time.
  */
 typedef struct {
-  // Sends the NPAAuthCheckRequest req_id as policy_ask_atkey names it; 0 when sent
+  // Sends the NPAAuthCheckRequest req_id under the key the check asks as; 0 when sent
   int (*send)(void *ctx, int64_t req_id);
   // Waits at most timeout_ms for a notification; 0 when one came, its sender,
   // key and decrypted value staying valid until the next read
@@ -75,25 +75,25 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
                      sshnpd_policy_decision *decision);
 
 /**
- * @brief Log which names the daemon's policy asks and report use, and why.
- * No-op when no policy service is configured.
+ * @brief Log which names the daemon's policy asks and report use: the names
+ * every device shares, whatever its enrollment holds. No-op when no policy
+ * service is configured.
  */
 void policy_log_key_names(const sshnpd_params *params);
 
 /**
- * @brief Fill key, for the caller to free, with the key a policy check asks
- * as: 'request.<req_id>.auth_checks.__rpcs.<device>.sshnp' when
- * sshnpd_names_keys_for_device, else
- * 'request.<req_id>.auth_checks.__rpcs.sshnp'.
+ * @brief Fill key, for the caller to free, with the key the daemon's policy
+ * check asks as: 'request.<req_id>.auth_checks.__rpcs.sshnp', the name every
+ * device shares.
  *
  * @return int 0 on success
  */
 int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id);
 
 /**
- * @brief Fill key, for the caller to free, with the key the device reports to
- * the policy service as: 'report.<device>.devices.policy.sshnp' when
- * sshnpd_names_keys_for_device, else '<device>.devices.policy.sshnp'.
+ * @brief Fill key, for the caller to free, with the key the daemon reports to
+ * the policy service as: '<device>.devices.policy.sshnp', the name every
+ * device shares.
  *
  * @return int 0 on success
  */

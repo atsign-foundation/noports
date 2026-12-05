@@ -12,6 +12,7 @@ import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart';
 import 'package:noports_core/src/common/handle_server_events.dart';
+import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/common/types.dart' show RelayAuthMode;
 import 'package:noports_core/src/common/validation_utils.dart';
@@ -59,6 +60,11 @@ class SrvdImpl
   final bool bind443;
   @override
   final int localBindPort443;
+
+  /// The port this relay's discover answer names when set, in place of 443
+  /// with [bind443] and none without it.
+  @visibleForTesting
+  int? discoverPort;
 
   /// How often to re-check that the signing keys each live session's ESCR
   /// sockets were accepted with haven't been withdrawn; [Duration.zero] turns
@@ -126,7 +132,6 @@ class SrvdImpl
   LoopLagProbe? _loopLag;
 
   Timer? _signingKeyCheckTimer;
-  Timer? _servedNamespacesRetry;
   Timer? _reportedSigningKeyCheckTimer;
   final Set<String> _keysBeingChecked = {};
 
@@ -146,8 +151,8 @@ class SrvdImpl
   Map<String, SessionInfo> sessions = {};
 
   /// The relay namespaces this relay's enrollment lets it serve, which a
-  /// discover answer lists and outside which it handles no message;
-  /// [Srvd.namespace] alone until its grants are read.
+  /// discover answer lists and outside which it handles no message; [init]
+  /// sets them, and they stay for the whole run.
   @visibleForTesting
   List<String> servedNamespaces = const [Srvd.namespace];
 
@@ -285,6 +290,8 @@ class SrvdImpl
       throw StateError('Cannot init() - already initialized');
     }
 
+    servedNamespaces = await _learnServedNamespaces();
+
     if (bind443) {
       final r = await spawnNewSinglePortIsolate(
         ipAddress,
@@ -299,15 +306,6 @@ class SrvdImpl
     initialized = true;
   }
 
-  /// How long the relay waits, while its grants can't be read, before it
-  /// tries again.
-  @visibleForTesting
-  Duration servedNamespacesRetryInterval = const Duration(minutes: 5);
-
-  /// How long the relay waits for its grants to be read.
-  @visibleForTesting
-  Duration ownGrantsTimeout = const Duration(seconds: 30);
-
   /// The keys a relay reads or writes in relay namespace [namespace], one of
   /// each shape.
   static List<String> relayKeysIn(String namespace) => [
@@ -321,50 +319,38 @@ class SrvdImpl
         'session.session_mutexes.$namespace',
       ];
 
-  /// Sets [servedNamespaces] to the relay namespaces whose every key this
-  /// relay's enrollment may write. While its grants can't be read it keeps
-  /// [Srvd.namespace] alone and tries again every
-  /// [servedNamespacesRetryInterval].
-  @visibleForTesting
-  Future<void> learnServedNamespaces() async {
-    final Map<String, String>? grants;
-    try {
-      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
-    } catch (e) {
-      logger.warning(
-        'Serving ${Srvd.namespace} alone: this relay\'s grants could not be'
-        ' read ($e); trying again in'
-        ' ${servedNamespacesRetryInterval.inSeconds} seconds',
+  /// The relay namespaces this relay's own grants let it serve:
+  /// [Srvd.namespace], and [Srvd.sshnpNamespace] as well when they let it
+  /// write every relay key there.
+  ///
+  /// Throws when its grants cannot be learnt, or do not let it write every
+  /// relay key in [Srvd.namespace].
+  Future<List<String>> _learnServedNamespaces() async {
+    final grants = await learnOwnGrants(atClient, program: 'relay');
+    List<String> notCovered(String namespace) => [
+          for (final key in relayKeysIn(namespace))
+            if (!writesAll(grants.namespaces, [key], atSign: atSign)) key,
+        ];
+
+    final List<String> lacking = notCovered(Srvd.namespace);
+    if (lacking.isNotEmpty) {
+      throw SshnpException(
+        'This relay\'s enrollment cannot write ${lacking.join(', ')}.'
+        ' A relay needs ${Srvd.namespace}:rw.',
       );
-      if (!_stopped) {
-        _servedNamespacesRetry ??= Timer.periodic(
-          servedNamespacesRetryInterval,
-          (_) => unawaited(learnServedNamespaces()),
-        );
-      }
-      return;
     }
-    _servedNamespacesRetry?.cancel();
-    _servedNamespacesRetry = null;
-    servedNamespaces = [
-      for (final namespace in Srvd.namespaces)
-        if (writesAll(grants, relayKeysIn(namespace))) namespace,
-    ];
-    if (servedNamespaces.isEmpty) {
+    final List<String> lackingSshnp = notCovered(Srvd.sshnpNamespace);
+    if (lackingSshnp.isNotEmpty) {
       logger.shout(
-        'This relay\'s enrollment writes neither relay namespace'
-        ' (${Srvd.namespaces.join(', ')}), so it can serve no session',
+        'This relay\'s enrollment cannot write ${lackingSshnp.join(', ')},'
+        ' so it serves ${Srvd.namespace} alone and logs no events for devices'
+        ' enrolled for their own namespaces. Enrol it with'
+        ' ${Srvd.sshnpNamespace}:rw as well as ${Srvd.namespace}:rw.',
       );
-    } else {
-      logger.shout('Serving relay namespaces ${servedNamespaces.join(', ')}');
+      return const [Srvd.namespace];
     }
-    if (servedNamespaces.isNotEmpty &&
-        !servedNamespaces.contains(Srvd.namespace)) {
-      logger.shout(
-        'This relay\'s enrollment cannot write ${Srvd.namespace}, where'
-        ' callers send discover requests, so no caller can find it',
-      );
-    }
+    logger.shout('Serving relay namespaces ${Srvd.namespaces.join(', ')}');
+    return Srvd.namespaces;
   }
 
   @override
@@ -406,8 +392,6 @@ class SrvdImpl
         onReport: (String report) => logger.shout(report),
       )..start();
     }
-
-    await learnServedNamespaces();
   }
 
   /// Telemetry sent as notifications to [collector] through [atClient],
@@ -490,7 +474,6 @@ class SrvdImpl
     _loopLag?.stop();
     _signingKeyCheckTimer?.cancel();
     _reportedSigningKeyCheckTimer?.cancel();
-    _servedNamespacesRetry?.cancel();
     publicLookup.close();
     final PublicLookup? reportedKeyLookup = _builtReportedKeyLookup;
     if (!identical(reportedKeyLookup, publicLookup)) {
@@ -1099,7 +1082,7 @@ class SrvdImpl
         case 'ipaddr':
           response['ipaddr'] = ipAddress;
         case 'port':
-          response['port'] = bind443 ? 443 : null;
+          response['port'] = discoverPort ?? (bind443 ? 443 : null);
         case 'namespaces':
           response['namespaces'] = servedNamespaces;
       }

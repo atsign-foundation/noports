@@ -2,6 +2,20 @@
 
 <!-- pyml disable md034-->
 
+## v6.0.0
+
+* BREAKING CHANGE: srvd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them or
+  when they do not include `sshrvd:rw`
+* BREAKING CHANGE: sshnpd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them
+* BREAKING CHANGE: npt and sshnp run with an enrollment learn that
+  enrollment's grants when they choose a relay, and stop when they cannot
+* feat: sshnpd's start log line names the session locks it takes
+* fix: sshnpd warns in each session when its atServer refuses it a session
+  lock that its enrollment's grants cover
+* fix: sshnpd given an option it does not know names that option in its error
+
 ## v5.20.0
 
 * feat: on Linux and macOS each NoPorts program except srv now runs through a

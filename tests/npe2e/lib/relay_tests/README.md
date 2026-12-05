@@ -1,6 +1,7 @@
 # relay_tests
 
-Proves the scenarios in `features/srvd/production_relay.feature`. Each test
+Proves the scenarios in `features/srvd/production_relay.feature`, and
+scenario 19 of `features/device_grants/device_grants.feature`. Each test
 that proves a scenario takes the scenario's title; the report names the
 client, daemon and relay build of every result.
 
@@ -28,6 +29,13 @@ client, daemon and relay build of every result.
   sides verified with ESCR. `--prime-shared-keys` leaves this pair out: one
   daemon runs on its atSign, and a pqActive sharer cannot seal to the
   priming namespace.
+- **A relay enrolled with `sshrvd:rw` alone**, scenario 19 of
+  `features/device_grants/device_grants.feature`: after every other case,
+  the branch normal relay is stopped and a branch relay started on its
+  Atsign with a second enrollment holding `sshrvd:rw` alone. Its log must
+  say it serves `sshrvd` alone, its answer to a discover request for
+  `namespaces` must list `sshrvd` alone, and a branch client must reach the
+  branch daemon through it with `npt -r <relay>`.
 - **Isolation**: every container's command is checked before it starts, and
   refused if it names an atDirectory other than `--root-domain`, or an atSign
   the run did not enroll. The production atDirectory is refused as

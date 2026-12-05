@@ -77,15 +77,25 @@ class SshnpdParams {
       configBroker: SshnpdConfigBroker(),
     );
 
-    if (c.value(SshnpdOption.version)) {
+    // NOTE: after a parse error every value read throws, so the error is
+    // thrown in its place.
+    bool flag(SshnpdOption<bool> option) {
+      try {
+        return c.value(option);
+      } on StateError {
+        throw ArgumentError(c.errors.first);
+      }
+    }
+
+    if (flag(SshnpdOption.version)) {
       versionCallback?.call();
     }
 
-    if (c.value(SshnpdOption.help)) {
+    if (flag(SshnpdOption.help)) {
       helpCallback?.call();
     }
 
-    if (c.value(SshnpdOption.doctor)) {
+    if (flag(SshnpdOption.doctor)) {
       await doctorCallback?.call();
     }
 

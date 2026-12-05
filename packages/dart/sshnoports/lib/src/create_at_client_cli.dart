@@ -4,7 +4,8 @@ import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/version.dart';
 
 /// Opens [atsign] from its keyfile, naming [appName] as its app, waits for it
-/// to come online, and makes it the manager's current client.
+/// to come online, and makes it the manager's current client. Programs that
+/// share the keyfile retrofit it one at a time.
 ///
 /// Throws [UnAuthenticatedException] carrying the atServer's reason when it
 /// refuses the atSign, whether on this device's first open or on a later
@@ -38,8 +39,11 @@ Future<AtClient> createAtClientCli({
   final AtClient client;
   try {
     client = await Atsign(atsign).open(
-      keys:
-          FileAtKeysIo(filePath: (_) => atKeysFilePath, passPhrase: passPhrase),
+      keys: CliKeys.fileFor(
+        atsign,
+        path: atKeysFilePath,
+        passPhrase: passPhrase,
+      ),
       preference: preference,
       storage: HiveAtClientStorage(
         atSign: atsign,

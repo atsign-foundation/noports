@@ -151,24 +151,40 @@ void main() {
     '.${DefaultArgs.namespace}${NoPortsHarness.daemonAtSign}',
   );
 
-  /// A daemon for the harness device on [atClient], not started, so that a
-  /// test can take its session locks.
-  SshnpdImpl daemonOn(AtClient atClient) => SshnpdImpl(
-    atClient: atClient,
-    username: 'harness',
-    homeDirectory: '/nonexistent',
-    device: NoPortsHarness.device,
-    managerAtsigns: const [NoPortsHarness.clientAtSign],
-    sshClient: SupportedSshClient.openssh,
-    ephemeralPermissions: '',
-    sshAlgorithm: SupportedSshAlgorithm.ed25519,
-    deviceGroup: 'default',
-    version: '1.0.0',
-    permitOpen: const ['*:*'],
-    strict: false,
-    clientKeyCheckInterval: Duration.zero,
-    requireEnrollmentSignature: false,
-  );
+  /// A daemon for the harness device on [atClient], with [policyAtSign] as
+  /// its policy service when given, initialised but not run, so that a test
+  /// can take its session locks; [onRecord] is handed its log from before it
+  /// learns its grants.
+  Future<SshnpdImpl> daemonOn(
+    AtClient atClient, {
+    String? policyAtSign,
+    void Function(LogRecord record)? onRecord,
+  }) async {
+    final daemon = SshnpdImpl(
+      atClient: atClient,
+      username: 'harness',
+      homeDirectory: '/nonexistent',
+      device: NoPortsHarness.device,
+      managerAtsigns: const [NoPortsHarness.clientAtSign],
+      policyManagerAtsign: policyAtSign?.toAtsign(),
+      sshClient: SupportedSshClient.openssh,
+      ephemeralPermissions: '',
+      sshAlgorithm: SupportedSshAlgorithm.ed25519,
+      deviceGroup: 'default',
+      version: '1.0.0',
+      permitOpen: const ['*:*'],
+      strict: false,
+      clientKeyCheckInterval: Duration.zero,
+      requireEnrollmentSignature: false,
+    );
+    if (onRecord != null) {
+      daemon.logger.logger.level = Level.ALL;
+      final sub = daemon.logger.logger.onRecord.listen(onRecord);
+      addTearDown(sub.cancel);
+    }
+    await daemon.init();
+    return daemon;
+  }
 
   const narrow = {
     '${NoPortsHarness.device}.sshnp': 'rw',
@@ -200,10 +216,12 @@ void main() {
 
     setUp(() async {
       harness = NoPortsHarness.create();
-      wide = daemonOn(
+      wide = await daemonOn(
         await enrolledAs(harness, 'wide', const {'sshnp': 'rw', 'sshrvd': 'rw'}),
       );
-      narrowDaemon = daemonOn(await enrolledAs(harness, 'narrow', narrow));
+      narrowDaemon = await daemonOn(
+        await enrolledAs(harness, 'narrow', narrow),
+      );
     });
 
     test(
@@ -247,7 +265,7 @@ void main() {
 
     setUp(() async {
       harness = NoPortsHarness.create();
-      newer = daemonOn(
+      newer = await daemonOn(
         await enrolledAs(harness, 'newer', const {'sshnp': 'rw', 'sshrvd': 'rw'}),
       );
       older = await enrolledAs(harness, 'older', const {
@@ -295,7 +313,7 @@ void main() {
       ' the session',
       () async {
         final harness = NoPortsHarness.create();
-        final daemon = daemonOn(
+        final daemon = await daemonOn(
           await enrolledAs(harness, 'elsewhere', const {
             'elsewhere.sshnp': 'rw',
             'sshrvd': 'rw',
@@ -336,45 +354,134 @@ void main() {
     );
   });
 
-  group('Given "${NoPortsHarness.device}" enrolled narrow', () {
+  group('Given a daemon for "${NoPortsHarness.device}" whose grants let it'
+      ' write the lock every device shares, which its atServer refuses', () {
     test(
-      '31 A narrow daemon handles a session under its device\'s lock alone',
+      'Races: a daemon refused the lock every device shares as unauthorized'
+      ' handles the session and warns',
       () async {
         final harness = NoPortsHarness.create();
-        final daemon = daemonOn(await enrolledAs(harness, 'narrow', narrow));
+        harness.server[NoPortsHarness.daemonAtSign].enrollFetchFault = (
+          delay: Duration.zero,
+          error: null,
+          namespace: const {'sshnp': 'rw', 'sshrvd': 'rw'},
+        );
         final records = <LogRecord>[];
-        daemon.logger.logger.level = Level.ALL;
-        final sub = daemon.logger.logger.onRecord.listen(records.add);
-        addTearDown(sub.cancel);
+        final daemon = await daemonOn(
+          await enrolledAs(harness, 'narrow', narrow),
+          onRecord: records.add,
+        );
+        final sessionId = Uuid().v4();
 
-        for (var i = 0; i < 2; i++) {
-          final sessionId = Uuid().v4();
-          expect(
-            await daemon.tryAcquireSessionMutex(
-              nptRequest(sessionId),
-              'npt_request',
-            ),
-            isTrue,
-          );
-          final server = harness.server[NoPortsHarness.daemonAtSign];
-          expect(
-            server.recordAt(deviceLockFor(sessionId).toString()),
-            isNotNull,
-          );
-          expect(server.recordAt(lockFor(sessionId).toString()), isNull);
-        }
+        expect(
+          await daemon.tryAcquireSessionMutex(
+            nptRequest(sessionId),
+            'npt_request',
+          ),
+          isTrue,
+        );
+        expect(
+          harness.server[NoPortsHarness.daemonAtSign].recordAt(
+            deviceLockFor(sessionId).toString(),
+          ),
+          isNotNull,
+          reason: 'it holds its device\'s lock',
+        );
         expect(
           records.where(
             (r) =>
-                r.level == Level.INFO &&
+                r.level == Level.WARNING &&
                 r.message.contains(
-                  'Taking the session mutex for device'
-                  ' ${NoPortsHarness.device} alone',
+                  'without session mutex ${lockFor(sessionId)}, which could'
+                  ' not be taken',
                 ),
           ),
           hasLength(1),
-          reason: 'once for each run of the daemon',
+          reason: 'it warns that it handles the session without the lock'
+              ' every device shares',
         );
+      },
+    );
+  });
+
+  group('Given "${NoPortsHarness.device}" enrolled narrow, with or without a'
+      ' policy service', () {
+    test(
+      '31 A narrow daemon handles a session under its device\'s lock alone',
+      () async {
+        for (final policy in [null, '@policy']) {
+          final String arm = policy == null
+              ? 'without a policy service'
+              : 'with a policy service';
+          final harness = NoPortsHarness.create();
+          final records = <LogRecord>[];
+          final daemon = await daemonOn(
+            await enrolledAs(harness, 'narrow', narrow),
+            onRecord: records.add,
+            policyAtSign: policy,
+          );
+          expect(
+            records.where(
+              (r) =>
+                  r.level == Level.INFO &&
+                  r.message.contains(
+                    'taking the session lock for device'
+                    ' ${NoPortsHarness.device} alone',
+                  ),
+            ),
+            hasLength(1),
+            reason: '$arm: it logs once at start that it takes its device\'s'
+                ' lock alone',
+          );
+
+          final List<String> sessionIds = [];
+          for (var i = 0; i < 3; i++) {
+            final sessionId = Uuid().v4();
+            sessionIds.add(sessionId);
+            expect(
+              await daemon.tryAcquireSessionMutex(
+                nptRequest(sessionId),
+                'npt_request',
+              ),
+              isTrue,
+              reason: arm,
+            );
+            expect(
+              harness.server[NoPortsHarness.daemonAtSign].recordAt(
+                deviceLockFor(sessionId).toString(),
+              ),
+              isNotNull,
+              reason: arm,
+            );
+          }
+          List<String> asked(String Function(String) lock) => [
+            for (final c in harness.server.connections)
+              for (final command in c.commands)
+                for (final sessionId in sessionIds)
+                  if (command.startsWith('update') &&
+                      command.contains(lock(sessionId)))
+                    sessionId,
+          ];
+          expect(
+            asked((id) => deviceLockFor(id).toString()),
+            sessionIds,
+            reason: '$arm: it holds its device\'s lock for every session',
+          );
+          expect(
+            asked((id) => lockFor(id).toString()),
+            isEmpty,
+            reason:
+                '$arm: in no session does it send a write for the lock every'
+                ' device shares',
+          );
+          expect(
+            records.where(
+              (r) => r.message.contains('taking the session lock for device'),
+            ),
+            hasLength(1),
+            reason: '$arm: it logs which locks it takes once',
+          );
+        }
       },
     );
   });
