@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 
 class NPAParams {
   final String policyAtsign;
@@ -11,6 +12,7 @@ class NPAParams {
   final String homeDirectory;
   final String? eventLoggingAtsign;
   final String? storagePath;
+  final PostQuantumOptions postQuantum;
 
   // Non param variables
   static final ArgParser parser = _createArgParser();
@@ -22,6 +24,7 @@ class NPAParams {
     required this.rootDomain,
     required this.homeDirectory,
     required this.eventLoggingAtsign,
+    required this.postQuantum,
     this.storagePath,
   });
 
@@ -42,6 +45,7 @@ class NPAParams {
       homeDirectory: homeDirectory,
       eventLoggingAtsign: r['event-logging-atsign'],
       storagePath: r['storage-path'],
+      postQuantum: PostQuantumOptions.fromArgResults(r),
     );
   }
 
@@ -107,6 +111,8 @@ class NPAParams {
           'An alternate storage directory can be passed through this argument when running multiple instances.',
     );
 
+
+    PostQuantumOptions.addTo(parser);
     return parser;
   }
 }

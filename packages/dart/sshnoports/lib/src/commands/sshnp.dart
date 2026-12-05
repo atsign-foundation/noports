@@ -112,6 +112,7 @@ Future<void> main(List<String> args) async {
       // Parse Args
       final argResults = parser.parse(args);
       final coreArgs = parser.extractCoreArgs(args);
+      final postQuantum = PostQuantumOptions.fromArgResults(argResults);
 
       params = SshnpParams.fromPartial(
         SshnpPartialParams.fromArgList(
@@ -169,17 +170,26 @@ Future<void> main(List<String> args) async {
       final sshnp = await createSshnp(
         params,
         onProgress: logProgress,
-        atClientGenerator: (SshnpParams params) => createAtClientCli(
-          atsign: params.clientAtSign,
-          atKeysFilePath: params.atKeysFilePath ??
-              getDefaultAtKeysFilePath(homeDirectory, params.clientAtSign),
-          passPhrase: params.passPhrase,
-          rootDomain: params.rootDomain,
-          storagePath: storageDir!.path,
-          namespace: DefaultArgs.namespace,
-          appName: 'atsc.sshnp',
-          atServiceFactory: ServiceFactoryWithNoOpSyncService(),
-        ),
+        atClientGenerator: (SshnpParams params) async {
+          final AtClient atClient = await createAtClientCli(
+            atsign: params.clientAtSign,
+            atKeysFilePath: params.atKeysFilePath ??
+                getDefaultAtKeysFilePath(homeDirectory, params.clientAtSign),
+            passPhrase: params.passPhrase,
+            rootDomain: params.rootDomain,
+            storagePath: storageDir!.path,
+            namespace: DefaultArgs.namespace,
+            appName: 'atsc.sshnp',
+            postQuantum: postQuantum,
+            atServiceFactory: ServiceFactoryWithNoOpSyncService(),
+          );
+          await completePostQuantumStartUp(
+            atClient,
+            program: 'client',
+            publishes: clientPostQuantumNamespaces,
+          );
+          return atClient;
+        },
         sshClient:
             SupportedSshClient.fromString(argResults['ssh-client'] as String),
       ).catchError((e) {

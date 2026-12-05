@@ -115,7 +115,13 @@ Future<void> main(List<String> args) async {
       atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       namespace: nppParams.baseNamespace,
       appName: 'atsc.npp',
+      postQuantum: nppParams.postQuantum,
       storagePath: nppParams.storagePath,
+    );
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'policy service',
+      publishes: policyServicePostQuantumNamespaces,
     );
   } catch (err) {
     stderr.writeln(err);

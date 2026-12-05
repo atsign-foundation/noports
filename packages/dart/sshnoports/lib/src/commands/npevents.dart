@@ -32,6 +32,7 @@ Future<void> main(List<String> args) async {
       abbr: 'A',
       help: 'Comma-separated list of atSigns with whom to share logging config',
       mandatory: true);
+  PostQuantumOptions.addTo(parser);
 
   void printUsage({Object? error}) {
     stderr.write(
@@ -68,6 +69,7 @@ Future<void> main(List<String> args) async {
 
       verboseLogging = parsedArgs['verbose'];
       debugLogging = parsedArgs['debug'];
+      final postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
 
       if (debugLogging) {
         AtSignLogger.root_level = 'FINEST';
@@ -94,8 +96,13 @@ Future<void> main(List<String> args) async {
       CLIBase cliBase = await CLIBase.fromCommandLineArgs(
         args,
         parser: parser,
-        preference: AtClientPreference()
+        preference: postQuantum.preference()
           ..atClientParticulars = cliParticulars('atsc.npevents'),
+      );
+      await completePostQuantumStartUp(
+        cliBase.atClient,
+        program: 'events receiver',
+        publishes: const [],
       );
 
       AtEventListenerService svc =

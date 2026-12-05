@@ -123,6 +123,7 @@ Future<void> main(
                 passPhrase: p.passPhrase,
                 namespace: Srvd.namespace,
                 appName: 'atsc.srvd',
+                postQuantum: p.postQuantum,
                 rootDomain: p.rootDomain,
                 atServiceFactory: ServiceFactoryWithNoOpSyncService(),
               ),

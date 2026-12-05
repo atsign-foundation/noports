@@ -770,21 +770,29 @@ String showMenuAndGetSelection() {
   return (result.index + 1).toString();
 }
 
-/// Opens the atSign [nppCLIParams] names from its keyfile, once it is online,
-/// as the manager's current client; throws as [createAtClientCli] does,
-/// saying why, when the atServer refuses it, the atDirectory has no atServer
-/// for it, or its atServer cannot be reached.
-Future<AtClient> openNppClient(NPPCLIParams nppCLIParams) {
+/// Opens the atSign [nppCLIParams] names from its keyfile, once it is online
+/// and its post-quantum start-up is complete, as the manager's current
+/// client; throws as [createAtClientCli] does, saying why, when the atServer
+/// refuses it, the atDirectory has no atServer for it, or its atServer cannot
+/// be reached, and as [completePostQuantumStartUp] does.
+Future<AtClient> openNppClient(NPPCLIParams nppCLIParams) async {
   final atSign = nppCLIParams.atSign.toAtsign();
-  return createAtClientCli(
+  final AtClient atClient = await createAtClientCli(
     atsign: atSign,
     atKeysFilePath: nppCLIParams.atKeysFilePath,
     rootDomain: nppCLIParams.rootServer,
     atServiceFactory: ServiceFactoryWithNoOpSyncService(),
     namespace: nppCLIParams.baseNamespace,
     appName: 'npp_client',
+    postQuantum: nppCLIParams.postQuantum,
     storagePath: nppCLIParams.storagePath ??
         path.join(getHomeDirectory(throwIfNull: true)!, '.atsign',
             'at_onboarding_cli', 'storage', atSign, 'hive'),
   );
+  await completePostQuantumStartUp(
+    atClient,
+    program: 'policy client',
+    publishes: const [],
+  );
+  return atClient;
 }

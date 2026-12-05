@@ -1,5 +1,6 @@
 import 'package:args/args.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 
 const sshClients = ['openssh', 'dart'];
 
@@ -42,6 +43,8 @@ class ExtendedArgParser {
       defaultsTo: DefaultExtendedArgs.quiet,
       negatable: false,
     );
+
+    PostQuantumOptions.addTo(parser);
 
     return parser;
   }
@@ -94,6 +97,21 @@ class ExtendedArgParser {
       coreArgs.removeWhere((element) => element == '-q');
     }
 
+    coreArgs.removeWhere((element) =>
+        element == '--${PostQuantumOptions.allowLegacyEncryptionOption}');
+    _removeOption(coreArgs, PostQuantumOptions.kemsOption);
+
     return coreArgs;
+  }
+
+  /// Removes every `--[name] value` and `--[name]=value` from [args].
+  static void _removeOption(List<String> args, String name) {
+    for (int i = args.length - 1; i >= 0; i--) {
+      if (args[i].startsWith('--$name=')) {
+        args.removeAt(i);
+      } else if (args[i] == '--$name') {
+        args.removeRange(i, i + 2 > args.length ? args.length : i + 2);
+      }
+    }
   }
 }

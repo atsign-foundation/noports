@@ -77,12 +77,18 @@ Future<void> main(List<String> args) async {
       atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       namespace: DefaultArgs.namespace,
       appName: 'atsc.npp_atserver',
+      postQuantum: p.postQuantum,
       storagePath: p.storagePath ??
           standardAtClientStoragePath(
               baseDir: p.homeDirectory,
               atSign: p.policyAtsign,
               progName: '.${DefaultArgs.namespace}',
               uniqueID: 'single'),
+    );
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'policy service',
+      publishes: policyServicePostQuantumNamespaces,
     );
   } catch (err) {
     stderr.writeln(err);

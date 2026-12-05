@@ -1,5 +1,6 @@
 import 'package:args/args.dart';
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 
 class NPPCLIParamsDefaults {
   static const bool verbose = false;
@@ -35,6 +36,8 @@ class NPPCLIParams {
   // Case 3: Non-mandatory with no defaults (null, if not specified).
   String? _storagePath;
 
+  late PostQuantumOptions _postQuantum;
+
   static final ArgParser _argParser = _createArgParser();
 
   // Public getter for argParser to allow early help/version checks
@@ -54,6 +57,7 @@ class NPPCLIParams {
 
   String? get storagePath => _storagePath;
   String? get domainNamespace => _domainNamespace;
+  PostQuantumOptions get postQuantum => _postQuantum;
 
   factory NPPCLIParams.fromArgs(List<String> args) {
     ArgResults argResults = _argParser.parse(args);
@@ -81,6 +85,7 @@ class NPPCLIParams {
 
     // Case 3: Non-mandatory nullable variables
     p._storagePath = argResults['storage-path'];
+    p._postQuantum = PostQuantumOptions.fromArgResults(argResults);
 
     return p;
   }
@@ -166,6 +171,8 @@ class NPPCLIParams {
       help: 'Specified storage directory',
     );
 
+
+    PostQuantumOptions.addTo(argParser);
     return argParser;
   }
 

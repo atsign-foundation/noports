@@ -164,6 +164,49 @@ void main() {
     // local-sshd-port
     // sshpublickey-permissions
   });
+  group('Given the Dart daemon\'s post-quantum options', () {
+    test('when neither is given, then it refuses legacy encryption and runs'
+        ' with ML-KEM-1024, then X-Wing', () async {
+      final p = await SshnpdParams.fromArgs('-a @daemon -m @bob'.split(' '));
+      expect(p.postQuantum.allowLegacyEncryption, isFalse);
+      expect(p.postQuantum.kems, ['ml-kem-1024', 'x-wing']);
+    });
+    test('when both are given on the command line, then it takes them',
+        () async {
+      final p = await SshnpdParams.fromArgs(
+        '-a @daemon -m @bob --allow-legacy-encryption --kems ml-kem-1024'
+            .split(' '),
+      );
+      expect(p.postQuantum.allowLegacyEncryption, isTrue);
+      expect(p.postQuantum.kems, ['ml-kem-1024']);
+    });
+    test('when both are given in the config file, then it takes them',
+        () async {
+      final Directory dir = Directory.systemTemp.createTempSync('sshnpd_cfg');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File config = File('${dir.path}/sshnpd.yaml')
+        ..writeAsStringSync(
+          'runtime:\n'
+          '  allow-legacy-encryption: true\n'
+          '  kems: "x-wing,ml-kem-1024"\n',
+        );
+      final p = await SshnpdParams.fromArgs(
+        ['-a', '@daemon', '-m', '@bob', '--config', config.path],
+      );
+      expect(p.postQuantum.allowLegacyEncryption, isTrue);
+      expect(p.postQuantum.kems, ['x-wing', 'ml-kem-1024']);
+    });
+    test('when --kems names no ml-kem-1024, then it refuses to start',
+        () async {
+      await expectLater(
+        () => SshnpdParams.fromArgs(
+          '-a @daemon -m @bob --kems x-wing'.split(' '),
+        ),
+        throwsA(isA<ArgumentError>().having((e) => '${e.message}', 'message',
+            contains('a list must hold ml-kem-1024'))),
+      );
+    });
+  });
   group('Given the Dart daemon\'s options', () {
     test('when an option it does not have is given, then the error names that'
         ' option', () async {

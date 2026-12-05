@@ -304,6 +304,8 @@ Future<void> main(List<String> args) async {
         defaultsTo: false,
       );
 
+      PostQuantumOptions.addTo(parser);
+
       // Parse Args
       ArgResults parsedArgs = parser.parse(args);
 
@@ -320,6 +322,7 @@ Future<void> main(List<String> args) async {
 
       verbose = parsedArgs['verbose'];
       debug = parsedArgs['debug'];
+      final postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
       String clientAtSign = parsedArgs['from'];
       String daemonAtSign = parsedArgs['to'];
       String srvdAtSign = parsedArgs['srvd'] ?? '';
@@ -414,7 +417,7 @@ Future<void> main(List<String> args) async {
           verbose: parsedArgs['verbose'],
           syncDisabled: true,
           passPhrase: parsedArgs['passPhrase'],
-          preference: AtClientPreference()
+          preference: postQuantum.preference()
             ..atClientParticulars = cliParticulars('atsc.npt'));
 
       if (debug) {
@@ -423,6 +426,11 @@ Future<void> main(List<String> args) async {
       }
 
       await cliBase.init();
+      await completePostQuantumStartUp(
+        cliBase.atClient,
+        program: 'client',
+        publishes: clientPostQuantumNamespaces,
+      );
 
       String timeoutArg = parsedArgs['timeout'];
       if (timeoutArg == '0') {
