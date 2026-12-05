@@ -13,6 +13,7 @@ import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart';
 import 'package:noports_core/src/common/handle_server_events.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/common/types.dart' show RelayAuthMode;
 import 'package:noports_core/src/common/validation_utils.dart';
@@ -291,6 +292,11 @@ class SrvdImpl
     }
 
     servedNamespaces = await _learnServedNamespaces();
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'relay',
+      publishes: servedNamespaces,
+    );
 
     if (bind443) {
       final r = await spawnNewSinglePortIsolate(

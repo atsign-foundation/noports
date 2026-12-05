@@ -9,6 +9,7 @@ import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:test/test.dart';
 
 import 'fake_atserver.dart';
@@ -84,24 +85,29 @@ class NoPortsHarness {
       );
 
   /// A client for [atSign], authenticated as [enrollment] (by default its
-  /// first), under [posture].
+  /// first) from [keys] when given, under [posture], or with the preference
+  /// [postQuantum] makes when given.
   Future<AtClient> openClient(
     String atSign, {
     required String namespace,
     FakeEnrollment? enrollment,
+    WrittenAtKeysIo? keys,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
+    PostQuantumOptions? postQuantum,
   }) async {
     final fake = server[atSign];
     final client = await Atsign(atSign).open(
-      keys: InMemoryAtKeysIo.holding(
-        atSign,
-        (enrollment ?? fake.firstEnrollment).keys,
-      ),
-      preference: AtClientPreference(
-        posture: posture,
-        dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
-      )
+      keys: keys ??
+          InMemoryAtKeysIo.holding(
+            atSign,
+            (enrollment ?? fake.firstEnrollment).keys,
+          ),
+      preference: (postQuantum?.preference() ??
+          AtClientPreference(
+            posture: posture,
+            dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
+          ))
         ..namespace = namespace
         ..rootDomain = 'fake.atserver.test'
         ..notificationReplay = const NotificationReplay.connect()
@@ -116,8 +122,8 @@ class NoPortsHarness {
     return client;
   }
 
-  /// Starts srvd on [atSign] as [enrollment] (by default its first),
-  /// re-checking live sessions' signing keys every
+  /// Starts srvd on [atSign] as [enrollment] (by default its first), with
+  /// the preference [postQuantum] makes when given, re-checking live sessions' signing keys every
   /// [signingKeyCheckInterval], and looking public records up over HTTP on
   /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
   /// answer names [relayListener]'s port, so clients and daemons can measure
@@ -125,6 +131,7 @@ class NoPortsHarness {
   Future<SrvdImpl> startRelay({
     String atSign = relayAtSign,
     FakeEnrollment? enrollment,
+    PostQuantumOptions? postQuantum,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     Duration signingKeyCheckInterval = defaultSigningKeyCheckInterval,
@@ -134,6 +141,7 @@ class NoPortsHarness {
       atSign,
       namespace: Srvd.namespace,
       enrollment: enrollment,
+      postQuantum: postQuantum,
       posture: posture,
       dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
     );
@@ -163,7 +171,8 @@ class NoPortsHarness {
     return relay;
   }
 
-  /// Starts sshnpd on [atSign] as [enrollment] (by default its first),
+  /// Starts sshnpd on [atSign] as [enrollment] (by default its first) or
+  /// from [keys], with the preference [postQuantum] makes when given,
   /// managed by [managerAtsigns] (with
   /// [policyAtSign] as its policy service, when given) and permitted to open
   /// [permitOpen], sharing its device info with its managers when
@@ -185,6 +194,8 @@ class NoPortsHarness {
     List<String> managerAtsigns = const [clientAtSign],
     String? policyAtSign,
     FakeEnrollment? enrollment,
+    WrittenAtKeysIo? keys,
+    PostQuantumOptions? postQuantum,
     bool makeDeviceInfoVisible = false,
     bool advertisesEscr = true,
     bool strict = false,
@@ -202,6 +213,8 @@ class NoPortsHarness {
       atSign,
       namespace: DefaultArgs.namespace,
       enrollment: enrollment,
+      keys: keys,
+      postQuantum: postQuantum,
       posture: posture,
       dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
     );

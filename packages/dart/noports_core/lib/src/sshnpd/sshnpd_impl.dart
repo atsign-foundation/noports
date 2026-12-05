@@ -360,13 +360,26 @@ class SshnpdImpl
       throw StateError('Cannot init() - already initialized');
     }
 
+    if (deviceNamed) await _learnGrants();
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'daemon',
+      publishes: postQuantumNamespaces,
+    );
+
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
-    if (deviceNamed) await _learnGrants();
-
     initialized = true;
   }
+
+  /// The namespaces this daemon publishes the post-quantum keys its peers
+  /// seal to: its device's, and `sshnp` as well unless it is [narrow]; `sshnp`
+  /// alone when it is not [deviceNamed].
+  List<String> get postQuantumNamespaces => [
+        if (deviceNamed) '$device.${DefaultArgs.namespace}',
+        if (!narrow) DefaultArgs.namespace,
+      ];
 
   /// Sets [narrow] and whether this daemon takes the session lock every
   /// device shares from its own grants; throws when they cannot be learnt.
