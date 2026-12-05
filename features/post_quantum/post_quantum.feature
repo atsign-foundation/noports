@@ -332,3 +332,67 @@ Feature: NoPorts programs use post-quantum encryption
     Given the desktop app with its KEMs left at "ml-kem-1024,x-wing"
     When it has started
     Then it holds the keys of scenario 3
+
+  # Enrolling and approving
+
+  Scenario Outline: 39. The enrolling commands run at the post-quantum posture unless told otherwise
+    When <command> is run without "--posture"
+    Then it runs at posture pqActive
+
+    Examples:
+      | command                                          |
+      | at_activate onboard                              |
+      | at_activate enroll                               |
+      | at_activate approve                              |
+      | at_activate interactive                          |
+      | any other at_activate command taking "--posture" |
+      | noports activate, first activation               |
+      | noports activate, enroll                         |
+      | noports issue-keys                               |
+
+  Scenario Outline: 40. A keyfile for a C or Arduino daemon is enrolled at the legacy posture
+    When <command> is run with "--posture legacy"
+    Then the keyfile it writes authenticates with an RSA key
+    And a C daemon, an Arduino daemon or a v5 program can use it
+
+    Examples:
+      | command            |
+      | at_activate enroll |
+      | noports activate   |
+
+  Scenario Outline: 41. The enrolling commands take "--kems"
+    When <command> is run with "--kems ml-kem-1024"
+    Then the enrollment it requests advertises an ML-KEM-1024 key and no X-Wing key
+    And "--kems" is checked as in scenario 5
+
+    Examples:
+      | command                            |
+      | at_activate onboard                |
+      | at_activate enroll                 |
+      | noports activate, first activation |
+      | noports activate, enroll           |
+
+  Scenario Outline: 41a. An approving command seals what it conveys by "--kems"
+    When <command> is run with "--kems ml-kem-1024"
+    Then it runs with ML-KEM-1024 as its only KEM, as a program of scenario 4 does
+
+    Examples:
+      | command                 |
+      | at_activate approve     |
+      | at_activate interactive |
+      | noports issue-keys      |
+
+  Scenario: 42. An approval conveys the Atsign's keys to the new enrollment
+    Given a v6 keyfile of @c that holds the private half of @c's key at "sshnp"
+    And a new enrollment of @c granted "sshnp", requested with a v6 enrolling command
+    When it is approved from that keyfile with a v6 enrolling command
+    Then the new keyfile holds that private half before its program first starts
+    And its first session opens with no other program of @c running
+
+  Scenario: 43. A program that does not hold a key's private half says what to do, and starts
+    Given @c publishes a key at "sshnp" whose private half this program's keyfile does not hold
+    When the program starts
+    Then it warns, naming the key, that it cannot open what peers seal there
+      until a program on a keyfile of @c that holds the key has run
+    And the warning names the upgrade guide
+    And it starts
