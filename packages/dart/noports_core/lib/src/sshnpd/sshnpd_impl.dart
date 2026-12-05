@@ -147,9 +147,9 @@ class SshnpdImpl
   bool get narrow => _narrow;
   bool _narrow = false;
 
-  /// Whether a [deviceNamed] daemon also takes the session lock every device
-  /// shares: only when the grants [init] learns let it write that lock, as a
-  /// wide daemon does until then.
+  /// Whether this daemon takes the session lock every device shares: false
+  /// only for a [deviceNamed] daemon whose grants, learnt by [init], do not
+  /// let it write that lock.
   bool _takesSharedLock = true;
 
   late final Map<String, dynamic> pingResponse;
@@ -769,7 +769,7 @@ class SshnpdImpl
         AtKey.fromString(
           '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
         ),
-      if (!deviceNamed || _takesSharedLock)
+      if (_takesSharedLock)
         AtKey.fromString(
           '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
         ),
