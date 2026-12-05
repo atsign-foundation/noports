@@ -8,6 +8,8 @@ import 'package:noports_core/src/common/mixins/async_completion.dart';
 import 'package:noports_core/src/common/mixins/async_initialization.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show daemonSendRouting, whyNotSent;
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show signAndWrapRequest;
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
@@ -104,7 +106,12 @@ abstract class SshnpCore
       'Sending ssh_request for session $sessionId to ${params.sshnpdAtSign}',
     );
 
-    await notify(
+    final routing = await daemonSendRouting(
+      atClient,
+      daemonAtSign: params.sshnpdAtSign,
+      device: params.device,
+    );
+    final NotificationResult sent = await notify(
       AtKey()
         ..key = 'ssh_request'
         ..namespace = namespace
@@ -115,7 +122,16 @@ abstract class SshnpCore
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+    );
+    if (why != null) throw SshnpError(why);
   }
 
   final StreamController<String> _progressStreamController =
@@ -215,6 +231,8 @@ abstract class SshnpCore
     if (known == null) {
       sendProgress('Waiting for daemon feature check response');
       await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
     }
     srvdChannel.daemonRelayAuthSupport =
         known ?? sshnpdChannel.liveRelayAuthSupport;

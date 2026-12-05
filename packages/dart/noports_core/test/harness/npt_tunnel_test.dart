@@ -23,6 +23,19 @@ void main() {
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
   }) async {
+    final atClient = await harness.openClient(
+      NoPortsHarness.clientAtSign,
+      namespace: DefaultArgs.namespace,
+      posture: posture,
+      dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
+    );
+    if (posture.configuresPqProviders) {
+      expect(
+        (await atClient.ensureReachable(DefaultArgs.namespace)).isReachable,
+        isTrue,
+        reason: 'the client publishes the key a daemon answers it under',
+      );
+    }
     final npt = Npt.create(
       params: NptParams(
         clientAtSign: NoPortsHarness.clientAtSign,
@@ -38,12 +51,7 @@ void main() {
         relayAuthMode: relayAuthMode,
         daemonPingTimeout: daemonPingTimeout,
       ),
-      atClient: await harness.openClient(
-        NoPortsHarness.clientAtSign,
-        namespace: DefaultArgs.namespace,
-        posture: posture,
-        dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
-      ),
+      atClient: atClient,
     );
     addTearDown(npt.close);
     return npt;

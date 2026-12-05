@@ -116,6 +116,10 @@ class ClientWorld {
   /// Every notification the client sent, oldest first.
   final List<NotificationParams> sent = [];
 
+  /// What refuses a notification the client sends, as at_client puts it in
+  /// the notification's result, when it gives one.
+  AtClientException? Function(NotificationParams params)? refuse;
+
   final List<void Function()> _onChange = [];
   final Map<(String, String), int> _pingsAnswered = {};
   final Set<String> _relayAnswered = {};
@@ -128,9 +132,15 @@ class ClientWorld {
 
   void _sent(NotificationParams params) {
     sent.add(params);
-    log.add('sent ${params.atKey.key}');
+    log.add('sent ${_nameOf(params)}');
     _changed();
   }
+
+  /// The name [params]' key is sent under, its namespace included.
+  static String _nameOf(NotificationParams params) =>
+      params.atKey.namespace == null
+      ? params.atKey.key
+      : '${params.atKey.key}.${params.atKey.namespace}';
 
   /// What [probe] finds, once something the client sends or reads makes it
   /// find something, or null after [within].
@@ -162,15 +172,15 @@ class ClientWorld {
   /// The pings [client] has sent its daemon device, as any client would.
   List<NotificationParams> _pingsBy(ClientDriver client) => [
     for (final p in sent)
-      if (p.atKey.key == 'ping.${client.device}' &&
+      if (_nameOf(p) == 'ping.${client.device}.sshnp' &&
           p.atKey.sharedWith == client.daemon.toAtsign())
         p,
   ];
 
-  /// Every notification sent whose key holds [part].
+  /// Every notification sent whose name holds [part].
   List<NotificationParams> sentTo(String part) => [
     for (final p in sent)
-      if (p.atKey.key.contains(part)) p,
+      if (_nameOf(p).contains(part)) p,
   ];
 
   /// The first notification [client] sent whose key holds [part], or null
@@ -412,6 +422,12 @@ class _FakeNotifications implements NotificationService {
     Function(NotificationResult)? onSentToSecondary,
   }) async {
     world._sent(notificationParams);
+    final AtClientException? refused = world.refuse?.call(notificationParams);
+    if (refused != null) {
+      return NotificationResult()
+        ..notificationID = 'n'
+        ..atClientException = refused;
+    }
     return NotificationResult()
       ..notificationID = 'n'
       ..notificationStatusEnum = NotificationStatusEnum.delivered;

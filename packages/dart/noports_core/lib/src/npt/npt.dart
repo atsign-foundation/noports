@@ -251,6 +251,8 @@ class _NptImpl extends NptBase
     if (known == null) {
       sendProgress('Waiting for daemon feature check response');
       await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
     }
     _srvdChannel.daemonRelayAuthSupport =
         known ?? sshnpdChannel.liveRelayAuthSupport;
@@ -363,7 +365,12 @@ class _NptImpl extends NptBase
       'Sending npt_request for session $sessionId to ${params.sshnpdAtSign}',
     );
 
-    await notify(
+    final routing = await daemonSendRouting(
+      atClient,
+      daemonAtSign: params.sshnpdAtSign,
+      device: params.device,
+    );
+    final NotificationResult sent = await notify(
       AtKey()
         ..key = 'npt_request'
         ..namespace = namespace
@@ -374,7 +381,16 @@ class _NptImpl extends NptBase
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+    );
+    if (why != null) throw SshnpError(why);
 
     /// Wait for a response from sshnpd
     sendProgress('Waiting for response from the device daemon');

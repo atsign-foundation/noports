@@ -124,6 +124,7 @@ void main() {
     when(() => n.to).thenReturn('@d');
     when(() => n.key).thenReturn(key);
     when(() => n.value).thenReturn('');
+    when(() => n.receivedUnder).thenReturn(legacyCryptoProviderId);
     return n;
   }
 

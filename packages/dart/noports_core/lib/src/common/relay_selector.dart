@@ -8,6 +8,10 @@ import 'package:meta/meta.dart';
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/enrollment_grants.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show daemonSendRouting, deviceKeyNamespace, whyNotSent;
+import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
+    show SshnpError;
 import 'package:noports_core/src/common/relay_latency_checker.dart';
 
 class RelaySelector with AtClientBindings {
@@ -327,17 +331,41 @@ class RelaySelector with AtClientBindings {
       }
     });
 
-    await notify(
-      AtKey()
-        ..key = 'relay_latency_request.$device'
-        ..namespace = DefaultArgs.namespace
-        ..sharedBy = clientAtSign
-        ..sharedWith = sshnpdAtSign,
-      jsonEncode(rvServers),
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(minutes: 1),
-    );
+    final String? why;
+    try {
+      final routing = await daemonSendRouting(
+        atClient,
+        daemonAtSign: sshnpdAtSign,
+        device: device,
+      );
+      final NotificationResult sent = await notify(
+        AtKey()
+          ..key = 'relay_latency_request'
+          ..namespace = deviceKeyNamespace(device)
+          ..sharedBy = clientAtSign
+          ..sharedWith = sshnpdAtSign,
+        jsonEncode(rvServers),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(minutes: 1),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      );
+      why = whyNotSent(
+        atClient,
+        sent,
+        what: 'its relay latency request',
+        peer: 'Device "$device" on $sshnpdAtSign',
+      );
+    } catch (e) {
+      unawaited(subscription.cancel());
+      rethrow;
+    }
+    if (why != null) {
+      unawaited(subscription.cancel());
+      logger.warning(why);
+      throw SshnpError(why);
+    }
 
     return completer.future.timeout(
       timeout,

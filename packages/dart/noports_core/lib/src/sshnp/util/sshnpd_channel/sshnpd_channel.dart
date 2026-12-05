@@ -353,9 +353,15 @@ abstract class SshnpdChannel
     }
     AtKey sendOurPublicKeyToSshnpd = AtKey()
       ..key = 'sshpublickey'
+      ..namespace = deviceKeyNamespace(params.device)
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
       ..metadata = (Metadata()..ttl = 10000);
+    final routing = await daemonSendRouting(
+      atClient,
+      daemonAtSign: params.sshnpdAtSign,
+      device: params.device,
+    );
     unawaited(
       notify(
         sendOurPublicKeyToSshnpd,
@@ -363,11 +369,28 @@ abstract class SshnpdChannel
         checkForFinalDeliveryStatus: false,
         waitForFinalDeliveryStatus: false,
         ttln: Duration(minutes: 1),
-      ).onError((e, st) {
-        throw SshnpError('Error sending ssh public key to sshnpd: $e');
-      }),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      ).then(
+        (result) {
+          final String? why = whyNotSent(
+            atClient,
+            result,
+            what: 'the ssh public key',
+            peer: _daemonDescription,
+          );
+          if (why != null) logger.warning(why);
+        },
+        onError: (Object e) {
+          logger.warning('Could not send the ssh public key to sshnpd: $e');
+        },
+      ),
     );
   }
+
+  /// How this channel's daemon is named to the user.
+  String get _daemonDescription =>
+      'Device "${params.device}" on ${params.sshnpdAtSign}';
 
   /// Resolve the remote username to use in the ssh session.
   /// If [params.remoteUsername] is set, it will be used.
@@ -457,6 +480,11 @@ abstract class SshnpdChannel
         .toList();
   }
 
+  /// Completes once the ping [featureCheck] sends has been sent, and fails
+  /// with its [SshnpError] when it could not be; null until a ping is sent.
+  Future<void>? get pingSent => _pingSent;
+  Future<void>? _pingSent;
+
   Future<Map<String, dynamic>> ping() async {
     Completer<Map<String, dynamic>> completer = Completer();
     // NOTE: a heartbeat can fail this before it is returned, or after the
@@ -494,26 +522,52 @@ abstract class SshnpdChannel
         }
       }),
     );
+    final Future<void> sent = _pingSent = _sendPing()..ignore();
+    try {
+      await sent;
+    } catch (_) {
+      unawaited(subscription.cancel());
+      rethrow;
+    }
+
+    return completer.future;
+  }
+
+  /// Sends this channel's daemon a ping, throwing an [SshnpError] saying why
+  /// when it is not sent.
+  Future<void> _sendPing() async {
     var pingKey = AtKey()
-      ..key = "ping.${params.device}"
+      ..key = 'ping'
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
-      ..namespace = DefaultArgs.namespace
+      ..namespace = deviceKeyNamespace(params.device)
       ..metadata = (Metadata()
         ..isPublic = false
         ..isEncrypted = true
         ..namespaceAware = true);
 
+    final routing = await daemonSendRouting(
+      atClient,
+      daemonAtSign: params.sshnpdAtSign,
+      device: params.device,
+    );
     logger.info('Sending ping to sshnpd');
-    await notify(
+    final NotificationResult sent = await notify(
       pingKey,
       'ping',
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
-
-    return completer.future;
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its ping',
+      peer: _daemonDescription,
+    );
+    if (why != null) throw SshnpError(why);
   }
 
   /// The ping response [value] holds, or null when it is not a JSON object.
@@ -641,34 +695,55 @@ abstract class SshnpdChannel
       deviceList.info[useFullDeviceName ? fullDeviceName : devicename] =
           deviceInfo;
 
-      var metaData = Metadata()
-        ..isPublic = false
-        ..isEncrypted = true
-        ..namespaceAware = false;
-
-      var pingKey = AtKey()
-        ..key = "ping.$devicename"
-        ..sharedBy = params.clientAtSign
-        ..sharedWith = entryKey.sharedBy
-        ..namespace = DefaultArgs.namespace
-        ..metadata = metaData;
-
       logger.info('Sending ping to sshnpd');
-      unawaited(
-        notify(
-          pingKey,
-          'ping',
-          checkForFinalDeliveryStatus: false,
-          waitForFinalDeliveryStatus: false,
-          ttln: Duration(minutes: 1),
-        ),
-      );
+      unawaited(pingListedDevice(entryKey.sharedBy!, devicename));
     }
 
     // wait for some duration in case any are being slow
     await Future.delayed(waitDuration);
 
     return deviceList;
+  }
+
+  /// Pings the daemon for [device] on [daemonAtSign], which shares its
+  /// device info, warning when the ping is not sent.
+  @visibleForTesting
+  Future<void> pingListedDevice(String daemonAtSign, String device) async {
+    final String peer = 'Device "$device" on $daemonAtSign';
+    final AtKey pingKey = AtKey()
+      ..key = 'ping'
+      ..sharedBy = params.clientAtSign
+      ..sharedWith = daemonAtSign
+      ..namespace = deviceKeyNamespace(device)
+      ..metadata = (Metadata()
+        ..isPublic = false
+        ..isEncrypted = true
+        ..namespaceAware = false);
+    try {
+      final routing = await daemonSendRouting(
+        atClient,
+        daemonAtSign: daemonAtSign,
+        device: device,
+      );
+      final NotificationResult sent = await notify(
+        pingKey,
+        'ping',
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(minutes: 1),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      );
+      final String? why = whyNotSent(
+        atClient,
+        sent,
+        what: 'its ping',
+        peer: peer,
+      );
+      if (why != null) logger.warning(why);
+    } catch (e) {
+      logger.warning('Could not ping $peer: $e');
+    }
   }
 
   /// A custom implementation of AtClient.getAtKeys which bypasses the cache

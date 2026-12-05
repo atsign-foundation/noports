@@ -2,9 +2,15 @@ import 'dart:async';
 
 import 'package:args/args.dart';
 import 'package:at_client/at_client.dart';
+// ignore: implementation_imports
+import 'package:at_client/src/crypto/sealing_scheme_mismatch.dart'
+    show SealingSchemeMismatchException;
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
+import 'package:noports_core/src/common/validation_utils.dart' show sameAtsign;
+import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
+    show SshnpError;
 import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 
 /// The post-quantum settings a NoPorts program runs with: whether it may send
@@ -267,4 +273,143 @@ Future<Never> _refuse(AtSignLogger logger, String message) async {
   logger.shout(message);
   await waitBeforeRefusing(refusedStartDelay);
   throw SshnpException(message);
+}
+
+/// The namespace of the post-quantum key a daemon for [device] publishes,
+/// which every client send to that daemon is sealed to.
+String deviceKeyNamespace(String device) => '$device.${DefaultArgs.namespace}';
+
+/// What a user is told when [failure] stopped a send from [atClient] to
+/// [peer] ("device "pump" on @d", "relay @r"), or null when [failure] is not
+/// one about [peer]'s post-quantum keys.
+String? postQuantumRefusal(
+  AtClient atClient,
+  Object? failure, {
+  required String peer,
+}) => switch (failure) {
+  NamespaceKeyUnavailableException() =>
+    '$peer has no post-quantum key, so nothing was sent to it;'
+        ' --${PostQuantumOptions.allowLegacyEncryptionOption} allows the'
+        ' session, sending with the encryption earlier releases use',
+  SealingSchemeMismatchException() =>
+    '$peer offers no post-quantum key under a KEM in'
+        ' --${PostQuantumOptions.kemsOption}'
+        ' ${atClient.getPreferences()?.sealsToKeyAlgorithms.join(',')},'
+        ' so nothing was sent to it; give every program a'
+        ' --${PostQuantumOptions.kemsOption} list they share',
+  _ => null,
+};
+
+/// How a client seals a send to [device] on [daemonAtSign]: to that daemon's
+/// key at [deviceKeyNamespace] and nowhere else.
+///
+/// On another Atsign the send is pinned there, and at_client refuses it, or
+/// sends it legacy when [legacyEncryptionAllowed], when there is no key. On
+/// the client's own Atsign, which at_client does not pin, it names no
+/// provider when that key is published, the legacy provider when it is not
+/// and [legacyEncryptionAllowed], and otherwise throws an [SshnpError] saying
+/// so. A client whose posture configures no post-quantum providers names
+/// neither.
+Future<({String? sealToNamespace, String? cryptoProviderId})>
+daemonSendRouting(
+  AtClient atClient, {
+  required String daemonAtSign,
+  required String device,
+}) async {
+  final AtClientPreference? preference = atClient.getPreferences();
+  if (preference == null || !preference.posture.configuresPqProviders) {
+    return (sealToNamespace: null, cryptoProviderId: null);
+  }
+  final String namespace = deviceKeyNamespace(device);
+  if (!sameAtsign(daemonAtSign, atClient.getCurrentAtSign())) {
+    return (sealToNamespace: namespace, cryptoProviderId: null);
+  }
+  if (await CryptoRuntime(atClient).canSealTo(daemonAtSign, namespace)) {
+    return (sealToNamespace: null, cryptoProviderId: null);
+  }
+  if (legacyEncryptionAllowed(atClient)) {
+    return (sealToNamespace: null, cryptoProviderId: legacyCryptoProviderId);
+  }
+  throw SshnpError(
+    postQuantumRefusal(
+      atClient,
+      NamespaceKeyUnavailableException(daemonAtSign, namespace),
+      peer: 'Device "$device" on $daemonAtSign',
+    )!,
+  );
+}
+
+/// Why [result], a send of [what] to [peer], was not sent, or null when it
+/// was sent: [postQuantumRefusal]'s words, else at_client's.
+String? whyNotSent(
+  AtClient atClient,
+  NotificationResult result, {
+  required String what,
+  required String peer,
+}) {
+  final AtClientException? failure = result.atClientException;
+  if (failure == null) return null;
+  return postQuantumRefusal(atClient, failure, peer: peer) ??
+      'Could not send $what to $peer: $failure';
+}
+
+/// How a program answers [request]: under the provider it arrived under,
+/// and, when that is post-quantum and the asker is another Atsign, sealed to
+/// the asker's key at [askerNamespace] alone.
+({String cryptoProviderId, String? sealToNamespace}) answerRouting(
+  AtClient atClient,
+  AtNotification request, {
+  required String askerNamespace,
+}) {
+  final String scheme = request.receivedUnder;
+  final bool pinned =
+      scheme != legacyCryptoProviderId &&
+      !sameAtsign(request.from, atClient.getCurrentAtSign());
+  return (
+    cryptoProviderId: scheme,
+    sealToNamespace: pinned ? askerNamespace : null,
+  );
+}
+
+/// Whether [atClient] cannot answer a request that arrived with legacy
+/// encryption, as a program started without the flag cannot.
+bool refusesLegacyAnswers(AtClient atClient) =>
+    atClient.getPreferences()?.disallowLegacyEncryption == true;
+
+/// Decides when a program that cannot answer legacy requests says it dropped
+/// one: at most once per [interval] for each sender, remembering at most
+/// [capacity] senders, and saying nothing about a new sender while all of
+/// them were told about within [interval].
+class LegacyRequestWarnings {
+  /// The most senders remembered at once.
+  static const int defaultCapacity = 256;
+
+  LegacyRequestWarnings({
+    this.interval = const Duration(minutes: 1),
+    this.capacity = defaultCapacity,
+  });
+
+  final Duration interval;
+  final int capacity;
+
+  /// What the time is. Only a test changes it.
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
+
+  final Map<Atsign, DateTime> _warned = {};
+
+  /// Whether to warn now about a legacy request from [sender], recording
+  /// that it was warned about when so.
+  bool shouldWarn(Atsign sender) {
+    final DateTime at = now();
+    final DateTime? last = _warned[sender];
+    if (last != null && at.difference(last) < interval) return false;
+    _warned.remove(sender);
+    if (_warned.length >= capacity) {
+      _warned.removeWhere((_, warned) => at.difference(warned) >= interval);
+    }
+    if (_warned.length >= capacity) return false;
+    _warned[sender] = at;
+    return true;
+  }
 }

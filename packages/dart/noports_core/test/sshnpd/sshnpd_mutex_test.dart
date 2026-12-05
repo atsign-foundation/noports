@@ -340,6 +340,7 @@ void main() {
           () => n.key,
         ).thenReturn('@testdevice:$messageType.testdevice.sshnp@manager');
         when(() => n.value).thenReturn(value);
+        when(() => n.receivedUnder).thenReturn(legacyCryptoProviderId);
         return n;
       }
 

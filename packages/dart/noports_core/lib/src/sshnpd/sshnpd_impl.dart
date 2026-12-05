@@ -596,6 +596,12 @@ class SshnpdImpl
         return;
       }
 
+      if (notification.receivedUnder == legacyCryptoProviderId &&
+          refusesLegacyAnswers(atClient)) {
+        _warnLegacyRequestDropped(notification, messageType);
+        return;
+      }
+
       NPAAuthCheckResponse auth = await authCheck(notification);
       if (!auth.authorized) {
         // TODO IF $someConditions apply then send a 'nice' error
@@ -672,6 +678,23 @@ class SshnpdImpl
       );
       logger.shout('Stack Trace:\n$st');
     }
+  }
+
+  /// When this daemon has said it dropped a legacy request from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings legacyRequestWarnings = LegacyRequestWarnings();
+
+  void _warnLegacyRequestDropped(
+    AtNotification notification,
+    String messageType,
+  ) {
+    final Atsign? from = canonicalAtsign(notification.from);
+    if (from == null || !legacyRequestWarnings.shouldWarn(from)) return;
+    logger.warning(
+      'Not answering $messageType from $from, which was sent with the'
+      ' encryption earlier releases use; this daemon answers it only when'
+      ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+    );
   }
 
   /// Whether [messageType] from [notification]'s sender is traffic this
@@ -901,7 +924,13 @@ class SshnpdImpl
         ..namespaceAware = true);
 
     /// send a heartbeat back
-    unawaited(_notify(atKey: atKey, value: jsonEncode(pingResponse)));
+    unawaited(
+      _notify(
+        answering: notification,
+        atKey: atKey,
+        value: jsonEncode(pingResponse),
+      ),
+    );
   }
 
   Future<void> _handleRelayLatencyCheckRequest(
@@ -936,7 +965,11 @@ class SshnpdImpl
         ..isEncrypted = true
         ..namespaceAware = true);
 
-    await _notify(atKey: atKey, value: jsonEncode(rvLatencyMap));
+    await _notify(
+      answering: notification,
+      atKey: atKey,
+      value: jsonEncode(rvLatencyMap),
+    );
   }
 
   Future<void> _handlePublicKeyNotification(AtNotification notification) async {
@@ -1047,6 +1080,7 @@ class SshnpdImpl
 
     if (strict) {
       bool verified = await verifyRequestSignature(
+        notification,
         requestingAtsign,
         req.sessionId,
         envelope,
@@ -1057,6 +1091,7 @@ class SshnpdImpl
     }
 
     final (:refused, :signingKey) = await _clientSigningKey(
+      notification,
       requestingAtsign,
       req.sessionId,
       envelope,
@@ -1079,6 +1114,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1106,6 +1142,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1129,6 +1166,7 @@ class SshnpdImpl
     // Start our side of the tunnel
     try {
       await startNpt(
+        request: notification,
         requestingAtsign: requestingAtsign,
         req: req,
         clientSigningKey: signingKey,
@@ -1137,6 +1175,7 @@ class SshnpdImpl
       logger.severe('startNpt failed with unexpected error : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1203,6 +1242,7 @@ class SshnpdImpl
   }
 
   Future<void> startNpt({
+    required AtNotification request,
     required String requestingAtsign,
     required NptSessionRequest req,
     String? clientSigningKey,
@@ -1317,6 +1357,7 @@ class SshnpdImpl
       ivC2DName = 'sessionIV';
     }
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: req.sessionId,
@@ -1384,6 +1425,7 @@ class SshnpdImpl
 
     if (strict) {
       bool verified = await verifyRequestSignature(
+        notification,
         requestingAtsign,
         req.sessionId,
         envelope,
@@ -1394,6 +1436,7 @@ class SshnpdImpl
     }
 
     final (:refused, :signingKey) = await _clientSigningKey(
+      notification,
       requestingAtsign,
       req.sessionId,
       envelope,
@@ -1416,6 +1459,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1442,6 +1486,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1466,18 +1511,24 @@ class SshnpdImpl
       if (req.direct) {
         // direct ssh requested
         await startDirectSsh(
+          request: notification,
           requestingAtsign: requestingAtsign,
           req: req,
           clientSigningKey: signingKey,
         );
       } else {
         // reverse ssh requested
-        await startReverseSsh(requestingAtsign: requestingAtsign, req: req);
+        await startReverseSsh(
+          request: notification,
+          requestingAtsign: requestingAtsign,
+          req: req,
+        );
       }
     } catch (e) {
       logger.severe('$which failed with unexpected error : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1525,7 +1576,12 @@ class SshnpdImpl
       sessionId = Uuid().v4();
     }
     if (requireEnrollmentSignature) {
-      await _refuse(requestingAtsign, sessionId, _unsignedRefused);
+      await _refuse(
+        notification,
+        requestingAtsign,
+        sessionId,
+        _unsignedRefused,
+      );
       return;
     }
     SshnpSessionRequest req = SshnpSessionRequest(
@@ -1546,6 +1602,7 @@ class SshnpdImpl
     if (!_permittedToOpen(permitOpen, req)) {
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1561,6 +1618,7 @@ class SshnpdImpl
     if (!_permittedToOpen(auth.permitOpen, req)) {
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1571,7 +1629,11 @@ class SshnpdImpl
 
       return;
     }
-    await startReverseSsh(requestingAtsign: requestingAtsign, req: req);
+    await startReverseSsh(
+      request: notification,
+      requestingAtsign: requestingAtsign,
+      req: req,
+    );
   }
 
   /// - Starts an srv process bridging the rvd to localhost:$localSshdPort
@@ -1583,6 +1645,7 @@ class SshnpdImpl
   /// - starts a timer to remove the ephemeral key from `authorized_keys`
   ///   after 15 seconds
   Future<void> startDirectSsh({
+    required AtNotification request,
     required String requestingAtsign,
     required SshnpSessionRequest req,
     String? clientSigningKey,
@@ -1706,6 +1769,7 @@ class SshnpdImpl
       ivC2DName = 'sessionIV';
     }
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: req.sessionId,
@@ -1731,6 +1795,7 @@ class SshnpdImpl
   }
 
   Future<void> startReverseSsh({
+    required AtNotification request,
     required String requestingAtsign,
     required SshnpSessionRequest req,
   }) async {
@@ -1788,6 +1853,7 @@ class SshnpdImpl
         logger.warning(errorMessage);
         // Notify sshnp that this session is NOT connected
         await _notify(
+          answering: request,
           atKey: _createResponseAtKey(
             requestingAtsign: requestingAtsign,
             sessionId: sessionId,
@@ -1802,6 +1868,7 @@ class SshnpdImpl
 
         /// Notify sshnp that the connection has been made
         await _notify(
+          answering: request,
           atKey: _createResponseAtKey(
             requestingAtsign: requestingAtsign,
             sessionId: sessionId,
@@ -1814,6 +1881,7 @@ class SshnpdImpl
       logger.severe('SSH Client failure : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
+        answering: request,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: sessionId,
@@ -2059,30 +2127,48 @@ class SshnpdImpl
     }
   }
 
-  /// This function sends a notification given an atKey and value
+  /// Sends [value] as [atKey], as an answer to [answering] when it is not
+  /// null, sealed as [answerRouting] says; warns when it is not sent.
   Future<void> _notify({
     required AtKey atKey,
     required String value,
+    required AtNotification? answering,
     bool checkForFinalDeliveryStatus = false,
     bool waitForFinalDeliveryStatus = false,
     Duration ttln = const Duration(minutes: 1),
     String sessionId = '',
   }) async {
-    await atClient.notificationService.notify(
-      NotificationParams.forUpdate(
-        atKey,
-        value: value,
-        notificationExpiry: ttln,
-      ),
-      checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
-      waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
-      onSuccess: (notification) {
-        logger.info('SUCCESS:$notification for: $sessionId');
-      },
-      onError: (notification) {
-        logger.info('ERROR:$notification');
-      },
-    );
+    final routing = answering == null
+        ? null
+        : answerRouting(
+            atClient,
+            answering,
+            askerNamespace: DefaultArgs.namespace,
+          );
+    final NotificationResult result = await atClient.notificationService
+        .notify(
+          NotificationParams.forUpdate(
+            atKey,
+            value: value,
+            notificationExpiry: ttln,
+            cryptoProviderId: routing?.cryptoProviderId,
+            sealToNamespace: routing?.sealToNamespace,
+          ),
+          checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
+          waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
+          onSuccess: (notification) {
+            logger.info('SUCCESS:$notification for: $sessionId');
+          },
+          onError: (notification) {
+            logger.info('ERROR:$notification');
+          },
+        );
+    if (result.atClientException case final failure?) {
+      final String why =
+          postQuantumRefusal(atClient, failure, peer: '${atKey.sharedWith}') ??
+          '$failure';
+      logger.warning('Did not send $atKey: $why');
+    }
   }
 
   /// This function shares or un-shares the username with each of the
@@ -2114,6 +2200,7 @@ class SshnpdImpl
         try {
           logger.info('Sharing username $username with $managerAtsign');
           await _notify(
+            answering: null,
             atKey: atKey,
             value: username,
             ttln: Duration(minutes: 1),
@@ -2310,6 +2397,7 @@ class SshnpdImpl
     }
 
     await _notify(
+      answering: null,
       atKey: atKey,
       value: jsonEncode(heartbeatPayload),
       ttln: DefaultSshnpdArgs.policyHeartbeatFrequency,
@@ -2321,12 +2409,13 @@ class SshnpdImpl
   /// the request, telling the client why, when the signature doesn't verify,
   /// or when it is missing and [requireEnrollmentSignature] is set.
   Future<({bool refused, String? signingKey})> _clientSigningKey(
+    AtNotification request,
     Atsign requestingAtsign,
     String sessionId,
     Map envelope,
   ) async {
     Future<({bool refused, String? signingKey})> refuse(String why) async {
-      await _refuse(requestingAtsign, sessionId, why);
+      await _refuse(request, requestingAtsign, sessionId, why);
       return (refused: true, signingKey: null);
     }
 
@@ -2364,12 +2453,14 @@ class SshnpdImpl
 
   /// Tells [requestingAtsign] that this daemon refuses [sessionId], and [why].
   Future<void> _refuse(
+    AtNotification request,
     String requestingAtsign,
     String sessionId,
     String why,
   ) async {
     logger.warning('Refusing session $sessionId from $requestingAtsign: $why');
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: sessionId,
@@ -2496,6 +2587,7 @@ class SshnpdImpl
   }
 
   Future<bool> verifyRequestSignature(
+    AtNotification request,
     Atsign requestingAtsign,
     String sessionId,
     Map envelope,
@@ -2514,6 +2606,7 @@ class SshnpdImpl
       try {
         // Notify noports client that this session is NOT connected
         await _notify(
+          answering: request,
           atKey: _createResponseAtKey(
             requestingAtsign: requestingAtsign,
             sessionId: sessionId,
