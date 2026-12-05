@@ -36,11 +36,6 @@ dependencies:
   at_telemetry: ^0.1.1
 
 dependency_overrides:
-  at_client:
-    git:
-      url: https://github.com/atsign-foundation/at_client_sdk.git
-      path: packages/at_client
-      ref: 0bc1f73046dd1beb49809c24ebe35351f8026f11
   pointycastle: ^4.0.0
 
 dev_dependencies:
