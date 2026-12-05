@@ -164,4 +164,21 @@ void main() {
     // local-sshd-port
     // sshpublickey-permissions
   });
+  group('Given the Dart daemon\'s options', () {
+    test('when an option it does not have is given, then the error names that'
+        ' option', () async {
+      await expectLater(
+        () => SshnpdParams.fromArgs(
+          '-a @daemon -m @bob --no-such-option'.split(' '),
+        ),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('--no-such-option'),
+          ),
+        ),
+      );
+    });
+  });
 }

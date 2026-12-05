@@ -142,10 +142,11 @@ class FakeAtSign {
   /// The approved enrollment every atSign starts with, granted everything.
   late final FakeEnrollment firstEnrollment;
 
-  /// When set, this atSign's atServer answers each `enroll:list` only after
-  /// its `delay`, and then with its `error` as an AT0011 error, or with no
-  /// records when that is null.
-  ({Duration delay, String? error})? enrollListFault;
+  /// When set, this atSign's atServer answers each `enroll:fetch` only
+  /// after its `delay`, and then with its `error` as an AT0011 error, or,
+  /// when that is null, with the record holding its `namespace` in place of
+  /// the enrollment's namespaces.
+  ({Duration delay, String? error, Object? namespace})? enrollFetchFault;
 
   /// The enrollment standing for this atSign's primary keys, made on first
   /// use: a client holding its keys authenticates with no enrollment id.
@@ -284,9 +285,19 @@ class FakeEnrollment {
   bool get _isRoot =>
       namespaces['*'] == 'rw' && namespaces['__manage'] == 'rw';
 
+  /// Whether [keys] record this enrollment's namespaces, as keys made by a
+  /// current enrolling tool do.
+  bool keysRecordGrants = false;
+
   /// The keys a client authenticating as this enrollment holds.
-  AtKeys get keys => _keysFor(
-      _apkamKeyPair ?? (throw StateError('$id has no private half here')));
+  AtKeys get keys {
+    final keys = _keysFor(
+        _apkamKeyPair ?? (throw StateError('$id has no private half here')));
+    if (keysRecordGrants) {
+      keys.recordEnrollmentSnapshot(id, namespaces: namespaces);
+    }
+    return keys;
+  }
 
   AtKeys _keysFor(RsaKeyPair apkamKeyPair) => AtKeys()
     // ignore: deprecated_member_use
@@ -1085,7 +1096,12 @@ class FakeConnection {
         return access != null && access.contains(held.value);
       });
 
-  void _enrollFetch(Map<String, dynamic> body) {
+  Future<void> _enrollFetch(Map<String, dynamic> body) async {
+    final fault = atSign.enrollFetchFault;
+    if (fault != null) {
+      await Future.delayed(fault.delay);
+      if (fault.error != null) throw _VerbError('AT0011', fault.error!);
+    }
     final id = (body['enrollmentId'] as String?)?.trim().toLowerCase();
     final target = atSign.enrollments[id];
     if (target == null) {
@@ -1105,7 +1121,7 @@ class FakeConnection {
     _data(jsonEncode({
       'appName': target.appName,
       'deviceName': target.deviceName,
-      'namespace': target.namespaces,
+      'namespace': fault == null ? target.namespaces : fault.namespace,
       'encryptedAPKAMSymmetricKey': null,
       'status': target.status,
       'expiresAt': null,
@@ -1207,12 +1223,7 @@ class FakeConnection {
     _data(jsonEncode({'enrollmentId': self.id, 'status': 'approved'}));
   }
 
-  Future<void> _enrollList(Map<String, dynamic> body) async {
-    if (atSign.enrollListFault case (:final delay, :final error)?) {
-      await Future.delayed(delay);
-      if (error != null) throw _VerbError('AT0011', error);
-      return _data(jsonEncode({}));
-    }
+  void _enrollList(Map<String, dynamic> body) {
     final caller = enrollment!;
     final manages = caller.namespaces.containsKey('__manage');
     final statuses =

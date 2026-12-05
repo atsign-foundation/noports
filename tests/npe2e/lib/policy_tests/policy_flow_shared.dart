@@ -763,9 +763,7 @@ String _deviceNamePart(String value, {int maxLength = 6}) {
   return cleaned.substring(0, maxLength).toLowerCase();
 }
 
-/// Starts a daemon on [daemonVersion] for [deviceName], passing
-/// `--narrow-enrollment` when [narrowEnrollment], which only the C daemon on
-/// this release takes.
+/// Starts a daemon on [daemonVersion] for [deviceName].
 Future<DockerInstance> startPolicyFlowDaemon({
   required PolicyTestsContext context,
   required Transcript transcript,
@@ -777,7 +775,6 @@ Future<DockerInstance> startPolicyFlowDaemon({
   required String deviceName,
   File? apkamKeysFile,
   String? managerAtsigns,
-  bool narrowEnrollment = false,
 }) async {
   final DockerImage dockerImage = context.dockerImages.firstWhere(
     (image) =>
@@ -800,7 +797,6 @@ Future<DockerInstance> startPolicyFlowDaemon({
       '-k $daemonAtsignContainerKeyFilePath '
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '
-      '${narrowEnrollment ? '--narrow-enrollment ' : ''}'
       '--permit-open "$policySshPermitOpen" '
       '-v -s -u';
 

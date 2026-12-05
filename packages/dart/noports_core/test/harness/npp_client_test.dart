@@ -23,6 +23,8 @@ void main() {
         namespace: NPPCLIParamsDefaults.baseNamespace,
         enrollment: enrolled,
       );
+      // NOTE: makes the shared key now, so the refusal below is the
+      // request's own.
       await atClient.notificationService.notify(
         NotificationParams.forUpdate(
           AtKey()

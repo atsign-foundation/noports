@@ -1,5 +1,17 @@
 # 7.0.0
 
+- **BREAKING CHANGE**: srvd with an enrollment learns that enrollment's grants
+  in `init()`, which throws when it cannot learn them or when they do not
+  include `sshrvd:rw`
+- **BREAKING CHANGE**: a daemon with an enrollment learns that enrollment's
+  grants in `init()`, which throws when it cannot learn them
+- **BREAKING CHANGE**: `RelaySelector.selectBestRelay` with an enrollment
+  learns that enrollment's grants first, and throws when it cannot
+- feat: the daemon's start log line names the session locks it takes
+- fix: the daemon warns in each session when its atServer refuses it a session
+  lock that its enrollment's grants cover
+- fix: `SshnpdParams.fromArgs` given an option it does not know throws an
+  `ArgumentError` naming that option
 - feat: srvd takes each side's relay auth mode from what the client told it,
   never from how long a socket stays silent, so a legacy client or daemon
   whose first bytes arrive late is no longer refused

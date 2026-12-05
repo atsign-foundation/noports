@@ -31,40 +31,37 @@ class RelaySelector with AtClientBindings {
   /// discover answer, as [Srvd.namespacesFrom] reads them.
   final Map<Atsign, List<String>> advertisedNamespaces = {};
 
-  /// How long [namespaceFor] waits to read this client's own grants.
-  @visibleForTesting
-  Duration ownGrantsTimeout = const Duration(seconds: 10);
+  /// This client's own grants, which [selectBestRelay] learns before it
+  /// measures any relay.
+  Map<String, String>? _grants;
 
   /// The relay namespace to request a session from [relay] in:
   /// [Srvd.sshnpNamespace] when its discover answer listed it and this
   /// client's own grants let it send and receive its relay messages there,
-  /// else [Srvd.namespace].
-  Future<String> namespaceFor(String relay) async {
+  /// else [Srvd.namespace]. Only for a relay [selectBestRelay] chose among.
+  String namespaceFor(String relay) {
+    final grants = _grants ??
+        (throw StateError('namespaceFor needs selectBestRelay to have run'));
     final listed = advertisedNamespaces[relay.toAtsign()] ?? const <String>[];
     if (!listed.contains(Srvd.sshnpNamespace)) return Srvd.namespace;
-    return await _grantsCover(Srvd.sshnpNamespace)
+    return _grantsCover(grants, Srvd.sshnpNamespace)
         ? Srvd.sshnpNamespace
         : Srvd.namespace;
   }
 
-  /// Whether this client's own grants let it send its port request and auth
-  /// modes in relay namespace [namespace] and receive the relay's answers;
-  /// false when they can't be read.
-  Future<bool> _grantsCover(String namespace) async {
-    final Map<String, String>? grants;
-    try {
-      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
-    } catch (e) {
-      logger.warning(
-        'Using ${Srvd.namespace}: this client\'s grants could not be read ($e)',
-      );
-      return false;
-    }
-    final bool covers = writesAll(grants, [
-          '$device.request_ports.$namespace',
-          '$device.auth_modes.$namespace',
-        ]) &&
-        readsAll(grants, ['session.$namespace', 'nack.session.$namespace']);
+  /// Whether [grants] let this client send its port request and auth modes
+  /// in relay namespace [namespace] and receive the relay's answers.
+  bool _grantsCover(Map<String, String> grants, String namespace) {
+    final bool covers = writesAll(
+          grants,
+          ['$device.request_ports.$namespace', '$device.auth_modes.$namespace'],
+          atSign: clientAtSign.toAtsign(),
+        ) &&
+        readsAll(
+          grants,
+          ['session.$namespace', 'nack.session.$namespace'],
+          atSign: clientAtSign.toAtsign(),
+        );
     if (!covers) {
       logger.info(
         'Using ${Srvd.namespace}: this client\'s grants do not cover its relay'
@@ -107,11 +104,17 @@ class RelaySelector with AtClientBindings {
   /// its own latency measurements to the candidate RVs (see
   /// [fetchDeviceLatencies]). If it elapses, relay selection falls back to
   /// client-only latency.
+  ///
+  /// Learns this client's own grants first, and throws, measuring no relay,
+  /// when they cannot be learnt.
   Future<String> selectBestRelay({
     List<Atsign>? rvAtSigns,
     Duration relayIpDiscoveryTimeout = const Duration(seconds: 10),
     Duration deviceLatencyTimeout = const Duration(seconds: 20),
   }) async {
+    _grants ??=
+        (await learnOwnGrants(atClient, program: 'client')).namespaces;
+
     List<Atsign> toCheck = [];
 
     if (rvAtSigns != null && rvAtSigns.isNotEmpty) {

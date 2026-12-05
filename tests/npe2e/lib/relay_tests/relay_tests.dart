@@ -24,6 +24,7 @@ import 'package:npe2e/relay_tests/tests/normal_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/normal_to_normal_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_normal_test.dart';
+import 'package:npe2e/relay_tests/tests/sshrvd_only_relay_test.dart';
 import 'package:npe2e/shared_key_priming.dart';
 import 'package:npe2e/test_result.dart';
 import 'package:npe2e/utils.dart';
@@ -154,6 +155,18 @@ Future<void> _relayTests(
   print('\tFlow 3: Pull the production relay by digest');
   print('');
 
+  final int branchRelayIndex = selfRelayVersions.indexWhere(
+    (v) => v.language == Language.dart && v.version == 'current',
+  );
+  if (branchRelayIndex < 0) {
+    throw ArgumentError('self-relay-versions must include d:current');
+  }
+  final ApkamAtsign sshrvdOnlyRelay = (
+    which: sshrvdOnlyRelayApkamWhich,
+    atsign: selfRelayAtsigns[branchRelayIndex * 2],
+  );
+  late final File sshrvdOnlyRelayKeys;
+
   final Future<List<ClientBinary>> clientBinariesFuture =
       fetchClientBinariesParallel(
         binariesDirectory: binariesDirectory,
@@ -189,7 +202,7 @@ Future<void> _relayTests(
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
@@ -201,6 +214,24 @@ Future<void> _relayTests(
         params.pqDaemonAtsign: pqActivePosture,
       },
     );
+    revocations.add(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: [sshrvdOnlyRelay],
+      rootDomain: params.rootDomain,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+    );
+    sshrvdOnlyRelayKeys = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: sshrvdOnlyRelay.atsign,
+      which: sshrvdOnlyRelay.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+      namespaces: sshrvdOnlyRelayNamespaces,
+    );
+    return keys;
   });
 
   final Future<List<DockerImage>> dockerImagesFuture =
@@ -400,6 +431,14 @@ Future<void> _relayTests(
             outerRetriesFor(cell, params.maxRetries),
         ],
         testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
+    print('Running "$sshrvdOnlyRelayTitle" in the branch relay\'s place...');
+    testResults.add(
+      await runSshrvdOnlyRelayCase(
+        context: context,
+        environment: environment,
+        keys: sshrvdOnlyRelayKeys,
       ),
     );
   } catch (e) {

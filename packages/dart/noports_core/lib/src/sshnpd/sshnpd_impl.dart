@@ -132,26 +132,25 @@ class SshnpdImpl
   };
 
   /// Decides whether a client that is not a manager may connect. A test seam:
-  /// with a [policyManagerAtsign], [run] replaces it with a checker that asks
-  /// that policy service, so a given one serves only a daemon that has none
-  /// or is never run.
+  /// when none is given and there is a [policyManagerAtsign], [run] builds one
+  /// that asks that policy service.
   AuthChecker? authChecker;
 
-  /// Whether this daemon takes a session lock named for its device: false
-  /// only for a device name [reservedDeviceNameRule] refuses.
+  /// Whether this daemon takes a session lock named for its device and
+  /// learns its own grants in [init]: false only for a device name
+  /// [reservedDeviceNameRule] refuses.
   late final bool deviceNamed = reservedDeviceNameRule(device) == null;
 
   /// Whether this daemon names its report, policy asks, events, events config
   /// and relay logging config for its device: only when [deviceNamed] and the
-  /// grants [init] reads show its enrollment narrow; false until then.
+  /// grants [init] learns show its enrollment narrow; false until then.
   bool get narrow => _narrow;
   bool _narrow = false;
 
-  /// How long [init] waits to read this daemon's own grants.
-  @visibleForTesting
-  Duration ownGrantsTimeout = const Duration(seconds: 10);
-
-  bool _loggedDeviceLockAlone = false;
+  /// Whether this daemon takes the session lock every device shares: false
+  /// only for a [deviceNamed] daemon whose grants, learnt by [init], do not
+  /// let it write that lock.
+  bool _takesSharedLock = true;
 
   late final Map<String, dynamic> pingResponse;
 
@@ -364,40 +363,41 @@ class SshnpdImpl
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
-    _narrow = policyManagerAtsign != null && deviceNamed && await _readNarrow();
+    if (deviceNamed) await _learnGrants();
 
     initialized = true;
   }
 
-  /// Whether this daemon's own grants let it write its device's policy ask
-  /// and not the ask every device shares; false when they can't be read.
-  Future<bool> _readNarrow() async {
-    final Map<String, String>? grants;
-    try {
-      grants = await ownGrants(atClient).timeout(ownGrantsTimeout);
-    } catch (e) {
-      logger.shout(
-        'Using today\'s key names: could not read this daemon\'s grants ($e);'
-        ' if its enrollment is narrow, its keys will be refused under them',
-      );
-      return false;
-    }
-    final bool narrow =
-        writesAll(grants, [_askKey('$device.${DefaultArgs.namespace}')]) &&
-        !writesAll(grants, [_askKey(DefaultArgs.namespace)]);
-    final String holding = grants == null
+  /// Sets [narrow] and whether this daemon takes the session lock every
+  /// device shares from its own grants; throws when they cannot be learnt.
+  Future<void> _learnGrants() async {
+    final grants = await learnOwnGrants(atClient, program: 'daemon');
+    bool writes(String key) => writesAll(
+          grants.namespaces,
+          [key],
+          atSign: deviceAtsign,
+        );
+    _narrow = writes(_askKey('$device.${DefaultArgs.namespace}')) &&
+        !writes(_askKey(DefaultArgs.namespace));
+    _takesSharedLock = writes(_sharedLockKey);
+    final String holding = grants.isPrimary
         ? 'it runs on its Atsign\'s primary keys'
-        : 'its enrollment holds $grants';
-    logger.info(
-      narrow
-          ? 'Naming keys for device $device: $holding'
-          : 'Using today\'s key names: $holding',
-    );
-    return narrow;
+        : 'its enrollment holds ${grants.namespaces}';
+    final String names = _narrow
+        ? 'Naming keys for device $device'
+        : 'Using the key names every device shares';
+    final String locks = _takesSharedLock
+        ? 'taking the session lock for device $device, then the one every'
+            ' device shares'
+        : 'taking the session lock for device $device alone';
+    logger.info('$names; $locks: $holding');
   }
 
   static String _askKey(String namespace) =>
       'request.1.auth_checks.__rpcs.$namespace';
+
+  static const String _sharedLockKey =
+      '1.session_mutexes.${DefaultArgs.namespace}';
 
   Future<void> _loadEnvelopeSigningKey() async {
     try {
@@ -414,7 +414,7 @@ class SshnpdImpl
     }
 
     if (policyManagerAtsign != null) {
-      authChecker = _NPAAuthChecker(this);
+      authChecker ??= _NPAAuthChecker(this);
     }
 
     await _shareUsername();
@@ -741,15 +741,14 @@ class SshnpdImpl
   };
 
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
-  /// A device-named daemon takes the lock named for its device, then the
-  /// lock named for no device, which an instance that names no lock for its
-  /// device also takes; any other daemon takes only the second.
+  /// A [deviceNamed] daemon takes the lock named for its device, then, when
+  /// the grants [init] learnt let it write it, the lock named for no device,
+  /// which an instance that names no lock for its device also takes; any
+  /// other daemon takes only the second.
   /// Returns true if every lock was acquired (this instance should handle the request),
   /// false if another instance already holds one (this instance should ignore the request)
   /// or the atServer refused the first lock as unauthorized,
-  /// and true when a lock could not be taken for any other reason, or when
-  /// the atServer refused the second lock, the one named for no device, to a
-  /// device-named daemon.
+  /// and true when any later lock could not be taken for another reason.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
     AtNotification notification,
@@ -770,9 +769,10 @@ class SshnpdImpl
         AtKey.fromString(
           '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
         ),
-      AtKey.fromString(
-        '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
-      ),
+      if (_takesSharedLock)
+        AtKey.fromString(
+          '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+        ),
     ];
     final List<AtKey> held = [];
     for (int i = 0; i < mutexKeys.length; i++) {
@@ -791,8 +791,8 @@ class SshnpdImpl
           return false;
         }
         held.add(mutexKey);
-      } on UnAuthorizedException catch (err) {
-        if (first) {
+      } catch (err) {
+        if (first && err is UnAuthorizedException) {
           logger.shout(
             'Will not handle $notificationKey request from ${notification.from}'
             '; the atServer refused its session mutex $mutexKey as'
@@ -800,14 +800,6 @@ class SshnpdImpl
           );
           return false;
         }
-        if (!_loggedDeviceLockAlone) {
-          _loggedDeviceLockAlone = true;
-          logger.info(
-            'Taking the session mutex for device $device alone: the atServer'
-            ' refuses $mutexKey to this daemon\'s enrollment as unauthorized',
-          );
-        }
-      } catch (err) {
         logger.warning(
           'Will handle $notificationKey request from ${notification.from}'
           ' without session mutex $mutexKey, which could not be taken: $err',
@@ -2593,14 +2585,16 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
       ' under $under : $request',
     );
-    try {
-      await rpc.sendRequest(
-        toAtSign: sshnpd.policyManagerAtsign!,
-        request: request,
-      );
-    } catch (e, st) {
-      if (!completer.isCompleted) completer.completeError(e, st);
-    }
+    unawaited(
+      rpc
+          .sendRequest(toAtSign: sshnpd.policyManagerAtsign!, request: request)
+          .then<void>(
+            (_) {},
+            onError: (Object e, StackTrace st) {
+              if (!completer.isCompleted) completer.completeError(e, st);
+            },
+          ),
+    );
     return completer.future;
   }
 
@@ -2612,16 +2606,16 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
 
   @override
   Future<void> handleResponse(AtRpcResp response) async {
-    sshnpd.logger.info('Got response ${response.payload}');
-
     if (!completerMap.containsKey(response.reqId)) {
-      sshnpd.logger.warning(
-        'Ignoring auth check response (completerMap has been cleared)'
-        ' from ${sshnpd.policyManagerAtsign}'
-        ' : $response',
+      sshnpd.logger.finer(
+        'Ignoring auth check response from ${sshnpd.policyManagerAtsign}'
+        ' : this daemon holds no check with request id ${response.reqId};'
+        ' it answers another daemon\'s check on this Atsign, or one of its'
+        ' own that has already ended : $response',
       );
       return;
     }
+    sshnpd.logger.info('Got response ${response.payload}');
 
     Completer<NPAAuthCheckResponse> completer = completerMap[response.reqId]!;
 
