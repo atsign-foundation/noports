@@ -44,6 +44,14 @@ Feature: NoPorts programs use post-quantum encryption
   key there: the atServer refuses the write. A wide enrollment on @d can,
   as it can already read and write every device's keys.
 
+  The conveyor (scenarios 44 to 50) answers a request for a key's private
+  half only when an approved enrollment of its own Atsign with access to
+  the key's namespace signed it, and seals the answer to that enrollment's
+  own key. A replayed request gets the same answer, sealed to the same
+  enrollment. Only such an enrollment can make the conveyor work, and it
+  already holds more. A request the conveyor is not notified of is
+  answered when the conveyor next starts.
+
   # Options
 
   Scenario: 1. A program started without the flag sends only post-quantum
@@ -397,3 +405,57 @@ Feature: NoPorts programs use post-quantum encryption
       until a program on a keyfile of @c that holds the key has run
     And the warning names the upgrade guide
     And it starts
+
+  # The conveyor
+
+  Scenario: 44. The conveyor publishes the keys NoPorts clients need when nobody has
+    Given no program of @c has run v6
+    And a keyfile of @c with read-write access to "sshnp" and "sshrvd"
+    When "at_activate conveyor" starts on that keyfile
+    Then @c publishes post-quantum keys at "sshnp" and "sshrvd", minted with the KEMs of scenario 3
+    And it prints, for each, that it minted the key
+    And it prints that other keyfiles of @c can now start NoPorts v6, and to keep it running until each has run v6 once
+
+  Scenario: 45. The conveyor asks for a key it does not hold, and says what it is waiting for
+    Given @c publishes a key at "sshnp" whose private half the conveyor's keyfile does not hold
+    When "at_activate conveyor" starts on that keyfile
+    Then it asks @c's other enrollments for that private half, and asks again every 60 seconds
+    And it prints that it is waiting for "sshnp", and to run any NoPorts v6 client on the keyfile that first ran v6
+    And it does not print that other keyfiles can start
+    When a program on a keyfile that holds the key has run
+    Then the conveyor holds the private half and prints that other keyfiles of @c can now start NoPorts v6
+
+  Scenario: 46. A keyfile's first v6 session opens while the conveyor runs
+    Given a conveyor of @c that has printed that other keyfiles can start
+    And another keyfile of @c, granted "sshnp" and "sshrvd", that has never run v6
+    When a v6 client starts on that keyfile, with no other program of @c running
+    Then the conveyor sends that keyfile the private halves of @c's keys at "sshnp" and "sshrvd"
+    And the conveyor prints which enrollment it answered, and for which key
+    And the client's first session opens
+
+  Scenario Outline: 47. The conveyor does not start on a keyfile that could not answer
+    Given a keyfile of @c whose enrollment has <access>
+    When "at_activate conveyor" starts on that keyfile
+    Then it exits with status 1, saying it needs read-write access to "sshnp" and "sshrvd"
+    And @c publishes no key
+
+    Examples:
+      | access                                  |
+      | read-write "sshnp" only                 |
+      | read-only "sshnp" and "sshrvd"          |
+      | read-write "pump.sshnp" only            |
+
+  Scenario: 48. The conveyor approves nothing
+    Given a running conveyor of @c on a keyfile that may approve enrollments
+    When an enrollment request for @c arrives
+    Then the request stays pending
+
+  Scenario: 49. The conveyor answers only enrollments of its own Atsign that have access to the key
+    Given a running conveyor of @c that holds @c's key at "sshnp"
+    When an enrollment of @c with no access to "sshnp" asks for that private half
+    Then the conveyor sends it nothing
+
+  Scenario: 50. The conveyor stops when interrupted
+    Given a running conveyor
+    When it receives an interrupt or a termination signal
+    Then it exits with status 0
