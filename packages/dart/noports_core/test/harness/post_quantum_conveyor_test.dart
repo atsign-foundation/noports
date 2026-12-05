@@ -393,6 +393,13 @@ void main() {
       reason: 'it asks again every ${conveyorAskInterval.inSeconds} seconds',
     );
     expect(running.out.lines, [waitingFor('sshnp'), minted('sshrvd')]);
+    conveyorAskInterval = const Duration(minutes: 5);
+    final askedBefore = asked();
+    await until(
+      () => asked() > askedBefore,
+      'the conveyor asking once more, then not for five minutes',
+      limit: const Duration(seconds: 10),
+    );
 
     final began = DateTime.now();
     final again = await harness.openClient(
@@ -403,7 +410,7 @@ void main() {
     );
     await (again as AtClientImpl).pqBootstrap!.startupComplete;
     final startedUp = DateTime.now();
-    await printed(running, ready);
+    await printed(running, ready, limit: const Duration(seconds: 20));
     final readyAt = running.out.writtenAt[ready]!;
     // ignore: avoid_print
     print(
@@ -690,10 +697,17 @@ void main() {
     );
     await printed(running, answering(other.enrollmentId!, 'sshrvd'));
 
+    final sharing = (other as AtClientImpl).pqBootstrap!.sharing;
     int sentAtSshnp() =>
         fake.writes.where((w) => w.endsWith('.__ssenv.sshnp$alice')).length;
+    int sentToIt() => fake.writes
+        .where((w) => sharing.heldKpids.any((k) => w.contains('.$k.__ssenv.')))
+        .length;
+    Iterable<String> linesNamingIt() =>
+        running.out.lines.where((l) => l.contains(other.enrollmentId!));
     final sentBefore = sentAtSshnp();
-    final sharing = (other as AtClientImpl).pqBootstrap!.sharing;
+    final sentToItBefore = sentToIt();
+    final linesBefore = linesNamingIt().length;
 
     await expectLater(
       sharing.requestSecretsFromNamespace('sshnp', namePrefix: '__nskey.'),
@@ -728,6 +742,12 @@ void main() {
     await Future.delayed(const Duration(seconds: 5));
 
     expect(sentAtSshnp(), sentBefore, reason: 'the conveyor sends it nothing');
+    expect(sentToIt(), sentToItBefore, reason: 'nor anything elsewhere');
+    expect(
+      linesNamingIt(),
+      hasLength(linesBefore),
+      reason: 'it prints no answer to that request',
+    );
     expect(privatesFor(await otherKeys.read(alice), 'sshnp'), isEmpty);
     expect(
       running.out.lines,
@@ -820,6 +840,21 @@ void main() {
   });
 
   group('50. The conveyor stops when interrupted', () {
+    test('50. The conveyor stops when interrupted: while it waits for a'
+        ' key', () async {
+      final firstKeys = InMemoryAtKeysIo.holding(
+        alice,
+        fake.firstEnrollment.keys,
+      );
+      await (await v6Client(firstKeys, publishes: ['sshnp'])).stop();
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+      );
+      await printed(running, waitingFor('sshnp'));
+      expect(await running.stop(), 0);
+      expect(running.out.lines, isNot(contains(ready)));
+    }, timeout: long);
+
     for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
       test('50. The conveyor stops when interrupted: $signal', () async {
         final process = await Process.start(Platform.resolvedExecutable, [
