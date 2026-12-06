@@ -253,11 +253,12 @@ void main() {
 
   String keyOf(NotificationParams params) => params.atKey.toString();
 
-  /// Expects [params] to name its key in full, with no namespace for
-  /// at_client to fold into the relay's own.
+  /// Expects [params] to carry "relays.sshnp" as its namespace, which a
+  /// post-quantum answer is sealed in, and not to be namespace-aware, so
+  /// at_client does not fold it into the relay's own.
   void expectNamedInFull(NotificationParams params) {
     expect(params.atKey.metadata.namespaceAware, isFalse);
-    expect(params.atKey.namespace, isNull);
+    expect(params.atKey.namespace, 'relays.sshnp');
   }
 
   group('Given a relay enrolled with "sshrvd:rw" and "relays.sshnp:rw",'
