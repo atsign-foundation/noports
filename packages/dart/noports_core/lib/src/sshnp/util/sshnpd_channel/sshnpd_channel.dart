@@ -454,7 +454,15 @@ abstract class SshnpdChannel
     try {
       pingResponse = await ping().timeout(timeout);
     } on TimeoutException catch (_) {
-      throw TimeoutException('Daemon feature check timed out');
+      throw TimeoutException(
+        privatesNotHeldAtStart(atClient).contains(DefaultArgs.namespace)
+            ? 'Daemon feature check timed out; the likely cause is the warning'
+                  ' above, that this client\'s keyfile does not hold the private'
+                  ' half of ${atClient.getCurrentAtSign()}\'s key at'
+                  ' "${DefaultArgs.namespace}", which the daemon seals its'
+                  ' answer to'
+            : 'Daemon feature check timed out',
+      );
     }
     _liveAnswers[_daemonDevice] = liveRelayAuthSupport!;
 

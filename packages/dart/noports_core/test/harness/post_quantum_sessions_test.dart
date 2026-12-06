@@ -201,6 +201,7 @@ void main() {
     String daemonAtSign = daemon,
     String device = pump,
     String relayNamespace = Srvd.namespace,
+    Duration daemonPingTimeout = DefaultArgs.daemonPingTimeoutDuration,
   }) {
     final npt = Npt.create(
       params: NptParams(
@@ -216,6 +217,7 @@ void main() {
         timeout: const Duration(seconds: 30),
         relayAuthMode: RelayAuthMode.escr,
         relayNamespace: relayNamespace,
+        daemonPingTimeout: daemonPingTimeout,
       ),
       atClient: atClient,
     );
@@ -710,6 +712,51 @@ void main() {
       expect(pings, hasLength(1), reason: 'the listing pinged it');
       sealedTo(harness, pings.single, daemon, '$valve.sshnp');
       expect(listed.activeDevices, {valve}, reason: 'and heard it answer');
+    }, timeout: long);
+
+    test('A client whose keyfile does not hold its key at "sshnp" says, when'
+        ' the daemon\'s answer does not come, that this is the likely'
+        ' cause', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo);
+      await (await v6Client(harness, flag: false)).stop();
+      final alice = await v6Client(harness, flag: false);
+
+      await expectLater(
+        nptTo(alice, echo, daemonPingTimeout: const Duration(seconds: 3)).run(),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            'Daemon feature check timed out; the likely cause is the warning'
+                ' above, that this client\'s keyfile does not hold the private'
+                ' half of $client\'s key at "sshnp", which the daemon seals its'
+                ' answer to',
+          ),
+        ),
+      );
+    }, timeout: long);
+
+    test('A client holding its key at "sshnp" says only that the daemon\'s'
+        ' answer did not come', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await (await v6Daemon(harness, echo: echo)).stop();
+      final alice = await v6Client(harness, flag: false);
+
+      await expectLater(
+        nptTo(alice, echo, daemonPingTimeout: const Duration(seconds: 3)).run(),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            'Daemon feature check timed out',
+          ),
+        ),
+      );
     }, timeout: long);
 
     test('A client listing devices lists one whose device info it cannot read,'

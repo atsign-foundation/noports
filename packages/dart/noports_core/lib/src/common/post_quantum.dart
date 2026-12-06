@@ -237,6 +237,7 @@ Future<void> completePostQuantumStartUp(
       );
     }
     if (!result.holdsPrivate) {
+      (_privatesNotHeld[atClient] ??= {}).add(namespace);
       final String atSign = atClient.getCurrentAtSign()!;
       logger.shout(
         '$atSign publishes a post-quantum key at "$namespace" whose private'
@@ -248,6 +249,13 @@ Future<void> completePostQuantumStartUp(
     }
   }
 }
+
+final Expando<Set<String>> _privatesNotHeld = Expando();
+
+/// The namespaces whose key [completePostQuantumStartUp] warned [atClient]'s
+/// keyfile does not hold the private half of.
+Set<String> privatesNotHeldAtStart(AtClient atClient) =>
+    _privatesNotHeld[atClient] ?? const {};
 
 /// How long a program waits before it asks again to publish a key whose mint
 /// lock another client of its Atsign holds.
