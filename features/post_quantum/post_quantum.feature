@@ -4,9 +4,13 @@ Feature: NoPorts programs use post-quantum encryption
   encrypts what it sends with post-quantum keys, and signs with ML-DSA-65.
   A program started with "--allow-legacy-encryption" may also send with the
   encryption v5 uses, to a peer that has no post-quantum key; "the flag"
-  below is that option. The C and Arduino daemons are not part of this
-  feature, and a v6 client cannot open a session to a released C or Arduino
-  daemon until those daemons accept its ML-DSA-65 signature.
+  below is that option. sshnp and npt do so by default, so that a client
+  upgraded before its daemons still reaches them, and say so each time they
+  do; "--no-allow-legacy-encryption" makes them refuse instead ("strict").
+  Every other program sends legacy only when started with the flag. The C
+  and Arduino daemons are not part of this feature, and a v6 client cannot
+  open a session to a released C or Arduino daemon until those daemons
+  accept its ML-DSA-65 signature.
 
   In these scenarios a "v6" program is one from this release and a "v5"
   program is any earlier Dart release. @c is a client Atsign, @d a device
@@ -35,14 +39,17 @@ Feature: NoPorts programs use post-quantum encryption
   Denial of service: a stranger sending legacy requests to a program
   without the flag gets no answer, and costs it one warning line a minute
   per sender, remembered for a bounded number of senders (scenario 21).
-  Forgery and impersonation: a peer cannot make a v6 program without the
-  flag send legacy. With the flag, a peer can make the answers to its own
-  requests legacy, which it can already read; and whoever can remove a
-  device key from @d's atServer can make clients send legacy to that
-  device, and already holds @d's atServer. An enrollment on @d whose
-  access does not cover "pump.sshnp" cannot publish, replace or delete @d's
-  key there: the atServer refuses the write. A wide enrollment on @d can,
-  as it can already read and write every device's keys.
+  Forgery and impersonation: a peer cannot make a strict client, or another
+  v6 program without the flag, send legacy. Otherwise, a peer can make the
+  answers to its own requests legacy, which it can already read; and
+  whoever can remove a device key from @d's atServer can make clients send
+  legacy to that device, and already holds @d's atServer. A client that
+  sends legacy says so (scenario 12a), and a v6 daemon without the flag
+  answers none of it (scenario 21), nor does a v6 relay without the flag.
+  An enrollment on @d whose access does not cover "pump.sshnp" cannot
+  publish, replace or delete @d's key there: the atServer refuses the
+  write. A wide enrollment on @d can, as it can already read and write
+  every device's keys.
 
   The conveyor (scenarios 44 to 50) answers a request for a key's private
   half only when an approved enrollment of its own Atsign with access to
@@ -54,15 +61,41 @@ Feature: NoPorts programs use post-quantum encryption
 
   # Options
 
-  Scenario: 1. A program started without the flag sends only post-quantum
-    Given a v6 program started without "--allow-legacy-encryption"
+  Scenario Outline: 1. A program that does not allow legacy sends only post-quantum
+    Given a v6 <program>
     When it sends to a peer that has no post-quantum key
     Then nothing is sent with legacy encryption
 
-  Scenario: 2. A program started with the flag sends legacy to a peer with no post-quantum key
-    Given a v6 program started with "--allow-legacy-encryption"
+    Examples:
+      | program                                                                 |
+      | daemon, relay, policy service, np_admin, npp command, npevents or at_activate started without the flag |
+      | sshnp or npt started with "--no-allow-legacy-encryption"                |
+
+  Scenario Outline: 2. A program that allows legacy sends legacy to a peer with no post-quantum key
+    Given a v6 <program>
     When it sends to a peer that has no post-quantum key
     Then the message is sent with legacy encryption
+
+    Examples:
+      | program                                          |
+      | program of any kind started with the flag        |
+      | sshnp or npt started with neither option         |
+
+  Scenario Outline: 2a. sshnp and npt allow legacy unless started strict, and no other program does
+    When a v6 <program> is started with <options>
+    Then legacy encryption <is or is not> allowed
+    And its start line of scenario 6 says so
+
+    Examples:
+      | program | options                         | is or is not |
+      | sshnp   | neither option                  | is           |
+      | npt     | neither option                  | is           |
+      | sshnp   | "--no-allow-legacy-encryption"  | is not       |
+      | npt     | "--no-allow-legacy-encryption"  | is not       |
+      | sshnp   | "--allow-legacy-encryption"     | is           |
+      | daemon  | neither option                  | is not       |
+      | relay   | neither option                  | is not       |
+      | np_admin | neither option                 | is not       |
 
   Scenario: 3. A program mints ML-KEM-1024 and X-Wing keys unless told otherwise
     Given a v6 program started without "--kems"
@@ -147,10 +180,11 @@ Feature: NoPorts programs use post-quantum encryption
       | narrow | sshnp  |
       | wide   | sshnp  |
 
-  Scenario Outline: 12. With the flag, a v6 client reaches a v5 daemon
-    Given a v5 daemon for "pump" on @d and a v6 <client> on @c started with the flag
+  Scenario Outline: 12. By default, a v6 client reaches a v5 daemon
+    Given a v5 daemon for "pump" on @d and a v6 <client> on @c started by default
     When the client opens a session to "pump"
     Then its session request is sent with legacy encryption
+    And it prints the went-legacy line for "pump" on @d
     And the session opens
 
     Examples:
@@ -158,23 +192,53 @@ Feature: NoPorts programs use post-quantum encryption
       | npt    |
       | sshnp  |
 
-  Scenario: 13. With the flag, a v6 client reaches a v5 daemon whose Atsign has a v6 daemon beside it
+  Scenario: 12a. A v6 client says, without "-v", when a send went legacy
+    Given a v6 client on @c started by default, without "-v"
+    When it sends anything to a peer with legacy encryption
+    Then it prints one line for that peer, naming it ("device "pump" on @d", "relay @r"), saying that it has no post-quantum key, so it has not been upgraded to v6, and that "--no-allow-legacy-encryption" refuses such sends
+    And it prints that line once per peer, however many sends go to the peer
+    And a send sealed to a post-quantum key prints no such line
+
+  Scenario Outline: 12b. A v6 client whose keyfile a v6 program has already replaced still reaches a v5 daemon
+    Given a keyfile on @c made by a v5 client, which a v6 <client> has started with once, so it holds a v6 enrollment
+    And a <daemon> for "pump" on @d
+    When the v6 <client> opens a session to "pump" by default
+    Then the session opens, its session request sent with legacy encryption
+    And it prints the went-legacy line for "pump" on @d
+
+    Examples:
+      | client | daemon                                                  |
+      | npt    | v5.20.0 daemon                                          |
+      | npt    | v5.20.0 daemon started with "--require-enrollment-signature" |
+      | sshnp  | v5.20.0 daemon                                          |
+      | npt    | v5.13.0 daemon                                          |
+
+  Scenario: 13. By default, a v6 client reaches a v5 daemon whose Atsign has a v6 daemon beside it
     Given a v5 daemon for "pump" and a v6 wide daemon for "valve", both on @d, so @d publishes an Atsign-wide key
-    And a v6 client on @c started with the flag
+    And a v6 client on @c started by default
     When the client opens a session to "pump"
     Then its session request is sent with legacy encryption, not sealed to @d's Atsign-wide key
+    And it prints the went-legacy line for "pump" on @d
     And the session opens
 
-  Scenario Outline: 14. Without the flag, a v6 client stops at once on a v5 daemon and says how to reach it
-    Given a v5 daemon for "pump" on @d and a v6 <client> on @c started without the flag
+  Scenario Outline: 14. A strict v6 client stops at once on a v5 daemon and says how to reach it
+    Given a v5 daemon for "pump" on @d and a v6 <client> on @c started with "--no-allow-legacy-encryption"
     When the client opens a session to "pump"
     Then it stops without waiting for an answer
-    And it says that "pump" has no post-quantum key and that "--allow-legacy-encryption" allows the session
+    And it says that "pump" has no post-quantum key and that leaving out "--no-allow-legacy-encryption" allows the session
 
     Examples:
       | client |
       | npt    |
       | sshnp  |
+
+  Scenario: 14a. A v6 client says why a device whose name cannot carry a post-quantum key may not answer
+    Given a v6 daemon for "logging" on @d started without the flag, so @d publishes no key at "logging.sshnp"
+    And a v6 client on @c started by default
+    When the client opens a session to "logging"
+    Then its session request is sent with legacy encryption, and the daemon does not answer it
+    And the client's went-legacy line also says that a v6 daemon named "logging" cannot have a post-quantum key ("a device name may not be "logging", a label NoPorts keys use"), so it answers only when started with "--allow-legacy-encryption", or once re-enrolled under another name
+    And when no answer comes, the client stops at its usual timeout, repeating that reason
 
   Scenario: 15. A v6 client signs its session requests with ML-DSA-65, flag or no flag
     Given a v6 client started with or without the flag
@@ -189,14 +253,15 @@ Feature: NoPorts programs use post-quantum encryption
     Then its session request is sealed to @d's key at "pump.sshnp"
     And the session opens
 
-  Scenario: 17. With the flag, a v6 client reaches a v5 daemon on its own Atsign
-    Given a v6 client started with the flag and a v5 daemon for "pump", both on @d
+  Scenario: 17. By default, a v6 client reaches a v5 daemon on its own Atsign
+    Given a v6 client started by default and a v5 daemon for "pump", both on @d
     When the client opens a session to "pump"
     Then its session request is sent with legacy encryption
+    And it prints the went-legacy line for "pump" on @d
     And the session opens
 
-  Scenario: 18. Without the flag, a v6 client stops at once on a v5 daemon on its own Atsign
-    Given a v6 client started without the flag and a v5 daemon for "pump", both on @d
+  Scenario: 18. A strict v6 client stops at once on a v5 daemon on its own Atsign
+    Given a v6 client started with "--no-allow-legacy-encryption" and a v5 daemon for "pump", both on @d
     When the client opens a session to "pump"
     Then it stops at once with the words of scenario 14
 
@@ -250,11 +315,18 @@ Feature: NoPorts programs use post-quantum encryption
       | v6     | sshrvd       | sealed to @c's post-quantum key at "sshrvd" |
       | v6     | relays.sshnp | sealed to @c's post-quantum key at "sshnp"  |
 
-  Scenario: 24. Without the flag, a v6 client stops at once on a v5 relay
-    Given a v5 relay on @r and a v6 client on @c started without the flag
+  Scenario: 24. A strict v6 client stops at once on a v5 relay
+    Given a v5 relay on @r and a v6 client on @c started with "--no-allow-legacy-encryption"
     When the client asks the relay for ports
     Then it stops without waiting for an answer
-    And it says that the relay has no post-quantum key and that "--allow-legacy-encryption" allows the session
+    And it says that the relay has no post-quantum key and that leaving out "--no-allow-legacy-encryption" allows the session
+
+  Scenario: 24a. By default, a v6 client reaches a v5 relay
+    Given a v5 relay on @r and a v6 client on @c started by default
+    When the client asks the relay for ports
+    Then its request is sent with legacy encryption
+    And it prints the went-legacy line for relay @r
+    And it gets its ports
 
   # Policy services and events receivers
 
@@ -309,18 +381,19 @@ Feature: NoPorts programs use post-quantum encryption
 
   # End to end, against the released v5.20.0
 
-  Scenario: 33. A v6 npt with the flag opens a session to a v5.20.0 daemon that requires enrollment signatures
-    Given a v6 npt started with the flag and a v5.20.0 daemon started with "--require-enrollment-signature"
+  Scenario: 33. A v6 npt opens a session by default to a v5.20.0 daemon that requires enrollment signatures
+    Given a v6 npt started by default and a v5.20.0 daemon started with "--require-enrollment-signature"
     When the client opens a session
     Then the session opens and carries data
+    And the client prints the went-legacy line for the daemon
 
   Scenario: 34. A v5.20.0 npt opens a session to a v6 daemon with the flag
     Given a v5.20.0 npt and a v6 daemon started with the flag
     When the client opens a session
     Then the session opens and carries data
 
-  Scenario: 35. A v6 npt without the flag tells the user how to reach a v5.20.0 daemon
-    Given a v6 npt started without the flag and a v5.20.0 daemon
+  Scenario: 35. A strict v6 npt tells the user how to reach a v5.20.0 daemon
+    Given a v6 npt started with "--no-allow-legacy-encryption" and a v5.20.0 daemon
     When the client opens a session
     Then it stops at once with the words of scenario 14
 
