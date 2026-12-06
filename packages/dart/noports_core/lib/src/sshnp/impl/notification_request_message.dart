@@ -72,7 +72,7 @@ class SshnpSessionRequest {
       clientEphemeralPK: json['clientEphemeralPK'],
       clientEphemeralPKType: json['clientEphemeralPKType'],
       twinKeys: json['twinKeys'] ?? false,
-      relayAtsign: json['relayAtsign'],
+      relayAtsign: (json['relayAtsign'] as String?)?.toAtsign(),
     );
   }
 
@@ -156,7 +156,7 @@ class NptSessionRequest {
       clientEphemeralPKType: json['clientEphemeralPKType'],
       timeout: Duration(milliseconds: json['timeout'] ?? defaultTimeout),
       twinKeys: json['twinKeys'] ?? false,
-      relayAtsign: json['relayAtsign'],
+      relayAtsign: (json['relayAtsign'] as String?)?.toAtsign(),
     );
   }
 

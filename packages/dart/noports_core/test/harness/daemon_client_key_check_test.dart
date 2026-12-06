@@ -428,10 +428,21 @@ void main() {
       expect(harness.refused, isEmpty, reason: 'it reached for nothing');
     });
 
-    test('a request whose relay Atsign is not an Atsign does not stop the'
-        ' daemon', () async {
+    test('refuses a request whose relay Atsign is not an Atsign, and serves'
+        ' the next', () async {
       await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final List<String> refused = [];
       for (final relayAtsign in ['@a b', '@a:b']) {
+        final sessionId = Uuid().v4();
+        refused.add(sessionId);
         await alice.notificationService.notify(
           NotificationParams.forUpdate(
             AtKey()
@@ -441,7 +452,7 @@ void main() {
               ..sharedWith = NoPortsHarness.daemonAtSign
               ..metadata = (Metadata()..ttl = 10000),
             value: await signAndWrapRequest(alice, _Signer(alice), {
-              ...payload(Uuid().v4(), port: closedPort),
+              ...payload(sessionId, port: closedPort),
               'relayAtsign': relayAtsign,
             }),
           ),
@@ -461,6 +472,15 @@ void main() {
           ),
         ),
         contains(startFailed),
+      );
+      expect(
+        heard.where((r) => refused.any((id) => r.contains('$id.'))),
+        isEmpty,
+        reason: 'it answers neither',
+      );
+      expect(
+        said.where((m) => m.startsWith('Failed to read the npt_request')),
+        hasLength(2),
       );
     });
 
