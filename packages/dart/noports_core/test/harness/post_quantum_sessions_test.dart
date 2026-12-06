@@ -1043,6 +1043,40 @@ void main() {
       );
     }, timeout: long);
 
+    test('A client listing devices lists one whose device info names no'
+        ' device, saying why', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final alice = await v6Client(harness, flag: false);
+      await v6Daemon(harness, echo: echo, device: valve, deviceInfo: true);
+      harness.server[daemon].storeAsIs(
+        '$client:device_info.gate.sshnp$daemon',
+        jsonEncode({'version': '5.0.0'}),
+      );
+      final records = logsFromStart();
+      final sshnp = await sshnpTo(alice, device: valve, verbose: true);
+
+      final listed = await sshnp.listDevices(
+        waitDuration: const Duration(seconds: 3),
+      );
+
+      expect(listed.info.keys.toSet(), {valve, 'gate'});
+      expect(
+        listed.info['gate'],
+        containsPair(
+          SshnpDeviceList.unreadableField,
+          'is not valid device info',
+        ),
+      );
+      expect(
+        records.map((r) => r.message),
+        contains(
+          'Could not read the device info of "gate" on $daemon, so it is'
+          ' listed without it: it names no device',
+        ),
+      );
+    }, timeout: long);
+
     test('A client listing devices lists one whose device info it cannot read,'
         ' saying why', () async {
       final harness = NoPortsHarness.create();

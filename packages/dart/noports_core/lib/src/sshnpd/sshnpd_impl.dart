@@ -1219,8 +1219,8 @@ class SshnpdImpl
   /// [sessionId] under: in [Srvd.sshnpNamespace], named for its device, when
   /// [narrow], whatever namespaces the relay serves.
   AtKey _relayLoggingKey(Atsign relayAtsign, String sessionId) => AtKey()
-    // NOTE: the namespace is the name's last label, the one at_client seals
-    // the record to the relay's key under.
+    // NOTE: at_client seals the record to the relay's key at the longest
+    // namespace that the full name ends with and the relay publishes a key at.
     ..key = narrow
         ? 'logging.$sessionId.$device.sessions.relays'
         : 'logging.$sessionId.sessions'
