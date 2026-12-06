@@ -381,6 +381,28 @@ Future<({String? sealToNamespace, String? cryptoProviderId})> sendRouting(
   );
 }
 
+/// The crypto provider a program names for a record it writes or sends that
+/// no request asked for: the legacy provider when [legacyEncryptionAllowed],
+/// which programs of earlier releases read, and otherwise none, so that it is
+/// sealed post-quantum.
+String? unaskedSendProvider(AtClient atClient) =>
+    legacyEncryptionAllowed(atClient) ? legacyCryptoProviderId : null;
+
+/// How a program sends [to] a record that no request asked for: with the
+/// legacy provider when [legacyEncryptionAllowed], and otherwise as
+/// [sendRouting] seals it, to [to]'s key at [namespace] alone.
+///
+/// Throws an [SshnpError] saying so, as [sendRouting] does, when [to] is the
+/// program's own Atsign and it publishes no key at [namespace].
+Future<({String? sealToNamespace, String? cryptoProviderId})>
+unaskedSendRouting(
+  AtClient atClient, {
+  required String to,
+  required String namespace,
+}) async => legacyEncryptionAllowed(atClient)
+    ? (sealToNamespace: null, cryptoProviderId: legacyCryptoProviderId)
+    : await sendRouting(atClient, to: to, namespace: namespace, peer: to);
+
 /// The namespace of a client's key that a relay seals its answers to a
 /// request in relay namespace [relayNamespace] to: [Srvd.namespace] for a
 /// request in it, else [DefaultArgs.namespace].

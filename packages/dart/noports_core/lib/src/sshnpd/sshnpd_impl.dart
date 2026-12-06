@@ -25,6 +25,8 @@ import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/srv/srv.dart';
 import 'package:noports_core/src/srv/srv_impl.dart' show SrvImplExec;
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
+import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
+    show SshnpError;
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/npa.dart';
@@ -2146,18 +2148,21 @@ class SshnpdImpl
   }
 
   /// Sends [value] as [atKey], as an answer to [answering] when it is not
-  /// null, sealed as [answerRouting] says; warns when it is not sent.
+  /// null, sealed as [answerRouting] says, and otherwise as [unasked] says
+  /// when it is given; warns when it is not sent.
   Future<void> _notify({
     required AtKey atKey,
     required String value,
     required AtNotification? answering,
+    ({String? cryptoProviderId, String? sealToNamespace})? unasked,
     bool checkForFinalDeliveryStatus = false,
     bool waitForFinalDeliveryStatus = false,
     Duration ttln = const Duration(minutes: 1),
     String sessionId = '',
   }) async {
-    final routing = answering == null
-        ? null
+    final ({String? cryptoProviderId, String? sealToNamespace})? routing =
+        answering == null
+        ? unasked
         : answerRouting(
             atClient,
             answering,
@@ -2189,6 +2194,24 @@ class SshnpdImpl
     }
   }
 
+  /// How this daemon sends [atKey], which no request asked for, to its
+  /// manager, as [unaskedSendRouting] says for that manager's key at
+  /// [DefaultArgs.namespace], or null, having warned why, when it is not to
+  /// be sent.
+  Future<({String? cryptoProviderId, String? sealToNamespace})?>
+  _unaskedRouting(AtKey atKey) async {
+    try {
+      return await unaskedSendRouting(
+        atClient,
+        to: atKey.sharedWith!,
+        namespace: DefaultArgs.namespace,
+      );
+    } on SshnpError catch (e) {
+      logger.warning('Did not send $atKey: $e');
+      return null;
+    }
+  }
+
   /// This function shares or un-shares the username with each of the
   /// [managerAtsigns]
   /// - if [makeDeviceInfoVisible] is true, shares a
@@ -2216,9 +2239,12 @@ class SshnpdImpl
       // Only share this information if configured to do so
       if (makeDeviceInfoVisible) {
         try {
+          final routing = await _unaskedRouting(atKey);
+          if (routing == null) continue;
           logger.info('Sharing username $username with $managerAtsign');
           await _notify(
             answering: null,
+            unasked: routing,
             atKey: atKey,
             value: username,
             ttln: Duration(minutes: 1),
@@ -2271,15 +2297,22 @@ class SshnpdImpl
         ..metadata = metaData;
 
       if (makeDeviceInfoVisible) {
+        final routing = await _unaskedRouting(atKey);
+        if (routing == null) continue;
         try {
           logger.info('Sharing device info for $device with $managerAtsign');
           await atClient.put(
             atKey,
             jsonEncode(pingResponse),
-            putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+            putRequestOptions: PutRequestOptions()
+              ..useRemoteAtServer = true
+              ..cryptoProviderId = routing.cryptoProviderId
+              ..sealToNamespace = routing.sealToNamespace,
           );
         } catch (e) {
-          stderr.writeln(e.toString());
+          final String why =
+              postQuantumRefusal(atClient, e, peer: managerAtsign) ?? '$e';
+          logger.warning('Did not send $atKey: $why');
         }
       } else {
         logger.info('Un-sharing device info for $device from $managerAtsign');
