@@ -428,6 +428,60 @@ void main() {
       expect(harness.refused, isEmpty, reason: 'it reached for nothing');
     });
 
+    test('refuses an ssh request that is not for a direct session, and serves'
+        ' the next', () async {
+      await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final notDirect = Uuid().v4();
+      await alice.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = 'ssh_request'
+            ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+            ..sharedBy = alice.getCurrentAtSign()
+            ..sharedWith = NoPortsHarness.daemonAtSign
+            ..metadata = (Metadata()..ttl = 10000),
+          value: await signAndWrapRequest(alice, _Signer(alice), {
+            ...sshPayload(notDirect),
+            'direct': false,
+          }),
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      final direct = Uuid().v4();
+
+      expect(
+        await replyTo(
+          direct,
+          await signAndWrapRequest(alice, _Signer(alice), sshPayload(direct)),
+          type: 'ssh_request',
+        ),
+        contains('Daemon does not permit connections'),
+        reason: 'it reads a direct request and decides on it',
+      );
+      expect(
+        heard.where((r) => r.contains('$notDirect.')),
+        isEmpty,
+        reason: 'it answers no request that is not for a direct session',
+      );
+      expect(
+        said.where(
+          (m) =>
+              m.startsWith('Failed to read the ssh_request') &&
+              m.contains('Only direct mode is supported by this device'),
+        ),
+        hasLength(1),
+      );
+    });
+
     test('refuses a request whose relay Atsign is not an Atsign, and serves'
         ' the next', () async {
       await start(permitOpen: closed);

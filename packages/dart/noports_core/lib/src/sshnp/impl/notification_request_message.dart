@@ -3,7 +3,7 @@ import 'package:at_commons/atsign.dart';
 
 /// The payload of a client's `ssh_request` notification to a daemon.
 /// Construction throws an [ArgumentError] if a field is invalid, including a
-/// [sessionId] which is not a UUID.
+/// [sessionId] which is not a UUID, or if [direct] is false.
 class SshnpSessionRequest {
   final bool direct;
   final String sessionId;
@@ -37,6 +37,13 @@ class SshnpSessionRequest {
     required this.twinKeys,
     required this.relayAtsign,
   }) {
+    if (!direct) {
+      throw ArgumentError.value(
+        direct,
+        'direct',
+        'Only direct mode is supported by this device',
+      );
+    }
     // sessionId, host (of the rvd) and port (of the rvd) are required.
     assertValidSessionId(sessionId);
     assertValidValue('host', host, String);
