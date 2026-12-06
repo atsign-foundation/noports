@@ -18,6 +18,7 @@ import 'package:npe2e/process_utils.dart';
 import 'package:npe2e/relay_tests/isolation.dart'
     show isProductionAtDirectory, productionAtDirectory;
 import 'package:npe2e/revocation_tests/revocation_tests_params.dart';
+import 'package:npe2e/revocation_tests/stops_at_once.dart';
 import 'package:npe2e/revocation_tests/tunnel_check.dart';
 import 'package:npe2e/transcript.dart';
 import 'package:npe2e/utils.dart';
@@ -32,15 +33,6 @@ const String _withdrawnLogPhrase = 'has been withdrawn to r.__e';
 /// How often the daemons and srvd under test check signing keys, in seconds
 const int _keyCheckSecs = 3;
 
-/// What a v6 npt without the flag says about a daemon with no post-quantum
-/// key, in two parts that the line wraps between.
-const String _noPostQuantumKeyWords = 'has no post-quantum key';
-const String _flagAllowsWords = '--allow-legacy-encryption allows the session';
-
-/// How soon a v6 npt without the flag stops on a v5 daemon: under the 20
-/// seconds a client waits for a daemon's answer, so a stop within it did not
-/// wait for one.
-const Duration _stopsAtOnceWithin = Duration(seconds: 15);
 
 /// Runs the revocation tests: for each daemon version, a session ends once
 /// its client's enrollment is revoked while a session of another enrollment
@@ -847,7 +839,7 @@ Future<bool> _sessionCarriesData(
 }
 
 /// Checks that the v6 npt, without the flag, stops within
-/// [_stopsAtOnceWithin] on [deviceName], a daemon with no post-quantum key,
+/// [stopsAtOnceWithin] on [deviceName], a daemon with no post-quantum key,
 /// saying that it has none and that the flag allows the session
 Future<bool> _stopsAtOnceSayingHow(
   _Context context, {
@@ -864,16 +856,11 @@ Future<bool> _stopsAtOnceSayingHow(
     deviceName,
     keys,
   );
-  final String flat = output.replaceAll(RegExp(r'\s+'), ' ');
-  final List<String> problems = [
-    if (port != null) 'npt opened a tunnel on port $port',
-    if (!flat.contains(_noPostQuantumKeyWords))
-      'npt did not say "$_noPostQuantumKeyWords"',
-    if (!flat.contains(_flagAllowsWords)) 'npt did not say "$_flagAllowsWords"',
-    if (elapsed >= _stopsAtOnceWithin)
-      'npt took ${elapsed.inMilliseconds} ms, not under'
-          ' ${_stopsAtOnceWithin.inSeconds} s',
-  ];
+  final List<String> problems = stopsAtOnceProblems(
+    port: port,
+    output: output,
+    elapsed: elapsed,
+  );
   if (problems.isNotEmpty) {
     t.error('${problems.join('; ')}:\n$output');
     return false;
