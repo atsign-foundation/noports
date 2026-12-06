@@ -603,6 +603,13 @@ Future<void> _enroll(
   for (final item
       in (ar[AuthCliArgs.argNameNamespaceAccessList] as String).split(',')) {
     final parts = item.split(':');
+    if (parts.length < 2) {
+      throw ArgumentError(
+        '--${AuthCliArgs.argNameNamespaceAccessList} item "$item" names no'
+        ' access level; give each item as namespace:access, such as'
+        ' $item:rw',
+      );
+    }
     namespaces[parts[0].replaceAll('"', '').trim()] = parts[1]
         .replaceAll('"', '')
         .trim();
@@ -727,7 +734,15 @@ void _showPreOnboardingKeyWarning() {
           ),
     );
     final String? response = stdin.readLineSync();
-    if (response == null) continue;
+    if (response == null) {
+      stdout.writeln();
+      stdout.writeln(
+        chalk.red(
+          'Onboarding cancelled: the input ended before Y or N was entered.',
+        ),
+      );
+      exit(1);
+    }
     final normalized = response.trim().toLowerCase();
     if (normalized == 'y' || normalized == 'yes') {
       stdout.writeln();
