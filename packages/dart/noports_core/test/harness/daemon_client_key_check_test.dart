@@ -461,8 +461,7 @@ void main() {
       expect(harness.refused, isEmpty, reason: 'it reached for nothing');
     });
 
-    test('refuses an sshd request that lacks its fields and keeps'
-        ' serving', () async {
+    test('refuses an sshd request that lacks its four fields', () async {
       await start(permitOpen: closed);
       final List<String> heard = [];
       final listening = replies.stream.listen(heard.add);
@@ -506,8 +505,7 @@ void main() {
       );
     });
 
-    test('refuses a request whose relay Atsign is not an Atsign, and keeps'
-        ' serving', () async {
+    test('refuses a request whose relay Atsign is not an Atsign', () async {
       await start(permitOpen: closed);
       final List<String> heard = [];
       final listening = replies.stream.listen(heard.add);
