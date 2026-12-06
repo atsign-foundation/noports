@@ -60,7 +60,9 @@ void main() {
       when(() => mockParams.authenticateClientToRvd).thenReturn(true);
       when(() => mockParams.encryptRvdTraffic).thenReturn(true);
       when(() => mockParams.sendSshPublicKey).thenReturn(false);
-      when(() => mockAtClient.getPreferences()).thenReturn(null);
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       when(() => mockAtClient.setPreferences(any())).thenReturn(null);
     }
 
@@ -456,6 +458,9 @@ void main() {
       registerFallbackValue(FakeNotificationParams());
 
       MockAtClient mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       MockNotificationService mockNotificationService =
           MockNotificationService();
 

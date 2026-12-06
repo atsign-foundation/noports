@@ -193,8 +193,8 @@ Future<void> completePostQuantumStartUp(
   required String program,
   required Iterable<String> publishes,
 }) async {
-  final AtClientPreference? preference = atClient.getPreferences();
-  if (preference == null || !preference.posture.configuresPqProviders) return;
+  final AtClientPreference preference = atClient.getPreferences()!;
+  if (!preference.posture.configuresPqProviders) return;
   final AtSignLogger logger = AtSignLogger(' post-quantum ');
   logger.shout(postQuantumStartLine(preference));
 
@@ -405,8 +405,8 @@ Future<({String? sealToNamespace, String? cryptoProviderId})> sendRouting(
   required String namespace,
   required String peer,
 }) async {
-  final AtClientPreference? preference = atClient.getPreferences();
-  if (preference == null || !preference.posture.configuresPqProviders) {
+  final AtClientPreference preference = atClient.getPreferences()!;
+  if (!preference.posture.configuresPqProviders) {
     return (sealToNamespace: null, cryptoProviderId: null);
   }
   if (!sameAtsign(to, atClient.getCurrentAtSign())) {
@@ -443,8 +443,8 @@ String? ownAtsignRecordsStartLine(
   AtClient atClient, {
   bool rulesOnAtServer = false,
 }) {
-  final AtClientPreference? preference = atClient.getPreferences();
-  if (preference == null || !preference.posture.configuresPqProviders) {
+  final AtClientPreference preference = atClient.getPreferences()!;
+  if (!preference.posture.configuresPqProviders) {
     return null;
   }
   if (legacyEncryptionAllowed(atClient)) return null;
@@ -494,8 +494,8 @@ unaskedSendRouting(
 Future<({String? sealToNamespace, String? cryptoProviderId})>
 ownRecordRouting(AtClient atClient, AtKey record) async {
   const none = (sealToNamespace: null, cryptoProviderId: null);
-  final AtClientPreference? preference = atClient.getPreferences();
-  if (preference == null || !preference.posture.configuresPqProviders) {
+  final AtClientPreference preference = atClient.getPreferences()!;
+  if (!preference.posture.configuresPqProviders) {
     return none;
   }
   final String owner = atClient.getCurrentAtSign()!;

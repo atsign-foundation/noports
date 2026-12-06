@@ -34,6 +34,9 @@ void main() {
       String relayAtSign = '@relay';
 
       MockAtClient mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       MockNotificationService mockNotificationService =
           MockNotificationService();
 
@@ -147,6 +150,9 @@ void main() {
 
       setUp(() {
         mockAtClient = MockAtClient();
+        when(
+          () => mockAtClient.getPreferences(),
+        ).thenReturn(AtClientPreference());
         mockNotificationService = MockNotificationService();
         notificationReceived = Completer<NotificationParams>();
         sshrvdStream = StreamController<AtNotification>();

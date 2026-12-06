@@ -110,6 +110,7 @@ void main() {
     FakeLockStore? locks,
   }) {
     final atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     final notificationService = MockNotificationService();
     final remote = MockRemoteSecondary();
     final lockStore = locks ?? FakeLockStore();

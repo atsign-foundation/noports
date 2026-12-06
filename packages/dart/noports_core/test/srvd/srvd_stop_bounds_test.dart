@@ -93,6 +93,7 @@ void main() {
     subscriptions = [];
     answers = [];
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     notificationService = MockNotificationService();
     when(
       () => notificationService.notify(

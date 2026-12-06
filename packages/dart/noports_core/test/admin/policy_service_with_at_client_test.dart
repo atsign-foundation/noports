@@ -119,6 +119,7 @@ void main() {
       uncaught = [];
       events = [];
       final atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       final notificationService = MockNotificationService();
       when(() => atClient.getCurrentAtSign()).thenReturn(policy);
       when(() => atClient.notificationService)

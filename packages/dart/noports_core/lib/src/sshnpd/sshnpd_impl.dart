@@ -392,9 +392,7 @@ class SshnpdImpl
   String? get _deviceKeyWarning {
     final String? rule = reservedDeviceNameRule(device);
     if (rule == null) return null;
-    if (atClient.getPreferences()?.posture.configuresPqProviders != true) {
-      return null;
-    }
+    if (!atClient.getPreferences()!.posture.configuresPqProviders) return null;
     const String flag = PostQuantumOptions.allowLegacyEncryptionOption;
     return 'This daemon\'s device name "$device" cannot name a post-quantum'
         ' key ($rule), so v6 clients reach it only when they and this daemon'

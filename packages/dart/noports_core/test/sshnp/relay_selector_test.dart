@@ -96,6 +96,9 @@ void main() {
 
     setUp(() {
       mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       mockNotificationService = MockNotificationService();
 
       when(() => mockAtClient.getCurrentAtSign()).thenReturn(clientAtSign);
