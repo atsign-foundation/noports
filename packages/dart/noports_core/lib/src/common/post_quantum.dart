@@ -186,7 +186,8 @@ Future<void> Function(Duration) waitBeforeRefusing = Future.delayed;
 /// [refusedStartDelay] after logging it, when the client still authenticates
 /// with a key other than ML-DSA-65, when its start-up has not completed
 /// within [postQuantumStartUpLimit], or when a key in [publishes] is not
-/// published within that limit.
+/// published within that limit, asking again within it while another client
+/// of the Atsign holds that key's mint lock.
 Future<void> completePostQuantumStartUp(
   AtClient atClient, {
   required String program,
@@ -222,9 +223,10 @@ Future<void> completePostQuantumStartUp(
   }
 
   for (final namespace in publishes) {
-    final AtReachabilityResult result = await atClient.ensureReachable(
+    final AtReachabilityResult result = await _ensureReachable(
+      atClient,
       namespace,
-      timeout: limit,
+      limit,
     );
     if (!result.isReachable) {
       await _refuse(
@@ -245,6 +247,40 @@ Future<void> completePostQuantumStartUp(
     }
   }
 }
+
+/// How long a program waits before it asks again to publish a key whose mint
+/// lock another client of its Atsign holds.
+const Duration _mintLockRetryDelay = Duration(seconds: 1);
+
+/// [atClient]'s [AtClient.ensureReachable] for [namespace] within [limit],
+/// asked again [_mintLockRetryDelay] apart while another client of the Atsign
+/// holds the mint lock there and has published nothing yet.
+Future<AtReachabilityResult> _ensureReachable(
+  AtClient atClient,
+  String namespace,
+  Duration limit,
+) async {
+  final Stopwatch elapsed = Stopwatch()..start();
+  while (true) {
+    final AtReachabilityResult result = await atClient.ensureReachable(
+      namespace,
+      timeout: limit - elapsed.elapsed,
+    );
+    if (!_mintLockHeld(result) ||
+        elapsed.elapsed + _mintLockRetryDelay >= limit) {
+      return result;
+    }
+    await Future.delayed(_mintLockRetryDelay);
+  }
+}
+
+/// Whether [result] failed because another client of the Atsign holds the
+/// mint lock and has published nothing yet, which its publish heals.
+bool _mintLockHeld(AtReachabilityResult result) =>
+    // NOTE: at_client 4.2 tells this case apart only by its message.
+    result.outcome == AtReachability.failed &&
+    result.error is StateError &&
+    '${result.error}'.contains('holds the mint lock');
 
 /// Why [atClient] still authenticates with [held]: that it could not write
 /// its keyfile, when writing it back unchanged fails, else that its

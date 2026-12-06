@@ -659,5 +659,159 @@ void main() {
         );
       }, timeout: long);
     });
+
+    group('Two programs of one Atsign starting together', () {
+      const clientGrants = {'sshnp': 'rw', 'sshrvd': 'rw'};
+
+      /// Waits until [holds] answers true, checking every 100 milliseconds,
+      /// and fails naming [what] when it does not within a minute.
+      Future<void> until(bool Function() holds, String what) async {
+        final watch = Stopwatch()..start();
+        while (!holds()) {
+          if (watch.elapsed > const Duration(minutes: 1)) {
+            fail('$what did not happen within a minute');
+          }
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+      }
+
+      /// Holds every publish of [client]'s key at "sshnp" until [release]
+      /// completes, so that the first program to take the mint lock holds it
+      /// without having published.
+      void holdPublishUntil(NoPortsHarness harness, Future<void> release) =>
+          harness.server[client].holdCommand = (command) =>
+              command.startsWith('update') &&
+                  command.contains('public:__nskey.sshnp$client')
+              ? release
+              : null;
+
+      /// How many times [client]'s mint lock at "sshnp" has been asked for.
+      int lockAsks(NoPortsHarness harness) => harness.server.connections
+          .expand((c) => c.commands)
+          .where((c) => c.contains('_nskeylock.sshnp$client'))
+          .length;
+
+      test('both start when the one holding the mint lock publishes within'
+          ' the limit', () async {
+        final harness = newHarness();
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        holdPublishUntil(harness, release.future);
+        final first = started(
+          harness,
+          client,
+          PostQuantumOptions(),
+          held: enrollment(harness, client, clientGrants),
+          publishes: const ['sshnp'],
+        );
+        await until(() => lockAsks(harness) >= 1, 'the first taking the lock');
+        final second = started(
+          harness,
+          client,
+          PostQuantumOptions(),
+          held: enrollment(harness, client, clientGrants),
+          publishes: const ['sshnp'],
+        );
+        await until(
+          () => lockAsks(harness) >= 3,
+          'the second being refused the lock at its start and again when it'
+          ' makes sure of its key',
+        );
+        release.complete();
+
+        await Future.wait([first, second]);
+        expect(publishedAt(harness, client, 'sshnp'), isNotNull);
+        expect(waits, isEmpty, reason: 'neither gave up');
+      }, timeout: long);
+
+      test('a program refused a key for another reason does not ask'
+          ' again', () async {
+        final harness = newHarness();
+        postQuantumStartUpLimit = const Duration(seconds: 10);
+        final watch = Stopwatch()..start();
+        await expectLater(
+          started(
+            harness,
+            client,
+            PostQuantumOptions(),
+            held: enrollment(harness, client, const {'sshrvd': 'rw'}),
+            publishes: const ['sshnp'],
+          ),
+          throwsA(
+            isA<SshnpException>().having(
+              (e) => '$e',
+              'says',
+              'This client did not start: it could not publish its'
+                  ' post-quantum key at "sshnp" (failed: Exception: Caller'
+                  ' enrollment is not authorised for namespace "sshnp")',
+            ),
+          ),
+        );
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 5)),
+          reason: 'it gave up without waiting for the limit',
+        );
+      }, timeout: long);
+
+      test('the second does not start when the mint lock is held past the'
+          ' limit, saying why', () async {
+        final harness = newHarness();
+        postQuantumStartUpLimit = const Duration(seconds: 4);
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        holdPublishUntil(harness, release.future);
+        unawaited(
+          started(
+            harness,
+            client,
+            PostQuantumOptions(),
+            held: enrollment(harness, client, clientGrants),
+            publishes: const ['sshnp'],
+          ).then((_) {}, onError: (_) {}),
+        );
+        await until(() => lockAsks(harness) >= 1, 'the first taking the lock');
+
+        final records = logsFromStart();
+        final watch = Stopwatch()..start();
+        Object? thrown;
+        try {
+          await started(
+            harness,
+            client,
+            PostQuantumOptions(),
+            held: enrollment(harness, client, clientGrants),
+            publishes: const ['sshnp'],
+          );
+        } catch (e) {
+          thrown = e;
+        }
+        final Duration took = watch.elapsed;
+        const String says =
+            'This client did not start: it could not publish its post-quantum'
+            ' key at "sshnp" (failed: Bad state: another client of this atSign'
+            ' holds the mint lock for $client:sshnp';
+        expect(thrown, isA<SshnpException>());
+        expect('$thrown', startsWith(says));
+        expect(
+          records.where((r) => r.level >= Level.SHOUT).map((r) => r.message),
+          contains(startsWith(says)),
+        );
+        expect(
+          lockAsks(harness),
+          greaterThan(3),
+          reason: 'it asked for the lock again while within the limit',
+        );
+        expect(
+          took,
+          lessThan(const Duration(seconds: 8)),
+          reason: 'it gave up at the limit, plus a try in flight',
+        );
+      }, timeout: long);
+    });
   });
 }
