@@ -180,7 +180,9 @@ Future<void> Function(Duration) waitBeforeRefusing = Future.delayed;
 /// [publishes]; does nothing for a client whose posture configures no
 /// post-quantum providers.
 ///
-/// Logs [postQuantumStartLine] first. Throws an [SshnpException] saying why,
+/// Logs [postQuantumStartLine] first, and at SHOUT, which every program shows
+/// without `-v`, a warning for each key in [publishes] whose private half the
+/// client does not hold. Throws an [SshnpException] saying why,
 /// [refusedStartDelay] after logging it, when the client still authenticates
 /// with a key other than ML-DSA-65, when its start-up has not completed
 /// within [postQuantumStartUpLimit], or when a key in [publishes] is not
@@ -234,7 +236,7 @@ Future<void> completePostQuantumStartUp(
     }
     if (!result.holdsPrivate) {
       final String atSign = atClient.getCurrentAtSign()!;
-      logger.warning(
+      logger.shout(
         '$atSign publishes a post-quantum key at "$namespace" whose private'
         ' half this $program\'s keyfile does not hold, so this $program'
         ' cannot open what peers seal there until a program on a keyfile of'

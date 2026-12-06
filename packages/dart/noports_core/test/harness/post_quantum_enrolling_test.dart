@@ -1085,7 +1085,7 @@ void main() {
     );
 
     final warnings = records
-        .where((r) => r.level == Level.WARNING)
+        .where((r) => r.level == Level.SHOUT)
         .map((r) => r.message)
         .where((m) => m.contains('private half'))
         .toList();
