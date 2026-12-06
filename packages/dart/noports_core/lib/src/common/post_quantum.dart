@@ -58,11 +58,11 @@ class PostQuantumOptions {
   /// The KEMs, preferred first, as at_client names them.
   final List<String> kems;
 
-  /// Throws an [ArgumentError] when [kems] is not a list [parseKems] accepts.
+  /// Takes [kems] as given: a list [parseKems] has read, or [defaultKems].
   PostQuantumOptions({
     this.allowLegacyEncryption = false,
     List<String> kems = defaultKems,
-  }) : kems = List.unmodifiable(parseKems(kems.join(',')));
+  }) : kems = List.unmodifiable(kems);
 
   /// The options [results] parsed with a parser [addTo] added them to.
   ///
