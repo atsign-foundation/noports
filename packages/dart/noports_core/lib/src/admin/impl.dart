@@ -5,7 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show unaskedSendProvider;
+    show ownAtsignRecordsStartLine, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -18,9 +18,13 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
 
   PolicyServiceWithAtClient({required this.atClient});
 
+  /// Loads this Atsign's groups and follows their changes, having logged
+  /// [ownAtsignRecordsStartLine] at shout, when there is one.
   @override
   Future<void> init() async {
     await super.init();
+    final String? startLine = ownAtsignRecordsStartLine(atClient);
+    if (startLine != null) logger.shout(startLine);
 
     subscribe(regex: r'.*\.groups\.policy\.sshnp@', shouldDecrypt: true).listen(
       (n) => _handleNotification(n, 'group change', (n) {

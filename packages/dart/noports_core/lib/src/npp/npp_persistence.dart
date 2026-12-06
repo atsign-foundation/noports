@@ -5,7 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:meta/meta.dart';
 
 import 'package:noports_core/src/common/post_quantum.dart'
-    show unaskedSendProvider;
+    show ownAtsignRecordsStartLine, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 
 import './models.dart';
@@ -78,6 +78,7 @@ void _removeRulesNamingMissing(
 /// 4) *.daemon.policy_v2.sshnp --> a daemon (e.g. "@device")
 /// 5) *.service.policy_v2.sshnp --> a device (e.g. daemon.id, "deviceName")
 /// 6) *.service_acl.policy_v2.sshnp --> a service ACL (e.g. service.id, client_group.id, "localhost:22")
+/// Logs [ownAtsignRecordsStartLine] at shout first, when there is one.
 Future<NppCache> nppCacheFromAtServer({
   // assuming that this is an authenticated atClient which has AtKeys that we need to go out and fetch.
   required final AtClient atClient,
@@ -91,6 +92,12 @@ Future<NppCache> nppCacheFromAtServer({
       'function.',
     );
   }
+
+  final String? startLine = ownAtsignRecordsStartLine(
+    atClient,
+    rulesOnAtServer: true,
+  );
+  if (startLine != null) _logger.shout(startLine);
 
   final NppCache nppCache = NppCache();
   // Fetch all policy-related AtKeys in a single call

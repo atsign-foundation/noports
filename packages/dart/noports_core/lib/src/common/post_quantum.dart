@@ -388,6 +388,31 @@ Future<({String? sealToNamespace, String? cryptoProviderId})> sendRouting(
 String? unaskedSendProvider(AtClient atClient) =>
     legacyEncryptionAllowed(atClient) ? legacyCryptoProviderId : null;
 
+/// The line a program that reads or writes records shared with other
+/// programs of its own Atsign logs at start, after [postQuantumStartLine],
+/// when [atClient] runs at a post-quantum posture without
+/// `--allow-legacy-encryption`, adding that rules kept on the atServer may
+/// not load when [rulesOnAtServer]; null otherwise.
+String? ownAtsignRecordsStartLine(
+  AtClient atClient, {
+  bool rulesOnAtServer = false,
+}) {
+  final AtClientPreference? preference = atClient.getPreferences();
+  if (preference == null || !preference.posture.configuresPqProviders) {
+    return null;
+  }
+  if (legacyEncryptionAllowed(atClient)) return null;
+  final String atSign = atClient.getCurrentAtSign()!;
+  const String flag = '--${PostQuantumOptions.allowLegacyEncryptionOption}';
+  final String rules = rulesOnAtServer
+      ? ' Policy rules kept on the atServer may not load at the next start.'
+      : '';
+  return 'Started without $flag. In this release another program of'
+      ' $atSign (np_admin, a policy service, the desktop app) may not be able'
+      ' to read what this one writes on $atSign, nor this one what another'
+      ' writes. Start every program of $atSign with $flag.$rules';
+}
+
 /// How a program sends [to] a record that no request asked for: with the
 /// legacy provider when [legacyEncryptionAllowed], and otherwise as
 /// [sendRouting] seals it, to [to]'s key at [namespace] alone.
