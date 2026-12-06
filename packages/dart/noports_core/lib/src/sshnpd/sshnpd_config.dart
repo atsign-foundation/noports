@@ -223,7 +223,9 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       configKey: '/ssh/ssh-client',
       mandatory: false,
       defaultsTo: DefaultSshnpdArgs.sshClient,
-      helpText: 'What to use for outbound ssh connections.',
+      helpText:
+          'Accepted so that existing command lines still start; sshnpd'
+          ' only logs it.',
       group: sshGroup,
     ),
   ),

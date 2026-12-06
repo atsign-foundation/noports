@@ -85,8 +85,8 @@ Which would output
 ssh -p 39011 cconstab@localhost -i /home/cconstab/.ssh/id_ed25519
 ```
 
-When you run this you will be connected to the remote machine via a reverse
-ssh tunnel from the remote device. 
+When you run this you will be connected to the remote machine through a
+NoPorts relay, which the remote device connects out to.
 
 If you want to do this in a single command use `$(<command>)` for example, note you can specify a ssh public key so you do not get asked for passwords. Use `ssh-keygen` to generate a new ssh key if you do not have one already to access the remote sshd.
 
