@@ -1489,6 +1489,8 @@ class FakeConnection {
       throw _VerbError('AT0003', 'fake atServer has no handler for: $command');
     }
     final regex = params['regex'] == null ? null : RegExp(params['regex']!);
+    // NOTE: as an atServer answers a scan of another atSign's records: those
+    // it shares with the scanner, each named without the scanner's prefix.
     if (forAtSign != null && forAtSign.toAtsign() != atSign.atSign) {
       final String sharedWithMe = '${atSign.atSign}:';
       _data(jsonEncode([
@@ -1497,7 +1499,7 @@ class FakeConnection {
           if (record.isActive &&
               key.startsWith(sharedWithMe) &&
               (regex == null || regex.hasMatch(key)))
-            key,
+            key.replaceAll(sharedWithMe, ''),
       ]));
       return;
     }

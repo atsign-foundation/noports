@@ -664,39 +664,55 @@ abstract class SshnpdChannel
       );
     });
 
-    // for each key, get the value
-    for (var entryKey in atKeys) {
-      bool shouldContinue = false;
-      var atValue = await atClient
-          .get(
-            entryKey,
-            getRequestOptions: GetRequestOptions()
-              ..bypassCache = true
-              ..useRemoteAtServer = true,
-          )
-          .catchError((_) {
-            // Probably a cached key which should have been deleted
-            shouldContinue = true;
-            return AtValue();
-          });
-
-      if (shouldContinue) {
-        continue;
+    final Atsign reader = atClient.getCurrentAtSign()!.toAtsign();
+    for (final AtKey listed in atKeys) {
+      const String prefix = 'device_info.';
+      final String named = listed.key.startsWith(prefix)
+          ? listed.key.substring(prefix.length)
+          : listed.key;
+      final AtKey record = AtKey()
+        ..key = listed.key
+        ..namespace = listed.namespace
+        ..sharedBy = listed.sharedBy
+        ..sharedWith = reader;
+      Map? deviceInfo;
+      String? unreadable;
+      try {
+        final AtValue atValue = await atClient.get(
+          record,
+          getRequestOptions: GetRequestOptions()
+            ..bypassCache = true
+            ..useRemoteAtServer = true,
+        );
+        deviceInfo = jsonDecode(atValue.value) as Map?;
+        if (deviceInfo?['devicename'] is! String) {
+          unreadable = 'it names no device';
+        }
+      } catch (e) {
+        unreadable = '$e';
       }
 
-      var deviceInfo = jsonDecode(atValue.value) ?? <String, dynamic>{};
-
-      if (deviceInfo['devicename'] == null) {
-        continue;
+      final String devicename = unreadable == null
+          ? deviceInfo!['devicename'] as String
+          : named;
+      final String listedAs = useFullDeviceName
+          ? devicename + sharedBy
+          : devicename;
+      if (unreadable != null) {
+        logger.shout(
+          'Could not read the device info of "$named" on ${listed.sharedBy},'
+          ' so it is listed without it: $unreadable',
+        );
+        deviceList.info[listedAs] = {
+          'devicename': devicename,
+          SshnpDeviceList.unreadableField: unreadable,
+        };
+      } else {
+        deviceList.info[listedAs] = deviceInfo;
       }
-
-      String devicename = deviceInfo['devicename'];
-      String fullDeviceName = devicename + sharedBy;
-      deviceList.info[useFullDeviceName ? fullDeviceName : devicename] =
-          deviceInfo;
 
       logger.info('Sending ping to sshnpd');
-      unawaited(pingListedDevice(entryKey.sharedBy!, devicename));
+      unawaited(pingListedDevice(listed.sharedBy!, devicename));
     }
 
     // wait for some duration in case any are being slow

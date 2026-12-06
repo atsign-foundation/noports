@@ -698,10 +698,52 @@ void main() {
       );
 
       expect(listed.info.keys, [valve]);
+      expect(
+        listed.info[valve],
+        allOf(
+          containsPair('devicename', valve),
+          isNot(contains(SshnpDeviceList.unreadableField)),
+        ),
+        reason: 'it read the device info $daemon shares with $client',
+      );
       final pings = sent(harness, client, daemon, 'ping', device: valve);
       expect(pings, hasLength(1), reason: 'the listing pinged it');
       sealedTo(harness, pings.single, daemon, '$valve.sshnp');
       expect(listed.activeDevices, {valve}, reason: 'and heard it answer');
+    }, timeout: long);
+
+    test('A client listing devices lists one whose device info it cannot read,'
+        ' saying why', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final alice = await v6Client(harness, flag: false);
+      await v6Daemon(harness, echo: echo, device: valve, deviceInfo: true);
+      harness.server[daemon].storeAsIs(
+        '$client:device_info.gate.sshnp$daemon',
+        'not device info',
+      );
+      final records = logsFromStart();
+      final sshnp = await sshnpTo(alice, device: valve);
+
+      final listed = await sshnp.listDevices(
+        waitDuration: const Duration(seconds: 3),
+      );
+
+      expect(listed.info.keys.toSet(), {valve, 'gate'});
+      expect(
+        listed.info['gate'],
+        containsPair(SshnpDeviceList.unreadableField, startsWith('Format')),
+      );
+      expect(listed.inactiveDevices, {'gate'});
+      final said = records.where((r) => r.message.contains('"gate"'));
+      expect(said.map((r) => r.level), [Level.SHOUT]);
+      expect(
+        said.single.message,
+        startsWith(
+          'Could not read the device info of "gate" on $daemon, so it is'
+          ' listed without it: FormatException',
+        ),
+      );
     }, timeout: long);
 
     for (final flag in [false, true]) {
