@@ -204,7 +204,9 @@ Future<int> runAtActivate(
     stderr.writeln('\nPlease try again or contact support@atsign.com');
     return 1;
   } finally {
-    auth_cli.deleteStorage();
+    try {
+      auth_cli.deleteStorage();
+    } catch (_) {}
   }
   return 0;
 }
