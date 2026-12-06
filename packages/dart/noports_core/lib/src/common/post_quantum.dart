@@ -290,9 +290,10 @@ Future<AtReachabilityResult> ensureReachableWithin(
 ) async {
   final Stopwatch elapsed = Stopwatch()..start();
   while (true) {
+    final Duration left = limit - elapsed.elapsed;
     final AtReachabilityResult result = await atClient.ensureReachable(
       namespace,
-      timeout: limit - elapsed.elapsed,
+      timeout: left.isNegative ? Duration.zero : left,
     );
     if (!_mintLockHeld(result) ||
         elapsed.elapsed + _mintLockRetryDelay >= limit) {
