@@ -775,6 +775,44 @@ void main() {
       );
     }, timeout: long);
 
+    test('A client listing devices lists and pings only the entries owned by'
+        ' the Atsign it scanned', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final alice = await v6Client(harness, flag: false);
+      await v6Daemon(harness, echo: echo, device: valve, deviceInfo: true);
+      const other = '@other';
+      harness.server[daemon].storeAsIs(
+        '$client:device_info.gate.sshnp$other',
+        jsonEncode({'devicename': 'gate'}),
+      );
+      final records = logsFromStart();
+      final sshnp = await sshnpTo(alice, device: valve, verbose: true);
+
+      final listed = await sshnp.listDevices(
+        waitDuration: const Duration(seconds: 3),
+      );
+
+      expect(listed.info.keys.toSet(), {valve});
+      expect(listed.activeDevices, {valve});
+      expect(
+        sent(harness, client, daemon, 'ping', device: valve),
+        hasLength(1),
+      );
+      expect(
+        records.where((r) => r.message.contains('Device "gate"')),
+        isEmpty,
+        reason: 'it pings nothing on $other',
+      );
+      expect(
+        records.where((r) => r.level == Level.INFO).map((r) => r.message),
+        contains(
+          'Leaving out "device_info.gate" from the listing: the scan of'
+          ' $daemon returned it owned by $other',
+        ),
+      );
+    }, timeout: long);
+
     test('A client listing devices lists one whose device info it cannot read,'
         ' saying why', () async {
       final harness = NoPortsHarness.create();

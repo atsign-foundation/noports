@@ -674,6 +674,13 @@ abstract class SshnpdChannel
 
     final Atsign reader = params.clientAtSign.toAtsign();
     for (final AtKey listed in atKeys) {
+      if (!sameAtsign(listed.sharedBy, sharedBy)) {
+        logger.info(
+          'Leaving out "${listed.key}" from the listing: the scan of $sharedBy'
+          ' returned it owned by ${listed.sharedBy}',
+        );
+        continue;
+      }
       const String prefix = 'device_info.';
       final String named = listed.key.startsWith(prefix)
           ? listed.key.substring(prefix.length)
