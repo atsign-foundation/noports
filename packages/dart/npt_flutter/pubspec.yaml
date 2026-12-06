@@ -86,16 +86,6 @@ dev_dependencies:
   msix: ^3.16.8
 
 dependency_overrides:
-  at_client:
-    git:
-      url: https://github.com/atsign-foundation/at_client_sdk.git
-      path: packages/at_client
-      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
-  at_lookup:
-    git:
-      url: https://github.com/atsign-foundation/at_client_sdk.git
-      path: packages/at_lookup
-      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
   file: 7.0.1
   pointycastle: ^4.0.0
   phosphor_flutter:

@@ -11,7 +11,7 @@ dependencies:
   args: ^2.4.2
   at_auth: ^4.0.0
   at_chops: ^3.7.0
-  at_client: ^4.3.0
+  at_client: ^4.3.1
   at_commons: ^5.21.0
   # NOTE lib imports src files of at_client_cli, so no later minor
   at_client_cli: '>=1.1.0 <1.2.0'
@@ -37,16 +37,6 @@ dependencies:
   at_telemetry: ^0.1.1
 
 dependency_overrides:
-  at_client:
-    git:
-      url: https://github.com/atsign-foundation/at_client_sdk.git
-      path: packages/at_client
-      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
-  at_lookup:
-    git:
-      url: https://github.com/atsign-foundation/at_client_sdk.git
-      path: packages/at_lookup
-      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
   pointycastle: ^4.0.0
 
 dev_dependencies:
