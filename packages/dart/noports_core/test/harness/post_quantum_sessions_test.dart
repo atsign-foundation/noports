@@ -13,8 +13,12 @@ import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show enrollmentSignatureField, signAndWrapRequest;
+import 'package:noports_core/src/sshnp/util/srvd_channel/relay_messages.dart'
+    show RelayResponse;
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
+import 'package:noports_core/src/srvd/srvd_impl.dart';
+import 'package:noports_core/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
 import 'package:test/test.dart';
 
@@ -144,6 +148,17 @@ void main() {
         enrollment: enroll(harness, atSign, 'v5client', clientGrants),
       );
 
+  /// A v6 relay enrolled for "sshrvd" and "relays.sshnp", started with the
+  /// flag when [flag].
+  Future<SrvdImpl> v6Relay(NoPortsHarness harness, {bool flag = false}) =>
+      harness.startRelay(
+        enrollment: enroll(harness, relay, 'relay', {
+          Srvd.namespace: 'rw',
+          Srvd.sshnpNamespace: 'rw',
+        }),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: flag),
+      );
+
   /// An inline npt from [atClient] to [echo]'s port on [device] of
   /// [daemonAtSign], closed after the test.
   Npt nptTo(
@@ -151,6 +166,7 @@ void main() {
     ServerSocket echo, {
     String daemonAtSign = daemon,
     String device = pump,
+    String relayNamespace = Srvd.namespace,
   }) {
     final npt = Npt.create(
       params: NptParams(
@@ -165,6 +181,7 @@ void main() {
         inline: true,
         timeout: const Duration(seconds: 30),
         relayAuthMode: RelayAuthMode.escr,
+        relayNamespace: relayNamespace,
       ),
       atClient: atClient,
     );
@@ -222,8 +239,14 @@ void main() {
     AtClient atClient,
     ServerSocket echo, {
     String daemonAtSign = daemon,
+    String relayNamespace = Srvd.namespace,
   }) async {
-    final npt = nptTo(atClient, echo, daemonAtSign: daemonAtSign);
+    final npt = nptTo(
+      atClient,
+      echo,
+      daemonAtSign: daemonAtSign,
+      relayNamespace: relayNamespace,
+    );
     expect(
       await roundTrip(await npt.run(), 'post-quantum session'),
       'post-quantum session',
@@ -395,9 +418,9 @@ void main() {
             ' device key: $daemonRow, npt', () async {
           final harness = NoPortsHarness.create();
           final echo = await startEchoServer();
-          await harness.startRelay();
+          await v6Relay(harness);
           await v6Daemon(harness, echo: echo, narrowly: narrowly);
-          final alice = await v6Client(harness, flag: true);
+          final alice = await v6Client(harness, flag: false);
 
           await latencyAsk(alice);
           await sessionOpens(alice, echo);
@@ -415,9 +438,9 @@ void main() {
             ' device key: $daemonRow, sshnp', () async {
           final harness = NoPortsHarness.create();
           final echo = await startEchoServer();
-          await harness.startRelay();
+          await v6Relay(harness);
           await v6Daemon(harness, echo: echo, narrowly: narrowly);
-          final alice = await v6Client(harness, flag: true);
+          final alice = await v6Client(harness, flag: false);
           final sshnp = await sshnpTo(alice);
 
           await latencyAsk(alice);
@@ -723,8 +746,8 @@ void main() {
     test('16. A v6 client reaches a v6 daemon on its own Atsign', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
-      await harness.startRelay();
-      final bob = await v6Client(harness, atSign: daemon, flag: true);
+      await v6Relay(harness);
+      final bob = await v6Client(harness, atSign: daemon, flag: false);
       await v6Daemon(harness, echo: echo, managers: const [daemon]);
 
       await sessionOpens(bob, echo);
@@ -744,7 +767,7 @@ void main() {
       () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
-        await harness.startRelay();
+        await v6Relay(harness);
         await v6Daemon(harness, echo: echo, managers: const [daemon]);
         final keys = InMemoryAtKeysIo.holding(
           daemon,
@@ -755,7 +778,7 @@ void main() {
             daemon,
             namespace: DefaultArgs.namespace,
             keys: keys,
-            postQuantum: PostQuantumOptions(allowLegacyEncryption: true),
+            postQuantum: PostQuantumOptions(),
           );
           await completePostQuantumStartUp(
             atClient,
@@ -901,9 +924,9 @@ void main() {
           '${flag ? ', started with the flag' : ''}', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
-        await harness.startRelay();
+        await v6Relay(harness);
         await v6Daemon(harness, echo: echo, narrowly: narrowly, flag: flag);
-        final alice = await v6Client(harness, flag: true);
+        final alice = await v6Client(harness, flag: false);
         expect(
           (await alice.ensureReachable('$pump.sshnp')).isReachable,
           isTrue,
@@ -1057,6 +1080,594 @@ void main() {
       timeout: long,
     );
   });
+
+  group('Relays', () {
+    const sessionUuid = '0f8e8a4c-6c4a-4e57-9a43-1f2d3c4b5a69';
+
+    /// What [relay] has received from [from] named [name] in full.
+    List<FakeNotification> toRelay(
+      NoPortsHarness harness,
+      String name, {
+      String from = client,
+    }) => [
+      for (final n in harness.server[relay].received)
+        if (n.from == from && n.key == name) n,
+    ];
+
+    /// The relay's answers to [to] in [relayNamespace]: its port answers,
+    /// NACKs and discover answers.
+    List<FakeNotification> relayAnswers(
+      NoPortsHarness harness,
+      String relayNamespace, {
+      String to = client,
+    }) => [
+      for (final n in harness.server[to].received)
+        if (n.from == relay &&
+            RegExp(
+              '^$to:(nack\\.)?([0-9a-f-]{36}|discover_response)'
+              '\\.${RegExp.escape(relayNamespace)}$relay\$',
+            ).hasMatch(n.key))
+          n,
+    ];
+
+    /// A relay selector for [atClient] that measures each relay as 1 ms.
+    RelaySelector selectorFor(AtClient atClient) => RelaySelector(
+      atClient: atClient,
+      clientAtSign: atClient.getCurrentAtSign()!,
+      sshnpdAtSign: daemon,
+      device: pump,
+      rootDomain: 'fake.atserver.test',
+      latencyMeasurer: (servers) async => {for (final s in servers.keys) s: 1},
+    );
+
+    /// Sends [atClient]'s auth modes message for [device] to the relay in
+    /// [relayNamespace], as a client does to a relay that auto-detects relay
+    /// authentication.
+    Future<void> sendAuthModes(
+      AtClient atClient, {
+      required String relayNamespace,
+    }) => _AutoDetectingRelayChannel(
+      atClient: atClient,
+      params: NptParams(
+        clientAtSign: atClient.getCurrentAtSign()!,
+        sshnpdAtSign: daemon,
+        srvdAtSign: relay,
+        remoteHost: '127.0.0.1',
+        remotePort: 1,
+        device: pump,
+        inline: true,
+        timeout: const Duration(seconds: 30),
+        relayNamespace: relayNamespace,
+        verbose: true,
+      ),
+      sessionId: sessionUuid,
+    ).sendDefinitiveAuthModes(daemonSupportsEscr: true);
+
+    group('22. A v6 client\'s relay requests are post-quantum, under the names'
+        ' v5 relays read', () {
+      test('22. A v6 client\'s relay requests are post-quantum, under the names'
+          ' v5 relays read: sshrvd, discovery ask', () async {
+        final harness = NoPortsHarness.create();
+        await v6Relay(harness);
+        final alice = await v6Client(harness, flag: false);
+
+        await selectorFor(alice).requestRelayIpAddress(relay.toAtsign());
+
+        final ask = toRelay(harness, '@relay:discover_request.sshrvd@alice');
+        expect(ask, hasLength(1), reason: 'the name a v5 client sends');
+        sealedTo(harness, ask.single, relay, 'sshrvd');
+      }, timeout: long);
+
+      for (final relayNamespace in ['sshrvd', 'relays.sshnp']) {
+        test('22. A v6 client\'s relay requests are post-quantum, under the'
+            ' names v5 relays read: $relayNamespace, port request', () async {
+          final harness = NoPortsHarness.create();
+          final echo = await startEchoServer();
+          await v6Relay(harness);
+          await v6Daemon(harness, echo: echo);
+          final alice = await v6Client(harness, flag: false);
+
+          await sessionOpens(alice, echo, relayNamespace: relayNamespace);
+
+          final request = toRelay(
+            harness,
+            relayNamespace == 'sshrvd'
+                ? '@relay:pump.request_ports.sshrvd@alice'
+                : '@relay:pump.request_ports.relays.sshnp@alice',
+          );
+          expect(request, hasLength(1), reason: 'the name a v5 client sends');
+          sealedTo(harness, request.single, relay, relayNamespace);
+        }, timeout: long);
+
+        test('22. A v6 client\'s relay requests are post-quantum, under the'
+            ' names v5 relays read: $relayNamespace, auth modes message',
+            () async {
+          final harness = NoPortsHarness.create();
+          await v6Relay(harness);
+          final alice = await v6Client(harness, flag: false);
+          final records = logsFromStart();
+
+          await sendAuthModes(alice, relayNamespace: relayNamespace);
+          expect(
+            records.where(
+              (r) =>
+                  r.level == Level.WARNING &&
+                  r.loggerName.contains('SrvdChannel'),
+            ),
+            isEmpty,
+            reason: 'the client does not say it was not sent',
+          );
+
+          final message = toRelay(
+            harness,
+            relayNamespace == 'sshrvd'
+                ? '@relay:pump.auth_modes.sshrvd@alice'
+                : '@relay:pump.auth_modes.relays.sshnp@alice',
+          );
+          expect(message, hasLength(1), reason: 'the name a v5 client sends');
+          sealedTo(harness, message.single, relay, relayNamespace);
+        }, timeout: long);
+      }
+
+      test('22. A v6 client\'s relay requests are post-quantum, under the names'
+          ' v5 relays read: with the flag, to a v5 relay, legacy under the same'
+          ' name', () async {
+        final harness = NoPortsHarness.create();
+        final echo = await startEchoServer();
+        await harness.startRelay();
+        await v6Daemon(harness, echo: echo);
+        final alice = await v6Client(harness, flag: true);
+
+        await sessionOpens(alice, echo);
+
+        final request = toRelay(
+          harness,
+          '@relay:pump.request_ports.sshrvd@alice',
+        );
+        expect(request, hasLength(1));
+        legacy(request.single);
+        expect(
+          RegExp(r'\.sshrvd@').hasMatch(request.single.key),
+          isTrue,
+          reason: 'a v5.20.0 relay subscribes to this',
+        );
+      }, timeout: long);
+    });
+
+    group('23. A v6 relay answers in the encryption the request came in', () {
+      test('23. A v6 relay answers in the encryption the request came in: v5,'
+          ' sshrvd', () async {
+        final harness = NoPortsHarness.create();
+        final echo = await startEchoServer();
+        await v6Relay(harness, flag: true);
+        await v5Daemon(harness, echo: echo);
+        await v6Client(harness, flag: false);
+        kidsAt(harness, client, 'sshrvd');
+        final v5 = await v5Client(harness);
+
+        await sessionOpens(v5, echo);
+
+        final answers = relayAnswers(harness, 'sshrvd');
+        expect(answers, hasLength(1), reason: 'one port answer');
+        legacy(answers.single);
+      }, timeout: long);
+
+      for (final (relayNamespace, answerNamespace) in [
+        ('sshrvd', 'sshrvd'),
+        ('relays.sshnp', 'sshnp'),
+      ]) {
+        test('23. A v6 relay answers in the encryption the request came in: v6,'
+            ' $relayNamespace', () async {
+          final harness = NoPortsHarness.create();
+          final echo = await startEchoServer();
+          final records = logsFromStart();
+          await v6Relay(harness, flag: true);
+          await v6Daemon(harness, echo: echo);
+          final alice = await v6Client(harness, flag: false);
+          expect(
+            (await alice.ensureReachable('relays.sshnp')).isReachable,
+            isTrue,
+            reason:
+                '@c has a key at "relays.sshnp" too, which only the pin'
+                ' keeps the answers from',
+          );
+
+          await sessionOpens(alice, echo, relayNamespace: relayNamespace);
+
+          final answers = relayAnswers(harness, relayNamespace);
+          expect(answers, hasLength(1), reason: 'one port answer');
+          sealedTo(harness, answers.single, client, answerNamespace);
+          expect(
+            records.where((r) => r.message.startsWith('Did not send')),
+            isEmpty,
+            reason: 'the relay does not say it did not answer',
+          );
+        }, timeout: long);
+      }
+
+      test('23. A v6 relay answers in the encryption the request came in: v6,'
+          ' sshrvd, its discover answer', () async {
+        final harness = NoPortsHarness.create();
+        await v6Relay(harness, flag: true);
+        final alice = await v6Client(harness, flag: false);
+
+        await selectorFor(alice).requestRelayIpAddress(relay.toAtsign());
+
+        final answers = relayAnswers(harness, 'sshrvd');
+        expect(answers, hasLength(1));
+        sealedTo(harness, answers.single, client, 'sshrvd');
+      }, timeout: long);
+    });
+
+    test('A v6 relay without the flag does not answer a legacy request',
+        () async {
+      final harness = NoPortsHarness.create();
+      final records = logsFromStart();
+      final srvd = await v6Relay(harness);
+      final warnings = _CountingWarnings();
+      srvd.legacyRequestWarnings = warnings;
+      final v5 = await v5Client(harness);
+
+      Future<void> send(String name, String value) async {
+        final result = await v5.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = name
+              ..sharedBy = client
+              ..sharedWith = relay
+              ..metadata = (Metadata()..namespaceAware = false),
+            value: value,
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+        expect(result.atClientException, isNull);
+      }
+
+      final request = jsonEncode({
+        'sessionId': sessionUuid,
+        'atSignA': client,
+        'atSignB': daemon,
+        'authenticateSocketA': false,
+        'authenticateSocketB': false,
+        'clientNonce': 'legacy-request',
+        'multipleAcksOk': true,
+      });
+      await send('pump.request_ports.sshrvd', request);
+      await send('discover_request.sshrvd', '{"items":["ipaddr"]}');
+      await send('pump.request_ports.relays.sshnp', request);
+      await warnings.until(3);
+
+      expect(
+        [
+          for (final r in records)
+            if (r.message.startsWith('Not answering')) r.message,
+        ],
+        [
+          'Not answering request_ports from $client, which was sent with the'
+              ' encryption earlier releases use; this relay answers it only'
+              ' when started with --allow-legacy-encryption',
+        ],
+        reason: 'one warning naming the client, for three requests',
+      );
+      expect(srvd.sessions, isEmpty, reason: 'it starts no session');
+      expect(
+        harness.server[client].received.where((n) => n.from == relay),
+        isEmpty,
+        reason: 'it sends no answer',
+      );
+    }, timeout: long);
+
+    test('24. Without the flag, a v6 client stops at once on a v5 relay',
+        () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await harness.startRelay();
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: false);
+
+      final watch = Stopwatch()..start();
+      Object? thrown;
+      try {
+        await nptTo(alice, echo).run();
+      } catch (e) {
+        thrown = e;
+      }
+      watch.stop();
+
+      expect(
+        thrown,
+        isA<SshnpError>().having(
+          (e) => '$e',
+          'says',
+          'Relay $relay has no post-quantum key, so nothing was sent to it;'
+              ' --allow-legacy-encryption allows the session, sending with the'
+              ' encryption earlier releases use',
+        ),
+      );
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: 'it does not wait for an answer',
+      );
+      expect(
+        harness.server[relay].received.where((n) => n.from == client),
+        isEmpty,
+        reason: 'nothing reaches the v5 relay',
+      );
+    }, timeout: long);
+
+    test('23. A v6 relay answers in the encryption the request came in: v6,'
+        ' relays.sshnp, its NACK', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness, flag: true);
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: false);
+      expect(
+        (await alice.ensureReachable('relays.sshnp')).isReachable,
+        isTrue,
+        reason:
+            '@c has a key at "relays.sshnp" too, which only the pin'
+            ' keeps the NACK from',
+      );
+
+      final npt = Npt.create(
+        params: NptParams(
+          clientAtSign: client,
+          sshnpdAtSign: daemon,
+          srvdAtSign: relay,
+          remoteHost: '127.0.0.1',
+          remotePort: echo.port,
+          device: pump,
+          localPort: 0,
+          localHost: '127.0.0.1',
+          inline: true,
+          timeout: const Duration(seconds: 30),
+          relayNamespace: 'relays.sshnp',
+          only443: true,
+        ),
+        atClient: alice,
+      );
+      addTearDown(npt.close);
+      await expectLater(
+        npt.run(),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => '$e',
+            'says',
+            contains('this relay is not bound to port 443'),
+          ),
+        ),
+        reason: 'the client read the NACK',
+      );
+
+      final answers = relayAnswers(harness, 'relays.sshnp');
+      expect(answers.map((n) => n.key.split('.').first), ['$client:nack']);
+      sealedTo(harness, answers.single, client, 'sshnp');
+    }, timeout: long);
+
+    test('24. Without the flag, a v6 client stops at once on a v5 relay: its'
+        ' discovery ask', () async {
+      final harness = NoPortsHarness.create();
+      await harness.startRelay();
+      final alice = await v6Client(harness, flag: false);
+
+      final watch = Stopwatch()..start();
+      await expectLater(
+        selectorFor(alice).requestRelayIpAddress(relay.toAtsign()),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => '$e',
+            'says',
+            'Relay $relay has no post-quantum key, so nothing was sent to it;'
+                ' --allow-legacy-encryption allows the session, sending with'
+                ' the encryption earlier releases use',
+          ),
+        ),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(
+        harness.server[relay].received.where((n) => n.from == client),
+        isEmpty,
+        reason: 'nothing reaches the v5 relay',
+      );
+    }, timeout: long);
+
+    test('24. Without the flag, a v6 client stops at once on a v5 relay: its'
+        ' auth modes message, which warns instead', () async {
+      final harness = NoPortsHarness.create();
+      await harness.startRelay();
+      final alice = await v6Client(harness, flag: false);
+      final records = logsFromStart();
+
+      await _AutoDetectingRelayChannel(
+        atClient: alice,
+        params: NptParams(
+          clientAtSign: client,
+          sshnpdAtSign: daemon,
+          srvdAtSign: relay,
+          remoteHost: '127.0.0.1',
+          remotePort: 1,
+          device: pump,
+          inline: true,
+          timeout: const Duration(seconds: 30),
+          verbose: true,
+        ),
+        sessionId: sessionUuid,
+      ).sendDefinitiveAuthModes(daemonSupportsEscr: true);
+
+      expect(
+        records.where((r) => r.level == Level.WARNING).map((r) => r.message),
+        contains(
+          'Relay $relay has no post-quantum key, so nothing was sent to it;'
+          ' --allow-legacy-encryption allows the session, sending with the'
+          ' encryption earlier releases use',
+        ),
+      );
+      expect(
+        harness.server[relay].received.where((n) => n.from == client),
+        isEmpty,
+        reason: 'nothing reaches the v5 relay',
+      );
+    }, timeout: long);
+
+    test('A v6 relay says so when it cannot answer a post-quantum request',
+        () async {
+      final harness = NoPortsHarness.create();
+      final records = logsFromStart();
+      await v6Relay(harness);
+      final alice = await harness.openClient(
+        client,
+        namespace: DefaultArgs.namespace,
+        enrollment: enroll(harness, client, 'client', {'relays.sshnp': 'rw'}),
+        postQuantum: PostQuantumOptions(),
+      );
+      await completePostQuantumStartUp(
+        alice,
+        program: 'client',
+        publishes: ['relays.sshnp'],
+      );
+
+      final result = await alice.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = '$pump.request_ports'
+            ..namespace = 'relays.sshnp'
+            ..sharedBy = client
+            ..sharedWith = relay
+            ..metadata = (Metadata()..namespaceAware = false),
+          value: jsonEncode({
+            'sessionId': sessionUuid,
+            'atSignA': client,
+            'atSignB': daemon,
+            'authenticateSocketA': false,
+            'authenticateSocketB': false,
+            'clientNonce': 'says-so',
+            'multipleAcksOk': true,
+          }),
+          sealToNamespace: 'relays.sshnp',
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      expect(result.atClientException, isNull);
+
+      String? refused() => records
+          .map((r) => r.message)
+          .where((m) => m.startsWith('Did not send'))
+          .firstOrNull;
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (refused() == null && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        refused(),
+        'Did not send $client:$sessionUuid.relays.sshnp$relay: $client has no'
+        ' post-quantum key, so nothing was sent to it; --allow-legacy-encryption'
+        ' allows the session, sending with the encryption earlier releases use',
+      );
+      expect(
+        relayAnswers(harness, 'relays.sshnp'),
+        isEmpty,
+        reason: 'it is not sealed to the key at "relays.sshnp" instead',
+      );
+    }, timeout: long);
+
+    test('A v6 relay without the flag still takes a legacy session logging'
+        ' config from a daemon', () async {
+      final harness = NoPortsHarness.create();
+      final srvd = await v6Relay(harness);
+      final alice = await v6Client(harness, flag: false);
+      final routing = await relaySendRouting(
+        alice,
+        relayAtSign: relay,
+        relayNamespace: 'sshrvd',
+      );
+      final asked = await alice.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = '$pump.request_ports'
+            ..namespace = 'sshrvd'
+            ..sharedBy = client
+            ..sharedWith = relay
+            ..metadata = (Metadata()..namespaceAware = false),
+          value: jsonEncode({
+            'sessionId': sessionUuid,
+            'atSignA': client,
+            'atSignB': daemon,
+            'authenticateSocketA': false,
+            'authenticateSocketB': false,
+            'clientNonce': 'logging-config',
+            'multipleAcksOk': true,
+          }),
+          sealToNamespace: routing.sealToNamespace,
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      expect(asked.atClientException, isNull);
+      Future<void> until(bool Function() done) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 20));
+        while (!done() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+
+      await until(() => srvd.sessions[sessionUuid] != null);
+      expect(srvd.sessions[sessionUuid], isNotNull);
+
+      final v5Daemon = await harness.openClient(
+        daemon,
+        namespace: DefaultArgs.namespace,
+      );
+      final sent = await v5Daemon.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = 'logging.$sessionUuid.sessions.sshrvd'
+            ..sharedBy = daemon
+            ..sharedWith = relay
+            ..metadata = (Metadata()..namespaceAware = false),
+          value: jsonEncode({
+            'atSign': client,
+            'topic': 'abc.events.logging.sshnp',
+            'ttln': 60000,
+          }),
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      expect(sent.atClientException, isNull);
+
+      await until(() => srvd.sessions[sessionUuid]?.eventLoggingConfig != null);
+      expect(
+        srvd.sessions[sessionUuid]!.eventLoggingConfig,
+        isNotNull,
+        reason: 'what a daemon sends a relay is not a request it answers',
+      );
+    }, timeout: long);
+  });
+}
+
+/// A channel to a relay that reads its answer as one from a relay that
+/// auto-detects relay authentication and did not apply the request's modes,
+/// so that it sends the relay its auth modes message.
+class _AutoDetectingRelayChannel extends SrvdDartBindPortChannel {
+  _AutoDetectingRelayChannel({
+    required super.atClient,
+    required super.params,
+    required super.sessionId,
+  });
+
+  @override
+  RelayResponse get relayResponse => RelayResponse(
+    address: '127.0.0.1',
+    portA: 1,
+    portB: 2,
+    rvdNonce: 'scenario-22',
+    supportsEventLogging: false,
+    autoDetectsRelayAuth: true,
+  );
 }
 
 /// A [LegacyRequestWarnings] that counts the requests it is asked about.
