@@ -411,8 +411,8 @@ void main() {
     });
 
     const String why = '$policy has no post-quantum key, so nothing was sent'
-        ' to it; --allow-legacy-encryption allows the session, sending with'
-        ' the encryption earlier releases use';
+        ' to it; --allow-legacy-encryption sends it with the encryption'
+        ' earlier releases use';
 
     test('when a group is created, changed and deleted, then each change says'
         ' at SHOUT that it was not sent, and why', () async {

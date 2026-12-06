@@ -94,7 +94,8 @@ void main() {
         usage,
         client
             ? contains('On by default; --no-allow-legacy-encryption refuses')
-            : contains('Off by default'),
+            : allOf(contains('always written that way'),
+                contains('Off by default')),
         reason: program,
       );
     }

@@ -1486,7 +1486,7 @@ void main() {
           refused(),
           'Did not send $client:heartbeat.$pump.sshnp$daemon: $client has no'
           ' post-quantum key, so nothing was sent to it; --allow-legacy-encryption'
-          ' allows the session, sending with the encryption earlier releases use',
+          ' sends it with the encryption earlier releases use',
         );
         expect(
           answers(harness, client),
@@ -2185,7 +2185,7 @@ void main() {
         refused(),
         'Did not send $client:$sessionUuid.relays.sshnp$relay: $client has no'
         ' post-quantum key, so nothing was sent to it; --allow-legacy-encryption'
-        ' allows the session, sending with the encryption earlier releases use',
+        ' sends it with the encryption earlier releases use',
       );
       expect(
         relayAnswers(harness, 'relays.sshnp'),
@@ -2722,8 +2722,8 @@ void main() {
           for (final type in ['username', 'device_info'])
             'Did not send $carol:$type.$pump.sshnp$daemon: $carol has no'
                 ' post-quantum key, so nothing was sent to it;'
-                ' --allow-legacy-encryption allows the session, sending with'
-                ' the encryption earlier releases use',
+                ' --allow-legacy-encryption sends it with the encryption'
+                ' earlier releases use',
         ],
       );
     }, timeout: long);
@@ -2826,8 +2826,8 @@ void main() {
               Level.SHOUT,
               'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
                   ' post-quantum key at "sshnp", so nothing was sent to it;'
-                  ' --allow-legacy-encryption allows the session, sending with'
-                  ' the encryption earlier releases use',
+                  ' --allow-legacy-encryption sends it with the encryption'
+                  ' earlier releases use',
             ),
         ],
         reason:
@@ -2916,8 +2916,8 @@ void main() {
         contains(
           'Did not send $client:username.$pump.sshnp$daemon: $client has no'
           ' post-quantum key, so nothing was sent to it;'
-          ' --allow-legacy-encryption allows the session, sending with the'
-          ' encryption earlier releases use',
+          ' --allow-legacy-encryption sends it with the encryption earlier'
+          ' releases use',
         ),
       );
 
@@ -3223,8 +3223,8 @@ void main() {
     const events = '@events';
     const refused =
         'has no post-quantum key, so nothing was sent to it;'
-        ' --allow-legacy-encryption allows the session, sending with the'
-        ' encryption earlier releases use';
+        ' --allow-legacy-encryption sends it with the encryption earlier'
+        ' releases use';
 
     /// Waits until [records] hold a message [matches] accepts, at most 20
     /// seconds, and answers the first.

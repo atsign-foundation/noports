@@ -45,7 +45,10 @@ class PostQuantumOptions {
   /// What `--allow-legacy-encryption` and `--kems` say in a program's usage.
   static const String allowLegacyEncryptionHelp =
       'Also send with the encryption earlier releases use, to a peer that'
-      ' has no post-quantum key. Off by default.';
+      ' has no post-quantum key. What this program writes that no request'
+      ' asked for (a daemon\'s device info and username, a policy service\'s'
+      ' records and events config) is then always written that way. Off by'
+      ' default.';
 
   /// What `--[no-]allow-legacy-encryption` says in a client's usage.
   static const String clientAllowLegacyEncryptionHelp =
@@ -365,8 +368,7 @@ String? postQuantumRefusal(
 }) => switch (failure) {
   NamespaceKeyUnavailableException() =>
     '$peer has no post-quantum key, so nothing was sent to it;'
-        ' ${_legacyAllowedBy(atClient)} allows the session, sending with the'
-        ' encryption earlier releases use',
+        ' ${_legacyAdvice(atClient)}',
   SealingSchemeMismatchException() =>
     '$peer offers no post-quantum key under a KEM in'
         ' --${PostQuantumOptions.kemsOption}'
@@ -532,8 +534,7 @@ ownRecordRouting(AtClient atClient, AtKey record) async {
   }
   throw SshnpError(
     '$owner has no post-quantum key at ${walked.join(' or ')}, so nothing was'
-    ' sent to it; ${_legacyAllowedBy(atClient)} allows the session, sending'
-    ' with the encryption earlier releases use',
+    ' sent to it; ${_legacyAdvice(atClient)}',
   );
 }
 
@@ -566,10 +567,15 @@ String? whyNotSent(
 /// The peers each client has said it sent legacy to; set only for a client.
 final Expando<Set<String>> _legacyPeersSaid = Expando('legacy peers said');
 
-/// What lets [atClient] send legacy, as its user would give it.
-String _legacyAllowedBy(AtClient atClient) => _legacyPeersSaid[atClient] != null
+/// How [atClient]'s user would have sent legacy what it refused: by leaving
+/// out `--no-allow-legacy-encryption` for a client's session, else by
+/// starting the program with `--allow-legacy-encryption`.
+String _legacyAdvice(AtClient atClient) => _legacyPeersSaid[atClient] != null
     ? 'leaving out --no-${PostQuantumOptions.allowLegacyEncryptionOption}'
-    : '--${PostQuantumOptions.allowLegacyEncryptionOption}';
+          ' allows the session, sending with the encryption earlier releases'
+          ' use'
+    : '--${PostQuantumOptions.allowLegacyEncryptionOption} sends it with the'
+          ' encryption earlier releases use';
 
 /// Why a v6 daemon for [device] cannot have a post-quantum key, and so
 /// answers no legacy request unless started with `--allow-legacy-encryption`;
