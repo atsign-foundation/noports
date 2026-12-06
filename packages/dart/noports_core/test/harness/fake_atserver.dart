@@ -272,6 +272,9 @@ class FakeAtSign {
         ..['ttr'] = notification.ttr
         ..['ccd'] = notification.ccd
         ..['isEncrypted'] = notification.isEncrypted;
+      if (metadata['pubKeyHash'] case final String encoded) {
+        metadata['pubKeyHash'] = jsonDecode(encoded);
+      }
       _store('cached:${notification.key}',
           FakeRecord(notification.value!, metadata));
     }
