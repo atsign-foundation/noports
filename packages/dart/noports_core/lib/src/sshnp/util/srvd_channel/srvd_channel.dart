@@ -422,9 +422,8 @@ abstract class SrvdChannel<T>
     String value, {
     required String what,
   }) async {
-    final routing = await relaySendRouting(
+    final routing = relaySendRouting(
       atClient,
-      relayAtSign: params.srvdAtSign,
       relayNamespace: params.relayNamespace,
     );
     final NotificationResult sent = await notify(

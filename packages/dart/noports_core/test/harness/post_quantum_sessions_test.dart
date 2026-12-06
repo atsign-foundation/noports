@@ -408,6 +408,29 @@ void main() {
     expect(kidsAt(harness, atSign, namespace), contains(filed['nskeyKid']));
   }
 
+  /// Checks that [sealed], the `appMetadata` of a value an enrollment of
+  /// [atSign] wrote to [atSign] itself, names a content key sealed to
+  /// [atSign]'s key at [namespace], wherever that content key is filed.
+  void sealedToOwnKeyAt(
+    NoPortsHarness harness,
+    Map sealed,
+    String atSign,
+    String namespace,
+  ) {
+    expect(sealed['providerId'], aesGcm, reason: 'it is post-quantum');
+    final record = harness.server[atSign].recordAt(
+      '${sealed['ckKid']}.__ck.${sealed['ckNs']}$atSign',
+    );
+    expect(record, isNotNull, reason: 'its content key is filed where it says');
+    final Map filed = record!.metadata['appMetadata'] as Map;
+    expect(
+      filed['ns'],
+      namespace,
+      reason: "its content key is sealed to $atSign's key at $namespace",
+    );
+    expect(kidsAt(harness, atSign, namespace), contains(filed['nskeyKid']));
+  }
+
   /// The crypto provider the record [key] on [atSign]'s atServer names.
   String? recordProvider(NoPortsHarness harness, String atSign, String key) {
     final record = harness.server[atSign].recordAt(key);
@@ -1138,11 +1161,7 @@ void main() {
           _Signer(alice),
           {'sessionId': 'scenario-15'},
         );
-        final routing = await daemonSendRouting(
-          alice,
-          daemonAtSign: daemon,
-          device: pump,
-        );
+        final routing = daemonSendRouting(alice, device: pump);
         final result = await alice.notificationService.notify(
           NotificationParams.forUpdate(
             AtKey()
@@ -1222,6 +1241,57 @@ void main() {
           isEmpty,
           reason: 'nothing is sent, legacy or otherwise',
         );
+      }, timeout: long);
+    }
+
+    for (final flag in [false, true]) {
+      test('4. A program started with "--kems ml-kem-1024" mints and seals to'
+          ' ML-KEM-1024 only: npt to a daemon on its own Atsign offering only'
+          ' X-Wing, ${flag ? 'with' : 'without'} the flag', () async {
+        final harness = NoPortsHarness.create();
+        final echo = await startEchoServer();
+        await harness.startRelay();
+        await v6Daemon(
+          harness,
+          echo: echo,
+          managers: const [daemon],
+          posture: PqPosture.pqActive,
+        );
+        expect(
+          kidsAt(harness, daemon, '$pump.sshnp'),
+          hasLength(1),
+          reason: 'the daemon offers one KEM at its device key',
+        );
+        final bob = await v6Client(
+          harness,
+          atSign: daemon,
+          flag: flag,
+          kems: PostQuantumOptions.parseKems('ml-kem-1024'),
+        );
+
+        Object? thrown;
+        try {
+          await nptTo(bob, echo).run();
+        } catch (e) {
+          thrown = e;
+        }
+        expect(
+          thrown,
+          isA<SshnpError>().having(
+            (e) => '$e',
+            'says',
+            'Device "$pump" on $daemon offers no post-quantum key under a KEM'
+                ' in --kems ml-kem-1024, so nothing was sent to it; give every'
+                ' program a --kems list they share',
+          ),
+        );
+        for (final type in ['ping', 'npt_request']) {
+          expect(
+            sent(harness, daemon, daemon, type),
+            isEmpty,
+            reason: 'nothing is sent, legacy or otherwise',
+          );
+        }
       }, timeout: long);
     }
   });
@@ -1431,6 +1501,25 @@ void main() {
       },
       timeout: long,
     );
+
+    test('20. A v6 daemon answers a post-quantum request with a post-quantum'
+        ' answer: to a client on its own Atsign, pinned to "sshnp"', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo, managers: const [daemon]);
+      final bob = await v6Client(harness, atSign: daemon, flag: false);
+      kidsAt(harness, daemon, '$pump.sshnp');
+
+      await latencyAsk(bob);
+      await sessionOpens(bob, echo);
+
+      final sent = answers(harness, daemon);
+      expect(sent, hasLength(3));
+      for (final n in sent) {
+        sealedToOwnKeyAt(harness, appMetadataOf(n), daemon, 'sshnp');
+      }
+    }, timeout: long);
 
     test(
       '21. A v6 daemon without the flag does not answer a legacy request',
@@ -2152,11 +2241,7 @@ void main() {
       final harness = NoPortsHarness.create();
       final srvd = await v6Relay(harness);
       final alice = await v6Client(harness, flag: false);
-      final routing = await relaySendRouting(
-        alice,
-        relayAtSign: relay,
-        relayNamespace: 'sshrvd',
-      );
+      final routing = relaySendRouting(alice, relayNamespace: 'sshrvd');
       final asked = await alice.notificationService.notify(
         NotificationParams.forUpdate(
           AtKey()
@@ -2681,8 +2766,36 @@ void main() {
       );
     }, timeout: long);
 
+    test('29. With the flag, a daemon sends its device info and username'
+        ' legacy: to its own Atsign', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Client(harness, atSign: daemon, flag: false);
+      kidsAt(harness, daemon, 'sshnp');
+      await v6Daemon(
+        harness,
+        echo: echo,
+        flag: true,
+        managers: const [daemon],
+        deviceInfo: true,
+      );
+
+      final sent = unasked(harness, daemon);
+      expect(sent.username, isNotNull, reason: 'the username was sent');
+      legacy(sent.username!);
+      expect(
+        recordProvider(
+          harness,
+          daemon,
+          '$daemon:device_info.$pump.sshnp$daemon',
+        ),
+        legacyCryptoProviderId,
+      );
+    }, timeout: long);
+
     test('30. Without the flag, a daemon sends its device info and username'
-        ' post-quantum or not at all: to its own Atsign', () async {
+        ' post-quantum or not at all: to its own Atsign, wide, sealed to its'
+        ' key at "sshnp"', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await v6Daemon(
@@ -2692,29 +2805,30 @@ void main() {
         managers: const [daemon],
         deviceInfo: true,
       );
+      kidsAt(harness, daemon, '$pump.sshnp');
 
       final sent = unasked(harness, daemon);
       expect(sent.username, isNotNull, reason: 'the username was sent');
-      sealedToOwn(harness, sent.username!, daemon, '$pump.sshnp');
+      sealedToOwnKeyAt(harness, appMetadataOf(sent.username!), daemon, 'sshnp');
       final deviceInfo = harness.server[daemon].recordAt(
         '$daemon:device_info.$pump.sshnp$daemon',
       );
       expect(deviceInfo, isNotNull, reason: 'the device info was written');
-      final Map sealed = deviceInfo!.metadata['appMetadata'] as Map;
-      expect(sealed['providerId'], aesGcm, reason: 'it is post-quantum');
-      expect(
-        sealed['ckNs'],
-        '$pump.sshnp',
-        reason: "it is sealed to @d's key at \"$pump.sshnp\"",
+      sealedToOwnKeyAt(
+        harness,
+        deviceInfo!.metadata['appMetadata'] as Map,
+        daemon,
+        'sshnp',
       );
     }, timeout: long);
 
     test('30. Without the flag, a daemon sends its device info and username'
         ' post-quantum or not at all: to its own Atsign, narrow, sealed to its'
-        ' device key', () async {
+        ' key at "sshnp" that a client of it publishes', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       final records = logsFromStart();
+      await v6Client(harness, atSign: daemon, flag: false);
       await v6Daemon(
         harness,
         echo: echo,
@@ -2724,14 +2838,17 @@ void main() {
 
       final sent = unasked(harness, daemon);
       expect(sent.username, isNotNull, reason: 'the username was sent');
-      sealedToOwn(harness, sent.username!, daemon, '$pump.sshnp');
+      sealedToOwnKeyAt(harness, appMetadataOf(sent.username!), daemon, 'sshnp');
       final deviceInfo = harness.server[daemon].recordAt(
         '$daemon:device_info.$pump.sshnp$daemon',
       );
       expect(deviceInfo, isNotNull, reason: 'the device info was written');
-      final Map sealed = deviceInfo!.metadata['appMetadata'] as Map;
-      expect(sealed['providerId'], aesGcm, reason: 'it is post-quantum');
-      expect(sealed['ckNs'], '$pump.sshnp');
+      sealedToOwnKeyAt(
+        harness,
+        deviceInfo!.metadata['appMetadata'] as Map,
+        daemon,
+        'sshnp',
+      );
       expect(
         records.where((r) => r.message.startsWith('Did not send')),
         isEmpty,
@@ -2739,18 +2856,10 @@ void main() {
     }, timeout: long);
 
     test('30. Without the flag, a daemon sends its device info and username'
-        ' post-quantum or not at all: to its own Atsign, whose key it would'
-        ' seal to is not published', () async {
+        ' post-quantum or not at all: to its own Atsign, which publishes no'
+        ' key at "sshnp"', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
-      final minter = await harness.openClient(
-        daemon,
-        namespace: '$pump.sshnp',
-        enrollment: enroll(harness, daemon, 'minter', {'$pump.sshnp': 'rw'}),
-        postQuantum: PostQuantumOptions(),
-      );
-      expect((await minter.ensureReachable('$pump.sshnp')).isReachable, isTrue);
-      await minter.stop();
       final records = logsFromStart();
       await v6Daemon(
         harness,
@@ -2758,6 +2867,7 @@ void main() {
         managers: const [daemon],
         deviceInfo: true,
       );
+      kidsAt(harness, daemon, '$pump.sshnp');
 
       final sent = unasked(harness, daemon);
       expect(sent.username, isNull, reason: 'no username');
@@ -2778,14 +2888,14 @@ void main() {
             (
               Level.SHOUT,
               'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
-                  ' post-quantum key at "sshnp", so nothing was sent to it;'
+                  ' post-quantum key, so nothing was sent to it;'
                   ' --allow-legacy-encryption sends it with the encryption'
                   ' earlier releases use',
             ),
         ],
         reason:
-            'its keyfile holds no private half at "$pump.sshnp", so the'
-            ' record would be sealed at "sshnp", where it has no key',
+            'each is pinned to "sshnp", and not sealed to its key at'
+            ' "$pump.sshnp" instead',
       );
     }, timeout: long);
 
@@ -2797,6 +2907,7 @@ void main() {
       final sshnpd = await v6Daemon(
         harness,
         echo: echo,
+        narrowly: false,
         managers: const [daemon],
         deviceInfo: true,
         configure: (daemon) =>
@@ -2830,7 +2941,7 @@ void main() {
         said(),
         'Did not send $daemon:device_info.$pump.sshnp$daemon: Exception: the'
         ' atServer failed to serve'
-        ' llookup:all:public:__nskey.$pump.sshnp$daemon',
+        ' llookup:all:public:__nskey.sshnp$daemon',
       );
 
       harness.server[daemon].failCommand = null;

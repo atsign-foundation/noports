@@ -290,9 +290,8 @@ class RelaySelector with AtClientBindings {
     };
     final String? why;
     try {
-      final routing = await relaySendRouting(
+      final routing = relaySendRouting(
         atClient,
-        relayAtSign: '$rvAtSign',
         relayNamespace: Srvd.namespace,
       );
       final NotificationResult sent = await notify(
@@ -365,11 +364,7 @@ class RelaySelector with AtClientBindings {
 
     final String? why;
     try {
-      final routing = await daemonSendRouting(
-        atClient,
-        daemonAtSign: sshnpdAtSign,
-        device: device,
-      );
+      final routing = daemonSendRouting(atClient, device: device);
       final NotificationResult sent = await notify(
         AtKey()
           ..key = 'relay_latency_request'

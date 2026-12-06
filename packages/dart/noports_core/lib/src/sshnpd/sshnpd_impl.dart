@@ -1751,11 +1751,7 @@ class SshnpdImpl
     final ({String? cryptoProviderId, String? sealToNamespace})? routing =
         answering == null
         ? unasked
-        : answerRouting(
-            atClient,
-            answering,
-            askerNamespace: DefaultArgs.namespace,
-          );
+        : answerRouting(answering, askerNamespace: DefaultArgs.namespace);
     return sendOrSayWhy(
       logger,
       atClient,
@@ -1781,24 +1777,11 @@ class SshnpdImpl
     );
   }
 
-  /// How this daemon sends [atKey], which no request asked for, to its
-  /// manager, as [unaskedSendRouting] says for that manager's key at
-  /// [DefaultArgs.namespace], or for its own Atsign's key that [atKey] is
-  /// sealed to, or null, having warned why, when it is not to be sent.
-  Future<({String? cryptoProviderId, String? sealToNamespace})?>
-  _unaskedRouting(AtKey atKey) async {
-    try {
-      return await unaskedSendRouting(
-        atClient,
-        to: atKey.sharedWith!,
-        namespace: DefaultArgs.namespace,
-        record: atKey,
-      );
-    } catch (e) {
-      logger.shout('Did not send $atKey: $e');
-      return null;
-    }
-  }
+  /// How this daemon sends a record no request asked for to a manager, its
+  /// own Atsign included: as [unaskedSendRouting] says for that manager's key
+  /// at [DefaultArgs.namespace].
+  ({String? cryptoProviderId, String? sealToNamespace}) get _unaskedRouting =>
+      unaskedSendRouting(atClient, namespace: DefaultArgs.namespace);
 
   /// The managers this daemon has not yet sent its username to.
   final Set<String> _usernameNotSent = {};
@@ -1832,12 +1815,10 @@ class SshnpdImpl
       if (makeDeviceInfoVisible) {
         _usernameNotSent.add(managerAtsign);
         try {
-          final routing = await _unaskedRouting(atKey);
-          if (routing == null) continue;
           logger.info('Sharing username $username with $managerAtsign');
           if (await _notify(
             answering: null,
-            unasked: routing,
+            unasked: _unaskedRouting,
             atKey: atKey,
             value: username,
             ttln: Duration(minutes: 1),
@@ -1892,8 +1873,7 @@ class SshnpdImpl
         ..metadata = metaData;
 
       if (makeDeviceInfoVisible) {
-        final routing = await _unaskedRouting(atKey);
-        if (routing == null) continue;
+        final routing = _unaskedRouting;
         try {
           logger.info('Sharing device info for $device with $managerAtsign');
           await atClient.put(

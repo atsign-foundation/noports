@@ -358,11 +358,7 @@ abstract class SshnpdChannel
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
       ..metadata = deviceSendMetadata(ttl: 10000);
-    final routing = await daemonSendRouting(
-      atClient,
-      daemonAtSign: params.sshnpdAtSign,
-      device: params.device,
-    );
+    final routing = daemonSendRouting(atClient, device: params.device);
     unawaited(
       notify(
         sendOurPublicKeyToSshnpd,
@@ -559,11 +555,7 @@ abstract class SshnpdChannel
         ..isPublic = false
         ..isEncrypted = true);
 
-    final routing = await daemonSendRouting(
-      atClient,
-      daemonAtSign: params.sshnpdAtSign,
-      device: params.device,
-    );
+    final routing = daemonSendRouting(atClient, device: params.device);
     logger.info('Sending ping to sshnpd');
     final NotificationResult sent = await notify(
       pingKey,
@@ -759,11 +751,7 @@ abstract class SshnpdChannel
         ..isEncrypted = true
         ..namespaceAware = false);
     try {
-      final routing = await daemonSendRouting(
-        atClient,
-        daemonAtSign: daemonAtSign,
-        device: device,
-      );
+      final routing = daemonSendRouting(atClient, device: device);
       final NotificationResult sent = await notify(
         pingKey,
         'ping',

@@ -106,11 +106,7 @@ abstract class SshnpCore
       'Sending ssh_request for session $sessionId to ${params.sshnpdAtSign}',
     );
 
-    final routing = await daemonSendRouting(
-      atClient,
-      daemonAtSign: params.sshnpdAtSign,
-      device: params.device,
-    );
+    final routing = daemonSendRouting(atClient, device: params.device);
     final NotificationResult sent = await notify(
       AtKey()
         ..key = 'ssh_request'

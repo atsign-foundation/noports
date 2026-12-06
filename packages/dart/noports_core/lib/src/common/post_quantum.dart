@@ -6,9 +6,7 @@ import 'package:meta/meta.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/validation_utils.dart'
-    show reservedDeviceNameRule, sameAtsign;
-import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
-    show SshnpError;
+    show reservedDeviceNameRule;
 import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 
 /// The post-quantum settings a NoPorts program runs with: whether it may send
@@ -375,75 +373,38 @@ String? postQuantumRefusal(
   _ => null,
 };
 
-/// How a client seals a send to [device] on [daemonAtSign]: to that daemon's
-/// key at [deviceKeyNamespace] and nowhere else, as [sendRouting] says.
-Future<({String? sealToNamespace, String? cryptoProviderId})>
-daemonSendRouting(
+/// How a client seals a send to a daemon for [device]: to that daemon's key
+/// at [deviceKeyNamespace] and nowhere else, as [sendRouting] says.
+({String? sealToNamespace, String? cryptoProviderId}) daemonSendRouting(
   AtClient atClient, {
-  required String daemonAtSign,
   required String device,
-}) => sendRouting(
-  atClient,
-  to: daemonAtSign,
-  namespace: deviceKeyNamespace(device),
-  peer: 'Device "$device" on $daemonAtSign',
-);
+}) => sendRouting(atClient, namespace: deviceKeyNamespace(device));
 
-/// How a client seals a send to [relayAtSign] in relay namespace
-/// [relayNamespace]: to that relay's key there and nowhere else, as
-/// [sendRouting] says.
-Future<({String? sealToNamespace, String? cryptoProviderId})>
-relaySendRouting(
+/// How a client seals a send to a relay in relay namespace [relayNamespace]:
+/// to that relay's key there and nowhere else, as [sendRouting] says.
+({String? sealToNamespace, String? cryptoProviderId}) relaySendRouting(
   AtClient atClient, {
-  required String relayAtSign,
   required String relayNamespace,
-}) => sendRouting(
-  atClient,
-  to: relayAtSign,
-  namespace: relayNamespace,
-  peer: relayPeer(relayAtSign),
-);
+}) => sendRouting(atClient, namespace: relayNamespace);
 
 /// How a user is told which relay a send was for.
 String relayPeer(String relayAtSign) => 'Relay $relayAtSign';
 
-/// How a client seals a send to [to]: to its key at [namespace] and nowhere
-/// else, with [peer] naming [to] when the send is refused.
+/// How a program seals a send: to its recipient's key at [namespace] and
+/// nowhere else, on any Atsign, the program's own included.
 ///
-/// On another Atsign the send is pinned there, and at_client refuses it, or
-/// sends it legacy when [legacyEncryptionAllowed], when there is no key. On
-/// the client's own Atsign, which at_client does not pin, it names no
-/// provider when that key is published, the legacy provider when it is not
-/// and [legacyEncryptionAllowed], and otherwise throws an [SshnpError] saying
-/// so. A client whose posture configures no post-quantum providers names
-/// neither.
-Future<({String? sealToNamespace, String? cryptoProviderId})> sendRouting(
+/// at_client refuses the send, or sends it legacy when
+/// [legacyEncryptionAllowed], when the recipient has no key there. A program
+/// whose posture configures no post-quantum providers names neither.
+({String? sealToNamespace, String? cryptoProviderId}) sendRouting(
   AtClient atClient, {
-  required String to,
   required String namespace,
-  required String peer,
-}) async {
-  final AtClientPreference preference = atClient.getPreferences()!;
-  if (!preference.posture.configuresPqProviders) {
-    return (sealToNamespace: null, cryptoProviderId: null);
-  }
-  if (!sameAtsign(to, atClient.getCurrentAtSign())) {
-    return (sealToNamespace: namespace, cryptoProviderId: null);
-  }
-  if (await CryptoRuntime(atClient).canSealTo(to, namespace)) {
-    return (sealToNamespace: null, cryptoProviderId: null);
-  }
-  if (legacyEncryptionAllowed(atClient)) {
-    return (sealToNamespace: null, cryptoProviderId: legacyCryptoProviderId);
-  }
-  throw SshnpError(
-    postQuantumRefusal(
-      atClient,
-      NamespaceKeyUnavailableException(to, namespace),
-      peer: peer,
-    )!,
-  );
-}
+}) => (
+  sealToNamespace: atClient.getPreferences()!.posture.configuresPqProviders
+      ? namespace
+      : null,
+  cryptoProviderId: null,
+);
 
 /// The crypto provider a program names for a record it writes or sends that
 /// no request asked for: the legacy provider when [legacyEncryptionAllowed],
@@ -477,63 +438,15 @@ String? ownAtsignRecordsStartLine(
       ' writes. Start every program of $atSign with $flag.$rules';
 }
 
-/// How a program sends [record] to [to], a record that no request asked
-/// for: with the legacy provider when [legacyEncryptionAllowed]; otherwise,
-/// to another Atsign, as [sendRouting] seals it, to [to]'s key at
-/// [namespace] alone, and to the program's own Atsign as [ownRecordRouting]
-/// says.
-///
-/// Throws an [SshnpError] saying so when it is not to be sent.
-Future<({String? sealToNamespace, String? cryptoProviderId})>
-unaskedSendRouting(
+/// How a program sends a record that no request asked for: with the legacy
+/// provider when [legacyEncryptionAllowed], and otherwise as [sendRouting]
+/// seals it, to its recipient's key at [namespace] alone.
+({String? sealToNamespace, String? cryptoProviderId}) unaskedSendRouting(
   AtClient atClient, {
-  required String to,
   required String namespace,
-  required AtKey record,
-}) async {
-  if (legacyEncryptionAllowed(atClient)) {
-    return (sealToNamespace: null, cryptoProviderId: legacyCryptoProviderId);
-  }
-  if (sameAtsign(to, atClient.getCurrentAtSign())) {
-    return ownRecordRouting(atClient, record);
-  }
-  return sendRouting(atClient, to: to, namespace: namespace, peer: to);
-}
-
-/// How [atClient] writes [record] to its own Atsign: naming no provider, so
-/// that at_client seals it to the first key published on the walk it makes
-/// for that record, from the most specific namespace the record's name ends
-/// with that [atClient]'s keyfile holds a private half for, or else the
-/// record's own namespace, up through each namespace that one ends with.
-/// A client whose posture configures no post-quantum providers names
-/// nothing.
-///
-/// Throws an [SshnpError] naming the namespaces walked when none has a key.
-Future<({String? sealToNamespace, String? cryptoProviderId})>
-ownRecordRouting(AtClient atClient, AtKey record) async {
-  const none = (sealToNamespace: null, cryptoProviderId: null);
-  final AtClientPreference preference = atClient.getPreferences()!;
-  if (!preference.posture.configuresPqProviders) {
-    return none;
-  }
-  final String owner = atClient.getCurrentAtSign()!;
-  final resolver = CryptoConfig.forClient(atClient).ckManager!.resolver;
-  final String start = await resolver.startLevelOf(owner, record);
-  try {
-    if (await resolver.resolve(owner, start) != null) return none;
-  } on SealingSchemeMismatchException catch (e) {
-    throw SshnpError(postQuantumRefusal(atClient, e, peer: owner)!);
-  }
-  final List<String> walked = ['"$start"'];
-  for (var level = start; level.contains('.');) {
-    level = level.substring(level.indexOf('.') + 1);
-    walked.add('"$level"');
-  }
-  throw SshnpError(
-    '$owner has no post-quantum key at ${walked.join(' or ')}, so nothing was'
-    ' sent to it; ${_legacyAdvice(atClient)}',
-  );
-}
+}) => legacyEncryptionAllowed(atClient)
+    ? (sealToNamespace: null, cryptoProviderId: legacyCryptoProviderId)
+    : sendRouting(atClient, namespace: namespace);
 
 /// The namespace of a client's key that a relay seals its answers to a
 /// request in relay namespace [relayNamespace] to: [Srvd.namespace] for a
@@ -675,20 +588,16 @@ String shownEncryption(AtNotification request) {
 }
 
 /// How a program answers [request]: under the provider it arrived under,
-/// and, when that is post-quantum and the asker is another Atsign, sealed to
-/// the asker's key at [askerNamespace] alone.
+/// and, when that is post-quantum, sealed to the asker's key at
+/// [askerNamespace] alone, whoever asked.
 ({String cryptoProviderId, String? sealToNamespace}) answerRouting(
-  AtClient atClient,
   AtNotification request, {
   required String askerNamespace,
 }) {
   final String scheme = request.receivedUnder;
-  final bool pinned =
-      scheme != legacyCryptoProviderId &&
-      !sameAtsign(request.from, atClient.getCurrentAtSign());
   return (
     cryptoProviderId: scheme,
-    sealToNamespace: pinned ? askerNamespace : null,
+    sealToNamespace: scheme != legacyCryptoProviderId ? askerNamespace : null,
   );
 }
 

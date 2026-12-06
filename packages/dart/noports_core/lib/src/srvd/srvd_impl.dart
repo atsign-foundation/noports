@@ -1149,7 +1149,6 @@ class SrvdImpl
     String namespace,
   ) {
     final routing = answerRouting(
-      atClient,
       request,
       askerNamespace: relayAnswerNamespace(namespace),
     );
