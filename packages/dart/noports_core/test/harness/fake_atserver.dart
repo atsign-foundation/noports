@@ -255,7 +255,14 @@ class FakeAtSign {
     if (notification.ttr != null &&
         notification.operation == 'update' &&
         notification.value != null) {
+      // NOTE: as an atServer caches it: with the metadata the notification
+      // carried.
       final metadata = _newMetadata()
+        ..addAll({
+          for (final MapEntry(:key, :value)
+              in (notification.metadata ?? const {}).entries)
+            if (value != null) key: value,
+        })
         ..['createdBy'] = notification.from
         ..['updatedBy'] = notification.from
         ..['ttr'] = notification.ttr
@@ -696,6 +703,14 @@ class FakeConnection {
         'Connection with enrollment ID ${enrollment!.id} is not authorized to'
             ' lookup key: $key',
       );
+    }
+    // NOTE: as an atServer answers it: from this atSign's cached copy unless
+    // the client bypasses the cache, else from the owner.
+    final FakeRecord? cached = params['bypassCache'] == 'true'
+        ? null
+        : atSign.recordAt('cached:$key');
+    if (cached != null && cached.isActive) {
+      return _answerLookup(params['operation'], key, cached);
     }
     final record = atSign.server._find(ownerAtSign)?.recordAt(key);
     if (ownerAtSign != atSign.atSign && record == null) return _data('null');

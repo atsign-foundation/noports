@@ -232,6 +232,7 @@ void main() {
     String daemonAtSign = daemon,
     String device = pump,
     bool verbose = false,
+    String? remoteUsername = 'harness',
   }) async => SshnpDartPureImpl(
     atClient: atClient,
     params: SshnpParams(
@@ -240,7 +241,7 @@ void main() {
       srvdAtSign: relay,
       device: device,
       sendSshPublicKey: true,
-      remoteUsername: 'harness',
+      remoteUsername: remoteUsername,
       verbose: verbose,
     ),
     identityKeyPair: await DartSshKeyUtil().generateKeyPair(
@@ -756,6 +757,21 @@ void main() {
             'Daemon feature check timed out',
           ),
         ),
+      );
+    }, timeout: long);
+
+    test('A v6 sshnp given no remote username reads the one a daemon run'
+        ' without the flag on another Atsign shared with it', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final alice = await v6Client(harness, flag: false);
+      await v6Daemon(harness, echo: echo, deviceInfo: true);
+      final sshnp = await sshnpTo(alice, remoteUsername: null);
+
+      expect(
+        await sshnp.sshnpdChannel.resolveRemoteUsername(),
+        'harness',
+        reason: 'the username $daemon shared with $client',
       );
     }, timeout: long);
 
