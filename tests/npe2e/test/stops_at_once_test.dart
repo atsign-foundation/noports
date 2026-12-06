@@ -1,18 +1,18 @@
 import 'package:npe2e/revocation_tests/stops_at_once.dart';
 import 'package:test/test.dart';
 
-/// What a v6 npt without the flag printed against a v5.20.0 daemon in a
-/// revocation pack run, whitespace as printed.
+/// What a strict v6 npt prints against a v5.20.0 daemon in a revocation pack
+/// run, whitespace as printed.
 const String _printed = '''
 Connecting ... Connected
-SHOUT|2026-12-06 03:08:15.114089| post-quantum |Post-quantum posture pqActive; legacy encryption not allowed (--allow-legacy-encryption); KEMs ml-kem-1024,x-wing (--kems)
+SHOUT|2026-12-06 03:08:15.114089| post-quantum |Post-quantum posture pqActive; legacy encryption not allowed (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing (--kems)
 2026-12-06 03:08:15.222792 : Will bind to local host: 127.0.0.1 (127.0.0.1)
 2026-12-06 03:08:15.223125 : Sending daemon feature check request
-2026-12-06 03:08:15.237096 : Device "w1_v5_d5200" on @rv4d has no post-quantum key, so nothing was sent to it; --allow-legacy-encryption allows the session, sending with the encryption earlier releases use
+2026-12-06 03:08:15.237096 : Device "w1_v5_d5200" on @rv4d has no post-quantum key, so nothing was sent to it; leaving out --no-allow-legacy-encryption allows the session, sending with the encryption earlier releases use
 
 Error : Device "w1_v5_d5200" on @rv4d has no post-quantum
-key, so nothing was sent to it; --allow-legacy-encryption allows the
-session, sending with the encryption earlier releases use
+key, so nothing was sent to it; leaving out --no-allow-legacy-encryption
+allows the session, sending with the encryption earlier releases use
 2026-12-06 03:08:15.237132 : Cleaning up temporary files
 ''';
 

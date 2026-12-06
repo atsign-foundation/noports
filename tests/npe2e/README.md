@@ -163,7 +163,8 @@ The packs run this checkout's Dart build, which is NoPorts v6, beside released
 programs and the C daemon:
 
 - Every program of the Dart build gets `--allow-legacy-encryption`, so it
-  reaches peers with no post-quantum key. Releases are never given it.
+  reaches peers with no post-quantum key; sshnp and npt do so without it.
+  Releases are never given it.
 - A v6 program rewrites the keyfile it reads, so no keyfile is read by both a
   v6 program and a release. Each Atsign that both run as gets a second
   enrollment, `<which>_legacy`, made at the legacy posture, for releases and

@@ -1,15 +1,24 @@
-/// What a v6 npt without the flag says about a daemon with no post-quantum
-/// key, in two parts that the line wraps between.
-const String noPostQuantumKeyWords = 'has no post-quantum key';
-const String flagAllowsWords = '--allow-legacy-encryption allows the session';
+/// The option that makes a v6 client strict: it sends nothing to a peer with
+/// no post-quantum key.
+const String strictClientOption = '--no-allow-legacy-encryption';
 
-/// How soon a v6 npt without the flag stops on a v5 daemon: under the 20
-/// seconds a client waits for a daemon's answer, so a stop within it did not
-/// wait for one.
+/// What a strict v6 npt says about a daemon with no post-quantum key, in two
+/// parts that the line wraps between.
+const String noPostQuantumKeyWords = 'has no post-quantum key';
+const String flagAllowsWords =
+    'leaving out --no-allow-legacy-encryption allows the session';
+
+/// What a v6 client started by default says once it has sent to a peer with
+/// legacy encryption.
+const String wentLegacyWords = 'has not been upgraded to NoPorts v6';
+
+/// How soon a strict v6 npt stops on a v5 daemon: under the 20 seconds a
+/// client waits for a daemon's answer, so a stop within it did not wait for
+/// one.
 const Duration stopsAtOnceWithin = Duration(seconds: 15);
 
-/// What is wrong with a v6 npt's run without the flag against a daemon with
-/// no post-quantum key, given the [port] it opened, the [output] it printed
+/// What is wrong with a strict v6 npt's run against a daemon with no
+/// post-quantum key, given the [port] it opened, the [output] it printed
 /// and how long it took; empty when it stopped within [stopsAtOnceWithin] and
 /// said both [noPostQuantumKeyWords] and [flagAllowsWords].
 List<String> stopsAtOnceProblems({

@@ -49,21 +49,24 @@ beside one on `::1` alone, which both allow. It cannot tell connecting to
 And, between NoPorts v6 and the release named by `--released-version`, before
 any enrollment is revoked:
 
-- **11.** A v6 npt opens a session to a v6 daemon, with
-  `--allow-legacy-encryption` on neither.
-- **33.** A v6 npt with the flag opens a session to a released daemon
-  started with `--require-enrollment-signature`.
+- **11.** A v6 npt started with `--no-allow-legacy-encryption` opens a
+  session to a v6 daemon started without `--allow-legacy-encryption`.
+- **33.** A v6 npt started by default opens a session to a released daemon
+  started with `--require-enrollment-signature`, and says the daemon
+  `has not been upgraded to NoPorts v6`.
 - **34.** A released npt opens a session to a v6 daemon with the flag.
-- **35.** A v6 npt without the flag stops within 15 seconds on a released
-  daemon, and says that the device `has no post-quantum key` and that
-  `--allow-legacy-encryption allows the session`.
+- **35.** A v6 npt started with `--no-allow-legacy-encryption` stops within
+  15 seconds on a released daemon, and says that the device
+  `has no post-quantum key` and that
+  `leaving out --no-allow-legacy-encryption allows the session`.
 
 Every v6 program gets `--allow-legacy-encryption` except where a test says
-otherwise. Releases and the C daemon read enrollments made at the legacy
-posture, and v6 programs their own. Before it enrols anything, the pack runs
-`at_activate conveyor` on a copy of the client Atsign's keyfile until the
-run ends, so the Atsign's post-quantum keys belong to an enrollment the run
-never revokes, and each enrollment is sent their private halves when it asks.
+otherwise; sshnp and npt allow legacy encryption without it. Releases and the
+C daemon read enrollments made at the legacy posture, and v6 programs their
+own. Before it enrols anything, the pack runs `at_activate conveyor` on a
+copy of the client Atsign's keyfile until the run ends, so the Atsign's
+post-quantum keys belong to an enrollment the run never revokes, and each
+enrollment is sent their private halves when it asks.
 
 ## Running locally
 

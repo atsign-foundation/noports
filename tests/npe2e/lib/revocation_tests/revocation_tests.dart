@@ -402,28 +402,30 @@ Future<bool> _revocationTests(
   final List<(String, bool)> results = [];
   results.add((
     '11. A v6 client seals its session traffic to a v6 daemon\'s device key'
-        ' (npt, wide daemon), with the flag on neither',
+        ' (npt, wide daemon), the client strict and the daemon without the'
+        ' flag',
     await _sessionCarriesData(
       context,
       tag: 's11',
       npt: context.npt,
-      nptArgs: const [],
+      nptArgs: const [strictClientOption],
       deviceName: daemons['nf']!.deviceName,
       keys: enrollments['v6']!.keysFile,
     ),
   ));
 
   results.add((
-    '33. A v6 npt with the flag opens a session to a'
+    '33. A v6 npt opens a session by default to a'
         ' ${releasedVersion.version} daemon that requires enrollment'
         ' signatures',
     await _sessionCarriesData(
       context,
       tag: 's33',
       npt: context.npt,
-      nptArgs: legacyEncryptionArgs(current),
+      nptArgs: const [],
       deviceName: daemons['v5']!.deviceName,
       keys: enrollments['v6']!.keysFile,
+      says: wentLegacyWords,
     ),
   ));
   results.add((
@@ -439,7 +441,7 @@ Future<bool> _revocationTests(
     ),
   ));
   results.add((
-    '35. A v6 npt without the flag tells the user how to reach a'
+    '35. A strict v6 npt tells the user how to reach a'
         ' ${releasedVersion.version} daemon',
     await _stopsAtOnceSayingHow(
       context,
@@ -806,7 +808,7 @@ Future<bool> _unsignedRefused(
 }
 
 /// Checks that [npt], given [nptArgs] and the keys in [keys], opens a tunnel
-/// to [deviceName] that reaches its sshd
+/// to [deviceName] that reaches its sshd, saying [says] when given
 Future<bool> _sessionCarriesData(
   _Context context, {
   required String tag,
@@ -814,20 +816,25 @@ Future<bool> _sessionCarriesData(
   required List<String> nptArgs,
   required String deviceName,
   required File keys,
+  String? says,
 }) async {
   final Transcript t = context.transcript.withTag(tag);
   t.section('${path.basename(npt.file.parent.path)} npt opens a session to'
       ' $deviceName');
-  final int? port = (await _openTunnel(
+  final (:int? port, :String output, elapsed: _) = await _openTunnel(
     context,
     tag,
     npt,
     deviceName,
     keys,
     extraArgs: nptArgs,
-  )).port;
+  );
   if (port == null) {
     t.error('npt opened no tunnel');
+    return false;
+  }
+  if (says != null && !output.replaceAll(RegExp(r'\s+'), ' ').contains(says)) {
+    t.error('npt did not say "$says":\n$output');
     return false;
   }
   if (!await bannerReadable(port)) {
@@ -838,9 +845,9 @@ Future<bool> _sessionCarriesData(
   return true;
 }
 
-/// Checks that the v6 npt, without the flag, stops within
-/// [stopsAtOnceWithin] on [deviceName], a daemon with no post-quantum key,
-/// saying that it has none and that the flag allows the session
+/// Checks that the v6 npt, started strict, stops within [stopsAtOnceWithin]
+/// on [deviceName], a daemon with no post-quantum key, saying that it has
+/// none and that leaving out [strictClientOption] allows the session
 Future<bool> _stopsAtOnceSayingHow(
   _Context context, {
   required String tag,
@@ -848,13 +855,14 @@ Future<bool> _stopsAtOnceSayingHow(
   required File keys,
 }) async {
   final Transcript t = context.transcript.withTag(tag);
-  t.section('v6 npt without the flag on $deviceName');
+  t.section('strict v6 npt on $deviceName');
   final (:int? port, :String output, :Duration elapsed) = await _openTunnel(
     context,
     tag,
     context.npt,
     deviceName,
     keys,
+    extraArgs: const [strictClientOption],
   );
   final List<String> problems = stopsAtOnceProblems(
     port: port,
