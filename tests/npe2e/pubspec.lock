@@ -85,11 +85,12 @@ packages:
   at_client:
     dependency: "direct main"
     description:
-      name: at_client
-      sha256: "9dc0572465e7cff1b867d7dee03c6075e0c3094104ec82da5240492cf3a064e4"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
+      path: "packages/at_client"
+      ref: "9edc3e07475d54d5f23ee1b6dc1f5cbd1d4bf2db"
+      resolved-ref: "9edc3e07475d54d5f23ee1b6dc1f5cbd1d4bf2db"
+      url: "https://github.com/atsign-foundation/at_client_sdk.git"
+    source: git
+    version: "4.3.0"
   at_client_cli:
     dependency: "direct main"
     description:
