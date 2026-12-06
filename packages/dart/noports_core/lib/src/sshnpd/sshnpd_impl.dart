@@ -630,6 +630,10 @@ class SshnpdImpl
         _warnLegacyRequestDropped(notification, messageType);
         return;
       }
+      if (!answersUnder(atClient, notification)) {
+        _warnUnknownEncryption(notification, messageType);
+        return;
+      }
 
       NPAAuthCheckResponse auth = await authCheck(notification);
       if (!auth.authorized) {
@@ -723,6 +727,20 @@ class SshnpdImpl
       'Not answering $messageType from $from, which was sent with the'
       ' encryption earlier releases use; this daemon answers it only when'
       ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+    );
+  }
+
+  /// When this daemon has said it dropped a request naming an encryption it
+  /// does not have, from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
+
+  void _warnUnknownEncryption(AtNotification notification, String messageType) {
+    final Atsign? from = canonicalAtsign(notification.from);
+    if (from == null || !unknownEncryptionWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which named an encryption this'
+      ' daemon does not have ("${shownEncryption(notification)}")',
     );
   }
 
@@ -1574,10 +1592,10 @@ class SshnpdImpl
   /// Sends [relayAtsign] this daemon's events config as [keyForRelay],
   /// saying why when it is not sent.
   Future<void> _sendLoggingConfig(AtKey keyForRelay, String relayAtsign) async {
-    sentOrSaidWhy(
+    await sendOrSayWhy(
       logger,
       atClient,
-      await notify(
+      notify(
         keyForRelay,
         jsonEncode(elc!.toJson()),
         checkForFinalDeliveryStatus: false,
@@ -2184,28 +2202,26 @@ class SshnpdImpl
             answering,
             askerNamespace: DefaultArgs.namespace,
           );
-    final NotificationResult result = await atClient.notificationService
-        .notify(
-          NotificationParams.forUpdate(
-            atKey,
-            value: value,
-            notificationExpiry: ttln,
-            cryptoProviderId: routing?.cryptoProviderId,
-            sealToNamespace: routing?.sealToNamespace,
-          ),
-          checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
-          waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
-          onSuccess: (notification) {
-            logger.info('SUCCESS:$notification for: $sessionId');
-          },
-          onError: (notification) {
-            logger.info('ERROR:$notification');
-          },
-        );
-    return sentOrSaidWhy(
+    return sendOrSayWhy(
       logger,
       atClient,
-      result,
+      atClient.notificationService.notify(
+        NotificationParams.forUpdate(
+          atKey,
+          value: value,
+          notificationExpiry: ttln,
+          cryptoProviderId: routing?.cryptoProviderId,
+          sealToNamespace: routing?.sealToNamespace,
+        ),
+        checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
+        waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
+        onSuccess: (notification) {
+          logger.info('SUCCESS:$notification for: $sessionId');
+        },
+        onError: (notification) {
+          logger.info('ERROR:$notification');
+        },
+      ),
       what: '$atKey',
       peer: '${atKey.sharedWith}',
     );

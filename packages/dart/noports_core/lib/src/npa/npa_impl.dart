@@ -459,10 +459,10 @@ class PolicyInfoRpcRequestHandler
         ..isPublic = false
         ..isEncrypted = true
         ..namespaceAware = true);
-    sentOrSaidWhy(
+    await sendOrSayWhy(
       logger,
       atClient,
-      await notify(
+      notify(
         logKey,
         jsonEncode({
           'daemon': fromAtSign,

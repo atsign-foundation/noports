@@ -5,7 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show ownAtsignRecordsStartLine, sentOrSaidWhy, unaskedSendProvider;
+    show ownAtsignRecordsStartLine, sendOrSayWhy, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -195,10 +195,10 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
   /// Tells this Atsign's other programs of a group change, as [params] says,
   /// saying why when it is not sent.
   Future<void> _notifyGroupChange(NotificationParams params) async {
-    sentOrSaidWhy(
+    await sendOrSayWhy(
       logger,
       atClient,
-      await atClient.notificationService.notify(params),
+      atClient.notificationService.notify(params),
       what: '${params.atKey}',
       peer: atClient.getCurrentAtSign()!,
     );

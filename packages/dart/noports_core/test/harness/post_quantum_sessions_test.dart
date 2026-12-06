@@ -1116,9 +1116,124 @@ void main() {
       },
       timeout: long,
     );
+
+    test('A v6 daemon drops a request from a client it lets in that names an'
+        ' encryption the daemon does not have, says so once, and serves the'
+        ' next request', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: false);
+      final String named = 'bogus\u0007${'x' * 100}';
+      for (final id in ['named-1', 'named-2']) {
+        harness.server[daemon].receiveAsIs(
+          FakeNotification(
+            id: id,
+            from: client,
+            to: daemon,
+            key: '$daemon:ping.$pump.sshnp$client',
+            value: 'ping',
+            operation: 'update',
+            messageType: 'key',
+            isEncrypted: false,
+            metadata: {
+              'appMetadata': {'providerId': named},
+            },
+          ),
+        );
+      }
+      final String dropped =
+          'Not answering ping from $client, which named an encryption this'
+          ' daemon does not have ("bogus${'x' * 35}...")';
+      await sessionOpens(alice, echo);
+
+      expect(
+        [
+          for (final n in harness.server[client].received)
+            if (n.from == daemon && n.key.startsWith('$client:heartbeat.')) n,
+        ],
+        hasLength(1),
+        reason: 'only the session\'s own ping was answered',
+      );
+
+      expect(
+        [
+          for (final r in records)
+            if (r.message.contains('named an encryption')) (r.level, r.message),
+        ],
+        [(Level.SHOUT, dropped)],
+        reason: 'once for its sender, not once a request',
+      );
+      expect(
+        records.where((r) => r.message.contains('bogus')),
+        hasLength(1),
+        reason: 'no answer to it was attempted',
+      );
+    }, timeout: long);
   });
 
   group('Relays', () {
+    test('A v6 relay drops a request that names an encryption the relay does'
+        ' not have, says so once, and serves the next request', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: false);
+      final String named = 'bogus\u0007${'x' * 100}';
+      for (final id in ['named-1', 'named-2']) {
+        harness.server[relay].receiveAsIs(
+          FakeNotification(
+            id: id,
+            from: client,
+            to: relay,
+            key: '$relay:$pump.request_ports.sshrvd$client',
+            value: '{}',
+            operation: 'update',
+            messageType: 'key',
+            isEncrypted: false,
+            metadata: {
+              'appMetadata': {'providerId': named},
+            },
+          ),
+        );
+      }
+      final String dropped =
+          'Not answering request_ports from $client, which named an'
+          ' encryption this relay does not have ("bogus${'x' * 35}...")';
+      await sessionOpens(alice, echo);
+
+      expect(
+        [
+          for (final n in harness.server[client].received)
+            if (n.from == relay && !n.key.contains('.__ck.')) n.key,
+        ],
+        hasLength(1),
+        reason: 'only the session\'s own request was answered',
+      );
+
+      expect(
+        [
+          for (final r in records)
+            if (r.message.contains('named an encryption')) (r.level, r.message),
+        ],
+        [(Level.SHOUT, dropped)],
+        reason: 'once for its sender, not once a request',
+      );
+      expect(
+        records.where(
+          (r) =>
+              r.message.contains('bogus') &&
+              !r.message.contains('named an encryption'),
+        ),
+        isEmpty,
+        reason: 'no answer to it was attempted',
+      );
+    }, timeout: long);
+
     const sessionUuid = '0f8e8a4c-6c4a-4e57-9a43-1f2d3c4b5a69';
 
     /// What [relay] has received from [from] named [name] in full.

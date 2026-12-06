@@ -503,14 +503,62 @@ bool sentOrSaidWhy(
   return false;
 }
 
+/// Whether [sending], a send of [what] to [peer], was sent, saying why when
+/// it was not as [sentOrSaidWhy] does, and saying so with the stack trace
+/// when it threw rather than answering a result.
+Future<bool> sendOrSayWhy(
+  AtSignLogger logger,
+  AtClient atClient,
+  Future<NotificationResult> sending, {
+  required String what,
+  required String peer,
+}) async {
+  try {
+    return sentOrSaidWhy(
+      logger,
+      atClient,
+      await sending,
+      what: what,
+      peer: peer,
+    );
+  } catch (e, st) {
+    logger.shout('Did not send $what: $e');
+    logger.shout('Stack Trace:\n$st');
+    return false;
+  }
+}
+
+/// Whether [atClient] can answer [request] under the encryption it arrived
+/// under: the legacy provider, or one [atClient]'s crypto configuration
+/// registers.
+bool answersUnder(AtClient atClient, AtNotification request) {
+  final String scheme = request.receivedUnder;
+  return scheme == legacyCryptoProviderId ||
+      CryptoConfig.forClient(atClient).lookup(scheme) != null;
+}
+
+/// The encryption [request] names, as a log line may show it: without
+/// control characters, and cut to 40 characters.
+String shownEncryption(AtNotification request) {
+  final String named = request.receivedUnder.replaceAll(
+    RegExp(r'[\x00-\x1f\x7f-\x9f]'),
+    '',
+  );
+  return named.length > 40 ? '${named.substring(0, 40)}...' : named;
+}
+
 /// How a program answers [request]: under the provider it arrived under,
 /// and, when that is post-quantum and the asker is another Atsign, sealed to
-/// the asker's key at [askerNamespace] alone.
-({String cryptoProviderId, String? sealToNamespace}) answerRouting(
+/// the asker's key at [askerNamespace] alone; under [atClient]'s default,
+/// unpinned, when [answersUnder] says it cannot answer under that provider.
+({String? cryptoProviderId, String? sealToNamespace}) answerRouting(
   AtClient atClient,
   AtNotification request, {
   required String askerNamespace,
 }) {
+  if (!answersUnder(atClient, request)) {
+    return (cryptoProviderId: null, sealToNamespace: null);
+  }
   final String scheme = request.receivedUnder;
   final bool pinned =
       scheme != legacyCryptoProviderId &&

@@ -602,6 +602,11 @@ class SrvdImpl
         _warnLegacyRequestDropped(n, messageType);
         return;
       }
+      if (clientMessageTypes.contains(messageType) &&
+          !answersUnder(atClient, n)) {
+        _warnUnknownEncryption(n, messageType);
+        return;
+      }
 
       logger.info('$messageType received from ${n.from}');
       switch (messageType) {
@@ -645,6 +650,20 @@ class SrvdImpl
       'Not answering $messageType from $from, which was sent with the'
       ' encryption earlier releases use; this relay answers it only when'
       ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+    );
+  }
+
+  /// When this relay has said it dropped a request naming an encryption it
+  /// does not have, from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
+
+  void _warnUnknownEncryption(AtNotification n, String messageType) {
+    final Atsign? from = canonicalAtsign(n.from);
+    if (from == null || !unknownEncryptionWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which named an encryption this'
+      ' relay does not have ("${shownEncryption(n)}")',
     );
   }
 
