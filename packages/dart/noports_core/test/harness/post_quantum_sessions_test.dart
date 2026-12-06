@@ -2151,6 +2151,58 @@ void main() {
       );
     }, timeout: long);
 
+    test('Without the flag, a daemon sends its username to a manager that'
+        ' publishes its key after the daemon started, when it next shares its'
+        ' device info', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Daemon(
+        harness,
+        echo: echo,
+        deviceInfo: true,
+        configure: (daemon) =>
+            daemon.deviceInfoInterval = const Duration(seconds: 1),
+      );
+      expect(
+        unasked(harness, client).username,
+        isNull,
+        reason: '$client has no key yet',
+      );
+      expect(
+        records.map((r) => r.message),
+        contains(
+          'Did not send $client:username.$pump.sshnp$daemon: $client has no'
+          ' post-quantum key, so nothing was sent to it;'
+          ' --allow-legacy-encryption allows the session, sending with the'
+          ' encryption earlier releases use',
+        ),
+      );
+
+      await v6Client(harness, flag: false);
+      final watch = Stopwatch()..start();
+      while (unasked(harness, client).username == null) {
+        if (watch.elapsed > const Duration(seconds: 60)) {
+          fail(
+            'the username was not sent within 60 seconds of $client'
+            ' publishing its key, at_client remembering for 30 seconds that'
+            ' it had none',
+          );
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      sealedTo(harness, unasked(harness, client).username!, client, 'sshnp');
+
+      await Future.delayed(const Duration(milliseconds: 2500));
+      expect(
+        harness.server[client].received.where(
+          (n) => n.key == '$client:username.$pump.sshnp$daemon',
+        ),
+        hasLength(1),
+        reason: 'two more shares of its device info send it no more',
+      );
+    }, timeout: long);
+
     /// A policy service's client of [policy], started with the flag when
     /// [flag], [daemon] publishing a v6 key at "sshnp" beside it.
     Future<AtClient> policyBeside(NoPortsHarness harness, bool flag) async {

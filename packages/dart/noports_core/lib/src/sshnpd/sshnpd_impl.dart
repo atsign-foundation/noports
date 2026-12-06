@@ -166,6 +166,11 @@ class SshnpdImpl
 
   final List<Timer> _timers = [];
 
+  /// How often this daemon shares its device info with its managers again.
+  /// Only a test changes it.
+  @visibleForTesting
+  Duration deviceInfoInterval = const Duration(hours: 1);
+
   final List<StreamSubscription> _subscriptions = [];
 
   final Map<String, ({Timer timer, Future<void> Function() deauthorize})>
@@ -479,14 +484,17 @@ class SshnpdImpl
           ),
     );
 
-    // Refresh the device entry now, and every hour
+    // Refresh the device entry now, and every hour, sharing the username
+    // again with each manager it was not sent to
     await _refreshDeviceEntry();
     if (makeDeviceInfoVisible) {
       _addTimer(
-        Timer.periodic(
-          const Duration(hours: 1),
-          (_) async => await _refreshDeviceEntry(),
-        ),
+        Timer.periodic(deviceInfoInterval, (_) async {
+          await _refreshDeviceEntry();
+          if (_usernameNotSent.isNotEmpty) {
+            await _shareUsername([..._usernameNotSent]);
+          }
+        }),
       );
     }
 
@@ -2150,8 +2158,8 @@ class SshnpdImpl
 
   /// Sends [value] as [atKey], as an answer to [answering] when it is not
   /// null, sealed as [answerRouting] says, and otherwise as [unasked] says
-  /// when it is given; warns when it is not sent.
-  Future<void> _notify({
+  /// when it is given; warns when it is not sent, and answers whether it was.
+  Future<bool> _notify({
     required AtKey atKey,
     required String value,
     required AtNotification? answering,
@@ -2192,7 +2200,9 @@ class SshnpdImpl
           postQuantumRefusal(atClient, failure, peer: '${atKey.sharedWith}') ??
           '$failure';
       logger.warning('Did not send $atKey: $why');
+      return false;
     }
+    return true;
   }
 
   /// How this daemon sends [atKey], which no request asked for, to its
@@ -2213,13 +2223,17 @@ class SshnpdImpl
     }
   }
 
-  /// This function shares or un-shares the username with each of the
-  /// [managerAtsigns]
+  /// The managers this daemon has not yet sent its username to.
+  final Set<String> _usernameNotSent = {};
+
+  /// This function shares or un-shares the username with each of [managers],
+  /// by default the [managerAtsigns]
   /// - if [makeDeviceInfoVisible] is true, shares a
-  ///   'username.$device.sshnp' record with each managerAtsign
+  ///   'username.$device.sshnp' record with each managerAtsign, remembering
+  ///   in [_usernameNotSent] each it was not sent to
   /// - if [makeDeviceInfoVisible] is false, deletes any
   ///   'username.$device.sshnp' records
-  Future<void> _shareUsername() async {
+  Future<void> _shareUsername([Iterable<String>? managers]) async {
     var metaData = Metadata()
       ..isPublic = false
       ..isEncrypted = true
@@ -2229,7 +2243,7 @@ class SshnpdImpl
           true // we want cached copies to be deleted if the key is deleted
       ..namespaceAware = true;
 
-    for (final managerAtsign in managerAtsigns) {
+    for (final managerAtsign in managers ?? managerAtsigns) {
       var atKey = AtKey()
         ..key = 'username.$device'
         ..sharedBy = deviceAtsign
@@ -2239,11 +2253,12 @@ class SshnpdImpl
 
       // Only share this information if configured to do so
       if (makeDeviceInfoVisible) {
+        _usernameNotSent.add(managerAtsign);
         try {
           final routing = await _unaskedRouting(atKey);
           if (routing == null) continue;
           logger.info('Sharing username $username with $managerAtsign');
-          await _notify(
+          if (await _notify(
             answering: null,
             unasked: routing,
             atKey: atKey,
@@ -2251,7 +2266,9 @@ class SshnpdImpl
             ttln: Duration(minutes: 1),
             waitForFinalDeliveryStatus: false,
             checkForFinalDeliveryStatus: false,
-          );
+          )) {
+            _usernameNotSent.remove(managerAtsign);
+          }
         } catch (e) {
           stderr.writeln(e.toString());
         }
