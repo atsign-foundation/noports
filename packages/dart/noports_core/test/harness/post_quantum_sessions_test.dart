@@ -401,7 +401,7 @@ void main() {
       reason: "${n.key} is sealed to $atSign's key at $namespace",
     );
     final record = harness.server[atSign].recordAt(
-      '$atSign:${message['ckKid']}.__ck.$namespace$atSign',
+      '${message['ckKid']}.__ck.$namespace$atSign',
     );
     expect(record, isNotNull, reason: 'its content key is filed there');
     final Map filed = record!.metadata['appMetadata'] as Map;
