@@ -1621,7 +1621,7 @@ class SshnpdImpl
     String requestingAtsign = notification.from;
 
     /// notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-    List<String> sshList = (notification.value ?? '').split(' ');
+    List<String> sshList = notification.value!.split(' ');
     final int? remoteForwardPort = int.tryParse(sshList.first);
     final int? port = sshList.length < 4 ? null : int.tryParse(sshList[1]);
     if (remoteForwardPort == null || port == null) {
