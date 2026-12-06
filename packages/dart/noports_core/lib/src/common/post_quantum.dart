@@ -585,13 +585,16 @@ bool answersUnder(AtClient atClient, AtNotification request) {
 }
 
 /// The encryption [request] names, as a log line may show it: without
-/// control characters, and cut to 40 characters.
+/// control, format, line separator or paragraph separator characters, and
+/// cut to 40 code points.
 String shownEncryption(AtNotification request) {
-  final String named = request.receivedUnder.replaceAll(
-    RegExp(r'[\x00-\x1f\x7f-\x9f]'),
-    '',
-  );
-  return named.length > 40 ? '${named.substring(0, 40)}...' : named;
+  final List<int> named = request.receivedUnder
+      .replaceAll(RegExp(r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', unicode: true), '')
+      .runes
+      .toList();
+  return named.length > 40
+      ? '${String.fromCharCodes(named.take(40))}...'
+      : String.fromCharCodes(named);
 }
 
 /// How a program answers [request]: under the provider it arrived under,
