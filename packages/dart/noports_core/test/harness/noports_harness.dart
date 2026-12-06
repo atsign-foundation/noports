@@ -9,6 +9,7 @@ import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/srv.dart' show Srv;
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:test/test.dart';
 
@@ -48,8 +49,65 @@ class NoPortsHarness {
       await harness._tearDown();
       AtSignLogger.defaultLoggingHandler = loggingHandler;
       home.deleteSync(recursive: true);
+      expect(
+        harness.refused,
+        isEmpty,
+        reason: 'a daemon reached for what its test did not allow',
+      );
     });
     return harness;
+  }
+
+  /// What a daemon this harness started was stopped from reaching: an ssh
+  /// session its test did not allow, or a connection anywhere but a loopback
+  /// port other than 22.
+  final List<String> refused = [];
+
+  /// Runs [body] where a daemon's connections reach only loopback ports
+  /// other than 22, noting in [refused] each it is stopped from making.
+  Future<void> _onLoopbackOnly(Future<void> Function() body) {
+    final Zone outside = Zone.current;
+
+    /// Null when a daemon may connect to [host]:[port], else why not.
+    SocketException? refusal(dynamic host, int port) {
+      final bool loopback = host is InternetAddress
+          ? host.isLoopback
+          : host == 'localhost' ||
+              (InternetAddress.tryParse('$host')?.isLoopback ?? false);
+      if (loopback && port != 22) return null;
+      refused.add('a connection to $host:$port');
+      return SocketException('a harness daemon connects to $host:$port only'
+          ' when its test allows it');
+    }
+
+    return IOOverrides.runZoned(
+      body,
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        final SocketException? why = refusal(host, port);
+        if (why != null) return Future.error(why);
+        return outside.run(
+          () => Socket.connect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+            timeout: timeout,
+          ),
+        );
+      },
+      socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+        final SocketException? why = refusal(host, port);
+        if (why != null) return Future.error(why);
+        return outside.run(
+          () => Socket.startConnect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+          ),
+        );
+      },
+    );
   }
 
   final List<AtClient> _clients = [];
@@ -187,7 +245,11 @@ class NoPortsHarness {
   /// unless `SRV_INLINE` is set. It looks public records up over HTTP on
   /// [daemonHttp]. With [addSshPublicKeys] it adds the ssh public keys its
   /// clients send, with [sshPublicKeyPermissions]. It runs as [device].
-  /// [configure] is handed the daemon before it reads its grants.
+  /// [configure] is handed the daemon before it reads its grants. It starts
+  /// an ssh session only with [startsSsh], and connects only to loopback
+  /// ports other than 22; [refused] notes what it was stopped from, and the
+  /// test fails when that is anything, except an ssh session refused as
+  /// [refusesSsh] says its test expects.
   Future<SshnpdImpl> startDaemon({
     required List<String> permitOpen,
     String atSign = daemonAtSign,
@@ -209,7 +271,15 @@ class NoPortsHarness {
     bool addSshPublicKeys = false,
     String sshPublicKeyPermissions = '',
     void Function(SshnpdImpl daemon)? configure,
+    bool startsSsh = false,
+    bool refusesSsh = false,
   }) async {
+    if (!inline && Srv.localBinaryPathOverride == null) {
+      throw StateError(
+        'a harness daemon runs srv as a process only in place of a stand-in'
+        ' set with Srv.localBinaryPathOverride',
+      );
+    }
     final atClient = await openClient(
       atSign,
       namespace: DefaultArgs.namespace,
@@ -248,9 +318,18 @@ class NoPortsHarness {
     (daemon.pingResponse['supportedFeatures'] as Map)[
         DaemonFeature.supportsRamEscr.name] = advertisesEscr;
     if (!advertisesEscr) daemon.pingResponse.remove('publicSigningKeyUri');
+    if (!startsSsh) {
+      daemon.beforeSshSession = (session) {
+        if (!refusesSsh) refused.add(session);
+        throw StateError('a harness daemon starts no $session unless its'
+            ' test allows it');
+      };
+    }
     configure?.call(daemon);
-    await daemon.init();
-    await daemon.run();
+    await _onLoopbackOnly(() async {
+      await daemon.init();
+      await daemon.run();
+    });
     return daemon;
   }
 

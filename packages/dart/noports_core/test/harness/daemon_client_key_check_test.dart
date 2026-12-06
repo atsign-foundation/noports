@@ -225,16 +225,19 @@ void main() {
   late AtClient alice;
   late StreamController<String> replies;
 
-  /// A daemon, with [require], [inline] and [check] set as asked, and
-  /// alice's client listening for its replies.
+  /// A daemon, with [require], [inline], [check], [permitOpen] and
+  /// [startsSsh] set as asked, and alice's client listening for its replies.
   Future<void> start({
     bool require = false,
     bool inline = true,
     Duration check = checkEvery,
+    List<String> permitOpen = const ['127.0.0.1:22', 'localhost:22'],
+    bool startsSsh = false,
   }) async {
     harness = NoPortsHarness.create();
     await harness.startDaemon(
-      permitOpen: ['127.0.0.1:22', 'localhost:22'],
+      permitOpen: permitOpen,
+      startsSsh: startsSsh,
       requireEnrollmentSignature: require,
       inline: inline,
       clientKeyCheckInterval: check,
@@ -254,13 +257,14 @@ void main() {
     addTearDown(subscription.cancel);
   }
 
-  /// An npt request for a fresh session to 127.0.0.1:22.
-  Map<String, dynamic> payload(String sessionId) => NptSessionRequest(
+  /// An npt request for a fresh session to 127.0.0.1:[port].
+  Map<String, dynamic> payload(String sessionId, {int port = 22}) =>
+      NptSessionRequest(
         sessionId: sessionId,
         rvdHost: '127.0.0.1',
         rvdPort: 1,
         requestedHost: '127.0.0.1',
-        requestedPort: 22,
+        requestedPort: port,
         authenticateToRvd: false,
         relayAuthMode: RelayAuthMode.payload,
         relayAuthAesKey: null,
@@ -320,6 +324,12 @@ void main() {
       ).toJson();
 
   const startFailed = 'Failed to start up the daemon side';
+
+  /// A port no request in these tests is answered on, and a permit list
+  /// naming only it, so a request the daemon should refuse cannot reach an
+  /// ssh port.
+  const closedPort = 9;
+  const closed = ['127.0.0.1:$closedPort'];
 
   group('requests', () {
     test('a request changed after its enrollment signature is refused, even'
@@ -419,9 +429,41 @@ void main() {
       );
     });
 
+    test('a daemon permitting no port 22 refuses well-formed requests for'
+        ' port 22 and starts no ssh session', () async {
+      await start(permitOpen: closed);
+      final refusedSshd = replies.stream
+          .firstWhere((r) => r.contains('Daemon does not permit connections'))
+          .timeout(const Duration(seconds: 10));
+      await alice.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = 'sshd'
+            ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+            ..sharedBy = alice.getCurrentAtSign()
+            ..sharedWith = NoPortsHarness.daemonAtSign
+            ..metadata = (Metadata()..ttl = 10000),
+          value: '1 22 harness 127.0.0.1',
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      expect(await refusedSshd, contains('localhost:22'));
+
+      final sessionId = Uuid().v4();
+      expect(
+        await replyTo(
+          sessionId,
+          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+        ),
+        contains('denied based on daemon --permit-open'),
+      );
+      expect(harness.refused, isEmpty, reason: 'it reached for nothing');
+    });
+
     test('refuses an sshd request that lacks its fields and keeps'
         ' serving', () async {
-      await start();
+      await start(permitOpen: closed);
       final List<String> heard = [];
       final listening = replies.stream.listen(heard.add);
       addTearDown(listening.cancel);
@@ -449,7 +491,11 @@ void main() {
       expect(
         await replyTo(
           sessionId,
-          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+          await signAndWrapRequest(
+            alice,
+            _Signer(alice),
+            payload(sessionId, port: closedPort),
+          ),
         ),
         contains(startFailed),
       );
@@ -462,7 +508,7 @@ void main() {
 
     test('refuses a request whose relay Atsign is not an Atsign, and keeps'
         ' serving', () async {
-      await start();
+      await start(permitOpen: closed);
       final List<String> heard = [];
       final listening = replies.stream.listen(heard.add);
       addTearDown(listening.cancel);
@@ -479,7 +525,7 @@ void main() {
               ..sharedWith = NoPortsHarness.daemonAtSign
               ..metadata = (Metadata()..ttl = 10000),
             value: await signAndWrapRequest(alice, _Signer(alice), {
-              ...payload(sessionId),
+              ...payload(sessionId, port: closedPort),
               'relayAtsign': relayAtsign,
             }),
           ),
@@ -492,7 +538,11 @@ void main() {
       expect(
         await replyTo(
           sessionId,
-          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+          await signAndWrapRequest(
+            alice,
+            _Signer(alice),
+            payload(sessionId, port: closedPort),
+          ),
         ),
         contains(startFailed),
       );
@@ -711,7 +761,7 @@ void main() {
 
     test("the daemon ends a direct ssh session's srv process once the client's"
         ' enrollment is revoked', () async {
-      await start(inline: false);
+      await start(inline: false, startsSsh: true);
       final sessionId = Uuid().v4();
       final reply = await replyTo(
         sessionId,

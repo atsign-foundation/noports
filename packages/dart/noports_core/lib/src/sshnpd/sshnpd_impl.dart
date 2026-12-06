@@ -171,6 +171,11 @@ class SshnpdImpl
   @visibleForTesting
   Duration deviceInfoInterval = const Duration(hours: 1);
 
+  /// Called with `direct ssh` or `reverse ssh` before this daemon starts that
+  /// session for a request; a throw stops it starting. Only a test sets it.
+  @visibleForTesting
+  void Function(String session)? beforeSshSession;
+
   final List<StreamSubscription> _subscriptions = [];
 
   final Map<String, ({Timer timer, Future<void> Function() deauthorize})>
@@ -1711,6 +1716,7 @@ class SshnpdImpl
     required SshnpSessionRequest req,
     String? clientSigningKey,
   }) async {
+    beforeSshSession?.call('direct ssh');
     bool? authenticateToRvd = req.authenticateToRvd;
     bool? encryptRvdTraffic = req.encryptRvdTraffic;
     req.clientEphemeralPK;
@@ -1865,6 +1871,7 @@ class SshnpdImpl
         "req.direct = true was passed to startReverseSsh, this is not allowed, use startDirectSsh instead.",
       );
     }
+    beforeSshSession?.call('reverse ssh');
 
     String sessionId = req.sessionId;
     String host = req.host;

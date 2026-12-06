@@ -107,6 +107,7 @@ void main() {
     bool deviceInfo = false,
     PqPosture? posture,
     void Function(SshnpdImpl daemon)? configure,
+    bool refusesSsh = false,
   }) => harness.startDaemon(
     permitOpen: ['127.0.0.1:${echo.port}', 'localhost:22'],
     atSign: atSign,
@@ -126,6 +127,7 @@ void main() {
     posture: posture ?? PqPosture.legacy,
     addSshPublicKeys: true,
     configure: configure,
+    refusesSsh: refusesSsh,
   );
 
   /// A v5 daemon for [device] on [atSign]: one at the legacy posture.
@@ -135,6 +137,7 @@ void main() {
     String atSign = daemon,
     String device = pump,
     List<String> managers = const [client],
+    bool refusesSsh = false,
   }) => harness.startDaemon(
     permitOpen: ['127.0.0.1:${echo.port}', 'localhost:22'],
     atSign: atSign,
@@ -142,6 +145,7 @@ void main() {
     managerAtsigns: managers,
     enrollment: enroll(harness, atSign, device, narrow(device)),
     addSshPublicKeys: true,
+    refusesSsh: refusesSsh,
   );
 
   /// A v6 client on [atSign], enrolled with [grants], its post-quantum
@@ -476,7 +480,12 @@ void main() {
           final harness = NoPortsHarness.create();
           final echo = await startEchoServer();
           await v6Relay(harness);
-          await v6Daemon(harness, echo: echo, narrowly: narrowly);
+          await v6Daemon(
+            harness,
+            echo: echo,
+            narrowly: narrowly,
+            refusesSsh: true,
+          );
           final alice = await v6Client(harness, flag: false);
           final sshnp = await sshnpTo(alice);
 
@@ -500,8 +509,8 @@ void main() {
             sshnp.sshnpdChannel.errorReceived,
             startsWith('Failed to start up the daemon side'),
             reason:
-                "the client read the daemon's answer, which says a test"
-                ' process has no srv binary to start',
+                "the client read the daemon's answer, which says the harness"
+                ' refused its ssh session',
           );
         }, timeout: long);
       }
@@ -514,7 +523,7 @@ void main() {
           final harness = NoPortsHarness.create();
           final echo = await startEchoServer();
           await harness.startRelay();
-          await v5Daemon(harness, echo: echo);
+          await v5Daemon(harness, echo: echo, refusesSsh: true);
           final alice = await v6Client(harness, flag: true);
 
           final String type;
