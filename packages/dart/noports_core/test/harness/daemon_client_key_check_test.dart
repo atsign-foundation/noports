@@ -460,6 +460,49 @@ void main() {
       );
     });
 
+    test('refuses a request whose relay Atsign is not an Atsign, and keeps'
+        ' serving', () async {
+      await start();
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> refused = [];
+      for (final relayAtsign in ['@a b', '@a:b']) {
+        final sessionId = Uuid().v4();
+        refused.add(sessionId);
+        await alice.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = 'npt_request'
+              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+              ..sharedBy = alice.getCurrentAtSign()
+              ..sharedWith = NoPortsHarness.daemonAtSign
+              ..metadata = (Metadata()..ttl = 10000),
+            value: await signAndWrapRequest(alice, _Signer(alice), {
+              ...payload(sessionId),
+              'relayAtsign': relayAtsign,
+            }),
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+      }
+      final sessionId = Uuid().v4();
+
+      expect(
+        await replyTo(
+          sessionId,
+          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+        ),
+        contains(startFailed),
+      );
+      expect(
+        heard.where((r) => refused.any((id) => r.contains('$id.'))),
+        isEmpty,
+        reason: 'it answers neither',
+      );
+    });
+
     test('a daemon that requires an enrollment signature checks one from a'
         ' client whose atServer predates HTTP GET, through its own atServer',
         () async {

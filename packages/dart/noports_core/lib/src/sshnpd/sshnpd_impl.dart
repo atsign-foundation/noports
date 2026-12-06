@@ -1249,15 +1249,16 @@ class SshnpdImpl
   /// The key this daemon sends [relayAtsign] the logging config for session
   /// [sessionId] under: in [Srvd.sshnpNamespace], named for its device, when
   /// [narrow], whatever namespaces the relay serves.
-  AtKey _relayLoggingKey(String relayAtsign, String sessionId) {
-    return AtKey.fromString(
-      narrow
-          ? '$relayAtsign:logging.$sessionId.$device.sessions'
-                '.${Srvd.sshnpNamespace}$deviceAtsign'
-          : '$relayAtsign:logging.$sessionId.sessions.${Srvd.namespace}'
-                '$deviceAtsign',
-    )..metadata.namespaceAware = false;
-  }
+  AtKey _relayLoggingKey(Atsign relayAtsign, String sessionId) => AtKey()
+    // NOTE: the namespace is the name's last label, the one at_client seals
+    // the record to the relay's key under.
+    ..key = narrow
+        ? 'logging.$sessionId.$device.sessions.relays'
+        : 'logging.$sessionId.sessions'
+    ..namespace = narrow ? DefaultArgs.namespace : Srvd.namespace
+    ..sharedWith = relayAtsign
+    ..sharedBy = deviceAtsign
+    ..metadata = (Metadata()..namespaceAware = false);
 
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
   bool _permittedToOpen(List<String> po, dynamic req) {
