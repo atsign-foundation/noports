@@ -786,7 +786,7 @@ void main() {
         'not device info',
       );
       final records = logsFromStart();
-      final sshnp = await sshnpTo(alice, device: valve);
+      final sshnp = await sshnpTo(alice, device: valve, verbose: true);
 
       final listed = await sshnp.listDevices(
         waitDuration: const Duration(seconds: 3),
@@ -798,7 +798,20 @@ void main() {
         containsPair(SshnpDeviceList.unreadableField, startsWith('Format')),
       );
       expect(listed.inactiveDevices, {'gate'});
-      final said = records.where((r) => r.message.contains('"gate"'));
+      expect(
+        records.map((r) => r.message),
+        contains(
+          'Device "gate" on $daemon has no post-quantum key, so nothing was'
+          ' sent to it; --allow-legacy-encryption allows the session, sending'
+          ' with the encryption earlier releases use',
+        ),
+        reason:
+            'it pings the device on the Atsign it listed, which publishes'
+            ' no key for it',
+      );
+      final said = records.where(
+        (r) => r.message.startsWith('Could not read the device info'),
+      );
       expect(said.map((r) => r.level), [Level.SHOUT]);
       expect(
         said.single.message,
