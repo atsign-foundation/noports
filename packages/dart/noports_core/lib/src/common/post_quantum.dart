@@ -8,7 +8,8 @@ import 'package:at_client/src/crypto/sealing_scheme_mismatch.dart'
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
-import 'package:noports_core/src/common/validation_utils.dart' show sameAtsign;
+import 'package:noports_core/src/common/validation_utils.dart'
+    show reservedDeviceNameRule, sameAtsign;
 import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
     show SshnpError;
 import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
@@ -46,6 +47,12 @@ class PostQuantumOptions {
       'Also send with the encryption earlier releases use, to a peer that'
       ' has no post-quantum key. Off by default.';
 
+  /// What `--[no-]allow-legacy-encryption` says in a client's usage.
+  static const String clientAllowLegacyEncryptionHelp =
+      'Also send with the encryption earlier releases use, to a peer that'
+      ' has no post-quantum key, saying so for each such peer. On by default;'
+      ' --no-allow-legacy-encryption refuses such sends.';
+
   /// The help text of `--kems`.
   static const String kemsHelp =
       'The KEMs this program mints keys for and seals to, preferred first:'
@@ -73,13 +80,17 @@ class PostQuantumOptions {
         kems: parseKems(results[kemsOption] as String),
       );
 
-  /// Adds `--allow-legacy-encryption` and `--kems` to [parser].
-  static void addTo(ArgParser parser) {
+  /// Adds `--allow-legacy-encryption` and `--kems` to [parser]; for a
+  /// [client] (sshnp, npt), legacy encryption is allowed unless
+  /// `--no-allow-legacy-encryption` is given.
+  static void addTo(ArgParser parser, {bool client = false}) {
     parser.addFlag(
       allowLegacyEncryptionOption,
-      defaultsTo: false,
-      negatable: false,
-      help: allowLegacyEncryptionHelp,
+      defaultsTo: client,
+      negatable: client,
+      help: client
+          ? clientAllowLegacyEncryptionHelp
+          : allowLegacyEncryptionHelp,
     );
     parser.addOption(kemsOption, defaultsTo: defaultKemsValue, help: kemsHelp);
   }
@@ -132,8 +143,12 @@ bool legacyEncryptionAllowed(AtClient atClient) =>
     CryptoRuntime.mayFallBackToLegacy(atClient.getPreferences());
 
 /// The line a program logs at start naming what [preference] makes its client
-/// send: its posture, whether legacy encryption is allowed, and its KEMs.
-String postQuantumStartLine(AtClientPreference preference) {
+/// send: its posture, whether legacy encryption is allowed, and its KEMs; a
+/// [client] names the option as it takes it, negatable.
+String postQuantumStartLine(
+  AtClientPreference preference, {
+  bool client = false,
+}) {
   final PqPosture posture = preference.posture;
   final String name = !posture.configuresPqProviders
       ? 'legacy'
@@ -143,7 +158,8 @@ String postQuantumStartLine(AtClientPreference preference) {
   final bool legacy = CryptoRuntime.mayFallBackToLegacy(preference);
   return 'Post-quantum posture $name;'
       ' legacy encryption ${legacy ? 'allowed' : 'not allowed'}'
-      ' (--${PostQuantumOptions.allowLegacyEncryptionOption});'
+      ' (--${client ? '[no-]' : ''}'
+      '${PostQuantumOptions.allowLegacyEncryptionOption});'
       ' KEMs ${preference.keyEstablishmentAlgorithms.join(',')}'
       ' (--${PostQuantumOptions.kemsOption})';
 }
@@ -193,10 +209,12 @@ Future<void> completePostQuantumStartUp(
   required String program,
   required Iterable<String> publishes,
 }) async {
+  final bool client = program == 'client';
+  if (client) _legacyPeersSaid[atClient] = <String>{};
   final AtClientPreference preference = atClient.getPreferences()!;
   if (!preference.posture.configuresPqProviders) return;
   final AtSignLogger logger = AtSignLogger(' post-quantum ');
-  logger.shout(postQuantumStartLine(preference));
+  logger.shout(postQuantumStartLine(preference, client: client));
 
   final SigningAlgoType authenticatesWith = AtClientImpl.signingAlgoOf(
     atClient,
@@ -346,8 +364,8 @@ String? postQuantumRefusal(
 }) => switch (failure) {
   NamespaceKeyUnavailableException() =>
     '$peer has no post-quantum key, so nothing was sent to it;'
-        ' --${PostQuantumOptions.allowLegacyEncryptionOption} allows the'
-        ' session, sending with the encryption earlier releases use',
+        ' ${_legacyAllowedBy(atClient)} allows the session, sending with the'
+        ' encryption earlier releases use',
   SealingSchemeMismatchException() =>
     '$peer offers no post-quantum key under a KEM in'
         ' --${PostQuantumOptions.kemsOption}'
@@ -513,8 +531,8 @@ ownRecordRouting(AtClient atClient, AtKey record) async {
   }
   throw SshnpError(
     '$owner has no post-quantum key at ${walked.join(' or ')}, so nothing was'
-    ' sent to it; --${PostQuantumOptions.allowLegacyEncryptionOption} allows'
-    ' the session, sending with the encryption earlier releases use',
+    ' sent to it; ${_legacyAllowedBy(atClient)} allows the session, sending'
+    ' with the encryption earlier releases use',
   );
 }
 
@@ -525,17 +543,65 @@ String relayAnswerNamespace(String relayNamespace) =>
     relayNamespace == Srvd.namespace ? Srvd.namespace : DefaultArgs.namespace;
 
 /// Why [result], a send of [what] to [peer], was not sent, or null when it
-/// was sent: [postQuantumRefusal]'s words, else at_client's.
+/// was sent: [postQuantumRefusal]'s words, else at_client's. When it was sent
+/// with legacy encryption, says so as [sayIfSentLegacy] does, naming
+/// [device]'s reason when it has one.
 String? whyNotSent(
   AtClient atClient,
   NotificationResult result, {
   required String what,
   required String peer,
+  String? device,
 }) {
   final AtClientException? failure = result.atClientException;
-  if (failure == null) return null;
+  if (failure == null) {
+    sayIfSentLegacy(atClient, result, peer: peer, device: device);
+    return null;
+  }
   return postQuantumRefusal(atClient, failure, peer: peer) ??
       'Could not send $what to $peer: $failure';
+}
+
+/// The peers each client has said it sent legacy to; set only for a client.
+final Expando<Set<String>> _legacyPeersSaid = Expando('legacy peers said');
+
+/// What lets [atClient] send legacy, as its user would give it.
+String _legacyAllowedBy(AtClient atClient) => _legacyPeersSaid[atClient] != null
+    ? 'leaving out --no-${PostQuantumOptions.allowLegacyEncryptionOption}'
+    : '--${PostQuantumOptions.allowLegacyEncryptionOption}';
+
+/// Why a v6 daemon for [device] cannot have a post-quantum key, and so
+/// answers no legacy request unless started with `--allow-legacy-encryption`;
+/// null when its name can carry one.
+String? unkeyableDeviceReason(String device) {
+  final String? rule = reservedDeviceNameRule(device);
+  if (rule == null) return null;
+  return 'a v6 daemon named "$device" cannot have a post-quantum key ($rule),'
+      ' so it answers only when started with'
+      ' --${PostQuantumOptions.allowLegacyEncryptionOption}, or once'
+      ' re-enrolled under another name';
+}
+
+/// Says once for each [peer], at SHOUT, when a client's [result] was sent to
+/// [peer] with legacy encryption, adding [unkeyableDeviceReason] for
+/// [device]; says nothing for a program other than a client.
+void sayIfSentLegacy(
+  AtClient atClient,
+  NotificationResult result, {
+  required String peer,
+  String? device,
+}) {
+  final Set<String>? said = _legacyPeersSaid[atClient];
+  if (said == null || result.atClientException != null) return;
+  final String? providerId = result.atKey?.metadata.appMetadata?.providerId;
+  if (providerId != legacyCryptoProviderId || !said.add(peer)) return;
+  final String? reason = device == null ? null : unkeyableDeviceReason(device);
+  AtSignLogger(' post-quantum ').shout(
+    '$peer has not been upgraded to NoPorts v6 (it has no post-quantum key),'
+    ' so this session uses the encryption earlier releases use;'
+    ' --no-${PostQuantumOptions.allowLegacyEncryptionOption} refuses this'
+    '${reason == null ? '' : '; $reason'}',
+  );
 }
 
 /// Whether [result], a send of [what] to [peer], was sent; when it was not,

@@ -384,6 +384,7 @@ class _NptImpl extends NptBase
       sent,
       what: 'its session request',
       peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+      device: params.device,
     );
     if (why != null) throw SshnpError(why);
 

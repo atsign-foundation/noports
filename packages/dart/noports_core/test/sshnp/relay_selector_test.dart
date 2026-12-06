@@ -659,8 +659,8 @@ void main() {
       });
 
       test(
-          '14. Without the flag, a v6 client stops at once on a v5 daemon and'
-          ' says how to reach it: its relay latency ask', () async {
+          '14. A strict v6 client stops at once on a v5 daemon and says how'
+          ' to reach it: its relay latency ask', () async {
         when(
           () => mockNotificationService.notify(
             any(),
@@ -692,10 +692,10 @@ void main() {
             isA<SshnpError>().having(
               (e) => '$e',
               'says',
-              'Device "$device" on $sshnpdAtSign has no post-quantum key, so'
-                  ' nothing was sent to it; --allow-legacy-encryption allows'
-                  ' the session, sending with the encryption earlier releases'
-                  ' use',
+              startsWith(
+                'Device "$device" on $sshnpdAtSign has no post-quantum key, so'
+                ' nothing was sent to it; ',
+              ),
             ),
           ),
           reason: 'it does not wait for an answer',

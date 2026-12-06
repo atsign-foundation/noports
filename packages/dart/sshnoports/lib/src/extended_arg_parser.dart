@@ -44,7 +44,7 @@ class ExtendedArgParser {
       negatable: false,
     );
 
-    PostQuantumOptions.addTo(parser);
+    PostQuantumOptions.addTo(parser, client: true);
 
     return parser;
   }
@@ -98,7 +98,8 @@ class ExtendedArgParser {
     }
 
     coreArgs.removeWhere((element) =>
-        element == '--${PostQuantumOptions.allowLegacyEncryptionOption}');
+        element == '--${PostQuantumOptions.allowLegacyEncryptionOption}' ||
+        element == '--no-${PostQuantumOptions.allowLegacyEncryptionOption}');
     _removeOption(coreArgs, PostQuantumOptions.kemsOption);
 
     return coreArgs;

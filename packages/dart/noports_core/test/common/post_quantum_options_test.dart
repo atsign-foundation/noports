@@ -12,14 +12,60 @@ import 'package:test/test.dart';
 class _MockAtClient extends Mock implements AtClient {}
 
 /// The options a program parses from [args] with the parser every
-/// argument-parsing program adds them to.
-PostQuantumOptions parsed(List<String> args) {
+/// argument-parsing program adds them to, as a [client] (sshnp, npt) adds
+/// them when [client].
+PostQuantumOptions parsed(List<String> args, {bool client = false}) {
   final parser = ArgParser();
-  PostQuantumOptions.addTo(parser);
+  PostQuantumOptions.addTo(parser, client: client);
   return PostQuantumOptions.fromArgResults(parser.parse(args));
 }
 
 void main() {
+  group('2a. sshnp and npt allow legacy unless started strict, and no other'
+      ' program does', () {
+    for (final (args, allowed) in [
+      (<String>[], true),
+      (['--no-allow-legacy-encryption'], false),
+      (['--allow-legacy-encryption'], true),
+    ]) {
+      final String options = args.isEmpty ? 'neither option' : args.single;
+      test('2a. sshnp and npt allow legacy unless started strict, and no other'
+          ' program does: a client, $options', () {
+        final options = parsed(args, client: true);
+        expect(options.allowLegacyEncryption, allowed);
+        expect(
+          CryptoRuntime.mayFallBackToLegacy(options.preference()),
+          allowed,
+        );
+        expect(
+          postQuantumStartLine(options.preference(), client: true),
+          'Post-quantum posture pqActive; legacy encryption'
+          ' ${allowed ? 'allowed' : 'not allowed'}'
+          ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
+          ' (--kems)',
+          reason: 'its start line says so',
+        );
+      });
+    }
+
+    test('2a. sshnp and npt allow legacy unless started strict, and no other'
+        ' program does: any other program, neither option', () {
+      final options = parsed([]);
+      expect(options.allowLegacyEncryption, isFalse);
+      expect(
+        postQuantumStartLine(options.preference()),
+        'Post-quantum posture pqActive; legacy encryption not allowed'
+        ' (--allow-legacy-encryption); KEMs ml-kem-1024,x-wing (--kems)',
+        reason: 'its start line says so',
+      );
+      expect(
+        () => parsed(['--no-allow-legacy-encryption']),
+        throwsA(isA<ArgParserException>()),
+        reason: 'only sshnp and npt take --no-allow-legacy-encryption',
+      );
+    });
+  });
+
   group('5. "--kems" takes these lists', () {
     void starts(String list, List<String> kems) {
       final preference = parsed(['--kems', list]).preference();

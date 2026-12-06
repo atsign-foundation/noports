@@ -7,7 +7,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show sentOrSaidWhy, unaskedSendProvider;
+    show sayIfSentLegacy, sentOrSaidWhy, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart'
     show sshnpDeviceNameRegex;
 import 'package:archive/archive.dart';
@@ -201,6 +201,11 @@ mixin AtEventLogger on AtClientBindings {
           ttln: Duration(milliseconds: config.ttln),
           waitForFinalDeliveryStatus: false,
           checkForFinalDeliveryStatus: false,
+        );
+        sayIfSentLegacy(
+          atClient,
+          sent,
+          peer: 'Events receiver ${config.atSign}',
         );
         final DateTime now = DateTime.now();
         if (sent.atClientException != null &&

@@ -310,7 +310,7 @@ Future<void> main(List<String> args) async {
         defaultsTo: false,
       );
 
-      PostQuantumOptions.addTo(parser);
+      PostQuantumOptions.addTo(parser, client: true);
 
       // Parse Args
       ArgResults parsedArgs = parser.parse(args);

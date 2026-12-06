@@ -379,6 +379,7 @@ abstract class SshnpdChannel
             result,
             what: 'the ssh public key',
             peer: _daemonDescription,
+            device: params.device,
           );
           if (why != null) logger.warning(why);
         },
@@ -461,7 +462,11 @@ abstract class SshnpdChannel
                   ' half of ${atClient.getCurrentAtSign()}\'s key at'
                   ' "${DefaultArgs.namespace}", which the daemon seals its'
                   ' answer to'
-            : 'Daemon feature check timed out',
+            : 'Daemon feature check timed out'
+                  '${switch (unkeyableDeviceReason(params.device)) {
+                    final String reason => '; $reason',
+                    null => '',
+                  }}',
       );
     }
     _liveAnswers[_daemonDevice] = liveRelayAuthSupport!;
@@ -574,6 +579,7 @@ abstract class SshnpdChannel
       sent,
       what: 'its ping',
       peer: _daemonDescription,
+      device: params.device,
     );
     if (why != null) throw SshnpError(why);
   }
@@ -772,6 +778,7 @@ abstract class SshnpdChannel
         sent,
         what: 'its ping',
         peer: peer,
+        device: device,
       );
       if (why != null) logger.warning(why);
     } catch (e) {

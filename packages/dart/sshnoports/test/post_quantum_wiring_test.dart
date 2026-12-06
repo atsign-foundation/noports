@@ -34,24 +34,57 @@ void main() {
       return '${result.stdout}${result.stderr}';
     }
 
-    for (final (options, line) in [
+    for (final (title, options, line) in [
       (
+        '2a. sshnp and npt allow legacy unless started strict, and no other'
+            ' program does: npt, neither option',
         <String>[],
-        'Post-quantum posture pqActive; legacy encryption not allowed'
-            ' (--allow-legacy-encryption); KEMs ml-kem-1024,x-wing (--kems)',
+        'Post-quantum posture pqActive; legacy encryption allowed'
+            ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
+            ' (--kems)',
       ),
       (
+        '2a. sshnp and npt allow legacy unless started strict, and no other'
+            ' program does: npt, "--no-allow-legacy-encryption"',
+        ['--no-allow-legacy-encryption'],
+        'Post-quantum posture pqActive; legacy encryption not allowed'
+            ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
+            ' (--kems)',
+      ),
+      (
+        'npt completes its post-quantum start-up on the client it opens:'
+            ' --kems ml-kem-1024 --allow-legacy-encryption',
         ['--kems', 'ml-kem-1024', '--allow-legacy-encryption'],
         'Post-quantum posture pqActive; legacy encryption allowed'
-            ' (--allow-legacy-encryption); KEMs ml-kem-1024 (--kems)',
+            ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024 (--kems)',
       ),
     ]) {
-      test(
-          'npt completes its post-quantum start-up on the client it opens:'
-          ' ${options.isEmpty ? 'defaults' : options.join(' ')}', () async {
+      test(title, () async {
         final String said = await nptSays(options);
         expect(said, contains(line), reason: said);
         expect(said, isNot(contains('root.atsign.org:64')));
+      });
+    }
+  });
+
+  group(
+      '2a. sshnp and npt allow legacy unless started strict, and no other'
+      ' program does', () {
+    for (final (options, allowed) in [
+      (<String>[], true),
+      (['--no-allow-legacy-encryption'], false),
+      (['--allow-legacy-encryption'], true),
+    ]) {
+      test(
+          '2a. sshnp and npt allow legacy unless started strict, and no other'
+          ' program does: sshnp,'
+          ' ${options.isEmpty ? 'neither option' : '"${options.single}"'}', () {
+        const core = ['-f', '@client', '-t', '@daemon', '-d', 'pump'];
+        final results = ExtendedArgParser().parse([...core, ...options]);
+        expect(
+          PostQuantumOptions.fromArgResults(results).allowLegacyEncryption,
+          allowed,
+        );
       });
     }
   });
@@ -60,6 +93,7 @@ void main() {
     for (final options in [
       ['--kems', 'ml-kem-1024', '--allow-legacy-encryption'],
       ['--allow-legacy-encryption', '--kems=ml-kem-1024,x-wing'],
+      ['--no-allow-legacy-encryption', '--kems', 'ml-kem-1024'],
     ]) {
       test(
           'sshnp passes its post-quantum options to no one else:'
@@ -78,7 +112,7 @@ void main() {
         );
         expect(
           PostQuantumOptions.fromArgResults(results).allowLegacyEncryption,
-          isTrue,
+          !options.contains('--no-allow-legacy-encryption'),
         );
       });
     }

@@ -387,6 +387,7 @@ class RelaySelector with AtClientBindings {
         sent,
         what: 'its relay latency request',
         peer: 'Device "$device" on $sshnpdAtSign',
+        device: device,
       );
     } catch (e) {
       unawaited(subscription.cancel());

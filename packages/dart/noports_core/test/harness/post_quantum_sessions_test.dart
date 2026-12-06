@@ -196,7 +196,8 @@ void main() {
       );
 
   /// An inline npt from [atClient] to [echo]'s port on [device] of
-  /// [daemonAtSign], closed after the test.
+  /// [daemonAtSign], closed after the test, its log records added to
+  /// [records] when given.
   Npt nptTo(
     AtClient atClient,
     ServerSocket echo, {
@@ -204,6 +205,7 @@ void main() {
     String device = pump,
     String relayNamespace = Srvd.namespace,
     Duration daemonPingTimeout = DefaultArgs.daemonPingTimeoutDuration,
+    List<LogRecord>? records,
   }) {
     final npt = Npt.create(
       params: NptParams(
@@ -223,6 +225,9 @@ void main() {
       ),
       atClient: atClient,
     );
+    if (records != null) {
+      AtSignLogger.defaultLoggingHandler = _Capturing(records);
+    }
     addTearDown(npt.close);
     return npt;
   }
@@ -273,18 +278,21 @@ void main() {
     return received.toString();
   }
 
-  /// Opens an npt session from [atClient] and checks it carries bytes.
+  /// Opens an npt session from [atClient] and checks it carries bytes,
+  /// adding its log records to [records] when given.
   Future<void> sessionOpens(
     AtClient atClient,
     ServerSocket echo, {
     String daemonAtSign = daemon,
     String relayNamespace = Srvd.namespace,
+    List<LogRecord>? records,
   }) async {
     final npt = nptTo(
       atClient,
       echo,
       daemonAtSign: daemonAtSign,
       relayNamespace: relayNamespace,
+      records: records,
     );
     expect(
       await roundTrip(await npt.run(), 'post-quantum session'),
@@ -423,6 +431,27 @@ void main() {
     return records;
   }
 
+  /// What a strict client says when it sends nothing to [peer].
+  String strictRefusal(String peer) =>
+      '$peer has no post-quantum key, so nothing was sent to it; leaving out'
+      ' --no-allow-legacy-encryption allows the session, sending with the'
+      ' encryption earlier releases use';
+
+  /// The went-legacy line a client prints for [peer], with [reason] when
+  /// the device's name cannot carry a post-quantum key.
+  String wentLegacy(String peer, {String? reason}) =>
+      '$peer has not been upgraded to NoPorts v6 (it has no post-quantum'
+      ' key), so this session uses the encryption earlier releases use;'
+      ' --no-allow-legacy-encryption refuses this'
+      '${reason == null ? '' : '; $reason'}';
+
+  /// The went-legacy lines in [records], at a level shown without -v.
+  List<String> wentLegacyLines(List<LogRecord> records) => [
+    for (final r in records)
+      if (r.level == Level.SHOUT && r.message.contains('has not been upgraded'))
+        r.message,
+  ];
+
   /// Checks that [attempt] fails at once with the words of scenario 14 for
   /// [device] on [daemonAtSign].
   Future<void> stopsAtOnce(
@@ -443,9 +472,7 @@ void main() {
       isA<SshnpError>().having(
         (e) => '$e',
         'says',
-        'Device "$device" on $daemonAtSign has no post-quantum key, so'
-            ' nothing was sent to it; --allow-legacy-encryption allows the'
-            ' session, sending with the encryption earlier releases use',
+        strictRefusal('Device "$device" on $daemonAtSign'),
       ),
     );
     expect(
@@ -523,19 +550,20 @@ void main() {
 
     for (final program in _Client.values) {
       test(
-        '12. With the flag, a v6 client reaches a v5 daemon: ${program.name}',
+        '12. By default, a v6 client reaches a v5 daemon: ${program.name}',
         () async {
           final harness = NoPortsHarness.create();
           final echo = await startEchoServer();
           await harness.startRelay();
           await v5Daemon(harness, echo: echo, refusesSsh: true);
           final alice = await v6Client(harness, flag: true);
+          final records = logsFromStart();
 
           final String type;
           switch (program) {
             case _Client.npt:
               type = 'npt_request';
-              await sessionOpens(alice, echo);
+              await sessionOpens(alice, echo, records: records);
             case _Client.sshnp:
               type = 'ssh_request';
               final sshnp = await sshnpTo(alice);
@@ -551,13 +579,64 @@ void main() {
           expect(requests, hasLength(1));
           legacy(requests.single);
           legacy(sent(harness, client, daemon, 'ping').single);
+          expect(
+            wentLegacyLines(records),
+            contains(wentLegacy('Device "$pump" on $daemon')),
+          );
         },
         timeout: long,
       );
     }
 
-    test('13. With the flag, a v6 client reaches a v5 daemon whose Atsign has a'
-        ' v6 daemon beside it', () async {
+    test('12a. A v6 client says, without "-v", when a send went legacy: once'
+        ' per peer, however many sends go to the peer', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await harness.startRelay();
+      await v5Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+
+      await latencyAsk(alice);
+      await sessionOpens(alice, echo, records: records);
+
+      for (final type in ['ping', 'relay_latency_request', 'npt_request']) {
+        legacy(sent(harness, client, daemon, type).single);
+      }
+      expect(
+        wentLegacyLines(records),
+        unorderedEquals([
+          wentLegacy('Device "$pump" on $daemon'),
+          wentLegacy('Relay $relay'),
+        ]),
+      );
+    }, timeout: long);
+
+    test('12a. A v6 client says, without "-v", when a send went legacy: a send'
+        ' sealed to a post-quantum key prints no such line', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+
+      await latencyAsk(alice);
+      await sessionOpens(alice, echo, records: records);
+
+      for (final type in ['ping', 'relay_latency_request', 'npt_request']) {
+        sealedTo(
+          harness,
+          sent(harness, client, daemon, type).single,
+          daemon,
+          '$pump.sshnp',
+        );
+      }
+      expect(wentLegacyLines(records), isEmpty);
+    }, timeout: long);
+
+    test('13. By default, a v6 client reaches a v5 daemon whose Atsign has a v6'
+        ' daemon beside it', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await harness.startRelay();
@@ -565,11 +644,16 @@ void main() {
       await v6Daemon(harness, echo: echo, device: valve, narrowly: false);
       kidsAt(harness, daemon, 'sshnp');
       final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
 
-      await sessionOpens(alice, echo);
+      await sessionOpens(alice, echo, records: records);
 
       final request = sent(harness, client, daemon, 'npt_request').single;
       legacy(request);
+      expect(
+        wentLegacyLines(records),
+        contains(wentLegacy('Device "$pump" on $daemon')),
+      );
       expect(
         harness.server[daemon].received.where(
           (n) =>
@@ -583,8 +667,8 @@ void main() {
     }, timeout: long);
 
     for (final program in _Client.values) {
-      test('14. Without the flag, a v6 client stops at once on a v5 daemon and'
-          ' says how to reach it: ${program.name}', () async {
+      test('14. A strict v6 client stops at once on a v5 daemon and says how to'
+          ' reach it: ${program.name}', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await harness.startRelay();
@@ -624,9 +708,9 @@ void main() {
     }
 
     for (final program in _Client.values) {
-      test('14. Without the flag, a v6 client stops at once on a v5 daemon and'
-          ' says how to reach it: ${program.name}, with the daemon\'s ping'
-          ' answer on record', () async {
+      test('14. A strict v6 client stops at once on a v5 daemon and says how to'
+          ' reach it: ${program.name}, with the daemon\'s ping answer on'
+          ' record', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await harness.startRelay();
@@ -658,37 +742,73 @@ void main() {
       }, timeout: long);
     }
 
-    test(
-      '14. Without the flag, a v6 client stops at once on a v5 daemon and'
-      ' says how to reach it: sshnp listing devices, which warns instead',
-      () async {
-        final harness = NoPortsHarness.create();
-        final echo = await startEchoServer();
-        await harness.startDaemon(
-          permitOpen: ['127.0.0.1:${echo.port}'],
-          device: pump,
-          makeDeviceInfoVisible: true,
-        );
-        await v6Daemon(harness, echo: echo, device: valve, narrowly: false);
-        kidsAt(harness, daemon, 'sshnp');
-        final alice = await v6Client(harness, flag: false);
-        final records = logsFromStart();
-        final sshnp = await sshnpTo(alice, verbose: true);
+    test('14. A strict v6 client stops at once on a v5 daemon and says how to'
+        ' reach it: sshnp listing devices, which warns instead', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+        device: pump,
+        makeDeviceInfoVisible: true,
+      );
+      await v6Daemon(harness, echo: echo, device: valve, narrowly: false);
+      kidsAt(harness, daemon, 'sshnp');
+      final alice = await v6Client(harness, flag: false);
+      final records = logsFromStart();
+      final sshnp = await sshnpTo(alice, verbose: true);
 
-        await sshnp.sshnpdChannel.pingListedDevice(daemon, pump);
+      await sshnp.sshnpdChannel.pingListedDevice(daemon, pump);
 
-        expect(
-          records.where((r) => r.level == Level.WARNING).map((r) => r.message),
-          contains(
-            'Device "$pump" on $daemon has no post-quantum key, so nothing was'
-            ' sent to it; --allow-legacy-encryption allows the session, sending'
-            ' with the encryption earlier releases use',
+      expect(
+        records.where((r) => r.level == Level.WARNING).map((r) => r.message),
+        contains(strictRefusal('Device "$pump" on $daemon')),
+      );
+      expect(sent(harness, client, daemon, 'ping'), isEmpty);
+    }, timeout: long);
+
+    test('14a. A v6 client says why a device whose name cannot carry a'
+        ' post-quantum key may not answer', () async {
+      const logging = 'logging';
+      const reason =
+          'a v6 daemon named "$logging" cannot have a post-quantum key (a'
+          ' device name may not be "$logging", a label NoPorts keys use), so'
+          ' it answers only when started with --allow-legacy-encryption, or'
+          ' once re-enrolled under another name';
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await v6Daemon(harness, echo: echo, device: logging, narrowly: false);
+      kidsAt(harness, daemon, 'sshnp');
+      expect(
+        harness.server[daemon].recordAt('public:__nskey.$logging.sshnp$daemon'),
+        isNull,
+        reason: '@d publishes no key at "$logging.sshnp"',
+      );
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+
+      await expectLater(
+        nptTo(
+          alice,
+          echo,
+          device: logging,
+          daemonPingTimeout: const Duration(seconds: 3),
+          records: records,
+        ).run(),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            'Daemon feature check timed out; $reason',
           ),
-        );
-        expect(sent(harness, client, daemon, 'ping'), isEmpty);
-      },
-      timeout: long,
-    );
+        ),
+      );
+      legacy(sent(harness, client, daemon, 'ping', device: logging).single);
+      expect(
+        wentLegacyLines(records),
+        contains(wentLegacy('Device "$logging" on $daemon', reason: reason)),
+      );
+    }, timeout: long);
 
     test('A v6 client listing devices pings each listed device sealed to its'
         ' device key, and hears it answer', () async {
@@ -872,11 +992,7 @@ void main() {
       expect(listed.inactiveDevices, {'gate'});
       expect(
         records.map((r) => r.message),
-        contains(
-          'Device "gate" on $daemon has no post-quantum key, so nothing was'
-          ' sent to it; --allow-legacy-encryption allows the session, sending'
-          ' with the encryption earlier releases use',
-        ),
+        contains(strictRefusal('Device "gate" on $daemon')),
         reason:
             'it pings the device on the Atsign it listed, which publishes'
             ' no key for it',
@@ -1101,7 +1217,7 @@ void main() {
     );
 
     test(
-      '17. With the flag, a v6 client reaches a v5 daemon on its own Atsign',
+      '17. By default, a v6 client reaches a v5 daemon on its own Atsign',
       () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
@@ -1109,18 +1225,23 @@ void main() {
         final bob = await v6Client(harness, atSign: daemon, flag: true);
         await v5Daemon(harness, echo: echo, managers: const [daemon]);
         kidsAt(harness, daemon, 'sshnp');
+        final records = logsFromStart();
 
-        await sessionOpens(bob, echo);
+        await sessionOpens(bob, echo, records: records);
 
         for (final type in ['ping', 'npt_request']) {
           legacy(sent(harness, daemon, daemon, type).single);
         }
+        expect(
+          wentLegacyLines(records),
+          contains(wentLegacy('Device "$pump" on $daemon')),
+        );
       },
       timeout: long,
     );
 
-    test('18. Without the flag, a v6 client stops at once on a v5 daemon on its'
-        ' own Atsign', () async {
+    test('18. A strict v6 client stops at once on a v5 daemon on its own'
+        ' Atsign', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await harness.startRelay();
@@ -1734,8 +1855,7 @@ void main() {
       );
     }, timeout: long);
 
-    test('24. Without the flag, a v6 client stops at once on a v5 relay',
-        () async {
+    test('24. A strict v6 client stops at once on a v5 relay', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await harness.startRelay();
@@ -1756,9 +1876,7 @@ void main() {
         isA<SshnpError>().having(
           (e) => '$e',
           'says',
-          'Relay $relay has no post-quantum key, so nothing was sent to it;'
-              ' --allow-legacy-encryption allows the session, sending with the'
-              ' encryption earlier releases use',
+          strictRefusal('Relay $relay'),
         ),
       );
       expect(
@@ -1771,6 +1889,25 @@ void main() {
         isEmpty,
         reason: 'nothing reaches the v5 relay',
       );
+    }, timeout: long);
+
+    test('24a. By default, a v6 client reaches a v5 relay', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await harness.startRelay();
+      await v6Daemon(harness, echo: echo);
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+
+      await sessionOpens(alice, echo, records: records);
+
+      final asks = [
+        for (final n in harness.server[relay].received)
+          if (n.from == client && n.key.contains('request_ports')) n,
+      ];
+      expect(asks, isNotEmpty, reason: 'the client asked the relay for ports');
+      asks.forEach(legacy);
+      expect(wentLegacyLines(records), [wentLegacy('Relay $relay')]);
     }, timeout: long);
 
     test('23. A v6 relay answers in the encryption the request came in: v6,'
@@ -1823,8 +1960,8 @@ void main() {
       sealedTo(harness, answers.single, client, 'sshnp');
     }, timeout: long);
 
-    test('24. Without the flag, a v6 client stops at once on a v5 relay: its'
-        ' discovery ask', () async {
+    test('24. A strict v6 client stops at once on a v5 relay: its discovery'
+        ' ask', () async {
       final harness = NoPortsHarness.create();
       await harness.startRelay();
       final alice = await v6Client(harness, flag: false);
@@ -1836,9 +1973,7 @@ void main() {
           isA<SshnpError>().having(
             (e) => '$e',
             'says',
-            'Relay $relay has no post-quantum key, so nothing was sent to it;'
-                ' --allow-legacy-encryption allows the session, sending with'
-                ' the encryption earlier releases use',
+            strictRefusal('Relay $relay'),
           ),
         ),
       );
@@ -1850,8 +1985,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('24. Without the flag, a v6 client stops at once on a v5 relay: its'
-        ' auth modes message, which warns instead', () async {
+    test('24. A strict v6 client stops at once on a v5 relay: its auth modes'
+        ' message, which warns instead', () async {
       final harness = NoPortsHarness.create();
       await harness.startRelay();
       final alice = await v6Client(harness, flag: false);
@@ -1875,11 +2010,7 @@ void main() {
 
       expect(
         records.where((r) => r.level == Level.WARNING).map((r) => r.message),
-        contains(
-          'Relay $relay has no post-quantum key, so nothing was sent to it;'
-          ' --allow-legacy-encryption allows the session, sending with the'
-          ' encryption earlier releases use',
-        ),
+        contains(strictRefusal('Relay $relay')),
       );
       expect(
         harness.server[relay].received.where((n) => n.from == client),

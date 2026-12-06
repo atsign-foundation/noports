@@ -75,6 +75,31 @@ void main() {
     }
   });
 
+  test(
+      '2a. sshnp and npt allow legacy unless started strict, and no other'
+      ' program does: only sshnp and npt take --no-allow-legacy-encryption,'
+      ' on by default', () async {
+    for (final String program in [...programs.keys, 'npp_client']) {
+      final result = await run(program, ['--help']);
+      final String usage = '${result.stdout}${result.stderr}';
+      final bool client = program == 'sshnp' || program == 'npt';
+      if (client) {
+        expect(usage, contains('--[no-]allow-legacy-encryption'),
+            reason: program);
+      } else if (program != 'sshnpd') {
+        expect(usage, isNot(contains('[no-]allow-legacy-encryption')),
+            reason: program);
+      }
+      expect(
+        usage,
+        client
+            ? contains('On by default; --no-allow-legacy-encryption refuses')
+            : contains('Off by default'),
+        reason: program,
+      );
+    }
+  });
+
   /// Checks that each program given `--kems [list]` exits 1 saying [says].
   Future<void> refuses(String list, List<String> says) async {
     final cases = {
