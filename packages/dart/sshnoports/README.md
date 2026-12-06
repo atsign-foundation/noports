@@ -66,14 +66,14 @@ The daemon machine has to be running sshd even if only listening on localhost on
 --device <iot_device_name> -u -s
 ```
 
-Once that has started up you can run the client code from another machine. The client machine has to be running sshd even if only listening on localhost on an open port.
+Once that has started up you can run the client code from another machine.
 
 ```
 ./sshnp --from <@your_manager_atsign> --to <@your_devices_atsign>  \
---host <atSign of srvd or FQDN/IP of client machine>  --device <iot_device_name> -s <>
+--host <atSign of srvd>  --device <iot_device_name> -s <>
 ```
 
-The --host specifies the atSign of the srvd or the DNS name of the openssh server of the client machine that the remote device can connect to. If everything goes to plan the client
+The --host specifies the atSign of the srvd, the NoPorts relay that both machines connect out to. If everything goes to plan the client
 will complete and tell you how to connect to the remote host for example.
 
 Example command would be:-

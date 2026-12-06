@@ -45,7 +45,7 @@ Requests that don't have sessions (like `ping` and `sshpublickey`) are processed
 
 ### Key Methods
 - `tryAcquireSessionMutex()`: Attempts to acquire mutex for a session-based request
-- `extractSessionId()`: Extracts session ID from different notification formats
+- `extractSessionId()`: Extracts session ID from the JSON payload of an `ssh_request` or `npt_request`
 
 ### Error Handling
 - If the session ID can't be extracted, or isn't a UUID, the request is refused and logged at warning, before the mutex is attempted
@@ -67,16 +67,15 @@ Requests that don't have sessions (like `ping` and `sshpublickey`) are processed
 1. **Load Balancing**: Multiple sshnpd instances can share the load automatically
 2. **Redundancy**: If one instance fails, others can take over new sessions
 3. **No Configuration Changes**: Existing clients work without modification
-4. **Backward Compatibility**: Graceful degradation for older clients
+4. **Mixed Releases**: Instances on earlier releases take the lock every device shares, so one instance still handles each session
 
 ## Testing
 
 Unit tests verify:
-- Session ID extraction from various notification formats
+- Session ID extraction from `ssh_request` and `npt_request` payloads
 - Mutex acquisition success and failure scenarios
 - Graceful handling of malformed notifications
 - Refusal, before the mutex, of a session ID which is missing or isn't a UUID
-- Backward compatibility behavior
 
 ## Usage
 
