@@ -1119,11 +1119,19 @@ void main() {
         fake.firstEnrollment.keys,
       );
       await (await v6Client(firstKeys, publishes: ['sshnp'])).stop();
+      conveyorAskInterval = const Duration(seconds: 1);
+      int asks() =>
+          fake.writes.where((w) => w.endsWith('.__ssenv.sshnp$alice')).length;
       final running = conveyor(
         await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
       );
       await printed(running, waitingFor('sshnp'));
-      expect(await running.stop(), 0);
+      final int before = asks();
+      await until(
+        () => asks() >= before + 2,
+        'the conveyor asking again for the key at "sshnp", inside its wait',
+      );
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
       expect(running.out.lines, isNot(contains(ready)));
     }, timeout: long);
 
