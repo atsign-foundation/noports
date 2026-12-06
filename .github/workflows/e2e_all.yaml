@@ -208,7 +208,8 @@ jobs:
           - daemon_versions: "d:current"
             shard: d-current
           - daemon_versions: "c:c1.2.1"
-            shard: c-c1.2.1
+            shard: released-client-c-c1.2.1
+            released_client: true
           - daemon_versions: "c:current"
             shard: c-current
           - daemon_versions: "d:current"
