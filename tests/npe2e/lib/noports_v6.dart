@@ -65,3 +65,9 @@ bool relayAuthenticatesV6(
 ) =>
     !(runsNoPortsV6(client) || runsNoPortsV6(daemon)) ||
     versionIsAtLeast(relay, firstRelayForV6);
+
+/// Why a pack skips a case that needs a released and a v6 program on one
+/// Atsign.
+const String oneAtsignMovesTogether =
+    'it needs a released and a v6 program on one Atsign, and every program of '
+    'one Atsign moves to v6 together';

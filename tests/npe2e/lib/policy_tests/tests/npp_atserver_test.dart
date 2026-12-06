@@ -27,6 +27,7 @@ List<PolicyTestCase> getNppAtServerTestFactories({
   required final List<NoPortsVersion> clientVersions,
   required final List<NoPortsVersion> daemonVersions,
   required final List<NoPortsVersion> nppAtServerVersions,
+  required final bool v6RunsAsNppAtServer,
 }) {
   final List<PolicyTestCase> testFactories = [];
   final PolicyTestLogger testLogger = PolicyTestLogger(
@@ -43,6 +44,17 @@ List<PolicyTestCase> getNppAtServerTestFactories({
   for (final (NoPortsVersion, NoPortsVersion, NoPortsVersion) permutation
       in permutations) {
     final (clientVersion, daemonVersion, policyVersion) = permutation;
+    if (v6RunsAsNppAtServer &&
+        runsNoPortsV6(daemonVersion) &&
+        !runsNoPortsV6(policyVersion)) {
+      stdout.writeln(
+        'Not run: $nppAtServerTestName (client ${clientVersion.language.name}:'
+        '${clientVersion.version}, daemon ${daemonVersion.language.name}:'
+        '${daemonVersion.version}, policy ${policyVersion.language.name}:'
+        '${policyVersion.version}), since $oneAtsignMovesTogether',
+      );
+      continue;
+    }
     final String tag = getPolicyFlowDeviceName(
       context: context,
       clientVersion: clientVersion,

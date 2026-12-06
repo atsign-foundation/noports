@@ -156,12 +156,6 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
   return cases;
 }
 
-/// Why the narrow-device cases that need a released and a v6 program on one
-/// Atsign are not run.
-const String oneAtsignMovesTogether =
-    'it needs a released and a v6 program on one Atsign, and every program of '
-    'one Atsign moves to v6 together';
-
 void _notRunOnOneAtsign(String scenario, NoPortsVersion daemonVersion) =>
     stdout.writeln(
       'Not run: $scenario (daemon ${daemonVersion.language.name}:'

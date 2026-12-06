@@ -138,6 +138,16 @@ Future<void> _policyTests(
       );
 
   final String narrowDeviceName = getNarrowDeviceName(testRunId);
+  // NOTE: a v6 enrollment of an Atsign has its released programs sent what
+  // they cannot read, so the npp_atserver Atsign gets one only when a v6
+  // program runs as it
+  final bool v6RunsAsNppAtServer =
+      nppAtServerVersions.any(runsNoPortsV6) ||
+      narrowDeviceCasesRunV6EventsReceiver(
+        clientVersions: clientVersions,
+        daemonVersions: daemonVersions,
+        nppVersions: nppVersions,
+      );
   late final Map<String, File> legacyApkamKeys;
   late final File narrowDaemonApkamKeysFile;
   late final File legacyNarrowDaemonApkamKeysFile;
@@ -165,16 +175,6 @@ Future<void> _policyTests(
       (which: 'npp', atsign: params.nppAtsign),
       (which: 'npp_atserver', atsign: params.nppAtServerAtsign),
     ];
-    // NOTE: a v6 enrollment of an Atsign has its released programs sent what
-    // they cannot read, so the npp_atserver Atsign gets one only when a v6
-    // program runs as it
-    final bool v6RunsAsNppAtServer =
-        nppAtServerVersions.any(runsNoPortsV6) ||
-        narrowDeviceCasesRunV6EventsReceiver(
-          clientVersions: clientVersions,
-          daemonVersions: daemonVersions,
-          nppVersions: nppVersions,
-        );
     final List<ApkamAtsign> apkamAtsigns = [
       for (final ApkamAtsign a in legacyAtsigns)
         if (a.atsign != params.nppAtServerAtsign || v6RunsAsNppAtServer) a,
@@ -349,6 +349,7 @@ Future<void> _policyTests(
     clientVersions: clientVersions,
     daemonVersions: daemonVersions,
     nppAtServerVersions: nppAtServerVersions,
+    v6RunsAsNppAtServer: v6RunsAsNppAtServer,
   );
 
   final int nppTestCount = nppTestCaseBatches.fold<int>(
