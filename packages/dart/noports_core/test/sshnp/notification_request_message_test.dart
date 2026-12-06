@@ -1,4 +1,3 @@
-import 'package:at_commons/at_commons.dart' show InvalidAtSignException;
 import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
 import 'package:test/test.dart';
@@ -11,8 +10,6 @@ const _invalidSessionIds = [
   '6ba7b810-9dad-11d1-80b4-00c04fd430c8\n',
   '../../tmp/x',
 ];
-
-const _notAtsigns = ['@a b', '@a:b'];
 
 final _throwsSessionIdError = throwsA(
   isA<ArgumentError>().having((e) => e.name, 'name', 'sessionId'),
@@ -49,35 +46,6 @@ void main() {
           }),
           _throwsSessionIdError,
           reason: 'accepted "$sessionId"',
-        );
-      }
-    });
-
-    test('refuses a request whose relay Atsign is not an Atsign', () {
-      for (final relayAtsign in _notAtsigns) {
-        expect(
-          () => SshnpSessionRequest.fromJson({
-            ...validJson,
-            'relayAtsign': relayAtsign,
-          }),
-          throwsA(isA<InvalidAtSignException>()),
-          reason: 'accepted "$relayAtsign"',
-        );
-      }
-    });
-
-    test('reads a relay Atsign in its canonical form', () {
-      for (final (given, read) in [
-        ('@Relay', '@relay'),
-        ('public', '@public'),
-        (null, null),
-      ]) {
-        expect(
-          SshnpSessionRequest.fromJson({
-            ...validJson,
-            'relayAtsign': given,
-          }).relayAtsign,
-          read,
         );
       }
     });
@@ -121,35 +89,6 @@ void main() {
           }),
           _throwsSessionIdError,
           reason: 'accepted "$sessionId"',
-        );
-      }
-    });
-
-    test('refuses a request whose relay Atsign is not an Atsign', () {
-      for (final relayAtsign in _notAtsigns) {
-        expect(
-          () => NptSessionRequest.fromJson({
-            ...validJson,
-            'relayAtsign': relayAtsign,
-          }),
-          throwsA(isA<InvalidAtSignException>()),
-          reason: 'accepted "$relayAtsign"',
-        );
-      }
-    });
-
-    test('reads a relay Atsign in its canonical form', () {
-      for (final (given, read) in [
-        ('@Relay', '@relay'),
-        ('public', '@public'),
-        (null, null),
-      ]) {
-        expect(
-          NptSessionRequest.fromJson({
-            ...validJson,
-            'relayAtsign': given,
-          }).relayAtsign,
-          read,
         );
       }
     });

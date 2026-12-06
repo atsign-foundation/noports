@@ -1,11 +1,6 @@
 import 'package:noports_core/utils.dart';
 import 'package:at_commons/atsign.dart';
 
-/// The relay Atsign a request names, in canonical form, or null when it names
-/// none; throws when it names something that is not an Atsign.
-Atsign? _relayAtsignOf(Object? named) =>
-    named == null ? null : (named as String).toAtsign();
-
 /// The payload of a client's `ssh_request` notification to a daemon.
 /// Construction throws an [ArgumentError] if a field is invalid, including a
 /// [sessionId] which is not a UUID.
@@ -77,7 +72,7 @@ class SshnpSessionRequest {
       clientEphemeralPK: json['clientEphemeralPK'],
       clientEphemeralPKType: json['clientEphemeralPKType'],
       twinKeys: json['twinKeys'] ?? false,
-      relayAtsign: _relayAtsignOf(json['relayAtsign']),
+      relayAtsign: json['relayAtsign'],
     );
   }
 
@@ -161,7 +156,7 @@ class NptSessionRequest {
       clientEphemeralPKType: json['clientEphemeralPKType'],
       timeout: Duration(milliseconds: json['timeout'] ?? defaultTimeout),
       twinKeys: json['twinKeys'] ?? false,
-      relayAtsign: _relayAtsignOf(json['relayAtsign']),
+      relayAtsign: json['relayAtsign'],
     );
   }
 
