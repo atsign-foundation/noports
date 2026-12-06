@@ -90,7 +90,7 @@ Future<void> main(List<String> args) async {
       publishes: policyServicePostQuantumNamespaces,
     );
   } catch (err) {
-    stderr.writeln(err);
+    if (err is! StartRefusedException) stderr.writeln(err);
     exit(3);
   }
 

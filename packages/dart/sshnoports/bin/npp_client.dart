@@ -63,7 +63,9 @@ Future<void> main(List<String> args) async {
   try {
     atClient = await openNppClient(nppCLIParams);
   } catch (e) {
-    stderr.writeln('Error: ${e is AtException ? e.message : e}');
+    if (e is! StartRefusedException) {
+      stderr.writeln('Error: ${e is AtException ? e.message : e}');
+    }
     exit(1);
   }
 

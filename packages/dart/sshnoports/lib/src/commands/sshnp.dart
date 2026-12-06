@@ -269,6 +269,8 @@ Future<void> main(List<String> args) async {
     } on TimeoutException catch (error) {
       stderr.writeln('\nError : $error');
       exitProgram(exitCode: 1);
+    } on StartRefusedException {
+      exitProgram(exitCode: 1);
     } on SshnpError catch (error, stackTrace) {
       stderr.writeln('\nError : $error');
       if (params?.verbose ?? true) {

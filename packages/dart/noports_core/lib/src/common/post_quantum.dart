@@ -340,7 +340,7 @@ Future<String> _notReplaced(
 Future<Never> _refuse(AtSignLogger logger, String message) async {
   logger.shout(message);
   await waitBeforeRefusing(refusedStartDelay);
-  throw SshnpException(message);
+  throw StartRefusedException(message);
 }
 
 /// The namespace of the post-quantum key a daemon for [device] publishes,

@@ -157,5 +157,28 @@ void main() {
     expect(exited.difference(DateTime.parse(said.group(1)!)),
         greaterThanOrEqualTo(const Duration(seconds: 5)),
         reason: 'it exits five seconds after saying why');
+    expect('This relay did not start'.allMatches(output), hasLength(1),
+        reason: 'it says why once: $output');
+    expect(output, isNot(contains('Stack Trace')));
+  });
+
+  test(
+      'a client whose post-quantum start-up fails says why once, with no'
+      ' stack trace, and exits', () async {
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      [
+        path.join('test', 'npt_refused_start.dart'),
+        ...['-f', '@client', '-t', '@daemon', '-d', 'pump', '-p', '22'],
+        ...['-r', '@relay', '--root-server', 'localhost:1'],
+      ],
+      environment: {'HOME': home.path},
+    ).timeout(const Duration(minutes: 2));
+    final String output = '${result.stdout}${result.stderr}';
+
+    expect(result.exitCode, 1, reason: output);
+    expect('This client did not start'.allMatches(output), hasLength(1),
+        reason: 'it says why once: $output');
+    expect(output, isNot(contains('Stack Trace')));
   });
 }

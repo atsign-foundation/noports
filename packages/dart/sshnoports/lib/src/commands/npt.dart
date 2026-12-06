@@ -635,6 +635,8 @@ Future<void> main(List<String> args) async {
     } on FormatException catch (error) {
       printUsage(error: error);
       exitProgram(exitCode: 1);
+    } on StartRefusedException {
+      exitProgram(exitCode: 1);
     } on SshnpException catch (error, stackTrace) {
       stderr.writeln('\nError : $error');
       if (verbose) {

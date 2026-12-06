@@ -144,8 +144,10 @@ Future<void> main(
     await relay.init();
     await relay.run();
   }, (Object error, StackTrace stackTrace) async {
-    stderr.writeln('Error: ${error.toString()}');
-    stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    if (error is! StartRefusedException) {
+      stderr.writeln('Error: ${error.toString()}');
+      stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    }
     await stderr.flush().timeout(Duration(milliseconds: 100));
     exitProgram(exitCode: 1);
   });

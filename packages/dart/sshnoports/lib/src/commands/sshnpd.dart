@@ -67,8 +67,10 @@ Future<void> main(List<String> args) async {
       await sshnpd.run();
     },
     (Object error, StackTrace stackTrace) async {
-      stderr.writeln('Error: ${error.toString()}');
-      stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+      if (error is! StartRefusedException) {
+        stderr.writeln('Error: ${error.toString()}');
+        stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+      }
       await stderr.flush().timeout(Duration(milliseconds: 100));
       exit(1);
     },
