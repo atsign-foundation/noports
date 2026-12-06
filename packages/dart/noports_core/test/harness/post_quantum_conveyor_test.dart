@@ -39,8 +39,8 @@ String waitingFor(String namespace) =>
     ' ran v6';
 
 String answering(String enrollmentId, String namespace) =>
-    'Answering enrollment $enrollmentId: sending it the private half of'
-    ' $alice\'s key at "$namespace"';
+    'Enrollment $enrollmentId asked for the private half of $alice\'s key at'
+    ' "$namespace"';
 
 /// Keeps everything written to it.
 class _Written implements Stdout {
@@ -440,6 +440,74 @@ void main() {
     expect(unhandled(), isEmpty);
   }, timeout: long);
 
+  test('45. The conveyor asks for a key it does not hold, and says what it is'
+      ' waiting for: asking again only every interval, not when another key'
+      ' arrives', () async {
+    conveyorAskInterval = const Duration(minutes: 5);
+    final holderKeys = InMemoryAtKeysIo.holding(
+      alice,
+      fake.firstEnrollment.keys,
+    );
+    await (await v6Client(holderKeys, publishes: ['sshnp'])).stop();
+    final relayKeys = InMemoryAtKeysIo.holding(
+      alice,
+      enrolled('relays', {'sshrvd': 'rw'}).keys,
+    );
+    await (await v6Client(
+      relayKeys,
+      namespace: 'sshrvd',
+      publishes: ['sshrvd'],
+    )).stop();
+    final int conveyorFrom = harness.server.connections.length;
+    int conveyorTo = -1;
+    int asksAtSshrvd() => [
+      for (final c in harness.server.connections.sublist(
+        conveyorFrom,
+        conveyorTo < 0 ? null : conveyorTo,
+      ))
+        for (final command in c.commands)
+          if (command.startsWith('update:') &&
+              command.contains('.__ssenv.sshrvd$alice'))
+            command,
+    ].length;
+
+    final file = await keyfileOf(
+      enrolled('conveyor', {'*': 'rw', '__manage': 'rw'}),
+    );
+    final running = conveyor(file);
+    await printed(running, waitingFor('sshrvd'));
+    await until(() => asksAtSshrvd() > 0, 'the conveyor asking at "sshrvd"');
+    var asked = asksAtSshrvd();
+    await until(() {
+      final now = asksAtSshrvd();
+      final settled = now == asked;
+      asked = now;
+      return settled;
+    }, 'its first asks settling');
+    await Future.delayed(const Duration(seconds: 2));
+    asked = asksAtSshrvd();
+
+    conveyorTo = harness.server.connections.length;
+    await v6Client(holderKeys, publishes: ['sshnp']);
+    await until(
+      () async => privatesFor(
+        await FileAtKeysIo(filePath: (_) => file).read(alice),
+        'sshnp',
+      ).isNotEmpty,
+      'the key at "sshnp" arriving from the enrollment that holds it',
+    );
+    await Future.delayed(const Duration(seconds: 3));
+
+    expect(
+      asksAtSshrvd(),
+      asked,
+      reason:
+          'the key at "sshnp" arriving does not make it ask again at'
+          ' "sshrvd"',
+    );
+    expect(await running.stop(), 0);
+  }, timeout: long);
+
   test('46. A keyfile\'s first v6 session opens while the conveyor'
       ' runs', () async {
     final echo = await startEchoServer();
@@ -677,7 +745,10 @@ void main() {
     expect(filed, isNotNull, reason: 'an enrollment request arrived');
     expect(requested, isNot(0), reason: 'the request was never approved');
     expect(filed!.status, 'denied', reason: 'only the test decided it');
-    expect(running.out.lines.where((l) => l.startsWith('Answering')), isEmpty);
+    expect(
+      running.out.lines.where((l) => l.startsWith('Enrollment ')),
+      isEmpty,
+    );
 
     expect(await running.stop(), 0);
   }, timeout: long);
@@ -821,7 +892,10 @@ void main() {
           'that policy declined, so nothing was sent within at_client\'s'
           ' two-second answer jitter',
     );
-    expect(running.out.lines.where((l) => l.startsWith('Answering')), isEmpty);
+    expect(
+      running.out.lines.where((l) => l.startsWith('Enrollment ')),
+      isEmpty,
+    );
 
     answer = true;
     await (other as AtClientImpl).pqBootstrap!.sharing
@@ -831,6 +905,39 @@ void main() {
       'the conveyor answering once that policy answers',
     );
     await printed(running, answering(other.enrollmentId!, 'sshrvd'));
+    expect(await running.stop(), 0);
+  }, timeout: long);
+
+  test('the conveyor says nothing of a request for a secret that is not a'
+      ' namespace key', () async {
+    final running = conveyor(await keyfileOf(fake.firstEnrollment));
+    await printed(running, ready);
+    final conveyorSharing = conveyorClient().pqBootstrap!.sharing;
+    await conveyorSharing.secretStore.putSecret(
+      Secret(namespace: 'sshrvd', name: 'app.token', value: 'pushed'),
+    );
+    final otherKeys = InMemoryAtKeysIo.holding(
+      alice,
+      enrolled('relays', {'sshrvd': 'rw'}).keys,
+    );
+    final other = await v6Client(otherKeys, namespace: 'sshrvd', publishes: []);
+    await printed(running, answering(other.enrollmentId!, 'sshrvd'));
+    Iterable<String> linesNamingIt() =>
+        running.out.lines.where((l) => l.contains(other.enrollmentId!));
+    final int linesBefore = linesNamingIt().length;
+
+    final arrived = conveyorSharing.receivedEnvelopes.firstWhere(
+      (e) =>
+          e.fromEnrollmentId == other.enrollmentId &&
+          e.payload['kind'] == 'request' &&
+          (e.payload['want'] as List?)?.contains('app.token') == true,
+    );
+    await (other as AtClientImpl).pqBootstrap!.sharing
+        .requestSecretsFromNamespace('sshrvd', names: ['app.token']);
+    await arrived.timeout(const Duration(seconds: 20));
+    await Future.delayed(const Duration(seconds: 3));
+
+    expect(linesNamingIt(), hasLength(linesBefore));
     expect(await running.stop(), 0);
   }, timeout: long);
 
@@ -1224,6 +1331,90 @@ void main() {
         isEmpty,
         reason: 'it asks for no key once interrupted',
       );
+    }, timeout: long);
+
+    test('50. The conveyor stops when interrupted: while it waits minutes to'
+        ' ask again for a key', () async {
+      final firstKeys = InMemoryAtKeysIo.holding(
+        alice,
+        fake.firstEnrollment.keys,
+      );
+      await (await v6Client(firstKeys, publishes: ['sshnp'])).stop();
+      conveyorAskInterval = const Duration(minutes: 5);
+      int asks() =>
+          fake.writes.where((w) => w.endsWith('.__ssenv.sshnp$alice')).length;
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+      );
+      await printed(running, waitingFor('sshnp'));
+      await until(() => asks() >= 1, 'the conveyor asking for the key');
+      await Future.delayed(const Duration(seconds: 1));
+
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, isNot(contains(ready)));
+    }, timeout: long);
+
+    test('50. The conveyor stops when interrupted: while its ask for a key'
+        ' goes unanswered by its atServer', () async {
+      final firstKeys = InMemoryAtKeysIo.holding(
+        alice,
+        fake.firstEnrollment.keys,
+      );
+      await (await v6Client(firstKeys, publishes: ['sshnp'])).stop();
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      bool held = false;
+      fake.holdCommand = (command) {
+        if (!command.startsWith('update:') ||
+            !command.contains('.__ssenv.sshnp@')) {
+          return null;
+        }
+        held = true;
+        return release.future;
+      };
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+      );
+      await until(() => held, 'the conveyor asking for a key, held');
+
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+    }, timeout: long);
+
+    test('50. The conveyor stops when interrupted: while its atServer does'
+        ' not answer its check for a key', () async {
+      final firstKeys = InMemoryAtKeysIo.holding(
+        alice,
+        fake.firstEnrollment.keys,
+      );
+      await (await v6Client(firstKeys, publishes: ['sshnp'])).stop();
+      conveyorAskInterval = const Duration(seconds: 1);
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+      );
+      await printed(running, waitingFor('sshnp'));
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      bool held = false;
+      fake.holdCommand = (command) {
+        if (command != 'llookup:all:public:__nskey.sshnp$alice') return null;
+        held = true;
+        return release.future;
+      };
+      final client = conveyorClient();
+      (CryptoConfig.forClient(client).keyRing as dynamic).forgetRemote(
+        alice,
+        'sshnp',
+      );
+      await client.getLocalSecondary()!.keyStore!.remove(
+        'public:__nskey.sshnp$alice',
+      );
+      await until(() => held, 'the conveyor checking for the key, held');
+
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
     }, timeout: long);
 
     test('50. The conveyor stops when interrupted: while it waits for a'

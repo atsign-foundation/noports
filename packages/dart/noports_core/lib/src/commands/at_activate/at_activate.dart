@@ -303,10 +303,7 @@ Future<int> _conveyor(
     final DateTime startedAt = DateTime.now().toUtc();
     final Future<AtClient> opening = open(posture, waitForPqStartup: false);
     final AtClient? opened = await unlessStopped(opening);
-    if (opened == null) {
-      unawaited(opening.then((late) => late.stop(), onError: (_) {}));
-      return 0;
-    }
+    if (opened == null) return 0;
     final AtClient client = opened;
     try {
       if (client is! AtClientImpl || client.pqBootstrap == null) {
@@ -332,8 +329,8 @@ Future<int> _conveyor(
             );
         if (asked.isNotEmpty) {
           out.writeln(
-            'Answering enrollment ${request.fromEnrollmentId}: sending it the'
-            ' private half of $atSign\'s key at "${request.appNamespace}"',
+            'Enrollment ${request.fromEnrollmentId} asked for the private half'
+            ' of $atSign\'s key at "${request.appNamespace}"',
           );
         }
         return true;
@@ -378,7 +375,8 @@ Future<int> _conveyor(
           );
         }
       }
-      if (stopped.isCompleted || !await _untilHeld(client, waiting, stopped)) {
+      if (stopped.isCompleted ||
+          !await _untilHeld(client, waiting, stopped, unlessStopped)) {
         return 0;
       }
 
@@ -432,7 +430,7 @@ bool _readsAndWrites(
   String atSign,
 ) {
   final access = grantCovering(grants, 'conveyor.$namespace$atSign')?.access;
-  return access != null && access.contains('r') && access.contains('w');
+  return access != null && access.contains('w');
 }
 
 /// Whether the key [atSign] publishes at [namespace] was minted at or after
@@ -452,11 +450,13 @@ Future<bool> _publishedSince(
 
 /// Waits until [client]'s keyfile holds the private half of the key at each
 /// of [waiting], asking the Atsign's other enrollments for it now and every
-/// [conveyorAskInterval]; false when [stopped] completes first.
+/// [conveyorAskInterval]; false when [stopped] completes first, each wait
+/// raced against it by [unlessStopped].
 Future<bool> _untilHeld(
   AtClientImpl client,
   Set<String> waiting,
   Completer<void> stopped,
+  Future<T?> Function<T>(Future<T> work) unlessStopped,
 ) async {
   final bootstrap = client.pqBootstrap!;
   var wake = Completer<void>();
@@ -472,9 +472,11 @@ Future<bool> _untilHeld(
         for (final namespace in waiting) {
           if (stopped.isCompleted) return false;
           try {
-            await bootstrap.sharing.requestSecretsFromNamespace(
-              namespace,
-              namePrefix: _nskeySecretPrefix,
+            await unlessStopped(
+              bootstrap.sharing.requestSecretsFromNamespace(
+                namespace,
+                namePrefix: _nskeySecretPrefix,
+              ),
             );
           } catch (e) {
             stderr.writeln(
@@ -489,12 +491,11 @@ Future<bool> _untilHeld(
       final timer = Timer(askAt.difference(DateTime.now()), wakeUp);
       await Future.any([wake.future, stopped.future]);
       timer.cancel();
-      if (stopped.isCompleted) return false;
       wake = Completer<void>();
       for (final namespace in [...waiting]) {
-        if ((await client.ensureReachable(namespace)).holdsPrivate) {
-          waiting.remove(namespace);
-        }
+        final result = await unlessStopped(client.ensureReachable(namespace));
+        if (result == null) return false;
+        if (result.holdsPrivate) waiting.remove(namespace);
       }
     }
     return true;
