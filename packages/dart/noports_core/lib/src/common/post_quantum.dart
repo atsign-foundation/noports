@@ -280,6 +280,14 @@ Future<Never> _refuse(AtSignLogger logger, String message) async {
 /// which every client send to that daemon is sealed to.
 String deviceKeyNamespace(String device) => '$device.${DefaultArgs.namespace}';
 
+/// The metadata of a client's send to a daemon device, living [ttl]
+/// milliseconds when given: not namespace-aware, so at_client sends it under
+/// the key's own `<device>.sshnp` name whatever the client's preference
+/// namespace is.
+Metadata deviceSendMetadata({int? ttl}) => Metadata()
+  ..namespaceAware = false
+  ..ttl = ttl;
+
 /// What a user is told when [failure] stopped a send from [atClient] to
 /// [peer] ("device "pump" on @d", "relay @r"), or null when [failure] is not
 /// one about [peer]'s post-quantum keys.

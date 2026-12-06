@@ -102,10 +102,10 @@ void main() {
           params: mockParams,
         );
 
-        /// Expect that the namespace is set in the preferences
-        verify(() => mockAtClient.getPreferences()).called(1);
+        /// Expect that the preferences are left as they are
+        verifyNever(() => mockAtClient.getPreferences());
         verify(() => mockParams.device).called(1);
-        verify(() => mockAtClient.setPreferences(any())).called(1);
+        verifyNever(() => mockAtClient.setPreferences(any()));
 
         /// Expect that the logger is configured correctly
         expect(sshnpCore.logger.logger.level, Level.SHOUT);
@@ -121,10 +121,10 @@ void main() {
           params: mockParams,
         );
 
-        /// Expect that the namespace is set in the preferences
-        verify(() => mockAtClient.getPreferences()).called(1);
+        /// Expect that the preferences are left as they are
+        verifyNever(() => mockAtClient.getPreferences());
         verify(() => mockParams.device).called(1);
-        verify(() => mockAtClient.setPreferences(any())).called(1);
+        verifyNever(() => mockAtClient.setPreferences(any()));
 
         /// Expect that the logger is configured correctly
         expect(sshnpCore.logger.logger.level, Level.INFO);

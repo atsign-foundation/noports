@@ -9,7 +9,7 @@ import 'package:noports_core/src/common/mixins/async_initialization.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show daemonSendRouting, whyNotSent;
+    show daemonSendRouting, deviceSendMetadata, whyNotSent;
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show signAndWrapRequest;
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
@@ -117,7 +117,7 @@ abstract class SshnpCore
         ..namespace = namespace
         ..sharedBy = params.clientAtSign
         ..sharedWith = params.sshnpdAtSign
-        ..metadata = (Metadata()..ttl = 10000),
+        ..metadata = deviceSendMetadata(ttl: 10000),
       notifyPayload,
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
@@ -161,12 +161,6 @@ abstract class SshnpCore
       namespace = '${params.device}.${DefaultArgs.namespace}',
       localPort = params.localPort {
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 
   @override

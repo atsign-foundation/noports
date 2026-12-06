@@ -127,12 +127,6 @@ abstract class NptBase implements Npt {
       namespace = '${params.device}.${DefaultArgs.namespace}' {
     AtSignLogger.defaultLoggingHandler = _slh;
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 }
 
@@ -376,7 +370,7 @@ class _NptImpl extends NptBase
         ..namespace = namespace
         ..sharedBy = params.clientAtSign
         ..sharedWith = params.sshnpdAtSign
-        ..metadata = (Metadata()..ttl = 10000),
+        ..metadata = deviceSendMetadata(ttl: 10000),
       notifyPayload,
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,

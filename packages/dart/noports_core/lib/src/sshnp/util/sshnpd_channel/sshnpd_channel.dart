@@ -356,7 +356,7 @@ abstract class SshnpdChannel
       ..namespace = deviceKeyNamespace(params.device)
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
-      ..metadata = (Metadata()..ttl = 10000);
+      ..metadata = deviceSendMetadata(ttl: 10000);
     final routing = await daemonSendRouting(
       atClient,
       daemonAtSign: params.sshnpdAtSign,
@@ -541,10 +541,9 @@ abstract class SshnpdChannel
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
       ..namespace = deviceKeyNamespace(params.device)
-      ..metadata = (Metadata()
+      ..metadata = (deviceSendMetadata()
         ..isPublic = false
-        ..isEncrypted = true
-        ..namespaceAware = true);
+        ..isEncrypted = true);
 
     final routing = await daemonSendRouting(
       atClient,

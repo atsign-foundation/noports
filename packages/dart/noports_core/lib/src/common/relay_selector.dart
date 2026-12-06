@@ -12,6 +12,7 @@ import 'package:noports_core/src/common/post_quantum.dart'
     show
         daemonSendRouting,
         deviceKeyNamespace,
+        deviceSendMetadata,
         relayPeer,
         relaySendRouting,
         whyNotSent;
@@ -372,7 +373,8 @@ class RelaySelector with AtClientBindings {
           ..key = 'relay_latency_request'
           ..namespace = deviceKeyNamespace(device)
           ..sharedBy = clientAtSign
-          ..sharedWith = sshnpdAtSign,
+          ..sharedWith = sshnpdAtSign
+          ..metadata = deviceSendMetadata(),
         jsonEncode(rvServers),
         checkForFinalDeliveryStatus: false,
         waitForFinalDeliveryStatus: false,
