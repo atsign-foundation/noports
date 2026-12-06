@@ -378,7 +378,9 @@ Future<int> _conveyor(
           );
         }
       }
-      if (!await _untilHeld(client, waiting, stopped)) return 0;
+      if (stopped.isCompleted || !await _untilHeld(client, waiting, stopped)) {
+        return 0;
+      }
 
       out.writeln(
         'Ready: other keyfiles of $atSign can now start NoPorts v6; keep this'

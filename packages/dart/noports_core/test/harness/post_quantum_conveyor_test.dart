@@ -1143,6 +1143,45 @@ void main() {
   });
 
   group('50. The conveyor stops when interrupted', () {
+    test('50. The conveyor stops when interrupted: as it finds it holds'
+        ' every key', () async {
+      final file = await keyfileOf(fake.firstEnrollment);
+      final first = conveyor(file);
+      await printed(first, ready);
+      expect(await first.stop(), 0);
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final String holdsSshnp =
+          'This keyfile holds the private half of $alice\'s post-quantum key'
+          ' at "sshnp"';
+      late final _Conveyor again;
+      int lookups = 0;
+      bool held = false;
+      fake.holdCommand = (command) {
+        if (command != 'llookup:all:public:__nskey.sshrvd$alice' ||
+            !again.out.lines.contains(holdsSshnp) ||
+            ++lookups < 2) {
+          return null;
+        }
+        held = true;
+        return release.future;
+      };
+      again = conveyor(file);
+      await until(
+        () => held,
+        'the conveyor looking up when its key at "sshrvd" was published',
+      );
+      final Future<int> stopping = again.stop(
+        limit: const Duration(seconds: 5),
+      );
+      await Future.delayed(const Duration(milliseconds: 200));
+      release.complete();
+      expect(await stopping, 0);
+      expect(again.out.lines, isNot(contains(ready)));
+    }, timeout: long);
+
     test('50. The conveyor stops when interrupted: while it waits for a'
         ' key', () async {
       final firstKeys = InMemoryAtKeysIo.holding(
