@@ -1182,6 +1182,50 @@ void main() {
       expect(again.out.lines, isNot(contains(ready)));
     }, timeout: long);
 
+    test('50. The conveyor stops when interrupted: while it asks for a key,'
+        ' asking for no other after the interrupt', () async {
+      final firstKeys = InMemoryAtKeysIo.holding(
+        alice,
+        fake.firstEnrollment.keys,
+      );
+      await (await v6Client(firstKeys, publishes: ['sshnp', 'sshrvd'])).stop();
+      conveyorAskInterval = const Duration(seconds: 1);
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      bool held = false;
+      final List<String> asks = [];
+      fake.holdCommand = (command) {
+        if (!command.startsWith('update:') ||
+            !RegExp(r'\.__ssenv\.(sshnp|sshrvd)@').hasMatch(command)) {
+          return null;
+        }
+        asks.add(command);
+        if (held) return null;
+        held = true;
+        return release.future;
+      };
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+      );
+      await until(() => held, 'the conveyor asking for a key, held');
+      final Future<int> stopping = running.stop(
+        limit: const Duration(seconds: 5),
+      );
+      await Future.delayed(const Duration(milliseconds: 200));
+      final int atStop = asks.length;
+      release.complete();
+
+      expect(await stopping, 0);
+      await Future.delayed(const Duration(seconds: 2));
+      expect(
+        asks.skip(atStop),
+        isEmpty,
+        reason: 'it asks for no key once interrupted',
+      );
+    }, timeout: long);
+
     test('50. The conveyor stops when interrupted: while it waits for a'
         ' key', () async {
       final firstKeys = InMemoryAtKeysIo.holding(

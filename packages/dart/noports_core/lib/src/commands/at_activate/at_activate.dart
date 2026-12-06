@@ -470,6 +470,7 @@ Future<bool> _untilHeld(
     while (waiting.isNotEmpty) {
       if (!DateTime.now().isBefore(askAt)) {
         for (final namespace in waiting) {
+          if (stopped.isCompleted) return false;
           try {
             await bootstrap.sharing.requestSecretsFromNamespace(
               namespace,
