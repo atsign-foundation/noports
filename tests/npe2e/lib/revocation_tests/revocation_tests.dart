@@ -264,6 +264,7 @@ Future<bool> _revocationTests(
   await clientEnrollment('kp_relay', current);
   await clientEnrollment('v6', current);
   await clientEnrollment('v5', releasedVersion);
+  await clientEnrollment('rf', releasedVersion);
 
   final List<DockerImage> images = await imagesFuture;
   final List<String> addHostArgs = hostGatewayAddHostArgs();
@@ -427,6 +428,28 @@ Future<bool> _revocationTests(
       keys: enrollments['v6']!.keysFile,
       says: wentLegacyWords,
     ),
+  ));
+  results.add((
+    '12b. A v6 client whose keyfile a v6 program has already replaced still'
+        ' reaches a v5 daemon: npt, ${releasedVersion.version} daemon started'
+        ' with --require-enrollment-signature',
+    await _sessionCarriesData(
+          context,
+          tag: 's12b_replace',
+          npt: context.npt,
+          nptArgs: const [],
+          deviceName: daemons['v5']!.deviceName,
+          keys: enrollments['rf']!.keysFile,
+        ) &&
+        await _sessionCarriesData(
+          context,
+          tag: 's12b',
+          npt: context.npt,
+          nptArgs: const [],
+          deviceName: daemons['v5']!.deviceName,
+          keys: enrollments['rf']!.keysFile,
+          says: wentLegacyWords,
+        ),
   ));
   results.add((
     '34. A ${releasedVersion.version} npt opens a session to a v6 daemon'

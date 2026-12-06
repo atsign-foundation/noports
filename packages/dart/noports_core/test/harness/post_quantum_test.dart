@@ -191,7 +191,7 @@ void main() {
 
   group('Options', () {
     test(
-      '1. A program started without the flag sends only post-quantum',
+      '1. A program that does not allow legacy sends only post-quantum',
       () async {
         final harness = newHarness();
         final sender = await started(harness, client, PostQuantumOptions());
@@ -222,7 +222,7 @@ void main() {
       timeout: long,
     );
 
-    test('2. A program started with the flag sends legacy to a peer with no'
+    test('2. A program that allows legacy sends legacy to a peer with no'
         ' post-quantum key', () async {
       final harness = newHarness();
       final sender = await started(

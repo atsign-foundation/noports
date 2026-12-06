@@ -54,6 +54,10 @@ any enrollment is revoked:
 - **33.** A v6 npt started by default opens a session to a released daemon
   started with `--require-enrollment-signature`, and says the daemon
   `has not been upgraded to NoPorts v6`.
+- **12b.** A v6 npt opens a session by default on a keyfile enrolled at the
+  legacy posture, which that first run replaces, then again on the replaced
+  keyfile, to a released daemon started with `--require-enrollment-signature`,
+  saying the daemon `has not been upgraded to NoPorts v6`.
 - **34.** A released npt opens a session to a v6 daemon with the flag.
 - **35.** A v6 npt started with `--no-allow-legacy-encryption` stops within
   15 seconds on a released daemon, and says that the device
