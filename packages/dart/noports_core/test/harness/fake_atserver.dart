@@ -327,6 +327,18 @@ class FakeEnrollment {
   DateTime? revokedAt;
   DateTime? predecessorSettledAt;
 
+  /// Whether a connection authenticated as this enrollment has written a
+  /// namespace-key advertisement.
+  bool wroteAdvertisement = false;
+
+  /// Whether this enrollment may have held a namespace private: its record
+  /// has carried a key package, or it has written an advertisement.
+  bool get keyHolder =>
+      wroteAdvertisement || (metadata?.containsKey('keyPackage') ?? false);
+
+  /// Whether this enrollment was a [keyHolder] when it was revoked.
+  bool revokedAsKeyHolder = false;
+
   /// The private half, held only for an enrollment this fake minted.
   final RsaKeyPair? _apkamKeyPair;
 
@@ -379,6 +391,7 @@ class FakeEnrollment {
   void revoke() {
     status = 'revoked';
     revokedAt = DateTime.now().toUtc();
+    revokedAsKeyHolder = keyHolder;
     final approved = RegExp('(^|[.:])${RegExp.escape(id)}\\.a\\.__e@');
     final store = atSign._keyStore;
     for (final key in store.keys.where(approved.hasMatch).toList()) {
@@ -769,6 +782,9 @@ class FakeConnection {
     if (existing != null && existing.metadata['immutable'] == true) {
       throw _VerbError('AT0032', 'Immutable records may not be updated');
     }
+    if (key.startsWith('public:__nskey.')) {
+      enrollment?.wroteAdvertisement = true;
+    }
     final metadata = _mergeMetadata(params, existing?.metadata);
     final record = FakeRecord(params['value']!, metadata);
     atSign._store(key, record);
@@ -1083,11 +1099,14 @@ class FakeConnection {
         _requireNamespaceAccess(namespace, 'infons');
         final revoked = [
           for (final e in atSign.enrollments.values)
-            if (e.revokedAt != null && _accessFor(e, namespace) != null)
-              e.revokedAt!,
-        ]..sort();
-        return _data(jsonEncode(
-            {'lastRevokedAt': revoked.lastOrNull?.toIso8601String()}));
+            if (e.revokedAt != null && _accessFor(e, namespace) != null) e,
+        ]..sort((a, b) => a.revokedAt!.compareTo(b.revokedAt!));
+        final holders = revoked.where((e) => e.revokedAsKeyHolder);
+        return _data(jsonEncode({
+          'lastRevokedAt': revoked.lastOrNull?.revokedAt!.toIso8601String(),
+          'lastKeyHolderRevokedAt':
+              holders.lastOrNull?.revokedAt!.toIso8601String(),
+        }));
       case 'link':
         return _enrollLink(body);
       case 'approve':
