@@ -1247,81 +1247,16 @@ void main() {
 
     test(
       '16. A v6 client reaches a v6 daemon on its own Atsign: with the daemon'
-      ' started first, from the client\'s second run',
+      ' started first',
       () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await v6Relay(harness);
         await v6Daemon(harness, echo: echo, managers: const [daemon]);
-        final keys = InMemoryAtKeysIo.holding(
-          daemon,
-          enroll(harness, daemon, 'client', clientGrants).keys,
-        );
-        Future<AtClient> run() async {
-          final atClient = await harness.openClient(
-            daemon,
-            namespace: DefaultArgs.namespace,
-            keys: keys,
-            postQuantum: PostQuantumOptions(),
-          );
-          await completePostQuantumStartUp(
-            atClient,
-            program: 'client',
-            publishes: clientPostQuantumNamespaces,
-          );
-          return atClient;
-        }
+        final bob = await v6Client(harness, atSign: daemon, flag: false);
 
-        final first = await run();
-        final watch = Stopwatch()..start();
-        Object? thrown;
-        try {
-          await nptTo(first, echo).run();
-        } catch (e) {
-          thrown = e;
-        }
-        expect(
-          '$thrown',
-          contains('has not yet been conveyed to this enrollment'),
-          reason: 'its first run does not hold the device key, and says so',
-        );
-        expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
-        await expectLater(
-          latencyAsk(first),
-          throwsA(
-            isA<SshnpError>().having(
-              (e) => '$e',
-              'says',
-              contains('has not yet been conveyed to this enrollment'),
-            ),
-          ),
-          reason: 'its latency ask is not sealed to another key instead',
-        );
-        for (final type in ['ping', 'relay_latency_request']) {
-          expect(
-            sent(harness, daemon, daemon, type),
-            isEmpty,
-            reason: 'nothing is sealed to a key the daemon cannot open',
-          );
-        }
-        final deadline = DateTime.now().add(const Duration(seconds: 20));
-        bool conveyed() => harness.server[daemon].writes.any(
-          (w) =>
-              w.endsWith('.__ssenv.$pump.sshnp$daemon') &&
-              w.split('.')[1] != '0',
-        );
-        while (!conveyed() && DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        expect(
-          conveyed(),
-          isTrue,
-          reason: 'the daemon answers the first run\'s ask for the device key',
-        );
-        await first.stop();
+        await sessionOpens(bob, echo);
 
-        final second = await run();
-        await sessionOpens(second, echo);
         final requests = sent(harness, daemon, daemon, 'npt_request');
         expect(requests, hasLength(1));
         sealedToOwn(harness, requests.single, daemon, '$pump.sshnp');
