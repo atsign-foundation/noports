@@ -1093,7 +1093,8 @@ void main() {
       '$bob publishes a post-quantum key at "sshnp" whose private half this'
           ' daemon\'s keyfile does not hold, so this daemon cannot open what'
           ' peers seal there until a program on a keyfile of $bob that holds'
-          ' the key has run; see the v6 upgrade guide',
+          ' the key has run; running "at_activate conveyor" on such a keyfile'
+          ' is one way; see the v6 upgrade guide',
     ]);
     expect(sshnpd.initialized, isTrue, reason: 'it starts');
   }, timeout: long);

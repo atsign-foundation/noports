@@ -242,7 +242,8 @@ Future<void> completePostQuantumStartUp(
         '$atSign publishes a post-quantum key at "$namespace" whose private'
         ' half this $program\'s keyfile does not hold, so this $program'
         ' cannot open what peers seal there until a program on a keyfile of'
-        ' $atSign that holds the key has run; see the v6 upgrade guide',
+        ' $atSign that holds the key has run; running "at_activate conveyor"'
+        ' on such a keyfile is one way; see the v6 upgrade guide',
       );
     }
   }
