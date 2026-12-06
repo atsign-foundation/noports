@@ -78,7 +78,7 @@ dart run tests/npe2e/bin/relay_tests.dart \
     --base-directory "npe2e_relay_tests" \
     --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
     --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-    --self-relay-versions "d:v5.10.0,d:v5.14.13,d:current" \
+    --self-relay-versions "d:v5.10.0,d:v5.20.0,d:current" \
     --batch-size 5
 ```
 
