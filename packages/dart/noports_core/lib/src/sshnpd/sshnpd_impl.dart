@@ -23,8 +23,6 @@ import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/srv/srv.dart';
 import 'package:noports_core/src/srv/srv_impl.dart' show SrvImplExec;
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
-import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
-    show SshnpError;
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/npa.dart';
