@@ -451,6 +451,10 @@ class SshnpdImpl
 
     await _shareUsername();
 
+    logger.info(
+      'Not using --ssh-client ${sshClient.name}: sshnpd opens no ssh'
+      ' connection of its own',
+    );
     logger.info('Starting heartbeat');
     startHeartbeats();
 
@@ -1254,7 +1258,7 @@ class SshnpdImpl
     String? clientSigningKey,
   }) async {
     logger.info(
-      'Setting up ports for tunnel session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: ${req.sessionId}',
+      'Setting up ports for tunnel session from: $requestingAtsign session: ${req.sessionId}',
     );
 
     RelayAuthenticator? relayAuthenticator;
@@ -1576,7 +1580,7 @@ class SshnpdImpl
     req.clientEphemeralPKType;
 
     logger.info(
-      'Setting up ports for direct ssh session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: ${req.sessionId}',
+      'Setting up ports for direct ssh session from: $requestingAtsign session: ${req.sessionId}',
     );
 
     authenticateToRvd ??= false;

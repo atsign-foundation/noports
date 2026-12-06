@@ -760,6 +760,22 @@ void main() {
       );
     }, timeout: long);
 
+    test('A daemon says once as it starts that it does not use'
+        ' --ssh-client', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Daemon(harness, echo: echo);
+
+      expect(
+        records.map((r) => r.message).where((m) => m.contains('--ssh-client')),
+        [
+          'Not using --ssh-client openssh: sshnpd opens no ssh connection of'
+              ' its own',
+        ],
+      );
+    }, timeout: long);
+
     test('A v6 sshnp given no remote username reads the one a daemon run'
         ' without the flag on another Atsign shared with it', () async {
       final harness = NoPortsHarness.create();
