@@ -140,6 +140,7 @@ class RelaySelector with AtClientBindings {
 
     // fetch IP for each RV in parallel
     final rvIpMap = <String, Map<String, dynamic>>{};
+    SshnpError? notSent;
     await Future.wait(
       toCheck.map((rv) async {
         try {
@@ -149,13 +150,14 @@ class RelaySelector with AtClientBindings {
           );
           rvIpMap[rv.toString()] = ipInfo;
         } catch (e) {
+          if (e is SshnpError) notSent ??= e;
           logger.warning('Failed to get IP/Port for $rv: $e');
         }
       }),
     );
 
     if (rvIpMap.isEmpty) {
-      throw StateError('No RV servers could be resolved');
+      throw notSent ?? StateError('No RV servers could be resolved');
     }
 
     logger.info(

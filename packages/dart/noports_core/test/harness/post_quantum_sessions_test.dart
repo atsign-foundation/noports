@@ -2073,6 +2073,24 @@ void main() {
       sealedTo(harness, answers.single, client, 'sshnp');
     }, timeout: long);
 
+    test('24. A strict v6 client stops at once on a v5 relay: choosing among'
+        ' relays, all v5, it says why none could be used', () async {
+      final harness = NoPortsHarness.create();
+      await harness.startRelay();
+      final alice = await v6Client(harness, flag: false);
+
+      await expectLater(
+        selectorFor(alice).selectBestRelay(rvAtSigns: [relay.toAtsign()]),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => '$e',
+            'says',
+            strictRefusal('Relay $relay'),
+          ),
+        ),
+      );
+    }, timeout: long);
+
     test('24. A strict v6 client stops at once on a v5 relay: its discovery'
         ' ask', () async {
       final harness = NoPortsHarness.create();
