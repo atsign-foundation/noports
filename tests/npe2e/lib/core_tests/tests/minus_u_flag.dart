@@ -257,8 +257,7 @@ List<String> _generateBaseSshnpArgs({
     clientVersion,
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
-    args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.addAll(context.clientKeysArgs(clientVersion));
   }
   args.addAll([
     '-f',

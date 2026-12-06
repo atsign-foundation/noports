@@ -8,6 +8,7 @@ import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_tests_context.dart';
 import 'package:npe2e/policy_tests/policy_tests_logging.dart';
@@ -785,7 +786,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
     ),
   );
   final File daemonApkamKeysFile =
-      apkamKeysFile ?? context.apkamKeys[context.daemonAtsign]!;
+      apkamKeysFile ?? context.keysFor(context.daemonAtsign, daemonVersion);
   final String daemonAtsignContainerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(daemonApkamKeysFile.path)}';
 
@@ -798,7 +799,8 @@ Future<DockerInstance> startPolicyFlowDaemon({
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '
       '--permit-open "$policySshPermitOpen" '
-      '-v -s -u';
+      '-v -s -u'
+      '${legacyEncryptionArgs(daemonVersion).map((a) => ' $a').join()}';
 
   transcript.info('starting daemon from image ${dockerImage.fullImageName}');
   transcript.command('sshnpd', [sshnpdCommand]);
@@ -816,10 +818,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
     printCommand: false,
     additionalDockerArgs: hostGatewayAddHostArgs(),
     volumeMappings: [
-      VolumeMapping(
-        local: daemonApkamKeysFile.absolute.path,
-        container: daemonAtsignContainerKeyFilePath,
-      ),
+      keyfileVolume(daemonApkamKeysFile),
     ],
   );
   transcript.info('daemon container: ${daemon.containerName}');
@@ -1128,8 +1127,9 @@ List<String> _buildNptArgs({
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
     args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.add(context.keysFor(context.clientAtsign, clientVersion).path);
   }
+  args.addAll(legacyEncryptionArgs(clientVersion));
   return args;
 }
 

@@ -1,10 +1,43 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:at_client_cli/at_client_cli.dart' show getHomeDirectory;
 import 'package:npe2e/client_binary.dart';
 import 'package:npe2e/process_utils.dart';
 import 'package:path/path.dart' as path;
 
 typedef ApkamAtsign = ({String which, String atsign});
+
+/// The posture of the enrollments released programs and C daemons read.
+const String legacyPosture = 'legacy';
+
+/// A second enrollment of each of [atsigns], for released programs and C
+/// daemons to read, so no keyfile is read by both a v6 program and a release.
+List<ApkamAtsign> legacyTwins(List<ApkamAtsign> atsigns) => [
+  for (final ApkamAtsign entry in atsigns)
+    (which: '${entry.which}_legacy', atsign: entry.atsign),
+];
+
+/// The keyfile at_activate approves, denies and revokes [atsign]'s
+/// enrollments with: a copy, made once per run in [apkamKeysDirectory], of
+/// the atSign's keyfile in `~/.atsign/keys`.
+///
+/// at_activate rewrites the keyfile it reads for NoPorts v6, so the original
+/// stays legacy for the clients that prime shared keys.
+File atActivateKeysFile({
+  required final Directory apkamKeysDirectory,
+  required final String atsign,
+}) {
+  final File copy = File(
+    path.join(apkamKeysDirectory.path, '$atsign.at_activate.atKeys'),
+  );
+  if (!copy.existsSync()) {
+    File(
+      path.join(getHomeDirectory()!, '.atsign', 'keys', '${atsign}_key.atKeys'),
+    ).copySync(copy.path);
+  }
+  return copy;
+}
 
 String getApkamDeviceName({
   required final String which,
@@ -23,6 +56,72 @@ String getApkamKeysFilePath({
     apkamKeysDirectory.path,
     '$atsign.$apkamApp.$apkamDeviceName.atKeys',
   );
+}
+
+/// How long at_activate's conveyor may take to say the atSign's keys are
+/// published and held.
+const Duration _conveyorReadyWithin = Duration(seconds: 90);
+
+/// at_activate's conveyor, running on an atSign's [atActivateKeysFile].
+class Conveyor {
+  Conveyor._(this._process);
+
+  final ProcessOutputCapture _process;
+
+  /// Stops the conveyor, and answers its exit code, or -1 once it is killed.
+  Future<int> stop() async {
+    _process.process.kill(ProcessSignal.sigint);
+    return _process.exitCode.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {
+        _process.process.kill(ProcessSignal.sigkill);
+        return -1;
+      },
+    );
+  }
+}
+
+/// Starts at_activate's conveyor on [atsign]'s [atActivateKeysFile], and
+/// waits until it says the atSign's post-quantum keys are published and held.
+///
+/// While it runs it sends the private halves of those keys to each
+/// enrollment of [atsign] that asks for them, so when it starts before any
+/// other enrollment of [atsign] runs NoPorts v6, the keys every enrollment
+/// seals to belong to an enrollment the run never revokes.
+Future<Conveyor> startConveyor({
+  required final ClientBinary atActivateClientBinary,
+  required final String atsign,
+  required final String rootDomain,
+  required final Directory apkamKeysDirectory,
+}) async {
+  final File keys = atActivateKeysFile(
+    apkamKeysDirectory: apkamKeysDirectory,
+    atsign: atsign,
+  );
+  final ProcessOutputCapture process = await startCommandWithCapture(
+    atActivateClientBinary.file.path,
+    ['conveyor', '-a', atsign, '-r', rootDomain, '-k', keys.path],
+    stdoutLogFile: File('${keys.path}.conveyor.stdout.log'),
+    stderrLogFile: File('${keys.path}.conveyor.stderr.log'),
+  );
+  final Conveyor conveyor = Conveyor._(process);
+  final DateTime giveUpAt = DateTime.now().add(_conveyorReadyWithin);
+  bool exited = false;
+  unawaited(process.exitCode.then((_) => exited = true));
+  while (!process.stdout.contains('Ready: ') &&
+      !exited &&
+      DateTime.now().isBefore(giveUpAt)) {
+    await Future.delayed(const Duration(milliseconds: 250));
+  }
+  if (!process.stdout.contains('Ready: ')) {
+    final int exitCode = await conveyor.stop();
+    throw Exception(
+      'at_activate conveyor did not publish $atsign\'s keys within '
+      '${_conveyorReadyWithin.inSeconds}s (exit $exitCode):\n'
+      '${process.stdout}\n${process.stderr}',
+    );
+  }
+  return conveyor;
 }
 
 /// Enrols an APKAM keyfile for [atsign] with access to [namespaces], and
@@ -50,6 +149,13 @@ Future<File> setUpApkamKeyForAtsign({
     which: which,
     testRunId: testRunId,
   );
+  final List<String> approverKeysArgs = [
+    '-k',
+    atActivateKeysFile(
+      apkamKeysDirectory: apkamKeysDirectory,
+      atsign: atsign,
+    ).path,
+  ];
 
   final ProcessResult revokeProcess = await runCommand(
     atActivateClientBinary.file.path,
@@ -63,6 +169,7 @@ Future<File> setUpApkamKeyForAtsign({
       apkamApp,
       '--drx',
       apkamDeviceName,
+      ...approverKeysArgs,
     ],
   );
   if (revokeProcess.exitCode != 0) {
@@ -82,6 +189,7 @@ Future<File> setUpApkamKeyForAtsign({
       apkamApp,
       '--drx',
       apkamDeviceName,
+      ...approverKeysArgs,
     ],
   );
   if (denyProcessResult.exitCode != 0) {
@@ -91,7 +199,7 @@ Future<File> setUpApkamKeyForAtsign({
 
   final ProcessResult otpProcess = await runCommand(
     atActivateClientBinary.file.path,
-    ['otp', '-a', atsign, '-r', rootDomain],
+    ['otp', '-a', atsign, '-r', rootDomain, ...approverKeysArgs],
   );
   if (otpProcess.exitCode != 0) {
     print('Error generating OTP for $atsign: ${otpProcess.stderr}');
@@ -145,6 +253,7 @@ Future<File> setUpApkamKeyForAtsign({
       '-r',
       rootDomain,
       ...postureArgs,
+      ...approverKeysArgs,
     ],
   );
   if (approveProcess.exitCode != 0) {
@@ -189,6 +298,7 @@ Future<void> revokeApkamKeys({
   required final String rootDomain,
   required final String testRunId,
   required final String apkamApp,
+  required final Directory apkamKeysDirectory,
 }) async {
   for (final ApkamAtsign entry in atsigns) {
     final String apkamDeviceName = getApkamDeviceName(
@@ -207,6 +317,11 @@ Future<void> revokeApkamKeys({
         apkamApp,
         '--drx',
         apkamDeviceName,
+        '-k',
+        atActivateKeysFile(
+          apkamKeysDirectory: apkamKeysDirectory,
+          atsign: entry.atsign,
+        ).path,
       ],
     );
     if (revokeProcess.exitCode == 0) {
@@ -234,6 +349,7 @@ class ApkamRevocations {
     required final String rootDomain,
     required final String testRunId,
     required final String apkamApp,
+    required final Directory apkamKeysDirectory,
   }) {
     _revocations.add(
       () => revokeApkamKeys(
@@ -242,6 +358,7 @@ class ApkamRevocations {
         rootDomain: rootDomain,
         testRunId: testRunId,
         apkamApp: apkamApp,
+        apkamKeysDirectory: apkamKeysDirectory,
       ),
     );
   }
@@ -317,6 +434,27 @@ Future<Map<String, File>> setUpApkamKeysParallel({
 
   return Map.fromEntries(results.map((entry) => MapEntry(entry.$1, entry.$2)));
 }
+
+/// As [setUpApkamKeysParallel], for the [legacyTwins] of [atsigns], each at
+/// [legacyPosture]; keyed by atSign.
+Future<Map<String, File>> setUpLegacyApkamKeysParallel({
+  required final ClientBinary atActivateClientBinary,
+  required final List<ApkamAtsign> atsigns,
+  required final String rootDomain,
+  required final Directory apkamKeysDirectory,
+  required final String testRunId,
+  required final String apkamApp,
+}) => setUpApkamKeysParallel(
+  atActivateClientBinary: atActivateClientBinary,
+  atsigns: legacyTwins(atsigns),
+  rootDomain: rootDomain,
+  apkamKeysDirectory: apkamKeysDirectory,
+  testRunId: testRunId,
+  apkamApp: apkamApp,
+  postures: {
+    for (final ApkamAtsign entry in atsigns) entry.atsign: legacyPosture,
+  },
+);
 
 Future<void> _validateApkamSetupInputs({
   required final ClientBinary atActivateClientBinary,

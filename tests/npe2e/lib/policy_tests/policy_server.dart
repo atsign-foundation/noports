@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/process_utils.dart';
 import 'package:path/path.dart' as path;
@@ -144,13 +145,11 @@ class PolicyServer {
         '--root-domain',
         rootDomain,
         ...additionalArgs,
+        ...legacyEncryptionArgs(version),
       ],
       additionalDockerArgs: hostGatewayAddHostArgs(),
       volumeMappings: [
-        VolumeMapping(
-          local: apkamKeysFile.absolute.path,
-          container: containerKeyFilePath,
-        ),
+        keyfileVolume(apkamKeysFile),
       ],
       printCommand: false,
     );

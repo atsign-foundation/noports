@@ -7,6 +7,7 @@ import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_flow_shared.dart';
 import 'package:npe2e/policy_tests/policy_server.dart';
@@ -191,9 +192,12 @@ Future<void> _answersItsOwnCheck(_NarrowRig rig) async {
 
 Future<void> _cannotAnswerForAnother(_NarrowRig rig) async {
   rig.stage = 'narrow AtClient';
+  // NOTE: at the post-quantum posture this AtClient writes a conveyance key
+  // under "sshnp", outside the narrow enrollment's grant, and the atServer
+  // refuses it before it checks the notified key's name
   final AtClient narrow = await createPolicyAtClient(
     atsign: rig.context.daemonAtsign,
-    apkamKeysFile: rig.context.narrowDaemonApkamKeysFile,
+    apkamKeysFile: rig.context.legacyNarrowDaemonApkamKeysFile,
     rootDomain: rig.context.rootDomain,
     storageDirectory: Directory(
       path.join(rig.context.baseDirectory.path, 'atClientStorage', rig.tag),
@@ -300,7 +304,7 @@ Future<void> _refusesAnotherDevice(_NarrowRig rig) async {
   rig.stage = 'narrow AtClient';
   final AtClient atClient = await createPolicyAtClient(
     atsign: rig.context.daemonAtsign,
-    apkamKeysFile: rig.context.narrowDaemonApkamKeysFile,
+    apkamKeysFile: rig.context.legacyNarrowDaemonApkamKeysFile,
     rootDomain: rig.context.rootDomain,
     storageDirectory: Directory(
       path.join(rig.context.baseDirectory.path, 'atClientStorage', rig.tag),
@@ -429,7 +433,7 @@ Future<void> _wideAndNarrowHandleOnce(_NarrowRig rig) async {
   await rig.allowSsh();
   final DockerInstance wide = await rig.startDaemon(
     name: 'wide',
-    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+    keys: rig.context.keysFor(rig.context.daemonAtsign, rig.daemonVersion),
   );
   final DockerInstance narrow = await rig.startDaemon(name: 'narrow');
   await rig.expectSession(narrow);
@@ -444,12 +448,12 @@ Future<void> _currentAndOlderHandleOnce(
   await rig.allowSsh();
   final DockerInstance current = await rig.startDaemon(
     name: 'wide',
-    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+    keys: rig.context.keysFor(rig.context.daemonAtsign, rig.daemonVersion),
   );
   final DockerInstance old = await rig.startDaemon(
     name: 'older',
     version: older,
-    keys: rig.context.apkamKeys[rig.context.daemonAtsign]!,
+    keys: rig.context.keysFor(rig.context.daemonAtsign, older),
   );
   await rig.expectSession(current);
   await rig.expectHandledOnce([current, old]);
@@ -520,7 +524,7 @@ Future<void> _reservedNameKeepsTodaysKeys(_NarrowRig rig) async {
     r'events\.logging',
   );
   final DockerInstance daemon = await rig.startDaemon(
-    keys: rig.context.apkamKeys[daemonAtsign]!,
+    keys: rig.context.keysFor(daemonAtsign, rig.daemonVersion),
     deviceName: device,
   );
   await rig.expectDeviceEventsConfig(daemon);
@@ -736,7 +740,7 @@ class _NarrowRig {
 
   Future<DockerInstance> startEventsReceiver({NoPortsVersion? version}) async {
     stage = 'events receiver startup';
-    final File keys = context.apkamKeys[_eventsAtsign]!;
+    final File keys = context.keysFor(_eventsAtsign, version ?? _current);
     final String containerKeys =
         '/atsign/.atsign/keys/${path.basename(keys.path)}';
     final DockerInstance receiver = await runDockerInstance(
@@ -755,10 +759,11 @@ class _NarrowRig {
         '-A',
         context.nppAtsign,
         '-v',
+        ...legacyEncryptionArgs(version ?? _current),
       ],
       additionalDockerArgs: hostGatewayAddHostArgs(),
       volumeMappings: [
-        VolumeMapping(local: keys.absolute.path, container: containerKeys),
+        keyfileVolume(keys),
       ],
       printCommand: false,
     );
@@ -783,7 +788,7 @@ class _NarrowRig {
       rootDomain: context.rootDomain,
       testRunId: context.testRunId,
       logsDirectory: context.nppLogsDirectory,
-      apkamKeysFile: context.apkamKeys[context.nppAtsign]!,
+      apkamKeysFile: context.keysFor(context.nppAtsign, version ?? _current),
       dockerImage: _imageFor(version ?? _current),
       uniqueIdentifierSuffix: '_$label',
       additionalArgs: [
@@ -834,7 +839,7 @@ class _NarrowRig {
     stage = 'policy rules';
     final AtClient atClient = await createPolicyAtClient(
       atsign: context.nppAtsign,
-      apkamKeysFile: context.apkamKeys[context.nppAtsign]!,
+      apkamKeysFile: context.keysFor(context.nppAtsign, policyServer.version),
       rootDomain: context.rootDomain,
       storageDirectory: Directory(
         path.join(context.baseDirectory.path, 'atClientStorage', 'npp_$tag'),
@@ -894,7 +899,7 @@ class _NarrowRig {
       policyManagerAtsign: policy ? context.nppAtsign : null,
       managerAtsigns: managers,
       deviceName: deviceName ?? device,
-      apkamKeysFile: keys ?? context.narrowDaemonApkamKeysFile,
+      apkamKeysFile: keys ?? context.narrowKeysFor(v),
     );
     _containers.add(daemon);
     return daemon;

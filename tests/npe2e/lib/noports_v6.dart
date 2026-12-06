@@ -1,0 +1,43 @@
+import 'dart:io';
+
+import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_version.dart';
+
+/// The option that lets a NoPorts v6 program send with the encryption earlier
+/// releases use, to a peer that has no post-quantum key.
+const String allowLegacyEncryptionOption = '--allow-legacy-encryption';
+
+/// Whether a program of [version] is this checkout's Dart build, the only
+/// NoPorts v6 program the harness runs.
+bool runsNoPortsV6(NoPortsVersion version) =>
+    version.language == Language.dart && version.version == 'current';
+
+/// The options that let a program of [version] reach peers with no
+/// post-quantum key: [allowLegacyEncryptionOption] for a v6 build, and
+/// nothing for a release or a C daemon, which would refuse it.
+List<String> legacyEncryptionArgs(NoPortsVersion version) =>
+    runsNoPortsV6(version) ? const [allowLegacyEncryptionOption] : const [];
+
+/// Whether a client of [client] can open a session to a daemon of [daemon].
+/// A v6 client signs its requests with ML-DSA-65, which a C daemon refuses.
+bool clientReachesDaemon(NoPortsVersion client, NoPortsVersion daemon) =>
+    !(runsNoPortsV6(client) && daemon.language == Language.c);
+
+/// The keyfile a program of [version] reads: [v6], an enrollment at the
+/// post-quantum posture, for a v6 build; [legacy], an enrollment at the
+/// legacy posture, for a release or a C daemon.
+///
+/// One keyfile is never read by both: a v6 program's first start rewrites the
+/// keyfile, which the C daemon then cannot parse, and every later client of
+/// it runs at the post-quantum posture.
+File keyfileFor(
+  NoPortsVersion version, {
+  required File v6,
+  required File legacy,
+}) => runsNoPortsV6(version) ? v6 : legacy;
+
+/// The line a daemon of [version] logs once it serves: for a v6 daemon, the
+/// one after its post-quantum start-up, since it logs `monitor started`
+/// before that start-up and may then refuse to start.
+String daemonReadyLine(NoPortsVersion version) =>
+    runsNoPortsV6(version) ? 'Daemon is running' : 'monitor started';
