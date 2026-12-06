@@ -1798,7 +1798,7 @@ class SshnpdImpl
         namespace: DefaultArgs.namespace,
         record: atKey,
       );
-    } on SshnpError catch (e) {
+    } catch (e) {
       logger.shout('Did not send $atKey: $e');
       return null;
     }

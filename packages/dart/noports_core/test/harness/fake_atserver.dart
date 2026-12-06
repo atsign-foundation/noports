@@ -147,6 +147,10 @@ class FakeAtSign {
   /// error, as when the reply to a sent notification is lost.
   bool Function(String key)? deliverThenFail;
 
+  /// When it holds for a command, this atSign's atServer answers that command
+  /// with an AT0011 error, as an atServer does when it fails to serve it.
+  bool Function(String command)? failCommand;
+
   /// When it gives a future for a command, this atSign's atServer handles
   /// that command, and every later one on its connection, only once the
   /// future completes, as a hung atServer does.
@@ -527,6 +531,9 @@ class FakeConnection {
       return;
     }
     try {
+      if (atSign.failCommand?.call(command) ?? false) {
+        throw _VerbError('AT0011', 'the atServer failed to serve $command');
+      }
       await _dispatch(command);
     } on _VerbError catch (e) {
       e.plain

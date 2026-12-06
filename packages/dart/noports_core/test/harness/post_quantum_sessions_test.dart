@@ -2719,6 +2719,63 @@ void main() {
       );
     }, timeout: long);
 
+    test('A daemon that cannot look up its own key as it shares its device'
+        ' info again says why, and keeps running', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      final sshnpd = await v6Daemon(
+        harness,
+        echo: echo,
+        managers: const [daemon],
+        deviceInfo: true,
+        configure: (daemon) =>
+            daemon.deviceInfoInterval = const Duration(seconds: 1),
+      );
+      int deviceInfoWrites() => [
+        for (final c in harness.server.connections)
+          for (final command in c.commands)
+            if (command.startsWith('update:') &&
+                command.contains('device_info.$pump.sshnp$daemon'))
+              command,
+      ].length;
+      final ring = CryptoConfig.forClient(sshnpd.atClient).keyRing as dynamic;
+      for (final namespace in ['$pump.sshnp', 'sshnp']) {
+        ring.forgetRemote(daemon, namespace);
+        await sshnpd.atClient.getLocalSecondary()!.keyStore!.remove(
+          'public:__nskey.$namespace$daemon',
+        );
+      }
+      harness.server[daemon].failCommand = (c) => c.contains('__nskey.');
+
+      String? said() => records
+          .map((r) => r.message)
+          .where((m) => m.startsWith('Did not send $daemon:device_info'))
+          .firstOrNull;
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (said() == null && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        said(),
+        'Did not send $daemon:device_info.$pump.sshnp$daemon: Exception: the'
+        ' atServer failed to serve'
+        ' llookup:all:public:__nskey.$pump.sshnp$daemon',
+      );
+
+      harness.server[daemon].failCommand = null;
+      final written = deviceInfoWrites();
+      while (deviceInfoWrites() == written &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        deviceInfoWrites(),
+        greaterThan(written),
+        reason: 'it shares its device info again once the lookup works',
+      );
+    }, timeout: long);
+
     test('Without the flag, a daemon sends its username to a manager that'
         ' publishes its key after the daemon started, when it next shares its'
         ' device info', () async {
