@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:args/args.dart';
 import 'package:at_client/at_client.dart';
-// ignore: implementation_imports
-import 'package:at_client/src/crypto/sealing_scheme_mismatch.dart'
-    show SealingSchemeMismatchException;
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
