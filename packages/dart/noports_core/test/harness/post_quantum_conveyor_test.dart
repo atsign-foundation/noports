@@ -414,7 +414,7 @@ void main() {
     final readyAt = running.out.writtenAt[ready]!;
     // ignore: avoid_print
     print(
-      'scenario 45: the holder\'s start-up took'
+      'Conveyor timing: the holder\'s start-up took'
       ' ${startedUp.difference(began).inMilliseconds} ms; the conveyor printed'
       ' Ready ${readyAt.difference(began).inMilliseconds} ms after the holder'
       ' began, ${readyAt.difference(startedUp).inMilliseconds} ms after its'
