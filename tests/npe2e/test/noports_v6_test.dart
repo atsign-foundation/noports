@@ -46,6 +46,25 @@ void main() {
     },
   );
 
+  test(
+    'a relay before v5.20.0 refuses a v6 program\'s relay authentication',
+    () {
+      NoPortsVersion relay(String v) =>
+          NoPortsVersion(language: Language.dart, version: v);
+      for (final String old in ['v5.10.0', 'v5.14.13', 'v5.19.9']) {
+        expect(relayAuthenticatesV6(branch, release, relay(old)), isFalse);
+        expect(relayAuthenticatesV6(release, branch, relay(old)), isFalse);
+        expect(
+          relayAuthenticatesV6(release, release, relay(old)),
+          isTrue,
+          reason: 'no v6 program in the session',
+        );
+      }
+      expect(relayAuthenticatesV6(branch, branch, relay('v5.20.0')), isTrue);
+      expect(relayAuthenticatesV6(branch, branch, relay('current')), isTrue);
+    },
+  );
+
   test('a v6 client reaches every Dart daemon and no C daemon', () {
     expect(clientReachesDaemon(branch, release), isTrue);
     expect(clientReachesDaemon(branch, branch), isTrue);

@@ -424,6 +424,12 @@ List<RelayCell> branchRelayMatrixCells({
                 daemonTarget.daemonVersion,
                 relayPair.relayVersion,
                 relayCase,
+              ) &&
+              _relayAcceptsAuthentication(
+                clientVersion,
+                daemonTarget.daemonVersion,
+                relayPair.relayVersion,
+                relayCase,
               ))
             RelayCell(
               title:
@@ -1492,6 +1498,29 @@ bool _supportsRelayCase(
   return _supportsEscr(clientVersion) &&
       _supportsEscr(daemonVersion) &&
       _supportsEscr(relayVersion);
+}
+
+/// Whether the relay of [relayVersion] accepts the relay authentication
+/// [relayCase] needs from its client and daemon, saying so when it does not.
+bool _relayAcceptsAuthentication(
+  NoPortsVersion clientVersion,
+  NoPortsVersion daemonVersion,
+  NoPortsVersion relayVersion,
+  NptRelayCase relayCase,
+) {
+  if (!relayCase.expectSuccess ||
+      (!relayCase.clientUses443 &&
+          relayCase.relayAuthMode != escrRelayAuthMode) ||
+      relayAuthenticatesV6(clientVersion, daemonVersion, relayVersion)) {
+    return true;
+  }
+  stdout.writeln(
+    'Not run: ${relayCase.testName} (client ${clientVersion.language.name}:'
+    '${clientVersion.version}, daemon ${daemonVersion.language.name}:'
+    '${daemonVersion.version}, relay ${relayVersion.language.name}:'
+    '${relayVersion.version}), since $oldRelayRefusesV6',
+  );
+  return false;
 }
 
 bool _supportsEscr(NoPortsVersion version) => versionIsAtLeast(

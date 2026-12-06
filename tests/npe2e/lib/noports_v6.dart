@@ -41,3 +41,27 @@ File keyfileFor(
 /// before that start-up and may then refuse to start.
 String daemonReadyLine(NoPortsVersion version) =>
     runsNoPortsV6(version) ? 'Daemon is running' : 'monitor started';
+
+/// Why a pack skips a session through a relay older than [firstRelayForV6]
+/// with a v6 client or daemon.
+const String oldRelayRefusesV6 =
+    'a relay this old refuses a v6 program\'s relay authentication; relays '
+    'are upgraded first';
+
+/// The first release whose relay accepts a v6 program's relay authentication:
+/// ESCR, and a relay's socket authentication on port 443.
+final NoPortsVersion firstRelayForV6 = NoPortsVersion(
+  language: Language.dart,
+  version: 'v5.20.0',
+);
+
+/// Whether a relay of [relay] accepts the relay authentication of a client of
+/// [client] and a daemon of [daemon]. A relay before [firstRelayForV6] refuses
+/// a v6 program's, which is larger than the 4096 bytes it reads.
+bool relayAuthenticatesV6(
+  NoPortsVersion client,
+  NoPortsVersion daemon,
+  NoPortsVersion relay,
+) =>
+    !(runsNoPortsV6(client) || runsNoPortsV6(daemon)) ||
+    versionIsAtLeast(relay, firstRelayForV6);
