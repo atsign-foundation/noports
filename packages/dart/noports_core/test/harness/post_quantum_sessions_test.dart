@@ -41,7 +41,11 @@ import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show LegacyRequestWarnings, daemonSendRouting, relaySendRouting;
+    show
+        LegacyRequestWarnings,
+        daemonSendRouting,
+        relaySendRouting,
+        sayIfSentLegacy;
 import 'package:test/test.dart';
 
 import 'fake_atserver.dart';
@@ -633,6 +637,30 @@ void main() {
         );
       }
       expect(wentLegacyLines(records), isEmpty);
+    }, timeout: long);
+
+    test('12a. A v6 client says, without "-v", when a send went legacy: not'
+        ' for a send that failed', () async {
+      final harness = NoPortsHarness.create();
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+      NotificationResult legacySend({AtClientException? failure}) =>
+          NotificationResult()
+            ..atKey = (AtKey()
+              ..metadata = (Metadata()
+                ..appMetadata = AppMetadata(
+                  providerId: legacyCryptoProviderId,
+                )))
+            ..atClientException = failure;
+
+      sayIfSentLegacy(
+        alice,
+        legacySend(failure: AtClientException.message('no route')),
+        peer: 'Relay $relay',
+      );
+      expect(wentLegacyLines(records), isEmpty);
+      sayIfSentLegacy(alice, legacySend(), peer: 'Relay $relay');
+      expect(wentLegacyLines(records), [wentLegacy('Relay $relay')]);
     }, timeout: long);
 
     test('13. By default, a v6 client reaches a v5 daemon whose Atsign has a v6'
@@ -2275,6 +2303,35 @@ void main() {
         }
       }, timeout: long);
     }
+
+    test('12a. A v6 client says, without "-v", when a send went legacy: its'
+        ' events, to an events receiver with no post-quantum key', () async {
+      final harness = servicesHarness();
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+      final sshnp = await sshnpTo(alice);
+      final config = AtEventConfig(
+        atSign: events.toAtsign(),
+        topic: 'abc12345.${DefaultArgs.eventLoggingNamespace}',
+        ttln: 60 * 1000,
+      );
+
+      for (final n in [1, 2]) {
+        await sshnp.sshnpdChannel.logEvent(config, {'event': n});
+      }
+      List<FakeNotification> sentEvents() => [
+        for (final n in harness.server[events].received)
+          if (n.from == client && n.key.contains('.events.logging.')) n,
+      ];
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (sentEvents().length < 2 && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+
+      expect(sentEvents(), hasLength(2));
+      sentEvents().forEach(legacy);
+      expect(wentLegacyLines(records), [wentLegacy('Events receiver $events')]);
+    }, timeout: long);
 
     test('26. A v6 policy service with the flag answers a v5 daemon with'
         ' legacy encryption', () async {
