@@ -366,6 +366,8 @@ class SshnpdImpl
       program: 'daemon',
       publishes: postQuantumNamespaces,
     );
+    final String? warning = _deviceKeyWarning;
+    if (warning != null) logger.shout(warning);
 
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
@@ -380,6 +382,22 @@ class SshnpdImpl
         if (deviceNamed) '$device.${DefaultArgs.namespace}',
         if (!narrow) DefaultArgs.namespace,
       ];
+
+  /// What [init] warns when this daemon's posture configures post-quantum
+  /// providers but it is not [deviceNamed], so it publishes no key at
+  /// [deviceKeyNamespace], the only one clients seal to; null otherwise.
+  String? get _deviceKeyWarning {
+    final String? rule = reservedDeviceNameRule(device);
+    if (rule == null) return null;
+    if (atClient.getPreferences()?.posture.configuresPqProviders != true) {
+      return null;
+    }
+    const String flag = PostQuantumOptions.allowLegacyEncryptionOption;
+    return 'This daemon\'s device name "$device" cannot name a post-quantum'
+        ' key ($rule), so v6 clients reach it only when they and this daemon'
+        ' run with --$flag; re-enrol it under another device name; see the v6'
+        ' upgrade guide';
+  }
 
   /// Sets [narrow] and whether this daemon takes the session lock every
   /// device shares from its own grants; throws when they cannot be learnt.
