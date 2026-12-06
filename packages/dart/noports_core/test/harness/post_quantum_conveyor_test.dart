@@ -1096,6 +1096,37 @@ void main() {
     }, timeout: long);
 
     test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while its client starts, making no key reachable after'
+        ' the interrupt', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final seeding = RegExp(r'nskey(lock)?\.at_activate');
+      fake.holdCommand = (command) =>
+          seeding.hasMatch(command) ? release.future : null;
+      final running = conveyor(
+        await keyfileOf(fake.firstEnrollment),
+        options: ['--verbose'],
+      );
+      await until(
+        () => harness.server.connections
+            .expand((c) => c.commands)
+            .any(seeding.hasMatch),
+        'the conveyor\'s client starting',
+      );
+      final int code = await running.stop(limit: const Duration(seconds: 5));
+      release.complete();
+      await Future.delayed(const Duration(seconds: 3));
+      expect(code, 0);
+      expect(
+        running.err.lines.where((l) => l.contains('Stopped making')),
+        isEmpty,
+        reason: 'it starts making no key reachable after the interrupt',
+      );
+    }, timeout: long);
+
+    test('the conveyor stops within seconds when interrupted during its'
         ' start-up: while it publishes a key', () async {
       final release = Completer<void>();
       addTearDown(() {
