@@ -672,7 +672,7 @@ abstract class SshnpdChannel
       );
     });
 
-    final Atsign reader = atClient.getCurrentAtSign()!.toAtsign();
+    final Atsign reader = params.clientAtSign.toAtsign();
     for (final AtKey listed in atKeys) {
       const String prefix = 'device_info.';
       final String named = listed.key.startsWith(prefix)
