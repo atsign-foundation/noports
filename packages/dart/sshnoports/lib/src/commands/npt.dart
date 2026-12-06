@@ -425,6 +425,7 @@ Future<void> main(List<String> args) async {
           passPhrase: parsedArgs['passPhrase'],
           preference: postQuantum.preference()
             ..atClientParticulars = cliParticulars('atsc.npt'));
+      if (!verbose) AtSignLogger.root_level = 'SHOUT';
 
       if (debug) {
         AtSignLogger.root_level = 'finest';

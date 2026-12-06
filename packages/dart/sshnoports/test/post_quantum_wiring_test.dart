@@ -9,6 +9,8 @@ import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/extended_arg_parser.dart';
 import 'package:test/test.dart';
 
+import 'npt_on_an_unopened_client.dart' show clientWarning;
+
 void main() {
   group('npt completes its post-quantum start-up on the client it opens', () {
     late Directory home;
@@ -63,6 +65,22 @@ void main() {
         final String said = await nptSays(options);
         expect(said, contains(line), reason: said);
         expect(said, isNot(contains('root.atsign.org:64')));
+      });
+    }
+
+    for (final (options, shown) in [
+      (<String>[], false),
+      (['-v'], true),
+    ]) {
+      test(
+          '12a. A v6 client says, without "-v", when a send went legacy: npt'
+          ' shows at_client\'s warnings ${shown ? 'with' : 'only with'} -v',
+          () async {
+        final String said = await nptSays(options);
+        expect(said, contains('Post-quantum posture'), reason: said);
+        expect(said,
+            shown ? contains(clientWarning) : isNot(contains(clientWarning)),
+            reason: said);
       });
     }
   });
