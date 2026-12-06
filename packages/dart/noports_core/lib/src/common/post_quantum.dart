@@ -499,12 +499,10 @@ ownRecordRouting(AtClient atClient, AtKey record) async {
     return none;
   }
   final String owner = atClient.getCurrentAtSign()!;
-  final resolver = CryptoConfig.forClient(atClient).ckManager?.resolver;
-  final String start =
-      await resolver?.startLevelOf(owner, record) ??
-      (record.namespace ?? '').toLowerCase();
+  final resolver = CryptoConfig.forClient(atClient).ckManager!.resolver;
+  final String start = await resolver.startLevelOf(owner, record);
   try {
-    if (await resolver?.resolve(owner, start) != null) return none;
+    if (await resolver.resolve(owner, start) != null) return none;
   } on SealingSchemeMismatchException catch (e) {
     throw SshnpError(postQuantumRefusal(atClient, e, peer: owner)!);
   }
