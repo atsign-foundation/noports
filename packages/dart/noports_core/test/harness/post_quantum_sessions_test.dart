@@ -2384,6 +2384,50 @@ void main() {
       );
     }, timeout: long);
 
+    test('Without the flag, a daemon sends its username again to each'
+        ' manager still owed it, and to none already sent it', () async {
+      const dave = '@dave';
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, carol, dave},
+      );
+      final echo = await startEchoServer();
+      await v6Client(harness, atSign: carol, flag: false);
+      await v6Daemon(
+        harness,
+        echo: echo,
+        managers: const [client, carol, dave],
+        deviceInfo: true,
+        configure: (daemon) =>
+            daemon.deviceInfoInterval = const Duration(seconds: 1),
+      );
+      expect(unasked(harness, carol).username, isNotNull);
+      expect(unasked(harness, client).username, isNull);
+      expect(unasked(harness, dave).username, isNull);
+
+      await v6Client(harness, flag: false);
+      await v6Client(harness, atSign: dave, flag: false);
+      final watch = Stopwatch()..start();
+      while (unasked(harness, client).username == null ||
+          unasked(harness, dave).username == null) {
+        if (watch.elapsed > const Duration(seconds: 60)) {
+          fail('the username did not reach both managers still owed it');
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      await Future.delayed(const Duration(milliseconds: 2500));
+
+      expect(
+        {
+          for (final manager in [client, carol, dave])
+            manager: harness.server[manager].received
+                .where((n) => n.key == '$manager:username.$pump.sshnp$daemon')
+                .length,
+        },
+        {client: 1, carol: 1, dave: 1},
+        reason: 'each manager is sent it once',
+      );
+    }, timeout: long);
+
     /// A policy service's client of [policy], started with the flag when
     /// [flag], [daemon] publishing a v6 key at "sshnp" beside it.
     Future<AtClient> policyBeside(NoPortsHarness harness, bool flag) async {
