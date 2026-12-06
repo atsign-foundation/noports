@@ -719,7 +719,7 @@ class SshnpdImpl
   ) {
     final Atsign? from = canonicalAtsign(notification.from);
     if (from == null || !legacyRequestWarnings.shouldWarn(from)) return;
-    logger.warning(
+    logger.shout(
       'Not answering $messageType from $from, which was sent with the'
       ' encryption earlier releases use; this daemon answers it only when'
       ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
@@ -2164,7 +2164,8 @@ class SshnpdImpl
 
   /// Sends [value] as [atKey], as an answer to [answering] when it is not
   /// null, sealed as [answerRouting] says, and otherwise as [unasked] says
-  /// when it is given; warns when it is not sent, and answers whether it was.
+  /// when it is given; says why, as [sentOrSaidWhy] does, when it is not
+  /// sent, and answers whether it was.
   Future<bool> _notify({
     required AtKey atKey,
     required String value,
@@ -2201,14 +2202,13 @@ class SshnpdImpl
             logger.info('ERROR:$notification');
           },
         );
-    if (result.atClientException case final failure?) {
-      final String why =
-          postQuantumRefusal(atClient, failure, peer: '${atKey.sharedWith}') ??
-          '$failure';
-      logger.warning('Did not send $atKey: $why');
-      return false;
-    }
-    return true;
+    return sentOrSaidWhy(
+      logger,
+      atClient,
+      result,
+      what: '$atKey',
+      peer: '${atKey.sharedWith}',
+    );
   }
 
   /// How this daemon sends [atKey], which no request asked for, to its
@@ -2224,7 +2224,7 @@ class SshnpdImpl
         namespace: DefaultArgs.namespace,
       );
     } on SshnpError catch (e) {
-      logger.warning('Did not send $atKey: $e');
+      logger.shout('Did not send $atKey: $e');
       return null;
     }
   }
@@ -2336,7 +2336,7 @@ class SshnpdImpl
         } catch (e) {
           final String why =
               postQuantumRefusal(atClient, e, peer: managerAtsign) ?? '$e';
-          logger.warning('Did not send $atKey: $why');
+          logger.shout('Did not send $atKey: $why');
         }
       } else {
         logger.info('Un-sharing device info for $device from $managerAtsign');

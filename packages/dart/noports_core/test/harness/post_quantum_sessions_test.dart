@@ -1021,7 +1021,7 @@ void main() {
         String? refused() => records
             .where(
               (r) =>
-                  r.level == Level.WARNING &&
+                  r.level == Level.SHOUT &&
                   r.message.startsWith('Did not send $client:heartbeat'),
             )
             .map((r) => r.message)
@@ -1082,7 +1082,7 @@ void main() {
 
         List<String> warned() => [
           for (final r in records)
-            if (r.level == Level.WARNING && r.message.contains('Not answering'))
+            if (r.level == Level.SHOUT && r.message.contains('Not answering'))
               r.message,
         ];
 
@@ -2070,7 +2070,7 @@ void main() {
       expect(
         [
           for (final r in records)
-            if (r.level == Level.WARNING &&
+            if (r.level == Level.SHOUT &&
                 r.message.startsWith('Did not send $carol'))
               r.message,
         ],
@@ -2137,7 +2137,7 @@ void main() {
       expect(
         [
           for (final r in records)
-            if (r.level == Level.WARNING &&
+            if (r.level == Level.SHOUT &&
                 r.message.startsWith('Did not send'))
               r.message,
         ],
