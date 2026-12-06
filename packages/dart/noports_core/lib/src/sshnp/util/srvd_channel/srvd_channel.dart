@@ -11,6 +11,7 @@ import 'package:noports_core/src/sshnp/util/srvd_channel/relay_messages.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:noports_core/srv.dart';
 import 'package:noports_core/sshnp.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 
 @visibleForTesting

@@ -9,6 +9,7 @@ import 'package:noports_core/events.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/npa.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 

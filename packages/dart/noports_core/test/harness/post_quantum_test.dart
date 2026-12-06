@@ -12,6 +12,8 @@ import 'package:logging/logging.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/utils.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show postQuantumStartUpLimit, waitBeforeRefusing;
 import 'package:test/test.dart';
 
 import 'fake_atserver.dart';

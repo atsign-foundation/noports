@@ -2,7 +2,8 @@
 library;
 
 import 'package:at_commons/at_commons.dart';
-import 'package:noports_core/utils.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show LegacyRequestWarnings;
 import 'package:test/test.dart';
 
 void main() {

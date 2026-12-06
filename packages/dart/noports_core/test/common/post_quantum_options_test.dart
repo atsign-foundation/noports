@@ -5,6 +5,8 @@ import 'package:args/args.dart';
 import 'package:at_client/at_client.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/utils.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show legacyEncryptionAllowed, postQuantumStartLine;
 import 'package:test/test.dart';
 
 class _MockAtClient extends Mock implements AtClient {}

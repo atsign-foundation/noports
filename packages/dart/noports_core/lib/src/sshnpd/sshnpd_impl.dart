@@ -30,6 +30,7 @@ import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/npa.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/version.dart';
 import 'package:socket_connector/socket_connector.dart';

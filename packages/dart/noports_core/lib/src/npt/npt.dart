@@ -9,6 +9,7 @@ import 'package:noports_core/src/common/enrollment_signature.dart'
     show signAndWrapRequest;
 import 'package:noports_core/src/sshnp/util/srvd_channel/srvd_exec_channel.dart';
 import 'package:noports_core/sshnp.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:socket_connector/socket_connector.dart';
 import 'package:uuid/uuid.dart';
