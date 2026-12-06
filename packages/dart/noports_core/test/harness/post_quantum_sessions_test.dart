@@ -676,6 +676,25 @@ void main() {
       timeout: long,
     );
 
+    test('A v6 client listing devices pings each listed device sealed to its'
+        ' device key, and hears it answer', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final alice = await v6Client(harness, flag: false);
+      await v6Daemon(harness, echo: echo, device: valve, deviceInfo: true);
+      final sshnp = await sshnpTo(alice, device: valve);
+
+      final listed = await sshnp.listDevices(
+        waitDuration: const Duration(seconds: 3),
+      );
+
+      expect(listed.info.keys, [valve]);
+      final pings = sent(harness, client, daemon, 'ping', device: valve);
+      expect(pings, hasLength(1), reason: 'the listing pinged it');
+      sealedTo(harness, pings.single, daemon, '$valve.sshnp');
+      expect(listed.activeDevices, {valve}, reason: 'and heard it answer');
+    }, timeout: long);
+
     for (final flag in [false, true]) {
       test('15. A v6 client signs its session requests with ML-DSA-65, flag or'
           ' no flag: ${flag ? 'with' : 'without'} the flag', () async {

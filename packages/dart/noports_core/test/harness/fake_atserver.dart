@@ -1484,13 +1484,23 @@ class FakeConnection {
 
   void _scan(String command, Map<String, String?> params) {
     final forAtSign = params['forAtSign'];
-    if (params['commitLog'] != null ||
-        params['page'] != null ||
-        (forAtSign != null && forAtSign.toAtsign() != atSign.atSign)) {
+    if (params['commitLog'] != null || params['page'] != null) {
       atSign.server.unhandled.add(command);
       throw _VerbError('AT0003', 'fake atServer has no handler for: $command');
     }
     final regex = params['regex'] == null ? null : RegExp(params['regex']!);
+    if (forAtSign != null && forAtSign.toAtsign() != atSign.atSign) {
+      final String sharedWithMe = '${atSign.atSign}:';
+      _data(jsonEncode([
+        for (final MapEntry(:key, value: record)
+            in atSign.server[forAtSign]._keyStore.entries)
+          if (record.isActive &&
+              key.startsWith(sharedWithMe) &&
+              (regex == null || regex.hasMatch(key)))
+            key,
+      ]));
+      return;
+    }
     final showHidden = params['showhidden'] == 'true';
     final caller = enrollment!;
     bool hidden(String key) =>
