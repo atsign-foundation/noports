@@ -17,7 +17,6 @@ import 'package:at_client_cli/src/util/keys_problem.dart'
     show reportKeysProblem;
 import 'package:at_utils/at_utils.dart' show AtUtils;
 import 'package:chalkdart/chalk.dart';
-import 'package:duration/duration.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
@@ -597,13 +596,49 @@ Future<void> _enroll(
     device: ar[AuthCliArgs.argNameDeviceName],
     otp: ar[AuthCliArgs.argNamePasscode],
     namespaces: namespaces,
-    apkamKeysExpiry: parseDuration(ar[AuthCliArgs.argNameExpiry] ?? '0ms'),
+    apkamKeysExpiry: parseExpiry(ar[AuthCliArgs.argNameExpiry] ?? '0ms'),
     maxRetries: int.parse(ar[AuthCliArgs.argNameMaxRetries]),
     signingAlgo: settings.preference.posture.authenticationKeyAlgorithm,
     keyExchangeMode: AuthCliArgs.keyExchangeIn(ar),
   );
   await auth_cli.awaitStartupTail(client);
   await client.stop();
+}
+
+/// The duration [value] names as `--expiry` takes it: comma-separated parts
+/// such as "2d,1h,10m,20s,999ms", each a whole number and one of the units
+/// w, d, h, min or m, s, ms and us, each unit at most once, the whole
+/// optionally signed. Throws a [FormatException] for anything else.
+@visibleForTesting
+Duration parseExpiry(String value) {
+  final bool negative = value.startsWith('-');
+  final String unsigned = negative || value.startsWith('+')
+      ? value.substring(1)
+      : value;
+  const Map<String, Duration> units = {
+    'w': Duration(days: 7),
+    'd': Duration(days: 1),
+    'h': Duration(hours: 1),
+    'min': Duration(minutes: 1),
+    'm': Duration(minutes: 1),
+    's': Duration(seconds: 1),
+    'ms': Duration(milliseconds: 1),
+    'us': Duration(microseconds: 1),
+  };
+  final Set<Duration> seen = {};
+  var total = Duration.zero;
+  for (final part in unsigned.split(',').map((p) => p.trim())) {
+    final match = RegExp(r'^(\d+)(w|d|h|min|m|s|ms|us)$').firstMatch(part);
+    if (match == null) {
+      throw FormatException('Invalid duration format', value);
+    }
+    final Duration unit = units[match.group(2)]!;
+    if (!seen.add(unit)) {
+      throw FormatException('A unit is given more than once', value);
+    }
+    total += unit * int.parse(match.group(1)!);
+  }
+  return negative ? -total : total;
 }
 
 /// at_client_cli's warning before `onboard` mints an atSign's keys, which
