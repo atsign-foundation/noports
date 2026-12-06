@@ -209,7 +209,6 @@ class NPPParams {
         'file format.'
     );
 
-
     PostQuantumOptions.addTo(argParser);
     return argParser;
   }

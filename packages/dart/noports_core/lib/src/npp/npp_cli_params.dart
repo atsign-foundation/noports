@@ -171,7 +171,6 @@ class NPPCLIParams {
       help: 'Specified storage directory',
     );
 
-
     PostQuantumOptions.addTo(argParser);
     return argParser;
   }

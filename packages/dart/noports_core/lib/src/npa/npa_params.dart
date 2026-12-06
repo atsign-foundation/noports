@@ -111,7 +111,6 @@ class NPAParams {
           'An alternate storage directory can be passed through this argument when running multiple instances.',
     );
 
-
     PostQuantumOptions.addTo(parser);
     return parser;
   }
