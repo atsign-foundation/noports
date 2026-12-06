@@ -7,6 +7,7 @@ import 'package:npe2e/client_binary.dart';
 import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_flow_shared.dart';
 import 'package:npe2e/policy_tests/policy_test_case.dart';
@@ -158,15 +159,29 @@ Future<void> _policyTests(
     // 2. daemonAtsign: for the daemon to use in tests
     // 3. nppAtsign: for the NPP to use in tests
     // 4. nppAtServerAtsign: for the NPP atServer
-    final List<ApkamAtsign> apkamAtsigns = [
+    final List<ApkamAtsign> legacyAtsigns = [
       (which: 'client', atsign: params.clientAtsign),
       (which: 'daemon', atsign: params.daemonAtsign),
       (which: 'npp', atsign: params.nppAtsign),
       (which: 'npp_atserver', atsign: params.nppAtServerAtsign),
     ];
+    // NOTE: a v6 enrollment of an Atsign has its released programs sent what
+    // they cannot read, so the npp_atserver Atsign gets one only when a v6
+    // program runs as it
+    final bool v6RunsAsNppAtServer =
+        nppAtServerVersions.any(runsNoPortsV6) ||
+        narrowDeviceCasesRunV6EventsReceiver(
+          clientVersions: clientVersions,
+          daemonVersions: daemonVersions,
+          nppVersions: nppVersions,
+        );
+    final List<ApkamAtsign> apkamAtsigns = [
+      for (final ApkamAtsign a in legacyAtsigns)
+        if (a.atsign != params.nppAtServerAtsign || v6RunsAsNppAtServer) a,
+    ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: [...apkamAtsigns, ...legacyTwins(apkamAtsigns)],
+      atsigns: [...apkamAtsigns, ...legacyTwins(legacyAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
@@ -182,7 +197,7 @@ Future<void> _policyTests(
     );
     legacyApkamKeys = await setUpLegacyApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: legacyAtsigns,
       rootDomain: params.rootDomain,
       apkamKeysDirectory: apkamKeysDirectory,
       testRunId: testRunId,
@@ -269,8 +284,8 @@ Future<void> _policyTests(
   }
 
   transcript.info('APKAM keys ready:');
-  for (final String atsign in apkamKeys.keys) {
-    transcript.info('    $atsign: ${apkamKeys[atsign]!.path}');
+  for (final String atsign in legacyApkamKeys.keys) {
+    transcript.info('    $atsign: ${apkamKeys[atsign]?.path ?? 'no v6 enrollment'}');
     transcript.info('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
   }
   transcript.info(

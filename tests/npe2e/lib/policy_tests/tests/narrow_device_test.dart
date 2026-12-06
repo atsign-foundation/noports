@@ -65,9 +65,8 @@ const String cDaemonNarrowHint =
 /// A device name enrolling refuses, so its daemon names keys as today's do.
 const String reservedDeviceName = 'policy';
 
-/// The release before this one whose daemon (30), policy service (16) and
-/// events receiver (27) the narrow-device cases run; it takes session locks
-/// and ships npevents.
+/// The release before this one whose policy service (16) and client (33) the
+/// narrow-device cases run.
 final NoPortsVersion narrowDeviceOlderRelease = NoPortsVersion(
   language: Language.dart,
   version: 'v5.20.0',
@@ -79,13 +78,14 @@ final NoPortsVersion _current = NoPortsVersion(
 );
 
 /// The narrow-device cases: scenario 33 with the C daemon on this release,
-/// and scenarios 5, 11, 12, 14, 15, 16, 17, 24, 27, 29 and 30 with the Dart
-/// daemon on this release, the last three with [narrowDeviceOlderRelease].
+/// and scenarios 5, 11, 12, 14, 15, 16, 17, 24 and 29 with the Dart daemon on
+/// this release, 16 with [narrowDeviceOlderRelease]'s policy service. 27 and
+/// 30 are not run, and say why ([oneAtsignMovesTogether]).
 /// None but 33 runs with the C daemon, which is a wide daemon whatever its
 /// enrollment holds, so never asks or reports under its device's name, and
 /// refuses this release's client, so 33 runs [narrowDeviceOlderRelease]'s.
-/// Each runs only when [clientVersions] holds this release; 17, 24, 27 and 29
-/// use the npp_atserver Atsign as their events receiver.
+/// Each runs only when [clientVersions] holds this release; 17, 24 and 29 use
+/// the npp_atserver Atsign as their events receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
   required final PolicyTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -144,27 +144,41 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
     add(scenario11, 's11', daemonVersion, _wideAndNarrowHandleOnce);
     add(scenario12, 's12', daemonVersion, _declinesWithoutItsLock);
     add(scenario29, 's29', daemonVersion, _reservedNameKeepsTodaysKeys);
-    add(
-      scenario30,
-      's30',
-      daemonVersion,
-      (rig) => _currentAndOlderHandleOnce(rig, older),
-    );
+    _notRunOnOneAtsign(scenario30, daemonVersion);
     add(
       scenario16,
       's16',
       daemonVersion,
       (rig) => _olderPolicyServiceRefuses(rig, older),
     );
-    add(
-      scenario27,
-      's27',
-      daemonVersion,
-      (rig) => _olderReceiverRecordsNone(rig, older),
-    );
+    _notRunOnOneAtsign(scenario27, daemonVersion);
   }
   return cases;
 }
+
+/// Why the narrow-device cases that need a released and a v6 program on one
+/// Atsign are not run.
+const String oneAtsignMovesTogether =
+    'it needs a released and a v6 program on one Atsign, and every program of '
+    'one Atsign moves to v6 together';
+
+void _notRunOnOneAtsign(String scenario, NoPortsVersion daemonVersion) =>
+    stdout.writeln(
+      'Not run: $scenario (daemon ${daemonVersion.language.name}:'
+      '${daemonVersion.version}), since $oneAtsignMovesTogether',
+    );
+
+/// Whether the narrow-device cases run a v6 events receiver as the
+/// npp_atserver Atsign: they run when [clientVersions] and [nppVersions] hold
+/// this release, and use the receiver with a Dart daemon on this release.
+bool narrowDeviceCasesRunV6EventsReceiver({
+  required List<NoPortsVersion> clientVersions,
+  required List<NoPortsVersion> daemonVersions,
+  required List<NoPortsVersion> nppVersions,
+}) =>
+    clientVersions.contains(_current) &&
+    nppVersions.contains(_current) &&
+    daemonVersions.contains(_current);
 
 /// The client a narrow-device case runs against a daemon of [daemon]: this
 /// release's, or [narrowDeviceOlderRelease]'s for a daemon it cannot reach.
@@ -403,48 +417,6 @@ Future<void> _recordsDeviceEvents(_NarrowRig rig) async {
   );
 }
 
-Future<void> _olderReceiverRecordsNone(
-  _NarrowRig rig,
-  NoPortsVersion older,
-) async {
-  final DockerInstance receiver = await rig.startEventsReceiver(version: older);
-  final List<String> events = rig.watchKeys(
-    await rig.openClient(rig.context.nppAtServerAtsign),
-    r'events\.logging',
-  );
-  await rig.startNpp(eventLogging: true);
-  await rig.allowSsh();
-  final String daemonAtsign = rig.context.daemonAtsign;
-  final DockerInstance daemon = await rig.startDaemon();
-  await rig.expectDeviceEventsConfig(daemon);
-  await rig.expectSession(daemon);
-
-  rig.stage = 'the older receiver records the relay';
-  await _waitForLine(
-    receiver,
-    (line) => line.contains('"sender":"${rig.context.relayAtsign}"'),
-    'an event from ${rig.context.relayAtsign}',
-  );
-  rig.stage = 'the daemon sent an event';
-  await _waitForKey(
-    events,
-    RegExp(
-      '^${RegExp.escape(rig.context.nppAtServerAtsign)}:[a-z0-9]+'
-      '\\.events\\.logging\\.${RegExp.escape(rig.device)}\\.sshnp'
-      '${RegExp.escape(daemonAtsign)}\$',
-    ),
-    'an event from $daemonAtsign',
-  );
-  await Future<void>.delayed(const Duration(seconds: 5));
-  rig.stage = 'the older receiver records none of the daemon';
-  _expectNoLine(
-    await _logsOf(receiver),
-    '"sender":"$daemonAtsign"',
-    'the older receiver',
-  );
-  rig.stage = 'the daemon sent its events under its device';
-  _expectNoKey(events, '.events.logging.sshnp$daemonAtsign', 'an event');
-}
 
 Future<void> _wideAndNarrowHandleOnce(_NarrowRig rig) async {
   await rig.startNpp(eventLogging: false);
@@ -458,24 +430,6 @@ Future<void> _wideAndNarrowHandleOnce(_NarrowRig rig) async {
   await rig.expectHandledOnce([wide, narrow]);
 }
 
-Future<void> _currentAndOlderHandleOnce(
-  _NarrowRig rig,
-  NoPortsVersion older,
-) async {
-  await rig.startNpp(eventLogging: false);
-  await rig.allowSsh();
-  final DockerInstance current = await rig.startDaemon(
-    name: 'wide',
-    keys: rig.context.keysFor(rig.context.daemonAtsign, rig.daemonVersion),
-  );
-  final DockerInstance old = await rig.startDaemon(
-    name: 'older',
-    version: older,
-    keys: rig.context.keysFor(rig.context.daemonAtsign, older),
-  );
-  await rig.expectSession(current);
-  await rig.expectHandledOnce([current, old]);
-}
 
 Future<void> _declinesWithoutItsLock(_NarrowRig rig) async {
   final DockerInstance daemon = await rig.startDaemon(

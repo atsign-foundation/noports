@@ -74,11 +74,10 @@ class PolicyTestsContext {
   });
 
   /// The keyfile a program of [version] reads as [atsign].
-  File keysFor(String atsign, NoPortsVersion version) => keyfileFor(
-    version,
-    v6: apkamKeys[atsign]!,
-    legacy: legacyApkamKeys[atsign]!,
-  );
+  File keysFor(String atsign, NoPortsVersion version) => runsNoPortsV6(version)
+      ? apkamKeys[atsign] ??
+            (throw StateError('$atsign has no v6 enrollment in this run'))
+      : legacyApkamKeys[atsign]!;
 
   /// The narrow daemon keyfile a daemon of [version] reads.
   File narrowKeysFor(NoPortsVersion version) => keyfileFor(
