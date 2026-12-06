@@ -12,6 +12,8 @@ import 'package:noports_core/commands.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/src/commands/at_activate/at_activate.dart'
     show conveyorAskInterval, conveyorUsage;
+import 'package:noports_core/src/commands/utils/enrolling_posture.dart'
+    show ApproverClientOpener;
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
@@ -210,12 +212,16 @@ void main() {
       fake.enroll(appName: 'noports', deviceName: device, namespaces: grants);
 
   /// Starts `at_activate conveyor` on [keyfile] against the harness's
-  /// atServer.
+  /// atServer, its clients opened by [openClient] when given.
   ///
   /// Every command names an atDirectory on this machine that refuses
   /// connections, so a command that reached at_client_cli's own connections
   /// fails here instead of asking at_client_cli's default atDirectory.
-  _Conveyor conveyor(String keyfile, {List<String> options = const []}) {
+  _Conveyor conveyor(
+    String keyfile, {
+    List<String> options = const [],
+    ApproverClientOpener? openClient,
+  }) {
     final out = _Written();
     final err = _Written();
     final signals = StreamController<ProcessSignal>.broadcast();
@@ -234,7 +240,7 @@ void main() {
         ],
         program: 'atsc.at_activate',
         programVersion: 'test',
-        openClient: openOnFake,
+        openClient: openClient ?? openOnFake,
         stopSignals: signals.stream,
       ),
       stdout: () => out,
@@ -837,6 +843,112 @@ void main() {
     );
     expect(opened, isEmpty, reason: 'it opened no client');
   });
+
+  test('the conveyor leaves no client storage behind, its grant check\'s'
+      ' included', () async {
+    final List<Directory> made = [];
+    addTearDown(() {
+      auth_cli.storageDir = null;
+      for (final dir in made) {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      }
+    });
+    Future<AtClient> openWithStorage({
+      required String atSign,
+      String? atKeysFilePath,
+      String? rootDomain,
+      String? passPhrase,
+      PqPosture? posture,
+      bool waitForPqStartup = true,
+      int maxConnectAttempts = 5,
+      String? appName,
+      String? appVersion,
+    }) {
+      final dir = harness.home.createTempSync('conveyor_storage');
+      made.add(dir);
+      auth_cli.storageDir = dir;
+      return openOnFake(
+        atSign: atSign,
+        atKeysFilePath: atKeysFilePath,
+        rootDomain: rootDomain,
+        passPhrase: passPhrase,
+        posture: posture,
+        waitForPqStartup: waitForPqStartup,
+        maxConnectAttempts: maxConnectAttempts,
+        appName: appName,
+        appVersion: appVersion,
+      );
+    }
+
+    final running = conveyor(
+      await keyfileOf(fake.firstEnrollment),
+      openClient: openWithStorage,
+    );
+    await printed(running, ready);
+    expect(await running.stop(), 0);
+
+    expect(
+      made,
+      hasLength(2),
+      reason: 'it opened a client to read its grants, then its own',
+    );
+    expect(
+      [
+        for (final dir in made)
+          if (dir.existsSync()) dir.path,
+      ],
+      isEmpty,
+      reason: 'each client\'s storage is deleted',
+    );
+  }, timeout: long);
+
+  test('the conveyor exits 1 when it cannot publish a key', () async {
+    final release = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final publishing = RegExp(r'nskey(lock)?\.sshrvd');
+    fake.holdCommand = (command) =>
+        publishing.hasMatch(command) ? release.future : null;
+
+    final running = conveyor(await keyfileOf(fake.firstEnrollment));
+    const String refused =
+        'The conveyor could not publish $alice\'s post-quantum key at'
+        ' "sshrvd" (timedOut)';
+    await until(
+      () => running.err.lines.contains(refused),
+      'the conveyor saying it could not publish at "sshrvd"',
+    );
+    release.complete();
+    expect(await running.exitCode.timeout(const Duration(seconds: 30)), 1);
+    expect(running.out.lines, [minted('sshnp')]);
+  }, timeout: long);
+
+  test('the conveyor asks only for the private halves of namespace'
+      ' keys', () async {
+    final firstKeys = InMemoryAtKeysIo.holding(
+      alice,
+      fake.firstEnrollment.keys,
+    );
+    final holder = await v6Client(firstKeys, publishes: ['sshnp']);
+    final sharing = (holder as AtClientImpl).pqBootstrap!.sharing;
+    final asked = sharing.receivedEnvelopes.firstWhere(
+      (e) =>
+          e.fromEnrollmentId != holder.enrollmentId &&
+          e.payload['kind'] == 'request' &&
+          e.appNamespace == 'sshnp',
+    );
+
+    final running = conveyor(
+      await keyfileOf(enrolled('conveyor', {'*': 'rw', '__manage': 'rw'})),
+    );
+    await printed(running, waitingFor('sshnp'));
+    final request = await asked.timeout(const Duration(seconds: 30));
+    expect(request.payload['namePrefix'], '__nskey.');
+    expect(request.payload['want'], isNull, reason: 'it names no one key');
+    await printed(running, ready);
+    expect(await running.stop(), 0);
+  }, timeout: long);
 
   group('50. The conveyor stops when interrupted', () {
     test('50. The conveyor stops when interrupted: while it waits for a'
