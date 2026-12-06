@@ -18,6 +18,11 @@ client, daemon and relay build of every result.
   4. 443 to 443: `npt -r <relay> --relay-auth-mode escr --443` to
      `srvd --443`;
   5. normal to 443: `npt -r <relay>` to `srvd --443`.
+
+  A relay released before v5.20.0 refuses the ESCR and port-443 relay
+  authentication of a NoPorts v6 client or daemon, so cases 2 and 4 do not
+  run through such a relay when the client or daemon is from the checkout;
+  the pack prints a `Not run:` line for each cell it leaves out.
 - **The production relay**: the `atsigncompany/srvd` image named by
   `--production-relay-digest` (the image `atsigncompany/srvd:latest` names),
   pulled by digest and never built, and run with flags only, since srvd is its
