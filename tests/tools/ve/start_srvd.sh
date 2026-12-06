@@ -11,7 +11,7 @@ ROOT_DOMAIN="$2"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/../../.."
-SRVD_DIR="/tmp/ve_srvd"
+SRVD_DIR="${VE_SRVD_DIR:-/tmp/ve_srvd}"
 mkdir -p "$SRVD_DIR"
 
 KEYS="$HOME/.atsign/keys/@${RELAY_ATSIGN#@}_key.atKeys"
