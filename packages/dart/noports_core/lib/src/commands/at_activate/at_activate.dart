@@ -303,7 +303,11 @@ Future<int> _conveyor(
         throw StateError('the conveyor\'s client has no post-quantum start-up');
       }
       final sharing = client.pqBootstrap!.sharing;
-      sharing.answerSecretRequests = (request, requester) {
+      final previous = sharing.answerSecretRequests;
+      sharing.answerSecretRequests = (request, requester) async {
+        if (previous != null && !await previous(request, requester)) {
+          return false;
+        }
         final Object? want = request.payload['want'];
         final Object? prefix = request.payload['namePrefix'];
         final asked = sharing.secretStore

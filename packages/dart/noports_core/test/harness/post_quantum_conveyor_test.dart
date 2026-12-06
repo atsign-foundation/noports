@@ -762,6 +762,77 @@ void main() {
     expect(await running.stop(), 0);
   }, timeout: long);
 
+  test('the conveyor answers a request only when the answer policy its client'
+      ' already had answers it, and says so only then', () async {
+    final List<String> consulted = [];
+    var answer = false;
+    Future<AtClient> openWithPolicy({
+      required String atSign,
+      String? atKeysFilePath,
+      String? rootDomain,
+      String? passPhrase,
+      PqPosture? posture,
+      bool waitForPqStartup = true,
+      int maxConnectAttempts = 5,
+      String? appName,
+      String? appVersion,
+    }) async {
+      final client = await openOnFake(
+        atSign: atSign,
+        atKeysFilePath: atKeysFilePath,
+        rootDomain: rootDomain,
+        passPhrase: passPhrase,
+        posture: posture,
+        waitForPqStartup: waitForPqStartup,
+        maxConnectAttempts: maxConnectAttempts,
+        appName: appName,
+        appVersion: appVersion,
+      );
+      if (posture?.configuresPqProviders == true) {
+        (client as AtClientImpl).pqBootstrap!.sharing.answerSecretRequests =
+            (request, requester) {
+              consulted.add(request.fromEnrollmentId);
+              return answer;
+            };
+      }
+      return client;
+    }
+
+    final running = conveyor(
+      await keyfileOf(fake.firstEnrollment),
+      openClient: openWithPolicy,
+    );
+    await printed(running, ready);
+    final otherKeys = InMemoryAtKeysIo.holding(
+      alice,
+      enrolled('relays', {'sshrvd': 'rw'}).keys,
+    );
+    final other = await v6Client(otherKeys, namespace: 'sshrvd', publishes: []);
+    await until(
+      () => consulted.contains(other.enrollmentId),
+      'the policy the client already had being asked',
+    );
+    await Future.delayed(const Duration(seconds: 4));
+    expect(
+      privatesFor(await otherKeys.read(alice), 'sshrvd'),
+      isEmpty,
+      reason:
+          'that policy declined, so nothing was sent within at_client\'s'
+          ' two-second answer jitter',
+    );
+    expect(running.out.lines.where((l) => l.startsWith('Answering')), isEmpty);
+
+    answer = true;
+    await (other as AtClientImpl).pqBootstrap!.sharing
+        .requestSecretsFromNamespace('sshrvd', namePrefix: '__nskey.');
+    await until(
+      () async => privatesFor(await otherKeys.read(alice), 'sshrvd').isNotEmpty,
+      'the conveyor answering once that policy answers',
+    );
+    await printed(running, answering(other.enrollmentId!, 'sshrvd'));
+    expect(await running.stop(), 0);
+  }, timeout: long);
+
   test('a conveyor started again on its keyfile says it holds the keys, and'
       ' mints none', () async {
     final file = await keyfileOf(fake.firstEnrollment);
