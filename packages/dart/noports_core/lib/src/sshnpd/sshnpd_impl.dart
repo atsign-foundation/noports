@@ -1224,13 +1224,7 @@ class SshnpdImpl
       );
       final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.info('Sending session logging config to relay : $keyForRelay');
-      await notify(
-        keyForRelay,
-        jsonEncode(elc!.toJson()),
-        checkForFinalDeliveryStatus: false,
-        waitForFinalDeliveryStatus: false,
-        ttln: Duration(minutes: 1),
-      );
+      await _sendLoggingConfig(keyForRelay, req.relayAtsign!);
     }
   }
 
@@ -1573,14 +1567,26 @@ class SshnpdImpl
     if (req.relayAtsign != null && elc != null) {
       final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.shout('Sending session logging config to relay : $keyForRelay');
+      await _sendLoggingConfig(keyForRelay, req.relayAtsign!);
+    }
+  }
+
+  /// Sends [relayAtsign] this daemon's events config as [keyForRelay],
+  /// saying why when it is not sent.
+  Future<void> _sendLoggingConfig(AtKey keyForRelay, String relayAtsign) async {
+    sentOrSaidWhy(
+      logger,
+      atClient,
       await notify(
         keyForRelay,
         jsonEncode(elc!.toJson()),
         checkForFinalDeliveryStatus: false,
         waitForFinalDeliveryStatus: false,
         ttln: Duration(minutes: 1),
-      );
-    }
+      ),
+      what: '$keyForRelay',
+      peer: relayAtsign,
+    );
   }
 
   /// ssh through to the remote device with the information we've received

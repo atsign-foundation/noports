@@ -484,6 +484,25 @@ String? whyNotSent(
       'Could not send $what to $peer: $failure';
 }
 
+/// Whether [result], a send of [what] to [peer], was sent; when it was not,
+/// logs at SHOUT, which every program shows without `-v`, that [what] was not
+/// sent, and why: [postQuantumRefusal]'s words when they apply, else
+/// at_client's.
+bool sentOrSaidWhy(
+  AtSignLogger logger,
+  AtClient atClient,
+  NotificationResult result, {
+  required String what,
+  required String peer,
+}) {
+  final AtClientException? failure = result.atClientException;
+  if (failure == null) return true;
+  final String why =
+      postQuantumRefusal(atClient, failure, peer: peer) ?? '$failure';
+  logger.shout('Did not send $what: $why');
+  return false;
+}
+
 /// How a program answers [request]: under the provider it arrived under,
 /// and, when that is post-quantum and the asker is another Atsign, sealed to
 /// the asker's key at [askerNamespace] alone.

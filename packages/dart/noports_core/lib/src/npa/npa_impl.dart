@@ -459,17 +459,23 @@ class PolicyInfoRpcRequestHandler
         ..isPublic = false
         ..isEncrypted = true
         ..namespaceAware = true);
-    await notify(
-      logKey,
-      jsonEncode({
-        'daemon': fromAtSign,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'payload': {'request': request, 'response': rpcResponse},
-      }),
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(hours: 1),
-      cryptoProviderId: unaskedSendProvider(atClient),
+    sentOrSaidWhy(
+      logger,
+      atClient,
+      await notify(
+        logKey,
+        jsonEncode({
+          'daemon': fromAtSign,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+          'payload': {'request': request, 'response': rpcResponse},
+        }),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(hours: 1),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
+      what: '$logKey',
+      peer: policyAtsign,
     );
     return rpcResponse;
   }

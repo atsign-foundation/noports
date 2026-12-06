@@ -2432,6 +2432,94 @@ void main() {
       }
     }, timeout: long);
   });
+
+  group('A send nothing waits on says at SHOUT when it is not sent', () {
+    const events = '@events';
+    const refused =
+        'has no post-quantum key, so nothing was sent to it;'
+        ' --allow-legacy-encryption allows the session, sending with the'
+        ' encryption earlier releases use';
+
+    /// Waits until [records] hold a message [matches] accepts, at most 20
+    /// seconds, and answers the first.
+    Future<LogRecord> logged(
+      List<LogRecord> records,
+      bool Function(String message) matches,
+    ) async {
+      final watch = Stopwatch()..start();
+      while (true) {
+        for (final r in [...records]) {
+          if (matches(r.message)) return r;
+        }
+        if (watch.elapsed > const Duration(seconds: 20)) {
+          fail('nothing logged it: ${records.map((r) => r.message)}');
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    test('an event, to an events Atsign with no post-quantum key', () async {
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, events},
+      );
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      final sshnpd = await v6Daemon(harness, echo: echo);
+      final config = AtEventConfig(
+        atSign: events.toAtsign(),
+        topic: 'abc12345.events.logging.sshnp',
+        ttln: 60000,
+      );
+      for (final event in ['first', 'second']) {
+        await sshnpd.logEvent(config, {'event': event});
+      }
+      await sshnpd.closeEventLogger();
+
+      const line =
+          'Did not send event'
+          ' $events:abc12345.events.logging.sshnp$daemon: $events $refused';
+      expect(
+        [
+          for (final r in records)
+            if (r.message.startsWith('Did not send event'))
+              (r.level, r.message),
+        ],
+        [(Level.SHOUT, line)],
+        reason: 'it says so once a minute, not for each event',
+      );
+      expect(harness.server[events].received, isEmpty);
+    }, timeout: long);
+
+    test('the session logging config, to a relay with no post-quantum'
+        ' key', () async {
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, events},
+      );
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await harness.startRelay();
+      await v6Daemon(
+        harness,
+        echo: echo,
+        configure: (daemon) => daemon.elc = AtEventConfig(
+          atSign: events.toAtsign(),
+          topic: 'abc12345.events.logging.sshnp',
+          ttln: 60000,
+        ),
+      );
+      final alice = await v6Client(harness, flag: true);
+
+      await sessionOpens(alice, echo);
+
+      final said = await logged(
+        records,
+        (m) => RegExp(
+          '^Did not send $relay:\\S+$daemon: $relay ${RegExp.escape(refused)}\$',
+        ).hasMatch(m),
+      );
+      expect(said.level, Level.SHOUT);
+    }, timeout: long);
+  });
 }
 
 /// A channel to a relay that reads its answer as one from a relay that

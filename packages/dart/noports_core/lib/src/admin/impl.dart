@@ -5,7 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show ownAtsignRecordsStartLine, unaskedSendProvider;
+    show ownAtsignRecordsStartLine, sentOrSaidWhy, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -139,7 +139,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
         ..useRemoteAtServer = true
         ..cryptoProviderId = unaskedSendProvider(atClient),
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forUpdate(
         AtKey.fromString(
           '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
@@ -168,7 +168,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
       '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
     );
     logger.info('[INFO] updateUserGroup: Sending notification $notifKey');
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forUpdate(
         notifKey,
         value: jsonEncode(group),
@@ -184,12 +184,24 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
       _groupAtKey(id),
       deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forDelete(
         AtKey.fromString('${atClient.getCurrentAtSign()}:${_groupAtKey(id)}'),
       ),
     );
     return groups.remove(id) != null;
+  }
+
+  /// Tells this Atsign's other programs of a group change, as [params] says,
+  /// saying why when it is not sent.
+  Future<void> _notifyGroupChange(NotificationParams params) async {
+    sentOrSaidWhy(
+      logger,
+      atClient,
+      await atClient.notificationService.notify(params),
+      what: '${params.atKey}',
+      peer: atClient.getCurrentAtSign()!,
+    );
   }
 }
 
