@@ -238,12 +238,20 @@ void main() {
       },
     );
 
+    test('the original reverse ssh request and its private key get no auth'
+        ' check', () async {
+      for (final type in ['sshd', 'privatekey']) {
+        await daemon.clientRequestNotificationHandler(
+          notification('@c', '@d:$type.pump.sshnp@c'),
+        );
+      }
+      expect(checker.asked, isEmpty);
+    });
+
     test('every request type the daemon handles from a caller who is not a'
         ' manager gets an auth check', () async {
       const types = [
-        'privatekey',
         'sshpublickey',
-        'sshd',
         'ping',
         'ssh_request',
         'npt_request',

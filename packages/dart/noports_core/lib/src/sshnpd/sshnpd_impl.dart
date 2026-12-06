@@ -119,15 +119,8 @@ class SshnpdImpl
   final Map<String, _ClientSession> _clientSessions = {};
   final Set<String> _keysBeingChecked = {};
 
-  /// State variables used by [clientRequestNotificationHandler]
-  String _privateKey = '';
-
-  static const String commandToSend = 'sshd';
-
   static const Set<String> _requestTypes = {
-    'privatekey',
     'sshpublickey',
-    'sshd',
     'ping',
     'ssh_request',
     'npt_request',
@@ -653,7 +646,7 @@ class SshnpdImpl
       }
 
       // For session-based requests, try to acquire mutex before processing
-      if (['ssh_request', 'npt_request', 'sshd'].contains(messageType)) {
+      if (['ssh_request', 'npt_request'].contains(messageType)) {
         if (!hasValidSessionId(notification, messageType)) {
           logger.warning(
             'Refusing $messageType request ${notification.id}'
@@ -671,22 +664,8 @@ class SshnpdImpl
       }
 
       switch (messageType) {
-        case 'privatekey':
-          logger.info(
-            'Private Key received from ${notification.from} notification id : ${notification.id}',
-          );
-          _privateKey = notification.value!;
-          break;
-
         case 'sshpublickey':
           await _handlePublicKeyNotification(notification);
-          break;
-
-        case 'sshd':
-          logger.info(
-            'LEGACY $messageType request received from ${notification.from}',
-          );
-          _handleLegacySshRequestNotification(notification, auth);
           break;
 
         case 'ping':
@@ -905,8 +884,7 @@ class SshnpdImpl
   }
 
   /// Returns false if session request [notification], of type [messageType],
-  /// lacks a client-supplied sessionId or carries one which is not a UUID. A
-  /// legacy `sshd` request without one passes, since the daemon generates it.
+  /// lacks a client-supplied sessionId or carries one which is not a UUID.
   @visibleForTesting
   bool hasValidSessionId(AtNotification notification, String messageType) {
     try {
@@ -915,9 +893,6 @@ class SshnpdImpl
         case 'npt_request':
           final envelope = jsonDecode(notification.value!);
           return isValidSessionId(envelope['payload']['sessionId']);
-        case 'sshd':
-          List<String> sshList = notification.value!.split(' ');
-          return sshList.length < 5 || isValidSessionId(sshList[4]);
         default:
           return true;
       }
@@ -939,17 +914,6 @@ class SshnpdImpl
         final envelope = jsonDecode(notification.value!);
         final Map<String, dynamic> params = envelope['payload'];
         return params['sessionId'] as String?;
-      } else if (notificationKey == 'sshd') {
-        // Legacy format: notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-        List<String> sshList = notification.value!.split(' ');
-        if (sshList.length >= 5) {
-          // sshnp >=2.0.0 clients send sessionId as the 5th parameter
-          return sshList[4];
-        } else {
-          // sshnp <2.0.0 clients do not send sessionId - generate one based on notification ID
-          // This ensures the same sessionId is generated consistently for the same notification
-          return 'legacy_${notification.id}';
-        }
       }
       return null;
     } catch (e) {
@@ -1610,102 +1574,6 @@ class SshnpdImpl
       ),
       what: '$keyForRelay',
       peer: relayAtsign,
-    );
-  }
-
-  /// The port [field] names in decimal, from 1 to 65535, or null.
-  static int? _portIn(String field) {
-    if (!RegExp(r'^[0-9]{1,5}$').hasMatch(field)) return null;
-    final int port = int.parse(field);
-    return port >= 1 && port <= 65535 ? port : null;
-  }
-
-  /// ssh through to the remote device with the information we've received
-  void _handleLegacySshRequestNotification(
-    AtNotification notification,
-    NPAAuthCheckResponse auth,
-  ) async {
-    String requestingAtsign = notification.from;
-
-    /// notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-    List<String> sshList = notification.value!.split(' ');
-    final int? remoteForwardPort = _portIn(sshList.first);
-    final int? port = sshList.length < 4 ? null : _portIn(sshList[1]);
-    if (remoteForwardPort == null || port == null) {
-      logger.warning(
-        'Failed to read the sshd request from ${notification.from}: it is not'
-        ' "<remote forward port> <port> <username> <host> [<session id>]"',
-      );
-      return;
-    }
-    var username = sshList[2];
-    var host = sshList[3];
-    late String sessionId;
-    if (sshList.length == 5) {
-      // sshnp >=2.0.0 clients send sessionId
-      sessionId = sshList[4];
-    } else {
-      // sshnp <2.0.0 clients do not send sessionId, it's generated here
-      sessionId = Uuid().v4();
-    }
-    if (requireEnrollmentSignature) {
-      await _refuse(
-        notification,
-        requestingAtsign,
-        sessionId,
-        _unsignedRefused,
-      );
-      return;
-    }
-    SshnpSessionRequest req = SshnpSessionRequest(
-      direct: false,
-      sessionId: sessionId,
-      username: username,
-      host: host,
-      port: port,
-      privateKey: _privateKey,
-      remoteForwardPort: remoteForwardPort,
-      relayAuthMode: RelayAuthMode.payload,
-      relayAuthAesKey: null,
-      twinKeys: false,
-      relayAtsign: null,
-    );
-
-    String requested = '$localSshdHost:$localSshdPort';
-    if (!_permittedToOpen(permitOpen, req)) {
-      // Notify noports client that this session is NOT connected
-      await _notify(
-        answering: notification,
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: req.sessionId,
-        ),
-        value: 'Daemon does not permit connections to $requested',
-        sessionId: req.sessionId,
-      );
-
-      return;
-    }
-
-    // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
-      // Notify noports client that this session is NOT connected
-      await _notify(
-        answering: notification,
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: req.sessionId,
-        ),
-        value: 'Client is not permitted connections to $requested',
-        sessionId: req.sessionId,
-      );
-
-      return;
-    }
-    await startReverseSsh(
-      request: notification,
-      requestingAtsign: requestingAtsign,
-      req: req,
     );
   }
 

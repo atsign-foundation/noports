@@ -143,10 +143,8 @@ abstract class Sshnpd {
   /// Must be run after [init], to start the sshnpd service
   /// - Starts connectivity listener to receive requests from sshnp
   /// - Subscribes to notifications matching the pattern '$device\.$nameSpace@', with decryption enabled.
-  /// - Listens for notifications and handles different notification types ('privatekey', 'sshpublickey', 'sshd').
-  /// - If a 'privatekey' notification is received, it extracts and stores the private key.
+  /// - Listens for notifications and handles different notification types ('sshpublickey').
   /// - If an 'sshpublickey' notification is received, Checks if the SSH public key is valid, Appends the SSH public key to the authorized_keys file in the user's SSH directory if it is not already present
-  /// - If an 'sshd' notification is received, it triggers the sshCallback function to handle the SSH callback request.
   Future<void> run();
 
   /// Stops what [run] started: cancels its timers and notification

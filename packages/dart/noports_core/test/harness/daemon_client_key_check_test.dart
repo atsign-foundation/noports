@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:at_chops/at_chops.dart';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
-import 'package:logging/logging.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart';
 import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
@@ -415,42 +414,9 @@ void main() {
       );
     });
 
-    test('a daemon that requires an enrollment signature refuses a legacy'
-        ' request, which has none', () async {
-      await start(require: true);
-      final sessionId = Uuid().v4();
-
-      expect(
-        await replyTo(
-          sessionId,
-          '1 1 harness 127.0.0.1 $sessionId',
-          type: 'sshd',
-        ),
-        contains('requires session requests signed'),
-      );
-    });
-
-    test('a daemon permitting no port 22 refuses well-formed requests for'
+    test('a daemon permitting no port 22 refuses a well-formed request for'
         ' port 22 and starts no ssh session', () async {
       await start(permitOpen: closed);
-      final refusedSshd = replies.stream
-          .firstWhere((r) => r.contains('Daemon does not permit connections'))
-          .timeout(const Duration(seconds: 10));
-      await alice.notificationService.notify(
-        NotificationParams.forUpdate(
-          AtKey()
-            ..key = 'sshd'
-            ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
-            ..sharedBy = alice.getCurrentAtSign()
-            ..sharedWith = NoPortsHarness.daemonAtSign
-            ..metadata = (Metadata()..ttl = 10000),
-          value: '1 22 harness 127.0.0.1',
-        ),
-        checkForFinalDeliveryStatus: false,
-        waitForFinalDeliveryStatus: false,
-      );
-      expect(await refusedSshd, contains('localhost:22'));
-
       final sessionId = Uuid().v4();
       expect(
         await replyTo(
@@ -460,99 +426,6 @@ void main() {
         contains('denied based on daemon --permit-open'),
       );
       expect(harness.refused, isEmpty, reason: 'it reached for nothing');
-    });
-
-    test('reads an sshd request\'s ports only as decimal numbers from 1 to'
-        ' 65535', () async {
-      await start(permitOpen: closed);
-      final List<String> heard = [];
-      final listening = replies.stream.listen(heard.add);
-      addTearDown(listening.cancel);
-      Future<void> send(String value) => alice.notificationService.notify(
-            NotificationParams.forUpdate(
-              AtKey()
-                ..key = 'sshd'
-                ..namespace =
-                    '${NoPortsHarness.device}.${DefaultArgs.namespace}'
-                ..sharedBy = alice.getCurrentAtSign()
-                ..sharedWith = NoPortsHarness.daemonAtSign
-                ..metadata = (Metadata()..ttl = 10000),
-              value: value,
-            ),
-            checkForFinalDeliveryStatus: false,
-            waitForFinalDeliveryStatus: false,
-          );
-      final List<String> said = [];
-      final daemon = harness.daemon!..logger.logger.level = Level.ALL;
-      final logged = daemon.logger.logger.onRecord.listen(
-        (r) => said.add(r.message),
-      );
-      addTearDown(logged.cancel);
-      const unread = ['0', '65536', '-1', '0x16', '+22'];
-      for (final port in unread) {
-        await send('$port 22 harness 127.0.0.1');
-        await send('1 $port harness 127.0.0.1');
-      }
-      await send('65535 65535 harness 127.0.0.1');
-      Iterable<String> refusedToRead() =>
-          said.where((m) => m.startsWith('Failed to read the sshd request'));
-      Iterable<String> read() =>
-          heard.where((r) => r.contains('Daemon does not permit'));
-
-      await eventually(
-        'the daemon to deal with every request',
-        () => refusedToRead().length + read().length >= unread.length * 2 + 1,
-      );
-      expect(refusedToRead(), hasLength(unread.length * 2));
-      expect(
-        read(),
-        [contains('localhost:22')],
-        reason: 'only the request with ports 65535 was read',
-      );
-    });
-
-    test('refuses an sshd request that lacks its four fields', () async {
-      await start(permitOpen: closed);
-      final List<String> heard = [];
-      final listening = replies.stream.listen(heard.add);
-      addTearDown(listening.cancel);
-      for (final value in [
-        '1 22 harness',
-        '1 x harness 127.0.0.1',
-        'x 22 harness 127.0.0.1',
-      ]) {
-        await alice.notificationService.notify(
-          NotificationParams.forUpdate(
-            AtKey()
-              ..key = 'sshd'
-              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
-              ..sharedBy = alice.getCurrentAtSign()
-              ..sharedWith = NoPortsHarness.daemonAtSign
-              ..metadata = (Metadata()..ttl = 10000),
-            value: value,
-          ),
-          checkForFinalDeliveryStatus: false,
-          waitForFinalDeliveryStatus: false,
-        );
-      }
-      final sessionId = Uuid().v4();
-
-      expect(
-        await replyTo(
-          sessionId,
-          await signAndWrapRequest(
-            alice,
-            _Signer(alice),
-            payload(sessionId, port: closedPort),
-          ),
-        ),
-        contains(startFailed),
-      );
-      expect(
-        heard.where((r) => !r.contains('$sessionId.')),
-        isEmpty,
-        reason: 'it answers neither',
-      );
     });
 
     test('refuses a request whose relay Atsign is not an Atsign', () async {
