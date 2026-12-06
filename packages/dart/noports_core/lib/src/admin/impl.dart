@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -129,7 +131,9 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     await atClient.notificationService.notify(
       NotificationParams.forUpdate(
@@ -137,6 +141,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
           '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
         ),
         value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
       ),
     );
     groups[group.id!] = group;
@@ -151,14 +156,20 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     AtKey notifKey = AtKey.fromString(
       '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
     );
     logger.info('[INFO] updateUserGroup: Sending notification $notifKey');
     await atClient.notificationService.notify(
-      NotificationParams.forUpdate(notifKey, value: jsonEncode(group)),
+      NotificationParams.forUpdate(
+        notifKey,
+        value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
     );
     groups[group.id!] = group;
   }

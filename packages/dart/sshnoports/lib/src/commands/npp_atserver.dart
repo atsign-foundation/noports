@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:logging/logging.dart';
@@ -212,22 +211,10 @@ class Handler implements NPARequestHandler {
 
 Future<bool> _updateHeartbeatKey(final AtClient atClient) async {
   final timestamp = DateTime.timestamp().toUtc();
-  final atKey = AtKey()
-        ..key = 'heartbeat'
-        ..sharedBy = atClient.getCurrentAtSign()
-        ..namespace = DefaultArgs.namespace // sshnp
-      ;
-
-  final objData = {
-    'timestamp': timestamp.toIso8601String(),
-    'interval': 60, // seconds
-  };
-
+  final atKey = policyHeartbeatKey(atClient.getCurrentAtSign()!);
   try {
-    final bool success = await atClient.put(atKey, jsonEncode(objData),
-        putRequestOptions: PutRequestOptions()
-          ..shouldEncrypt = true
-          ..useRemoteAtServer = true);
+    final bool success = await writePolicyHeartbeat(atClient,
+        at: timestamp, interval: const Duration(seconds: 60));
 
     logger.info(
         'Put timestamp key `${atKey.toString()}`: $timestamp, success: $success');

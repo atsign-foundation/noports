@@ -6,6 +6,8 @@ import 'package:at_base2e15/at_base2e15.dart';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart'
     show sshnpDeviceNameRegex;
 import 'package:archive/archive.dart';
@@ -70,7 +72,8 @@ mixin AtEventListener on AtClientBindings {
 
   /// namespace like `events.logging.sshnp` will result in the config being
   /// shared as `@bob:config.events.logging.sshnp@alice` etc, expiring after
-  /// [ttl] when given, and the recipient's cached copy with it.
+  /// [ttl] when given, and the recipient's cached copy with it, encrypted as
+  /// [unaskedSendProvider] says.
   Future<void> shareEventLoggingConfigWithAtsigns({
     required AtEventConfig config,
     required List<Atsign> atSigns,
@@ -86,7 +89,9 @@ mixin AtEventListener on AtClientBindings {
       await atClient.put(
         key,
         jsonEncode(config.toJson()),
-        putRequestOptions: _pro,
+        putRequestOptions: PutRequestOptions()
+          ..useRemoteAtServer = true
+          ..cryptoProviderId = unaskedSendProvider(atClient),
       );
     }
   }

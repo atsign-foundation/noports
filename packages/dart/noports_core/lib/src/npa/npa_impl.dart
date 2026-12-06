@@ -468,6 +468,7 @@ class PolicyInfoRpcRequestHandler
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(hours: 1),
+      cryptoProviderId: unaskedSendProvider(atClient),
     );
     return rpcResponse;
   }

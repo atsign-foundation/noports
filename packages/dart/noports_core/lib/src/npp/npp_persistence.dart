@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:at_client/at_client.dart';
 import 'package:meta/meta.dart';
 
+import 'package:noports_core/src/common/post_quantum.dart'
+    show unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 
 import './models.dart';
@@ -385,7 +387,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(client.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       // this would avoid putting it into the policy cache because persistence failed
@@ -407,7 +410,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(clientGroup.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       throw Exception(
@@ -431,7 +435,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(clientGroupMember.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       throw Exception(
@@ -454,7 +459,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(daemon.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       throw Exception('Failed to put Daemon into atServer: ${daemon.toJson()}');
@@ -475,7 +481,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(service.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       throw Exception(
@@ -498,7 +505,8 @@ NppOperationHooks nppOperationHooksForAtServer({
       jsonEncode(serviceACL.toJson()),
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
-        ..useRemoteAtServer = true,
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     if (!success) {
       throw Exception(
