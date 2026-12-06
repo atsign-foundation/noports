@@ -1180,15 +1180,20 @@ void main() {
       expect(
         [
           for (final r in records)
+            if (r.message.contains('bogus') &&
+                !r.message.contains('named an encryption'))
+              r.message,
+        ],
+        isEmpty,
+        reason: 'no answer to it was attempted',
+      );
+      expect(
+        [
+          for (final r in records)
             if (r.message.contains('named an encryption')) (r.level, r.message),
         ],
         [(Level.SHOUT, dropped)],
         reason: 'once for its sender, not once a request',
-      );
-      expect(
-        records.where((r) => r.message.contains('bogus')),
-        hasLength(1),
-        reason: 'no answer to it was attempted',
       );
     }, timeout: long);
   });
@@ -1209,8 +1214,8 @@ void main() {
             id: id,
             from: client,
             to: relay,
-            key: '$relay:$pump.request_ports.sshrvd$client',
-            value: '{}',
+            key: '$relay:discover_request.sshrvd$client',
+            value: '{"items":["ipaddr"]}',
             operation: 'update',
             messageType: 'key',
             isEncrypted: false,
@@ -1221,7 +1226,7 @@ void main() {
         );
       }
       final String dropped =
-          'Not answering request_ports from $client, which named an'
+          'Not answering discover_request from $client, which named an'
           ' encryption this relay does not have ("bogus${'x' * 35}...")';
       await sessionOpens(alice, echo);
 
@@ -1237,19 +1242,20 @@ void main() {
       expect(
         [
           for (final r in records)
+            if (r.message.contains('bogus') &&
+                !r.message.contains('named an encryption'))
+              r.message,
+        ],
+        isEmpty,
+        reason: 'no answer to it was attempted',
+      );
+      expect(
+        [
+          for (final r in records)
             if (r.message.contains('named an encryption')) (r.level, r.message),
         ],
         [(Level.SHOUT, dropped)],
         reason: 'once for its sender, not once a request',
-      );
-      expect(
-        records.where(
-          (r) =>
-              r.message.contains('bogus') &&
-              !r.message.contains('named an encryption'),
-        ),
-        isEmpty,
-        reason: 'no answer to it was attempted',
       );
     }, timeout: long);
 

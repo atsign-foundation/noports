@@ -595,16 +595,12 @@ String shownEncryption(AtNotification request) {
 
 /// How a program answers [request]: under the provider it arrived under,
 /// and, when that is post-quantum and the asker is another Atsign, sealed to
-/// the asker's key at [askerNamespace] alone; under [atClient]'s default,
-/// unpinned, when [answersUnder] says it cannot answer under that provider.
-({String? cryptoProviderId, String? sealToNamespace}) answerRouting(
+/// the asker's key at [askerNamespace] alone.
+({String cryptoProviderId, String? sealToNamespace}) answerRouting(
   AtClient atClient,
   AtNotification request, {
   required String askerNamespace,
 }) {
-  if (!answersUnder(atClient, request)) {
-    return (cryptoProviderId: null, sealToNamespace: null);
-  }
   final String scheme = request.receivedUnder;
   final bool pinned =
       scheme != legacyCryptoProviderId &&
