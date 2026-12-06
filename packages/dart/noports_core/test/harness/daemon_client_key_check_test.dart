@@ -419,6 +419,47 @@ void main() {
       );
     });
 
+    test('refuses an sshd request that lacks its fields and keeps'
+        ' serving', () async {
+      await start();
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      for (final value in [
+        '1 22 harness',
+        '1 x harness 127.0.0.1',
+        'x 22 harness 127.0.0.1',
+      ]) {
+        await alice.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = 'sshd'
+              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+              ..sharedBy = alice.getCurrentAtSign()
+              ..sharedWith = NoPortsHarness.daemonAtSign
+              ..metadata = (Metadata()..ttl = 10000),
+            value: value,
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+      }
+      final sessionId = Uuid().v4();
+
+      expect(
+        await replyTo(
+          sessionId,
+          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+        ),
+        contains(startFailed),
+      );
+      expect(
+        heard.where((r) => !r.contains('$sessionId.')),
+        isEmpty,
+        reason: 'it answers neither',
+      );
+    });
+
     test('a daemon that requires an enrollment signature checks one from a'
         ' client whose atServer predates HTTP GET, through its own atServer',
         () async {

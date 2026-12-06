@@ -1615,9 +1615,16 @@ class SshnpdImpl
     String requestingAtsign = notification.from;
 
     /// notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-    List<String> sshList = notification.value!.split(' ');
-    var remoteForwardPort = sshList[0];
-    var port = sshList[1];
+    List<String> sshList = (notification.value ?? '').split(' ');
+    final int? remoteForwardPort = int.tryParse(sshList.first);
+    final int? port = sshList.length < 4 ? null : int.tryParse(sshList[1]);
+    if (remoteForwardPort == null || port == null) {
+      logger.warning(
+        'Failed to read the sshd request from ${notification.from}: it is not'
+        ' "<remote forward port> <port> <username> <host> [<session id>]"',
+      );
+      return;
+    }
     var username = sshList[2];
     var host = sshList[3];
     late String sessionId;
@@ -1642,9 +1649,9 @@ class SshnpdImpl
       sessionId: sessionId,
       username: username,
       host: host,
-      port: int.parse(port),
+      port: port,
       privateKey: _privateKey,
-      remoteForwardPort: int.parse(remoteForwardPort),
+      remoteForwardPort: remoteForwardPort,
       relayAuthMode: RelayAuthMode.payload,
       relayAuthAesKey: null,
       twinKeys: false,
