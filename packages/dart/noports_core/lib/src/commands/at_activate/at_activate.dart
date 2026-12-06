@@ -404,7 +404,9 @@ Future<Map<String, String>> _grantsOf(
     return (await client.ownGrants()).namespaces;
   } finally {
     await client.stop();
-    auth_cli.deleteStorage();
+    try {
+      auth_cli.deleteStorage();
+    } catch (_) {}
   }
 }
 
