@@ -74,13 +74,14 @@ packages:
     source: hosted
     version: "3.8.0"
   at_client:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: at_client
-      sha256: "9dc0572465e7cff1b867d7dee03c6075e0c3094104ec82da5240492cf3a064e4"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
+      path: "packages/at_client"
+      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
+      resolved-ref: cc34ddb954a1aa1a7169f4662745c782af87837a
+      url: "https://github.com/atsign-foundation/at_client_sdk.git"
+    source: git
+    version: "4.3.0"
   at_client_cli:
     dependency: transitive
     description:
@@ -106,13 +107,14 @@ packages:
     source: hosted
     version: "5.26.0"
   at_lookup:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: at_lookup
-      sha256: "41783e65d966d17f63dfbb5b0f57a080dac4046c277a61212bcceec3f3b0c6a1"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
+      path: "packages/at_lookup"
+      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
+      resolved-ref: cc34ddb954a1aa1a7169f4662745c782af87837a
+      url: "https://github.com/atsign-foundation/at_client_sdk.git"
+    source: git
+    version: "4.3.0"
   at_persistence_secondary_server:
     dependency: transitive
     description:
