@@ -2228,10 +2228,47 @@ void main() {
     }, timeout: long);
 
     test('30. Without the flag, a daemon sends its device info and username'
-        ' post-quantum or not at all: to its own Atsign, which publishes no'
-        ' key at "sshnp"', () async {
+        ' post-quantum or not at all: to its own Atsign, narrow, sealed to its'
+        ' device key', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Daemon(
+        harness,
+        echo: echo,
+        managers: const [daemon],
+        deviceInfo: true,
+      );
+
+      final sent = unasked(harness, daemon);
+      expect(sent.username, isNotNull, reason: 'the username was sent');
+      sealedToOwn(harness, sent.username!, daemon, '$pump.sshnp');
+      final deviceInfo = harness.server[daemon].recordAt(
+        '$daemon:device_info.$pump.sshnp$daemon',
+      );
+      expect(deviceInfo, isNotNull, reason: 'the device info was written');
+      final Map sealed = deviceInfo!.metadata['appMetadata'] as Map;
+      expect(sealed['providerId'], aesGcm, reason: 'it is post-quantum');
+      expect(sealed['ckNs'], '$pump.sshnp');
+      expect(
+        records.where((r) => r.message.startsWith('Did not send')),
+        isEmpty,
+      );
+    }, timeout: long);
+
+    test('30. Without the flag, a daemon sends its device info and username'
+        ' post-quantum or not at all: to its own Atsign, whose key it would'
+        ' seal to is not published', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final minter = await harness.openClient(
+        daemon,
+        namespace: '$pump.sshnp',
+        enrollment: enroll(harness, daemon, 'minter', {'$pump.sshnp': 'rw'}),
+        postQuantum: PostQuantumOptions(),
+      );
+      expect((await minter.ensureReachable('$pump.sshnp')).isReachable, isTrue);
+      await minter.stop();
       final records = logsFromStart();
       await v6Daemon(
         harness,
@@ -2252,17 +2289,21 @@ void main() {
       expect(
         [
           for (final r in records)
-            if (r.level == Level.SHOUT &&
-                r.message.startsWith('Did not send'))
-              r.message,
+            if (r.message.startsWith('Did not send')) (r.level, r.message),
         ],
         [
           for (final type in ['username', 'device_info'])
-            'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
-                ' post-quantum key, so nothing was sent to it;'
-                ' --allow-legacy-encryption allows the session, sending with'
-                ' the encryption earlier releases use',
+            (
+              Level.SHOUT,
+              'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
+                  ' post-quantum key at "sshnp", so nothing was sent to it;'
+                  ' --allow-legacy-encryption allows the session, sending with'
+                  ' the encryption earlier releases use',
+            ),
         ],
+        reason:
+            'its keyfile holds no private half at "$pump.sshnp", so the'
+            ' record would be sealed at "sshnp", where it has no key',
       );
     }, timeout: long);
 

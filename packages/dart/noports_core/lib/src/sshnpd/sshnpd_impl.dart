@@ -2229,8 +2229,8 @@ class SshnpdImpl
 
   /// How this daemon sends [atKey], which no request asked for, to its
   /// manager, as [unaskedSendRouting] says for that manager's key at
-  /// [DefaultArgs.namespace], or null, having warned why, when it is not to
-  /// be sent.
+  /// [DefaultArgs.namespace], or for its own Atsign's key that [atKey] is
+  /// sealed to, or null, having warned why, when it is not to be sent.
   Future<({String? cryptoProviderId, String? sealToNamespace})?>
   _unaskedRouting(AtKey atKey) async {
     try {
@@ -2238,6 +2238,7 @@ class SshnpdImpl
         atClient,
         to: atKey.sharedWith!,
         namespace: DefaultArgs.namespace,
+        record: atKey,
       );
     } on SshnpError catch (e) {
       logger.shout('Did not send $atKey: $e');
