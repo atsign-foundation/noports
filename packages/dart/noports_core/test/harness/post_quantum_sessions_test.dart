@@ -9,6 +9,26 @@ import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart' show ApkamSigning;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart';
+import 'package:noports_core/admin.dart'
+    show PolicyServiceWithAtClient, UserGroup;
+import 'package:noports_core/events.dart'
+    show AtEventConfig, AtEventListenerService;
+import 'package:noports_core/npa.dart'
+    show
+        NPAAuthCheckRequest,
+        NPAAuthCheckResponse,
+        NPAImpl,
+        NPARequestHandler,
+        PolicyInfoRpcRequestHandler,
+        writePolicyHeartbeat;
+import 'package:noports_core/npp.dart' as npp;
+import 'package:noports_core/npp.dart'
+    show
+        NppCache,
+        NppClient,
+        NppService,
+        NppServiceDefaults,
+        nppOperationHooksForAtServer;
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart'
@@ -66,17 +86,23 @@ void main() {
     namespaces: grants,
   );
 
-  /// A v6 daemon for [device] on [atSign], narrow or wide, permitted to open
-  /// [echo]'s port and sshd's, managed by [managers], started with the flag
-  /// when [flag]; at [posture] instead, with at_client's own KEMs, when given.
+  /// A v6 daemon for [device] on [atSign], narrow or wide (or holding
+  /// [grants] when given), permitted to open [echo]'s port and sshd's,
+  /// managed by [managers] and asking [policy] when given, sharing its device
+  /// info and username with its managers when [deviceInfo], started with the
+  /// flag when [flag]; at [posture] instead, with at_client's own KEMs, when
+  /// given.
   Future<SshnpdImpl> v6Daemon(
     NoPortsHarness harness, {
     required ServerSocket echo,
     String atSign = daemon,
     String device = pump,
     bool narrowly = true,
+    Map<String, String>? grants,
     bool flag = false,
     List<String> managers = const [client],
+    String? policy,
+    bool deviceInfo = false,
     PqPosture? posture,
     void Function(SshnpdImpl daemon)? configure,
   }) => harness.startDaemon(
@@ -87,9 +113,11 @@ void main() {
       harness,
       atSign,
       device,
-      narrowly ? narrow(device) : wide,
+      grants ?? (narrowly ? narrow(device) : wide),
     ),
     managerAtsigns: managers,
+    policyAtSign: policy,
+    makeDeviceInfoVisible: deviceInfo,
     postQuantum: posture == null
         ? PostQuantumOptions(allowLegacyEncryption: flag)
         : null,
@@ -355,6 +383,13 @@ void main() {
     expect(record, isNotNull, reason: 'its content key is filed there');
     final Map filed = record!.metadata['appMetadata'] as Map;
     expect(kidsAt(harness, atSign, namespace), contains(filed['nskeyKid']));
+  }
+
+  /// The crypto provider the record [key] on [atSign]'s atServer names.
+  String? recordProvider(NoPortsHarness harness, String atSign, String key) {
+    final record = harness.server[atSign].recordAt(key);
+    expect(record, isNotNull, reason: '$atSign holds $key');
+    return (record!.metadata['appMetadata'] as Map?)?['providerId'];
   }
 
   void legacy(FakeNotification n) => expect(
@@ -1647,6 +1682,702 @@ void main() {
       );
     }, timeout: long);
   });
+
+  group('Policy services and events receivers', () {
+    const policy = '@policy';
+    const events = '@events';
+    const policyGrants = {'sshnp': 'rw'};
+
+    NoPortsHarness servicesHarness() => NoPortsHarness.create(
+      atSigns: {client, daemon, relay, policy, events},
+    );
+
+    /// A v6 client of [policy], enrolled as [name] with [grants], its
+    /// post-quantum start-up complete as a program publishing [publishes]
+    /// completes it.
+    Future<AtClient> v6PolicyClient(
+      NoPortsHarness harness, {
+      String name = 'npa',
+      Map<String, String> grants = policyGrants,
+      bool flag = false,
+      List<String> publishes = policyServicePostQuantumNamespaces,
+    }) async {
+      final atClient = await harness.openClient(
+        policy,
+        namespace: DefaultArgs.namespace,
+        enrollment: enroll(harness, policy, name, grants),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: flag),
+      );
+      await completePostQuantumStartUp(
+        atClient,
+        program: 'policy service',
+        publishes: publishes,
+      );
+      return atClient;
+    }
+
+    /// A v6 policy service on [atClient] whose rules let every client of
+    /// [daemon] in, sending its events to [eventsAtSign] when given.
+    Future<NPAImpl> v6PolicyService(
+      NoPortsHarness harness,
+      AtClient atClient, {
+      String? eventsAtSign,
+    }) async {
+      final npa = NPAImpl(
+        atClient: atClient,
+        homeDirectory: harness.home.path,
+        handler: _Rules({daemon.toAtsign()}),
+        eventLoggingAtsign: eventsAtSign?.toAtsign(),
+      );
+      await npa.run();
+      return npa;
+    }
+
+    /// The auth check notifications [from] has sent [to], under the device
+    /// namespace of [device] when given, else under "sshnp": [types] of them.
+    List<FakeNotification> authChecks(
+      NoPortsHarness harness, {
+      required String from,
+      required String to,
+      required String types,
+      String? device,
+    }) => [
+      for (final n in harness.server[to].received)
+        if (n.from == from &&
+            RegExp(
+              '^$to:($types)\\.\\d+\\.auth_checks\\.__rpcs\\.'
+              '${device == null ? '' : '$device\\.'}sshnp$from\$',
+            ).hasMatch(n.key))
+          n,
+    ];
+
+    for (final narrowly in [true, false]) {
+      final row = narrowly ? 'narrow' : 'wide';
+      test('25. A v6 daemon\'s policy check is post-quantum both ways: $row',
+          () async {
+        final harness = servicesHarness();
+        final echo = await startEchoServer();
+        final policyClient = await v6PolicyClient(harness);
+        expect(
+          (await policyClient.ensureReachable('$pump.sshnp')).isReachable,
+          isTrue,
+          reason:
+              '@p has a key at "$pump.sshnp" too, which only the pin keeps'
+              ' the ask from',
+        );
+        await v6PolicyService(harness, policyClient);
+        await v6Relay(harness);
+        await v6Daemon(
+          harness,
+          echo: echo,
+          narrowly: narrowly,
+          managers: const [],
+          policy: policy,
+        );
+        final alice = await v6Client(harness, flag: false);
+
+        await sessionOpens(alice, echo);
+
+        final asks = authChecks(
+          harness,
+          from: daemon,
+          to: policy,
+          types: 'request',
+          device: narrowly ? pump : null,
+        );
+        expect(asks, hasLength(1), reason: 'one policy check');
+        sealedTo(harness, asks.single, policy, 'sshnp');
+        final answers = authChecks(
+          harness,
+          from: policy,
+          to: daemon,
+          types: 'ack|success',
+          device: narrowly ? pump : null,
+        );
+        expect(
+          answers.map((n) => n.key.split(':')[1].split('.').first),
+          contains('success'),
+        );
+        for (final n in answers) {
+          sealedTo(harness, n, daemon, narrowly ? '$pump.sshnp' : 'sshnp');
+        }
+      }, timeout: long);
+    }
+
+    test('26. A v6 policy service with the flag answers a v5 daemon with'
+        ' legacy encryption', () async {
+      final harness = servicesHarness();
+      final echo = await startEchoServer();
+      await v6PolicyService(harness, await v6PolicyClient(harness, flag: true));
+      await harness.startRelay();
+      await v6Client(harness, atSign: daemon, flag: false);
+      kidsAt(harness, daemon, 'sshnp');
+      await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+        device: pump,
+        enrollment: enroll(harness, daemon, pump, wide),
+        managerAtsigns: const [],
+        policyAtSign: policy,
+      );
+      final v5 = await v5Client(harness);
+
+      await sessionOpens(v5, echo);
+
+      final asks = authChecks(
+        harness,
+        from: daemon,
+        to: policy,
+        types: 'request',
+      );
+      expect(asks, hasLength(1), reason: 'the v5 daemon asked, under "sshnp"');
+      legacy(asks.single);
+      final answers = authChecks(
+        harness,
+        from: policy,
+        to: daemon,
+        types: 'ack|success',
+      );
+      expect(
+        answers.map((n) => n.key.split(':')[1].split('.').first),
+        contains('success'),
+      );
+      answers.forEach(legacy);
+    }, timeout: long);
+
+    for (final narrowly in [true, false]) {
+      final row = narrowly ? 'narrow' : 'wide';
+      test('27. A v6 program\'s events are post-quantum: from a $row daemon,'
+          ' a relay and a policy service', () async {
+        final harness = servicesHarness();
+        final echo = await startEchoServer();
+        final policyClient = await v6PolicyClient(harness);
+        final receiver = await harness.openClient(
+          events,
+          namespace: DefaultArgs.namespace,
+          enrollment: enroll(harness, events, 'npevents', {'sshnp': 'rw'}),
+          postQuantum: PostQuantumOptions(),
+        );
+        await completePostQuantumStartUp(
+          receiver,
+          program: 'events receiver',
+          publishes: const [],
+        );
+        final listener = AtEventListenerService(atClient: receiver);
+        final config = await listener.getOrCreateConfig(
+          namespace: DefaultArgs.eventLoggingNamespace,
+          ttln: 60 * 60 * 1000,
+        );
+        await listener.shareEventLoggingConfigWithAtsigns(
+          config: config,
+          atSigns: [policy.toAtsign()],
+          namespace: DefaultArgs.eventLoggingNamespace,
+        );
+        final heard = <String>{};
+        listener
+            .getJsonStream(config)
+            .listen((json) => heard.add(jsonDecode(json)['sender']));
+        await v6PolicyService(harness, policyClient, eventsAtSign: events);
+        await harness.startRelay(
+          enrollment: harness.server[relay].primaryEnrollment,
+          postQuantum: PostQuantumOptions(),
+        );
+        final sshnpd = await v6Daemon(
+          harness,
+          echo: echo,
+          narrowly: narrowly,
+          grants: narrowly ? null : const {'sshnp': 'rw', 'sshrvd': 'rw'},
+          managers: const [],
+          policy: policy,
+        );
+        final deadline = DateTime.now().add(const Duration(seconds: 20));
+        while (sshnpd.elc == null && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(sshnpd.elc, isNotNull, reason: 'the daemon has its config');
+        final alice = await v6Client(harness, flag: false);
+
+        await sessionOpens(
+          alice,
+          echo,
+          relayNamespace: narrowly ? Srvd.sshnpNamespace : Srvd.namespace,
+        );
+        while (!heard.containsAll([daemon, relay, policy]) &&
+            DateTime.now().isBefore(
+              deadline.add(const Duration(seconds: 20)),
+            )) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(
+          heard,
+          containsAll([daemon, relay, policy]),
+          reason: 'the events receiver opened an event from each',
+        );
+
+        for (final sender in [daemon, relay, policy]) {
+          final sent = [
+            for (final n in harness.server[events].received)
+              if (n.from == sender && n.key.contains('.events.logging.')) n,
+          ];
+          expect(sent, isNotEmpty, reason: '$sender sent events');
+          for (final n in sent) {
+            sealedTo(harness, n, events, 'sshnp');
+          }
+        }
+      }, timeout: long);
+    }
+
+    group('28. The npp commands and np_admin reach a v6 policy service', () {
+      test('28. The npp commands and np_admin reach a v6 policy service: an'
+          ' npp command', () async {
+        final harness = servicesHarness();
+        final service = NppService(
+          atClient: await v6PolicyClient(harness),
+          nppCache: NppCache(),
+          managerAllowList: {policy},
+          binariesVersion: '6.0.0',
+          persistenceMethod: 'none',
+          homeDirectory: harness.home.path,
+        )..init();
+        await service.start();
+        final manager = await v6PolicyClient(
+          harness,
+          name: 'npp_client',
+          publishes: const [],
+        );
+
+        final id = await NppClient(
+          atClient: manager,
+          serverAtSign: policy,
+          baseNameSpace: NppServiceDefaults.baseNamespace,
+          domainNameSpace: NppServiceDefaults.domainNamespace,
+        ).putClient(npp.Client(name: 'Alice', atSign: client));
+
+        expect(service.nppCache.clients.map((c) => c.id), [id]);
+        List<FakeNotification> rpc(String type) => [
+          for (final n in harness.server[policy].received)
+            if (n.from == policy &&
+                RegExp(
+                  '^$policy:$type\\.\\d+\\.npp\\.__rpcs\\.sshnp$policy\$',
+                ).hasMatch(n.key))
+              n,
+        ];
+        expect(rpc('request'), hasLength(1), reason: 'one ask');
+        sealedToOwn(harness, rpc('request').single, policy, 'sshnp');
+        expect(rpc('success'), hasLength(1), reason: 'and its answer');
+        sealedToOwn(harness, rpc('success').single, policy, 'sshnp');
+      }, timeout: long);
+    });
+  });
+
+  group('Sends nobody asked for, with the flag', () {
+    const policy = '@policy';
+    const carol = '@carol';
+
+    /// What [daemon] has sent [to] that no request asked for: its username,
+    /// and its device info.
+    ({FakeNotification? username, FakeNotification? deviceInfo}) unasked(
+      NoPortsHarness harness,
+      String to,
+    ) {
+      FakeNotification? named(String type) => harness.server[to].received
+          .where((n) => n.key == '$to:$type.$pump.sshnp$daemon')
+          .lastOrNull;
+      return (username: named('username'), deviceInfo: named('device_info'));
+    }
+
+    test('29. With the flag, a daemon sends its device info and username'
+        ' legacy', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Client(harness, flag: false);
+      kidsAt(harness, client, 'sshnp');
+      await v6Daemon(harness, echo: echo, flag: true, deviceInfo: true);
+
+      final sent = unasked(harness, client);
+      expect(sent.username, isNotNull, reason: 'the username was sent');
+      expect(sent.deviceInfo, isNotNull, reason: 'the device info was sent');
+      legacy(sent.username!);
+      legacy(sent.deviceInfo!);
+      expect(
+        recordProvider(
+          harness,
+          daemon,
+          '$client:device_info.$pump.sshnp$daemon',
+        ),
+        legacyCryptoProviderId,
+      );
+
+      final v5 = await v5Client(harness);
+      expect(
+        (await v5.get(
+          AtKey.fromString('$client:device_info.$pump.sshnp$daemon'),
+          getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
+        )).value,
+        contains('"devicename":"$pump"'),
+        reason: 'a v5 client reads the device info',
+      );
+    }, timeout: long);
+
+    test('30. Without the flag, a daemon sends its device info and username'
+        ' post-quantum or not at all', () async {
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, carol},
+      );
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      final alice = await v6Client(harness, flag: false);
+      expect(
+        (await alice.ensureReachable('$pump.sshnp')).isReachable,
+        isTrue,
+        reason:
+            '@c has a key at "$pump.sshnp" too, which only the pin keeps'
+            ' them from',
+      );
+      await v5Client(harness, atSign: carol);
+      await v6Daemon(
+        harness,
+        echo: echo,
+        managers: const [client, carol],
+        deviceInfo: true,
+      );
+
+      final sent = unasked(harness, client);
+      expect(sent.username, isNotNull, reason: 'the username was sent');
+      expect(sent.deviceInfo, isNotNull, reason: 'the device info was sent');
+      sealedTo(harness, sent.username!, client, 'sshnp');
+      sealedTo(harness, sent.deviceInfo!, client, 'sshnp');
+      expect(
+        (await alice.get(
+          AtKey.fromString('$client:device_info.$pump.sshnp$daemon'),
+          getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
+        )).value,
+        contains('"devicename":"$pump"'),
+        reason: 'the v6 client reads the device info',
+      );
+
+      final toCarol = unasked(harness, carol);
+      expect(toCarol.username, isNull, reason: 'no username to @carol');
+      expect(toCarol.deviceInfo, isNull, reason: 'no device info to @carol');
+      expect(
+        harness.server[daemon].recordAt(
+          '$carol:device_info.$pump.sshnp$daemon',
+        ),
+        isNull,
+        reason: 'and none kept for it',
+      );
+      expect(
+        [
+          for (final r in records)
+            if (r.level == Level.WARNING &&
+                r.message.startsWith('Did not send $carol'))
+              r.message,
+        ],
+        [
+          for (final type in ['username', 'device_info'])
+            'Did not send $carol:$type.$pump.sshnp$daemon: $carol has no'
+                ' post-quantum key, so nothing was sent to it;'
+                ' --allow-legacy-encryption allows the session, sending with'
+                ' the encryption earlier releases use',
+        ],
+      );
+    }, timeout: long);
+
+    test('30. Without the flag, a daemon sends its device info and username'
+        ' post-quantum or not at all: to its own Atsign', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Daemon(
+        harness,
+        echo: echo,
+        narrowly: false,
+        managers: const [daemon],
+        deviceInfo: true,
+      );
+
+      final sent = unasked(harness, daemon);
+      expect(sent.username, isNotNull, reason: 'the username was sent');
+      sealedToOwn(harness, sent.username!, daemon, '$pump.sshnp');
+      final deviceInfo = harness.server[daemon].recordAt(
+        '$daemon:device_info.$pump.sshnp$daemon',
+      );
+      expect(deviceInfo, isNotNull, reason: 'the device info was written');
+      final Map sealed = deviceInfo!.metadata['appMetadata'] as Map;
+      expect(sealed['providerId'], aesGcm, reason: 'it is post-quantum');
+      expect(
+        sealed['ckNs'],
+        '$pump.sshnp',
+        reason: "it is sealed to @d's key at \"$pump.sshnp\"",
+      );
+    }, timeout: long);
+
+    test('30. Without the flag, a daemon sends its device info and username'
+        ' post-quantum or not at all: to its own Atsign, which publishes no'
+        ' key at "sshnp"', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Daemon(
+        harness,
+        echo: echo,
+        managers: const [daemon],
+        deviceInfo: true,
+      );
+
+      final sent = unasked(harness, daemon);
+      expect(sent.username, isNull, reason: 'no username');
+      expect(
+        harness.server[daemon].recordAt(
+          '$daemon:device_info.$pump.sshnp$daemon',
+        ),
+        isNull,
+        reason: 'no device info',
+      );
+      expect(
+        [
+          for (final r in records)
+            if (r.level == Level.WARNING &&
+                r.message.startsWith('Did not send'))
+              r.message,
+        ],
+        [
+          for (final type in ['username', 'device_info'])
+            'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
+                ' post-quantum key, so nothing was sent to it;'
+                ' --allow-legacy-encryption allows the session, sending with'
+                ' the encryption earlier releases use',
+        ],
+      );
+    }, timeout: long);
+
+    /// A policy service's client of [policy], started with the flag when
+    /// [flag], [daemon] publishing a v6 key at "sshnp" beside it.
+    Future<AtClient> policyBeside(NoPortsHarness harness, bool flag) async {
+      final atClient = await harness.openClient(
+        policy,
+        namespace: DefaultArgs.namespace,
+        enrollment: enroll(harness, policy, 'npa', const {'sshnp': 'rw'}),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: flag),
+      );
+      await completePostQuantumStartUp(
+        atClient,
+        program: 'policy service',
+        publishes: policyServicePostQuantumNamespaces,
+      );
+      await v6Client(harness, atSign: daemon, flag: false);
+      kidsAt(harness, daemon, 'sshnp');
+      return atClient;
+    }
+
+    /// What a policy service on [atClient] writes of scenario 31, by name,
+    /// as it writes it: its policy log, its heartbeat record, a user group
+    /// created and then changed, each kind of policy rule, and the events
+    /// config it shares with [daemon]. Each holds the `appMetadata` of the
+    /// record as it was written, and the notification it was sent as, where
+    /// there is one.
+    Future<Map<String, ({Map? written, FakeNotification? sent})>> writeRecords(
+      NoPortsHarness harness,
+      AtClient atClient,
+    ) async {
+      final written = <String, ({Map? written, FakeNotification? sent})>{};
+      Map? appMetadataAt(String atSign, String key) {
+        final record = harness.server[atSign].recordAt(key);
+        expect(record, isNotNull, reason: '$atSign holds $key');
+        return Map.of(record!.metadata['appMetadata'] as Map);
+      }
+
+      FakeNotification? lastTo(String to, String key) =>
+          harness.server[to].received.where((n) => n.key == key).lastOrNull;
+
+      await PolicyInfoRpcRequestHandler(
+        policyAtsign: policy.toAtsign(),
+        namespace: DefaultArgs.namespace,
+        handler: _Rules({daemon.toAtsign()}),
+        atClient: atClient,
+        onEvent: (_) async {},
+      ).handleRequest(
+        AtRpcReq.create(
+          NPAAuthCheckRequest(
+            daemonAtsign: daemon,
+            daemonDeviceName: pump,
+            daemonDeviceGroupName: 'default',
+            clientAtsign: client,
+          ).toJson(),
+        ),
+        daemon,
+      );
+      written['policy log'] = (
+        written: null,
+        sent: harness.server[policy].received
+            .where(
+              (n) => RegExp(
+                '^$policy:\\d+\\.logs\\.policy\\.sshnp$policy\$',
+              ).hasMatch(n.key),
+            )
+            .lastOrNull,
+      );
+
+      expect(
+        await writePolicyHeartbeat(
+          atClient,
+          at: DateTime.now(),
+          interval: const Duration(seconds: 60),
+        ),
+        isTrue,
+      );
+      written['heartbeat record'] = (
+        written: appMetadataAt(policy, 'heartbeat.sshnp$policy'),
+        sent: null,
+      );
+
+      const groupKey = '1.groups.policy.sshnp$policy';
+      final groups = PolicyServiceWithAtClient(atClient: atClient);
+      final group = await groups.createUserGroup(
+        UserGroup.empty(name: 'admins', description: ''),
+      );
+      written['user group, created'] = (
+        written: appMetadataAt(policy, groupKey),
+        sent: lastTo(policy, '$policy:$groupKey'),
+      );
+      await groups.updateUserGroup(group..userAtSigns.add(client));
+      written['user group, changed'] = (
+        written: appMetadataAt(policy, groupKey),
+        sent: lastTo(policy, '$policy:$groupKey'),
+      );
+      expect(
+        written['user group, changed']!.sent,
+        isNot(same(written['user group, created']!.sent)),
+        reason: 'the change is sent as a notification of its own',
+      );
+
+      final hooks = nppOperationHooksForAtServer(
+        atClient: atClient,
+        domainNamespace: 'policy_v2',
+        baseNamespace: DefaultArgs.namespace,
+      );
+      await hooks.prePutClient!(
+        npp.Client(id: 'c1', name: 'A', atSign: client),
+      );
+      await hooks.prePutClientGroup!(npp.ClientGroup(id: 'g1', name: 'G'));
+      await hooks.prePutClientGroupMember!(
+        npp.ClientGroupMember(id: 'm1', clientId: 'c1', clientGroupId: 'g1'),
+      );
+      await hooks.prePutDaemon!(npp.Daemon(id: 'd1', atSign: daemon));
+      await hooks.prePutService!(
+        npp.Service(
+          id: 's1',
+          daemonId: 'd1',
+          deviceName: pump,
+          deviceGroupName: '__none__',
+        ),
+      );
+      await hooks.prePutServiceACL!(
+        npp.ServiceACL(
+          id: 'a1',
+          serviceId: 's1',
+          clientGroupId: 'g1',
+          permitOpen: 'localhost:22',
+        ),
+      );
+      for (final (kind, id) in [
+        ('client', 'c1'),
+        ('client_group', 'g1'),
+        ('client_group_member', 'm1'),
+        ('daemon', 'd1'),
+        ('service', 's1'),
+        ('service_acl', 'a1'),
+      ]) {
+        written['policy rule $kind'] = (
+          written: appMetadataAt(policy, '$id.$kind.policy_v2.sshnp$policy'),
+          sent: null,
+        );
+      }
+
+      await NPAImpl(
+        atClient: atClient,
+        homeDirectory: harness.home.path,
+        handler: _Rules({daemon.toAtsign()}),
+        eventLoggingAtsign: null,
+      ).shareEventLoggingConfigWithAtsigns(
+        config: AtEventConfig(
+          atSign: '@events'.toAtsign(),
+          topic: 'abcdefgh.events.logging.sshnp',
+          ttln: 60000,
+        ),
+        atSigns: [daemon.toAtsign()],
+        namespace: DefaultArgs.eventLoggingNamespace,
+      );
+      written['events config'] = (
+        written: appMetadataAt(
+          policy,
+          '$daemon:config.events.logging.sshnp$policy',
+        ),
+        sent: lastTo(daemon, '$daemon:config.events.logging.sshnp$policy'),
+      );
+      return written;
+    }
+
+    test('31. With the flag, a policy service writes its own Atsign\'s records'
+        ' and the events config legacy', () async {
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, policy},
+      );
+      final atClient = await policyBeside(harness, true);
+
+      final written = await writeRecords(harness, atClient);
+
+      expect(written.keys, hasLength(11));
+      for (final MapEntry(key: what, value: (:written, :sent))
+          in written.entries) {
+        if (written != null) {
+          expect(
+            written['providerId'],
+            legacyCryptoProviderId,
+            reason: 'the $what is written with legacy encryption',
+          );
+        }
+        if (what == 'policy log' || what.startsWith('user group')) {
+          expect(sent, isNotNull, reason: 'the $what was sent');
+        }
+        if (sent != null) legacy(sent);
+      }
+    }, timeout: long);
+
+    test('32. Without the flag, a policy service writes those records'
+        ' post-quantum', () async {
+      final harness = NoPortsHarness.create(
+        atSigns: {client, daemon, relay, policy},
+      );
+      final atClient = await policyBeside(harness, false);
+
+      final written = await writeRecords(harness, atClient);
+
+      expect(written.keys, hasLength(11));
+      for (final MapEntry(key: what, value: (:written, :sent))
+          in written.entries) {
+        if (written != null) {
+          expect(
+            written['providerId'],
+            aesGcm,
+            reason: 'the $what is written with post-quantum encryption',
+          );
+          expect(
+            written['ckNs'],
+            'sshnp',
+            reason: 'the $what is sealed to a key at "sshnp"',
+          );
+        }
+        if (what == 'events config') {
+          expect(sent, isNotNull, reason: 'the events config reached @d');
+          sealedTo(harness, sent!, daemon, 'sshnp');
+          continue;
+        }
+        if (what == 'policy log' || what.startsWith('user group')) {
+          expect(sent, isNotNull, reason: 'the $what was sent');
+        }
+        if (sent != null) sealedToOwn(harness, sent, policy, 'sshnp');
+      }
+    }, timeout: long);
+  });
 }
 
 /// A channel to a relay that reads its answer as one from a relay that
@@ -1699,4 +2430,22 @@ class _Signer with ApkamSigning {
 
   @override
   final AtSignLogger logger = AtSignLogger('scenario 15');
+}
+
+/// Rules letting every client of [daemons] in.
+class _Rules implements NPARequestHandler {
+  _Rules(this.daemons);
+
+  final Set<Atsign> daemons;
+
+  @override
+  bool hasRulesFor(Atsign daemonAtsign) => daemons.contains(daemonAtsign);
+
+  @override
+  Future<NPAAuthCheckResponse> doAuthCheck(NPAAuthCheckRequest request) async =>
+      NPAAuthCheckResponse(
+        authorized: true,
+        message: 'allowed',
+        permitOpen: ['*:*'],
+      );
 }
