@@ -127,6 +127,7 @@ class IssueKeys {
       atSign: params.atsign,
       atKeysFilePath: params.atKeysFilePath,
       rootDomain: params.rootDomain,
+      passPhrase: params.passPhrase,
       posture: withKems(defaultEnrollingPosture, params.kems),
       appName: 'atsc.noports',
     );
