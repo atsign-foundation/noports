@@ -9,7 +9,12 @@ import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
-    show daemonSendRouting, deviceKeyNamespace, whyNotSent;
+    show
+        daemonSendRouting,
+        deviceKeyNamespace,
+        relayPeer,
+        relaySendRouting,
+        whyNotSent;
 import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
     show SshnpError;
 import 'package:noports_core/src/common/relay_latency_checker.dart';
@@ -266,26 +271,50 @@ class RelaySelector with AtClientBindings {
     });
 
     final atKey = AtKey()
-      // embed namespace in key
-      // namespaceAware=false prevents the client's own namespace being appended
-      ..key = 'discover_request.${Srvd.namespace}'
+      ..key = 'discover_request'
+      ..namespace = Srvd.namespace
       ..sharedBy = atClient.getCurrentAtSign()
       ..sharedWith = rvAtSign
       ..metadata = (Metadata()
         ..isPublic = false
         ..isEncrypted = true
+        // NOTE: not namespace-aware, so at_client sends it in the relay
+        // namespace rather than folding it into this client's own.
         ..namespaceAware = false);
 
     Map<String, dynamic> discoverItems = {
       'items': ['ipaddr', 'port', 'namespaces'],
     };
-    await notify(
-      atKey,
-      jsonEncode(discoverItems),
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(seconds: 10),
-    );
+    final String? why;
+    try {
+      final routing = await relaySendRouting(
+        atClient,
+        relayAtSign: '$rvAtSign',
+        relayNamespace: Srvd.namespace,
+      );
+      final NotificationResult sent = await notify(
+        atKey,
+        jsonEncode(discoverItems),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(seconds: 10),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      );
+      why = whyNotSent(
+        atClient,
+        sent,
+        what: 'its discover request',
+        peer: relayPeer('$rvAtSign'),
+      );
+    } catch (e) {
+      unawaited(subscription.cancel());
+      rethrow;
+    }
+    if (why != null) {
+      unawaited(subscription.cancel());
+      throw SshnpError(why);
+    }
 
     return completer.future.timeout(
       timeout,

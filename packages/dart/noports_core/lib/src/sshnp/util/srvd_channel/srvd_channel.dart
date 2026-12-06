@@ -378,13 +378,7 @@ abstract class SrvdChannel<T>
     final RelayAuthModesBySide modes =
         _modesAtAssignedRelay(daemonSupportsEscr: daemonSupportsEscr);
 
-    final AtKey authModesKey = AtKey()
-      ..key = '${params.device}.auth_modes.${params.relayNamespace}'
-      ..sharedBy = params.clientAtSign
-      ..sharedWith = params.srvdAtSign
-      ..metadata = (Metadata()
-        ..namespaceAware = false
-        ..ttl = 10000);
+    final AtKey authModesKey = relayMessageKey('${params.device}.auth_modes');
 
     final String value = jsonEncode({
       'sessionId': sessionId,
@@ -395,16 +389,58 @@ abstract class SrvdChannel<T>
 
     logger.info('Sending definitive auth modes to srvd: $value');
     try {
-      await notify(
+      final String? why = await _sendToRelay(
         authModesKey,
         value,
-        checkForFinalDeliveryStatus: false,
-        waitForFinalDeliveryStatus: false,
-        ttln: Duration(minutes: 1),
+        what: 'its definitive auth modes',
       );
+      if (why != null) logger.warning(why);
     } catch (e) {
       logger.warning('Failed to send definitive auth modes to srvd: $e');
     }
+  }
+
+  /// The key of message [name] to the relay, in the relay namespace this
+  /// session asks for ports in, named as every release names it.
+  @visibleForTesting
+  AtKey relayMessageKey(String name) => AtKey()
+    ..key = name
+    ..namespace = params.relayNamespace
+    ..sharedBy = params.clientAtSign
+    ..sharedWith = params.srvdAtSign
+    ..metadata = (Metadata()
+      // NOTE: not namespace-aware, so at_client sends it in the relay
+      // namespace rather than folding it into this client's own.
+      ..namespaceAware = false
+      ..ttl = 10000);
+
+  /// Sends [value] under [key] to the relay, sealed as [relaySendRouting]
+  /// says; returns why it was not sent, naming [what], or null when it was.
+  Future<String?> _sendToRelay(
+    AtKey key,
+    String value, {
+    required String what,
+  }) async {
+    final routing = await relaySendRouting(
+      atClient,
+      relayAtSign: params.srvdAtSign,
+      relayNamespace: params.relayNamespace,
+    );
+    final NotificationResult sent = await notify(
+      key,
+      value,
+      checkForFinalDeliveryStatus: false,
+      waitForFinalDeliveryStatus: false,
+      ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
+    );
+    return whyNotSent(
+      atClient,
+      sent,
+      what: what,
+      peer: relayPeer(params.srvdAtSign),
+    );
   }
 
   @protected
@@ -479,17 +515,7 @@ abstract class SrvdChannel<T>
     late AtKey rvdRequestKey;
     late String rvdRequestValue;
 
-    rvdRequestKey = AtKey()
-      ..key = '${params.device}.request_ports.${params.relayNamespace}'
-      ..sharedBy = params
-          .clientAtSign // shared by us
-      ..sharedWith = params
-          .srvdAtSign // shared with the srvd host
-      ..metadata = (Metadata()
-        // as we are sending a notification to the srvd namespace,
-        // we don't want to append our namespace
-        ..namespaceAware = false
-        ..ttl = 10000);
+    rvdRequestKey = relayMessageKey('${params.device}.request_ports');
 
     List<String> preFetch = [];
 
@@ -528,13 +554,15 @@ abstract class SrvdChannel<T>
     rvdRequestValue = jsonEncode(message.toJson());
 
     logger.info('Sending notification to srvd with key $rvdRequestKey');
-    await notify(
+    final String? why = await _sendToRelay(
       rvdRequestKey,
       rvdRequestValue,
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(minutes: 1),
+      what: 'its request for ports',
     );
+    if (why != null) {
+      logger.warning(why);
+      throw SshnpError(why);
+    }
 
     logger.info(
       'Will wait for a response for up to ${timeout.inSeconds} seconds',

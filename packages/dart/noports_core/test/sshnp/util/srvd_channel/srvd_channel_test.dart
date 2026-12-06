@@ -173,7 +173,7 @@ void main() {
             that: predicate(
               // Predicate matching specifically the srvdIdKey format
               (AtKey key) =>
-                  key.key == 'mydevice.request_ports.${Srvd.namespace}' &&
+                  '$key' == '@srvd:mydevice.request_ports.sshrvd@client' &&
                   key.sharedBy == '@client' &&
                   key.sharedWith == '@srvd' &&
                   key.metadata.namespaceAware == false &&

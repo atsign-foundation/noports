@@ -302,7 +302,39 @@ String? postQuantumRefusal(
 };
 
 /// How a client seals a send to [device] on [daemonAtSign]: to that daemon's
-/// key at [deviceKeyNamespace] and nowhere else.
+/// key at [deviceKeyNamespace] and nowhere else, as [sendRouting] says.
+Future<({String? sealToNamespace, String? cryptoProviderId})>
+daemonSendRouting(
+  AtClient atClient, {
+  required String daemonAtSign,
+  required String device,
+}) => sendRouting(
+  atClient,
+  to: daemonAtSign,
+  namespace: deviceKeyNamespace(device),
+  peer: 'Device "$device" on $daemonAtSign',
+);
+
+/// How a client seals a send to [relayAtSign] in relay namespace
+/// [relayNamespace]: to that relay's key there and nowhere else, as
+/// [sendRouting] says.
+Future<({String? sealToNamespace, String? cryptoProviderId})>
+relaySendRouting(
+  AtClient atClient, {
+  required String relayAtSign,
+  required String relayNamespace,
+}) => sendRouting(
+  atClient,
+  to: relayAtSign,
+  namespace: relayNamespace,
+  peer: relayPeer(relayAtSign),
+);
+
+/// How a user is told which relay a send was for.
+String relayPeer(String relayAtSign) => 'Relay $relayAtSign';
+
+/// How a client seals a send to [to]: to its key at [namespace] and nowhere
+/// else, with [peer] naming [to] when the send is refused.
 ///
 /// On another Atsign the send is pinned there, and at_client refuses it, or
 /// sends it legacy when [legacyEncryptionAllowed], when there is no key. On
@@ -311,21 +343,20 @@ String? postQuantumRefusal(
 /// and [legacyEncryptionAllowed], and otherwise throws an [SshnpError] saying
 /// so. A client whose posture configures no post-quantum providers names
 /// neither.
-Future<({String? sealToNamespace, String? cryptoProviderId})>
-daemonSendRouting(
+Future<({String? sealToNamespace, String? cryptoProviderId})> sendRouting(
   AtClient atClient, {
-  required String daemonAtSign,
-  required String device,
+  required String to,
+  required String namespace,
+  required String peer,
 }) async {
   final AtClientPreference? preference = atClient.getPreferences();
   if (preference == null || !preference.posture.configuresPqProviders) {
     return (sealToNamespace: null, cryptoProviderId: null);
   }
-  final String namespace = deviceKeyNamespace(device);
-  if (!sameAtsign(daemonAtSign, atClient.getCurrentAtSign())) {
+  if (!sameAtsign(to, atClient.getCurrentAtSign())) {
     return (sealToNamespace: namespace, cryptoProviderId: null);
   }
-  if (await CryptoRuntime(atClient).canSealTo(daemonAtSign, namespace)) {
+  if (await CryptoRuntime(atClient).canSealTo(to, namespace)) {
     return (sealToNamespace: null, cryptoProviderId: null);
   }
   if (legacyEncryptionAllowed(atClient)) {
@@ -334,11 +365,17 @@ daemonSendRouting(
   throw SshnpError(
     postQuantumRefusal(
       atClient,
-      NamespaceKeyUnavailableException(daemonAtSign, namespace),
-      peer: 'Device "$device" on $daemonAtSign',
+      NamespaceKeyUnavailableException(to, namespace),
+      peer: peer,
     )!,
   );
 }
+
+/// The namespace of a client's key that a relay seals its answers to a
+/// request in relay namespace [relayNamespace] to: [Srvd.namespace] for a
+/// request in it, else [DefaultArgs.namespace].
+String relayAnswerNamespace(String relayNamespace) =>
+    relayNamespace == Srvd.namespace ? Srvd.namespace : DefaultArgs.namespace;
 
 /// Why [result], a send of [what] to [peer], was not sent, or null when it
 /// was sent: [postQuantumRefusal]'s words, else at_client's.
