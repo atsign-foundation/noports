@@ -29,7 +29,7 @@ void main() {
         {
           'gate': {
             'devicename': 'gate',
-            SshnpDeviceList.unreadableField: 'FormatException: not JSON',
+            SshnpDeviceList.unreadableField: 'is not valid device info',
           },
           'valve': {
             'devicename': 'valve',
@@ -42,7 +42,7 @@ void main() {
     );
 
     expect(err.text.toString().split('\n'), [
-      '  gate - device info not readable: FormatException: not JSON',
+      '  gate - device info not readable: is not valid device info',
       '  valve - v6.0.0 (core v7.0.0)',
       '',
     ]);

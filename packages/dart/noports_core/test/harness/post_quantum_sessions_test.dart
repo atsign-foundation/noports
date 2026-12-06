@@ -795,7 +795,10 @@ void main() {
       expect(listed.info.keys.toSet(), {valve, 'gate'});
       expect(
         listed.info['gate'],
-        containsPair(SshnpDeviceList.unreadableField, startsWith('Format')),
+        containsPair(
+          SshnpDeviceList.unreadableField,
+          'is not valid device info',
+        ),
       );
       expect(listed.inactiveDevices, {'gate'});
       expect(

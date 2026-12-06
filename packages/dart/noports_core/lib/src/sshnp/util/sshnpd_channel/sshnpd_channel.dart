@@ -685,6 +685,7 @@ abstract class SshnpdChannel
         ..sharedWith = reader;
       Map? deviceInfo;
       String? unreadable;
+      String shown = 'could not be opened';
       try {
         final AtValue atValue = await atClient.get(
           record,
@@ -692,6 +693,7 @@ abstract class SshnpdChannel
             ..bypassCache = true
             ..useRemoteAtServer = true,
         );
+        shown = 'is not valid device info';
         deviceInfo = jsonDecode(atValue.value) as Map?;
         if (deviceInfo?['devicename'] is! String) {
           unreadable = 'it names no device';
@@ -713,7 +715,7 @@ abstract class SshnpdChannel
         );
         deviceList.info[listedAs] = {
           'devicename': devicename,
-          SshnpDeviceList.unreadableField: unreadable,
+          SshnpDeviceList.unreadableField: shown,
         };
       } else {
         deviceList.info[listedAs] = deviceInfo;
