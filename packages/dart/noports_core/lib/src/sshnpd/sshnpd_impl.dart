@@ -482,8 +482,6 @@ class SshnpdImpl
           ),
     );
 
-    // Refresh the device entry now, and every hour, sharing the username
-    // again with each manager it was not sent to
     await _refreshDeviceEntry();
     if (makeDeviceInfoVisible) {
       _addTimer(
