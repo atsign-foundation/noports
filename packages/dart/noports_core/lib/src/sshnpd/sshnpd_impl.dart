@@ -1613,6 +1613,13 @@ class SshnpdImpl
     );
   }
 
+  /// The port [field] names in decimal, from 1 to 65535, or null.
+  static int? _portIn(String field) {
+    if (!RegExp(r'^[0-9]{1,5}$').hasMatch(field)) return null;
+    final int port = int.parse(field);
+    return port >= 1 && port <= 65535 ? port : null;
+  }
+
   /// ssh through to the remote device with the information we've received
   void _handleLegacySshRequestNotification(
     AtNotification notification,
@@ -1622,8 +1629,8 @@ class SshnpdImpl
 
     /// notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
     List<String> sshList = notification.value!.split(' ');
-    final int? remoteForwardPort = int.tryParse(sshList.first);
-    final int? port = sshList.length < 4 ? null : int.tryParse(sshList[1]);
+    final int? remoteForwardPort = _portIn(sshList.first);
+    final int? port = sshList.length < 4 ? null : _portIn(sshList[1]);
     if (remoteForwardPort == null || port == null) {
       logger.warning(
         'Failed to read the sshd request from ${notification.from}: it is not'
