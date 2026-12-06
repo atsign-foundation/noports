@@ -6,14 +6,12 @@ import 'package:at_chops/at_chops.dart';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
-import 'package:dartssh2/dartssh2.dart';
 import 'package:file/local.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/common/at_ssh_key_util/authorized_public_key.dart';
 import 'package:noports_core/src/common/features.dart';
 import 'package:noports_core/src/common/handle_server_events.dart';
-import 'package:noports_core/src/common/openssh_binary_path.dart';
 import 'package:noports_core/src/common/relay_latency_checker.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
@@ -34,7 +32,6 @@ import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/version.dart';
 import 'package:socket_connector/socket_connector.dart';
-import 'package:uuid/uuid.dart';
 
 @protected
 class SshnpdImpl
@@ -164,8 +161,8 @@ class SshnpdImpl
   @visibleForTesting
   Duration deviceInfoInterval = const Duration(hours: 1);
 
-  /// Called with `direct ssh` or `reverse ssh` before this daemon starts that
-  /// session for a request; a throw stops it starting. Only a test sets it.
+  /// Called with `direct ssh` before this daemon starts that session for a
+  /// request; a throw stops it starting. Only a test sets it.
   @visibleForTesting
   void Function(String session)? beforeSshSession;
 
@@ -1388,14 +1385,8 @@ class SshnpdImpl
     await _logEvent(SessionEvent.daemonConnecting(sessionId: req.sessionId));
   }
 
-  /// If json['direct'] is true, bridge the rvd connection to this device's
-  /// [localSshdPort] so that the client can do a 'direct' ssh via the rvd
-  ///
-  /// **LEGACY behaviour** If json['direct'] is false, start a reverse ssh to
-  /// the client device using the `username`, `host`, `port` and `privateKey`
-  /// which are also provided in the json payload, and requesting a remote
-  /// port forwarding of the provided `remoteForwardPort` to this device's
-  /// [localSshdPort].
+  /// Bridges the rvd connection to this device's [localSshdPort] so that the
+  /// client can do a 'direct' ssh via the rvd.
   void _handleSshRequestNotification(
     AtNotification notification,
     NPAAuthCheckResponse auth,
@@ -1517,26 +1508,15 @@ class SshnpdImpl
       ),
     );
 
-    String which = req.direct ? 'startDirectSsh' : 'startReverseSsh';
     try {
-      if (req.direct) {
-        // direct ssh requested
-        await startDirectSsh(
-          request: notification,
-          requestingAtsign: requestingAtsign,
-          req: req,
-          clientSigningKey: signingKey,
-        );
-      } else {
-        // reverse ssh requested
-        await startReverseSsh(
-          request: notification,
-          requestingAtsign: requestingAtsign,
-          req: req,
-        );
-      }
+      await startDirectSsh(
+        request: notification,
+        requestingAtsign: requestingAtsign,
+        req: req,
+        clientSigningKey: signingKey,
+      );
     } catch (e) {
-      logger.severe('$which failed with unexpected error : $e');
+      logger.severe('startDirectSsh failed with unexpected error : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
         answering: notification,
@@ -1736,105 +1716,6 @@ class SshnpdImpl
     deauthorizeAfter(const Duration(seconds: 15), req.sessionId, keyUtil);
   }
 
-  Future<void> startReverseSsh({
-    required AtNotification request,
-    required String requestingAtsign,
-    required SshnpSessionRequest req,
-  }) async {
-    if (req.direct) {
-      throw ArgumentError(
-        "req.direct = true was passed to startReverseSsh, this is not allowed, use startDirectSsh instead.",
-      );
-    }
-    beforeSshSession?.call('reverse ssh');
-
-    String sessionId = req.sessionId;
-    String host = req.host;
-    int port = req.port;
-    String username = req.username!;
-    String privateKey = req.privateKey!;
-    int remoteForwardPort = req.remoteForwardPort!;
-
-    logger.info(
-      'Starting reverse ssh session for $username to $host on port $port with forwardRemote of $remoteForwardPort',
-    );
-    logger.shout(
-      'Starting reverse ssh session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: $sessionId',
-    );
-
-    try {
-      bool success = false;
-      String? errorMessage;
-
-      switch (sshClient) {
-        case SupportedSshClient.openssh:
-          (success, errorMessage) = await reverseSshViaExec(
-            host: host,
-            port: port,
-            sessionId: sessionId,
-            username: username,
-            remoteForwardPort: remoteForwardPort,
-            requestingAtsign: requestingAtsign,
-            privateKey: privateKey,
-          );
-          break;
-        case SupportedSshClient.dart:
-          (success, errorMessage) = await reverseSshViaSSHClient(
-            host: host,
-            port: port,
-            sessionId: sessionId,
-            username: username,
-            remoteForwardPort: remoteForwardPort,
-            requestingAtsign: requestingAtsign,
-            privateKey: privateKey,
-          );
-          break;
-      }
-
-      if (!success) {
-        errorMessage ??= 'Failed to forward remote port $remoteForwardPort';
-        logger.warning(errorMessage);
-        // Notify sshnp that this session is NOT connected
-        await _notify(
-          answering: request,
-          atKey: _createResponseAtKey(
-            requestingAtsign: requestingAtsign,
-            sessionId: sessionId,
-          ),
-          value: '$errorMessage (use --local-port to specify unused port)',
-          sessionId: sessionId,
-        );
-      } else {
-        await _logEvent(
-          SessionEvent.daemonConnecting(sessionId: req.sessionId),
-        );
-
-        /// Notify sshnp that the connection has been made
-        await _notify(
-          answering: request,
-          atKey: _createResponseAtKey(
-            requestingAtsign: requestingAtsign,
-            sessionId: sessionId,
-          ),
-          value: 'connected',
-          sessionId: sessionId,
-        );
-      }
-    } catch (e) {
-      logger.severe('SSH Client failure : $e');
-      // Notify sshnp that this session is NOT connected
-      await _notify(
-        answering: request,
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: sessionId,
-        ),
-        value: 'Remote SSH Client failure : $e',
-        sessionId: sessionId,
-      );
-    }
-  }
-
   AtKey _createResponseAtKey({
     required String requestingAtsign,
     required String sessionId,
@@ -1850,224 +1731,6 @@ class SshnpdImpl
         ..namespaceAware = true
         ..ttl = 10000);
     return atKey;
-  }
-
-  /// Reverse ssh using SSHClient.
-  /// We will ssh outwards with a remote port forwarding to allow a client on
-  /// the other side to ssh to [localSshdPort] here.
-  Future<(bool, String?)> reverseSshViaSSHClient({
-    required String host,
-    required int port,
-    required String sessionId,
-    required String username,
-    required int remoteForwardPort,
-    required String requestingAtsign,
-    required String privateKey,
-  }) async {
-    late final SSHSocket socket;
-    try {
-      socket = await SSHSocket.connect(host, port);
-    } catch (e) {
-      return (false, 'Failed to open socket to $host:$port : $e');
-    }
-
-    late final SSHClient client;
-    try {
-      client = SSHClient(
-        socket,
-        username: username,
-        identities: [
-          // A single private key file may contain multiple keys.
-          ...SSHKeyPair.fromPem(privateKey),
-        ],
-      );
-    } catch (e) {
-      return (
-        false,
-        'Failed to create SSHClient for $username@$host:$port : $e',
-      );
-    }
-
-    try {
-      await client.authenticated;
-    } catch (e) {
-      return (false, 'Failed to authenticate as $username@$host:$port : $e');
-    }
-
-    /// Do the port forwarding
-    final SSHRemoteForward? forward;
-    try {
-      forward = await client.forwardRemote(port: remoteForwardPort);
-    } catch (e) {
-      return (false, 'Failed to request forwardRemote : $e');
-    }
-
-    if (forward == null) {
-      return (false, 'Failed to forward remote port $remoteForwardPort');
-    }
-
-    int counter = 0;
-    bool shouldStop = false;
-
-    /// Set up time to check to see if all connections are down
-    Timer.periodic(Duration(seconds: 15), (timer) async {
-      if (counter == 0) {
-        client.close();
-        await client.done;
-        shouldStop = true;
-        timer.cancel();
-        logger.shout('$sessionId | ssh session complete');
-      }
-    });
-
-    /// Answer ssh requests until none are left open
-    unawaited(
-      Future.delayed(Duration(milliseconds: 0), () async {
-        await for (final connection in forward!.connections) {
-          counter++;
-          final socket = await Socket.connect('localhost', localSshdPort);
-
-          unawaited(
-            connection.stream.cast<List<int>>().pipe(socket).whenComplete(
-              () async {
-                counter--;
-              },
-            ),
-          );
-          unawaited(socket.cast<List<int>>().pipe(connection.sink));
-          if (shouldStop) break;
-        }
-      }).catchError((e) {
-        logger.shout(
-          '$sessionId | reverseSshViaSSHClient | error from forward connections handler $e',
-        );
-      }),
-    );
-
-    return (true, null);
-  }
-
-  /// Reverse ssh by executing ssh directly on the host.
-  /// We will ssh outwards with a remote port forwarding to allow a client on
-  /// the other side to ssh to [localSshdPort] here.
-  Future<(bool, String?)> reverseSshViaExec({
-    required String host,
-    required int port,
-    required String sessionId,
-    required String username,
-    required int remoteForwardPort,
-    required String requestingAtsign,
-    required String privateKey,
-  }) async {
-    final pemFile = File('/tmp/.${Uuid().v4()}');
-    if (!privateKey.endsWith('\n')) {
-      privateKey += '\n';
-    }
-    pemFile.writeAsStringSync(privateKey);
-    await Process.run('chmod', ['go-rwx', pemFile.absolute.path]);
-
-    // When we receive notification 'sshd', WE are going to ssh to the host and port provided by sshnp
-    // which could be the host and port of a client machine, or the host and port of an srvd which is
-    // joined via socket connector to the client machine. Let's call it targetHostName/Port
-    //
-    // so: ssh username@targetHostName -p targetHostPort
-    //
-    // We need to use the private key which the client sent to us (and we just stored in a tmp file)
-    // This is done by adding '-i <pemFile>' to the ssh command
-    //
-    // When we make the connection (remember we are the client) we want to tell the client
-    // to listen on some port and forward all connections to that port to sshnpd's [localSshdPort]
-    // The incantation for that is -R $clientHostPort:localhost:$localSshdPort
-    //
-    // We will disable strict host checking since we don't know what hosts we're going to be
-    // connecting to. Instead, we'll accept new hostnames but the checks will still be executed
-    // if the host identity has changed.
-    // -o StrictHostKeyChecking=accept-new
-    //
-    // We don't want keyboard interactive: we add -o BatchMode=yes
-    //
-    // For convenience of this Sshnpd, we would like to know as quickly
-    // as possible if the ssh connection has succeeded or not.
-    // So we will add options 'ForkAfterAuthentication=yes' and also
-    // 'ExitOnForwardFailure=yes' so that it won't fork until after
-    // all of the forwarding has been successfully set up.
-    // This allows us to do a simple Process.start() knowing we will get an exit
-    // code 0 promptly if the ssh connection has succeeded, and the actual ssh
-    // connection can run happily in the background.
-    //
-    // Lastly, we want to ensure that if the connection isn't used then it closes after 15 seconds
-    // or once the last connection via the remote port has ended. For that we append 'sleep 15' to
-    // the ssh command.
-    List<String> args =
-        '$username@$host'
-                ' -p $port'
-                ' -i ${pemFile.absolute.path}'
-                ' -R $remoteForwardPort:localhost:$localSshdPort'
-                ' -o LogLevel=VERBOSE'
-                ' -t -t'
-                ' -o StrictHostKeyChecking=accept-new'
-                ' -o IdentitiesOnly=yes'
-                ' -o BatchMode=yes'
-                ' -o ExitOnForwardFailure=yes'
-                ' -f' // fork after authentication
-                ' sleep 15'
-            .split(' ');
-    logger.info('$sessionId | Executing $opensshBinaryPath ${args.join(' ')}');
-
-    // Because of the options we are using, we can wait for this process
-    // to complete, because it will exit with exitCode 0 once it has connected
-    // successfully
-    late int sshExitCode;
-    final soutBuf = StringBuffer();
-    final serrBuf = StringBuffer();
-    try {
-      Process process = await Process.start(opensshBinaryPath, args);
-      process.stdout.listen((List<int> l) {
-        var s = utf8.decode(l);
-        soutBuf.write(s);
-        logger.info('$sessionId | sshStdOut | $s');
-      }, onError: (e) {});
-      process.stderr.listen((List<int> l) {
-        var s = utf8.decode(l);
-        serrBuf.write(s);
-        logger.info('$sessionId | sshStdErr | $s');
-      }, onError: (e) {});
-      sshExitCode = await process.exitCode.timeout(Duration(seconds: 10));
-      // ignore: unused_catch_clause
-    } on TimeoutException catch (e) {
-      sshExitCode = 6464;
-    }
-    cleanupPemFile(pemFile);
-
-    String? errorMessage;
-    if (sshExitCode != 0) {
-      if (sshExitCode == 6464) {
-        logger.shout(
-          '$sessionId | Command timed out: $opensshBinaryPath ${args.join(' ')}',
-        );
-        errorMessage = 'Failed to establish connection - timed out';
-      } else {
-        logger.shout(
-          '$sessionId | Exit code $sshExitCode from'
-          ' $opensshBinaryPath ${args.join(' ')}',
-        );
-        errorMessage =
-            'Failed to establish connection - exit code $sshExitCode';
-      }
-    }
-
-    return (sshExitCode == 0, errorMessage);
-  }
-
-  void cleanupPemFile(File pemFile) {
-    /// Clean up tmp file
-    if (pemFile.existsSync()) {
-      try {
-        pemFile.deleteSync();
-      } catch (e) {
-        logger.shout('Failed to clean up a pem : $e');
-      }
-    }
   }
 
   /// Sends [value] as [atKey], as an answer to [answering] when it is not

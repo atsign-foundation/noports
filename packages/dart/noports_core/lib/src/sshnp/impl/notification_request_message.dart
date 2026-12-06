@@ -22,9 +22,6 @@ class SshnpSessionRequest {
   final bool? encryptRvdTraffic;
   final String? clientEphemeralPK;
   final String? clientEphemeralPKType;
-  final String? username;
-  final int? remoteForwardPort;
-  final String? privateKey;
   final bool twinKeys;
   final Atsign? relayAtsign;
 
@@ -42,10 +39,6 @@ class SshnpSessionRequest {
     this.encryptRvdTraffic,
     this.clientEphemeralPK,
     this.clientEphemeralPKType,
-    // required for reverse (direct = false)
-    this.username,
-    this.remoteForwardPort,
-    this.privateKey,
     required this.twinKeys,
     required this.relayAtsign,
   }) {
@@ -65,16 +58,6 @@ class SshnpSessionRequest {
       clientEphemeralPKType,
       String,
     );
-
-    // If a reverse ssh (v3, LEGACY BEHAVIOUR) is being requested, then we
-    // also require a username (to ssh back to the client), a privateKey (for
-    // that ssh) and a remoteForwardPort, to set up the ssh tunnel back to
-    // this device from the client side.
-    if (!direct) {
-      assertValidValue('username', username, String);
-      assertValidValue('remoteForwardPort', remoteForwardPort, int);
-      assertValidValue('privateKey', privateKey, String);
-    }
   }
 
   static SshnpSessionRequest fromJson(Map<String, dynamic> json) {
