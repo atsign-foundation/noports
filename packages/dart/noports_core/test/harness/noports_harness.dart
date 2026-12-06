@@ -123,8 +123,9 @@ class NoPortsHarness {
   }
 
   /// Starts srvd on [atSign] as [enrollment] (by default its first), with
-  /// the preference [postQuantum] makes when given, re-checking live sessions' signing keys every
-  /// [signingKeyCheckInterval], and looking public records up over HTTP on
+  /// the preference [postQuantum] makes when given, re-checking live
+  /// sessions' client data signing keys every [signingKeyCheckInterval],
+  /// and looking public records up over HTTP on
   /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
   /// answer names [relayListener]'s port, so clients and daemons can measure
   /// it.
