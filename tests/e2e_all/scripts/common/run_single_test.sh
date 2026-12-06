@@ -32,6 +32,11 @@ exitStatus=1
 maxAttempts=5
 attempts=0
 
+if [ "$clientVersion" = "d:current" ] && [[ "$daemonVersion" == c:* ]]; then
+  logInfo "    N/A  because a v6 client signs with ML-DSA-65, which a C daemon refuses" | tee -a "$singleTestOutputLog"
+  exitStatus=50
+fi
+
 while ((exitStatus != 0 && exitStatus != 50 && exitStatus != 52 && attempts < maxAttempts)); do
   rm -f "$daemonLogFragmentName"
   touch "$daemonLogFragmentName"
