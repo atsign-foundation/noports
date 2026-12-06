@@ -23,7 +23,12 @@ dependency_overrides:
     git:
       url: https://github.com/atsign-foundation/at_client_sdk.git
       path: packages/at_client
-      ref: 9edc3e07475d54d5f23ee1b6dc1f5cbd1d4bf2db
+      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
+  at_lookup:
+    git:
+      url: https://github.com/atsign-foundation/at_client_sdk.git
+      path: packages/at_lookup
+      ref: cc34ddb954a1aa1a7169f4662745c782af87837a
   pointycastle: ^4.0.0
   alfred:
     git:
