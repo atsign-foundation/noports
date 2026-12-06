@@ -223,7 +223,7 @@ Future<void> completePostQuantumStartUp(
   }
 
   for (final namespace in publishes) {
-    final AtReachabilityResult result = await _ensureReachable(
+    final AtReachabilityResult result = await ensureReachableWithin(
       atClient,
       namespace,
       limit,
@@ -255,7 +255,8 @@ const Duration _mintLockRetryDelay = Duration(seconds: 1);
 /// [atClient]'s [AtClient.ensureReachable] for [namespace] within [limit],
 /// asked again [_mintLockRetryDelay] apart while another client of the Atsign
 /// holds the mint lock there and has published nothing yet.
-Future<AtReachabilityResult> _ensureReachable(
+@visibleForTesting
+Future<AtReachabilityResult> ensureReachableWithin(
   AtClient atClient,
   String namespace,
   Duration limit,
