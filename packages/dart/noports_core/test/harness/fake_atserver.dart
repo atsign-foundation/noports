@@ -704,8 +704,8 @@ class FakeConnection {
             ' lookup key: $key',
       );
     }
-    // NOTE: as an atServer answers it: from this atSign's cached copy unless
-    // the client bypasses the cache, else from the owner.
+    // NOTE: as an atServer answers it: from this atSign's cached copy when
+    // it holds one and the client has not asked for the owner's.
     final FakeRecord? cached = params['bypassCache'] == 'true'
         ? null
         : atSign.recordAt('cached:$key');
