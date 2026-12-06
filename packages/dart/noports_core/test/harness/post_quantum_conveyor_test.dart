@@ -90,10 +90,11 @@ class _Conveyor {
   final _Written err;
   final StreamController<ProcessSignal> _signals;
 
-  /// Sends it an interrupt and answers its exit code.
-  Future<int> stop() {
+  /// Sends it an interrupt and answers its exit code, failing when it has
+  /// not exited within [limit].
+  Future<int> stop({Duration limit = const Duration(seconds: 30)}) {
     _signals.add(ProcessSignal.sigint);
-    return exitCode.timeout(const Duration(seconds: 30));
+    return exitCode.timeout(limit);
   }
 }
 
@@ -1020,6 +1021,95 @@ void main() {
     await printed(running, ready);
     expect(await running.stop(), 0);
   }, timeout: long);
+
+  group('the conveyor stops within seconds when interrupted during its'
+      ' start-up', () {
+    /// An opener that never finishes opening a client at the post-quantum
+    /// posture when [pq], or at the legacy posture when not, and opens every
+    /// other as [openOnFake] does.
+    ApproverClientOpener stallingAt({required bool pq}) =>
+        ({
+          required String atSign,
+          String? atKeysFilePath,
+          String? rootDomain,
+          String? passPhrase,
+          PqPosture? posture,
+          bool waitForPqStartup = true,
+          int maxConnectAttempts = 5,
+          String? appName,
+          String? appVersion,
+        }) => (posture?.configuresPqProviders ?? false) == pq
+        ? Completer<AtClient>().future
+        : openOnFake(
+            atSign: atSign,
+            atKeysFilePath: atKeysFilePath,
+            rootDomain: rootDomain,
+            passPhrase: passPhrase,
+            posture: posture,
+            waitForPqStartup: waitForPqStartup,
+            maxConnectAttempts: maxConnectAttempts,
+            appName: appName,
+            appVersion: appVersion,
+          );
+
+    test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while it reads its grants', () async {
+      final running = conveyor(
+        await keyfileOf(fake.firstEnrollment),
+        openClient: stallingAt(pq: false),
+      );
+      await Future.delayed(const Duration(seconds: 1));
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, isEmpty);
+    }, timeout: long);
+
+    test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while it opens its client', () async {
+      final running = conveyor(
+        await keyfileOf(fake.firstEnrollment),
+        openClient: stallingAt(pq: true),
+      );
+      await until(() => opened.isNotEmpty, 'the conveyor reading its grants');
+      await Future.delayed(const Duration(seconds: 1));
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, isEmpty);
+    }, timeout: long);
+
+    test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while its client starts', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final seeding = RegExp(r'nskey(lock)?\.at_activate');
+      fake.holdCommand = (command) =>
+          seeding.hasMatch(command) ? release.future : null;
+      final running = conveyor(await keyfileOf(fake.firstEnrollment));
+      await until(
+        () => harness.server.connections
+            .expand((c) => c.commands)
+            .any(seeding.hasMatch),
+        'the conveyor\'s client starting',
+      );
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, isEmpty);
+    }, timeout: long);
+
+    test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while it publishes a key', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final publishing = RegExp(r'nskey(lock)?\.sshrvd');
+      fake.holdCommand = (command) =>
+          publishing.hasMatch(command) ? release.future : null;
+      final running = conveyor(await keyfileOf(fake.firstEnrollment));
+      await printed(running, minted('sshnp'));
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, [minted('sshnp')]);
+    }, timeout: long);
+  });
 
   group('50. The conveyor stops when interrupted', () {
     test('50. The conveyor stops when interrupted: while it waits for a'

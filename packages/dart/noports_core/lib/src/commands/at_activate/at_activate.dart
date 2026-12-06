@@ -254,7 +254,8 @@ Stream<ProcessSignal> _interruptOrTermination() {
 const String _nskeySecretPrefix = '__nskey.';
 
 /// Runs `conveyor` on [command]'s keyfile, opened by [open] at [posture], until
-/// [stopSignals] gives a signal, and answers its exit code.
+/// [stopSignals] gives a signal, during its start-up included, and answers
+/// its exit code.
 ///
 /// It refuses, publishing nothing, unless the keyfile's enrollment may read
 /// and write [clientPostQuantumNamespaces]. Otherwise it makes sure the
@@ -282,8 +283,11 @@ Future<int> _conveyor(
   final signals = stopSignals.listen((_) {
     if (!stopped.isCompleted) stopped.complete();
   });
+  Future<T?> unlessStopped<T>(Future<T> work) =>
+      Future.any([work, stopped.future.then((_) => null)]);
   try {
-    final grants = await _grantsOf(command, atSign, open);
+    final grants = await unlessStopped(_grantsOf(command, atSign, open));
+    if (grants == null) return 0;
     if (!clientPostQuantumNamespaces.every(
       (namespace) => _readsAndWrites(grants, namespace, atSign),
     )) {
@@ -297,7 +301,13 @@ Future<int> _conveyor(
     }
 
     final DateTime startedAt = DateTime.now().toUtc();
-    final AtClient client = await open(posture, waitForPqStartup: false);
+    final Future<AtClient> opening = open(posture, waitForPqStartup: false);
+    final AtClient? opened = await unlessStopped(opening);
+    if (opened == null) {
+      unawaited(opening.then((late) => late.stop(), onError: (_) {}));
+      return 0;
+    }
+    final AtClient client = opened;
     try {
       if (client is! AtClientImpl || client.pqBootstrap == null) {
         throw StateError('the conveyor\'s client has no post-quantum start-up');
@@ -328,7 +338,8 @@ Future<int> _conveyor(
         }
         return true;
       };
-      await auth_cli.awaitStartupTail(client);
+      await unlessStopped(auth_cli.awaitStartupTail(client));
+      if (stopped.isCompleted) return 0;
       // NOTE: at_client folds a notification's namespace into this one, and
       // an enrollment granted only "sshnp" and "sshrvd" is sent nothing
       // notified in "at_activate".
@@ -336,7 +347,8 @@ Future<int> _conveyor(
 
       final Set<String> waiting = {};
       for (final namespace in clientPostQuantumNamespaces) {
-        final result = await client.ensureReachable(namespace);
+        final result = await unlessStopped(client.ensureReachable(namespace));
+        if (result == null) return 0;
         if (!result.isReachable) {
           stderr.writeln(
             'The conveyor could not publish $atSign\'s post-quantum key at'
