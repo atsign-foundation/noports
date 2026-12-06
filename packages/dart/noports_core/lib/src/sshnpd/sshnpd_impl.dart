@@ -700,8 +700,8 @@ class SshnpdImpl
     AtNotification notification,
     String messageType,
   ) {
-    final Atsign? from = canonicalAtsign(notification.from);
-    if (from == null || !legacyRequestWarnings.shouldWarn(from)) return;
+    final Atsign from = notification.from.toAtsign();
+    if (!legacyRequestWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which was sent with the'
       ' encryption earlier releases use; this daemon answers it only when'
@@ -715,8 +715,8 @@ class SshnpdImpl
   LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
 
   void _warnUnknownEncryption(AtNotification notification, String messageType) {
-    final Atsign? from = canonicalAtsign(notification.from);
-    if (from == null || !unknownEncryptionWarnings.shouldWarn(from)) return;
+    final Atsign from = notification.from.toAtsign();
+    if (!unknownEncryptionWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which named an encryption this'
       ' daemon does not have ("${shownEncryption(notification)}")',

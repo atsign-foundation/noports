@@ -644,8 +644,8 @@ class SrvdImpl
   LegacyRequestWarnings legacyRequestWarnings = LegacyRequestWarnings();
 
   void _warnLegacyRequestDropped(AtNotification n, String messageType) {
-    final Atsign? from = canonicalAtsign(n.from);
-    if (from == null || !legacyRequestWarnings.shouldWarn(from)) return;
+    final Atsign from = n.from.toAtsign();
+    if (!legacyRequestWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which was sent with the'
       ' encryption earlier releases use; this relay answers it only when'
@@ -659,8 +659,8 @@ class SrvdImpl
   LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
 
   void _warnUnknownEncryption(AtNotification n, String messageType) {
-    final Atsign? from = canonicalAtsign(n.from);
-    if (from == null || !unknownEncryptionWarnings.shouldWarn(from)) return;
+    final Atsign from = n.from.toAtsign();
+    if (!unknownEncryptionWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which named an encryption this'
       ' relay does not have ("${shownEncryption(n)}")',
