@@ -865,6 +865,57 @@ void main() {
       expect(listed.activeDevices, {valve}, reason: 'and heard it answer');
     }, timeout: long);
 
+    for (final program in _Client.values) {
+      test('A client stops with the reason when its session request cannot be'
+          ' sent: ${program.name}', () async {
+        final harness = NoPortsHarness.create();
+        final echo = await startEchoServer();
+        await v6Relay(harness);
+        await v6Daemon(harness, echo: echo, refusesSsh: true);
+        final alice = await v6Client(harness, flag: true);
+        final String type = switch (program) {
+          _Client.npt => 'npt_request',
+          _Client.sshnp => 'ssh_request',
+        };
+        harness.server[client].failCommand = (c) =>
+            c.startsWith('notify:') && c.contains('$type.$pump.sshnp');
+
+        final watch = Stopwatch()..start();
+        Object? thrown;
+        try {
+          switch (program) {
+            case _Client.npt:
+              await nptTo(alice, echo).run();
+            case _Client.sshnp:
+              final sshnp = await sshnpTo(alice);
+              await sshnp.callInitialization();
+              await sshnp.run();
+          }
+        } catch (e) {
+          thrown = e;
+        }
+        watch.stop();
+
+        expect(
+          thrown,
+          isA<SshnpError>().having(
+            (e) => '$e',
+            'says',
+            startsWith(
+              'Could not send its session request to Device "$pump" on'
+              ' $daemon: ',
+            ),
+          ),
+        );
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 5)),
+          reason: 'it does not wait for an answer',
+        );
+        expect(sent(harness, client, daemon, type), isEmpty);
+      }, timeout: long);
+    }
+
     test('A client whose keyfile does not hold its key at "sshnp" says, when'
         ' the daemon\'s answer does not come, that this is the likely'
         ' cause', () async {
@@ -2331,6 +2382,38 @@ void main() {
       expect(sentEvents(), hasLength(2));
       sentEvents().forEach(legacy);
       expect(wentLegacyLines(records), [wentLegacy('Events receiver $events')]);
+    }, timeout: long);
+
+    test('Only a client says when a send went legacy: a daemon with the flag'
+        ' sends its events to an events receiver with no post-quantum key,'
+        ' saying nothing', () async {
+      final harness = servicesHarness();
+      final echo = await startEchoServer();
+      final sshnpd = await v6Daemon(
+        harness,
+        echo: echo,
+        narrowly: false,
+        flag: true,
+      );
+      final records = logsFromStart();
+      final config = AtEventConfig(
+        atSign: events.toAtsign(),
+        topic: 'abc12345.${DefaultArgs.eventLoggingNamespace}',
+        ttln: 60 * 1000,
+      );
+
+      await sshnpd.logEvent(config, {'event': 1});
+      List<FakeNotification> sentEvents() => [
+        for (final n in harness.server[events].received)
+          if (n.from == daemon && n.key.contains('.events.logging.')) n,
+      ];
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (sentEvents().isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+
+      legacy(sentEvents().single);
+      expect(wentLegacyLines(records), isEmpty);
     }, timeout: long);
 
     test('26. A v6 policy service with the flag answers a v5 daemon with'
