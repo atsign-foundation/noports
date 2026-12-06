@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_params.dart';
 import 'package:test/test.dart';
@@ -222,6 +223,36 @@ void main() {
           ),
         ),
       );
+    });
+  });
+  group('--ssh-client', () {
+    Future<SshnpdParams> parsed(List<String> args, String yaml) async {
+      final Directory dir = Directory.systemTemp.createTempSync('sshnpd_cfg');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File config = File('${dir.path}/sshnpd.yaml')
+        ..writeAsStringSync(yaml);
+      return SshnpdParams.fromArgs(
+        ['-a', '@daemon', '-m', '@bob', '--config', config.path, ...args],
+      );
+    }
+
+    test('is null when neither the command line nor the config file gives it',
+        () async {
+      final p = await parsed([], 'ssh:\n  sshd-port: 22\n');
+      expect(p.sshClient, isNull);
+    });
+
+    test('is the value the command line gives', () async {
+      final p = await parsed(
+        ['--ssh-client', 'dart'],
+        'ssh:\n  sshd-port: 22\n',
+      );
+      expect(p.sshClient, SupportedSshClient.dart);
+    });
+
+    test('is the value the config file gives', () async {
+      final p = await parsed([], 'ssh:\n  ssh-client: openssh\n');
+      expect(p.sshClient, SupportedSshClient.openssh);
     });
   });
 }

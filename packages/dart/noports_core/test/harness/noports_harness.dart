@@ -273,6 +273,7 @@ class NoPortsHarness {
     void Function(SshnpdImpl daemon)? configure,
     bool startsSsh = false,
     bool refusesSsh = false,
+    SupportedSshClient? sshClient,
   }) async {
     if (!inline && Srv.localBinaryPathOverride == null) {
       throw StateError(
@@ -298,7 +299,7 @@ class NoPortsHarness {
       device: device,
       managerAtsigns: managerAtsigns,
       policyManagerAtsign: policyAtSign?.toAtsign(),
-      sshClient: SupportedSshClient.openssh,
+      sshClient: sshClient,
       makeDeviceInfoVisible: makeDeviceInfoVisible,
       addSshPublicKeys: addSshPublicKeys,
       localSshdPort: 22,

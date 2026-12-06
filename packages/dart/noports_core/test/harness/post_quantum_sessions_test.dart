@@ -108,7 +108,9 @@ void main() {
     PqPosture? posture,
     void Function(SshnpdImpl daemon)? configure,
     bool refusesSsh = false,
+    SupportedSshClient? sshClient,
   }) => harness.startDaemon(
+    sshClient: sshClient,
     permitOpen: ['127.0.0.1:${echo.port}', 'localhost:22'],
     atSign: atSign,
     device: device,
@@ -760,19 +762,32 @@ void main() {
       );
     }, timeout: long);
 
-    test('A daemon says once as it starts that it does not use'
-        ' --ssh-client', () async {
+    test('A daemon given --ssh-client warns once as it starts that it does not'
+        ' use it', () async {
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      final records = logsFromStart();
+      await v6Daemon(harness, echo: echo, sshClient: SupportedSshClient.dart);
+
+      final said = records.where((r) => r.message.contains('--ssh-client'));
+      expect(said.map((r) => r.message), [
+        'Not using --ssh-client dart: sshnpd opens no ssh connection of its'
+            ' own',
+      ]);
+      expect(said.single.level, Level.WARNING);
+    }, timeout: long);
+
+    test('A daemon not given --ssh-client says nothing of it', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       final records = logsFromStart();
       await v6Daemon(harness, echo: echo);
 
+      expect(records.where((r) => r.message.startsWith('Not using')), isEmpty);
       expect(
-        records.map((r) => r.message).where((m) => m.contains('--ssh-client')),
-        [
-          'Not using --ssh-client openssh: sshnpd opens no ssh connection of'
-              ' its own',
-        ],
+        records.map((r) => r.message),
+        contains(startsWith('Subscribing to ')),
+        reason: 'the daemon started',
       );
     }, timeout: long);
 

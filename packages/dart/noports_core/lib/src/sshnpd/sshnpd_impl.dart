@@ -62,7 +62,7 @@ class SshnpdImpl
   final Atsign? policyManagerAtsign;
 
   @override
-  final SupportedSshClient sshClient;
+  final SupportedSshClient? sshClient;
 
   @override
   final bool makeDeviceInfoVisible;
@@ -451,10 +451,13 @@ class SshnpdImpl
 
     await _shareUsername();
 
-    logger.info(
-      'Not using --ssh-client ${sshClient.name}: sshnpd opens no ssh'
-      ' connection of its own',
-    );
+    final SupportedSshClient? sshClientGiven = sshClient;
+    if (sshClientGiven != null) {
+      logger.warning(
+        'Not using --ssh-client ${sshClientGiven.name}: sshnpd opens no ssh'
+        ' connection of its own',
+      );
+    }
     logger.info('Starting heartbeat');
     startHeartbeats();
 

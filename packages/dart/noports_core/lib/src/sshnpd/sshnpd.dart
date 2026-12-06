@@ -31,8 +31,9 @@ abstract class Sshnpd {
 
   String? get policyManagerAtsign;
 
-  /// The `--ssh-client` option's value, which this daemon only logs.
-  abstract final SupportedSshClient sshClient;
+  /// The `--ssh-client` given, or null; this daemon only warns that it does
+  /// not use it.
+  abstract final SupportedSshClient? sshClient;
 
   /// Defaults to false.
   ///

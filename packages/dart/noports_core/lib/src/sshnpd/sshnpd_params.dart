@@ -19,7 +19,10 @@ class SshnpdParams {
   final bool debug;
   final bool makeDeviceInfoVisible;
   final bool addSshPublicKeys;
-  final SupportedSshClient sshClient;
+
+  /// The `--ssh-client` given on the command line, in the environment or in a
+  /// config file, or null when none was.
+  final SupportedSshClient? sshClient;
   final String rootDomain;
   final int localSshdPort;
   final String sshPublicKeyPermissions;
@@ -170,7 +173,11 @@ class SshnpdParams {
       debug: c.value(SshnpdOption.debug),
       makeDeviceInfoVisible: makeDeviceInfoVisible,
       addSshPublicKeys: c.value(SshnpdOption.addSshPublicKey),
-      sshClient: c.value(SshnpdOption.sshClient),
+      sshClient:
+          c.valueSourceType(SshnpdOption.sshClient) ==
+              ValueSourceType.defaultValue
+          ? null
+          : c.value(SshnpdOption.sshClient),
       rootDomain: c.value(SshnpdOption.rootServer),
       localSshdPort: c.value(SshnpdOption.localSshdPort),
       sshPublicKeyPermissions: normalizedPermissions,
