@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:npe2e/docker_image.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 
 /// A container the pack started, with the command it was given and what, if
@@ -16,6 +17,10 @@ class RelayTestsContext {
   final Directory baseDirectory;
   final Directory logsDirectory;
   final Map<String, File> apkamKeys;
+
+  /// The legacy-posture enrollments of the atSigns that both released and v6
+  /// programs run as.
+  final Map<String, File> legacyApkamKeys;
   final List<DockerImage> dockerImages;
   final String clientAtsign;
   final String daemonAtsign;
@@ -45,6 +50,7 @@ class RelayTestsContext {
     required this.baseDirectory,
     required this.logsDirectory,
     required this.apkamKeys,
+    required this.legacyApkamKeys,
     required this.dockerImages,
     required this.clientAtsign,
     required this.daemonAtsign,
@@ -57,6 +63,14 @@ class RelayTestsContext {
     required this.pqClientAtsign,
     required this.pqDaemonAtsign,
   });
+
+  /// The keyfile a program of [version] reads as [atsign].
+  File keysFor(String atsign, NoPortsVersion version) {
+    final File? legacy = legacyApkamKeys[atsign];
+    return legacy == null
+        ? apkamKeys[atsign]!
+        : keyfileFor(version, v6: apkamKeys[atsign]!, legacy: legacy);
+  }
 
   /// Every atSign the run enrolled keys for.
   Set<String> get runAtsigns => {

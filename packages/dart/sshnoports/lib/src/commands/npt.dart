@@ -22,6 +22,12 @@ const String _description =
     'NoPorts TCP client: opens an encrypted TCP tunnel to a service on a'
     ' remote device which has no open ports.';
 
+/// Initialises [cliBase] and answers its client. Only a test replaces it.
+Future<AtClient> Function(CLIBase cliBase) openNptClient = (cliBase) async {
+  await cliBase.init();
+  return cliBase.atClient;
+};
+
 /// Runs npt with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   const int keepAliveDefaultTimeoutHours = 24;
@@ -304,6 +310,8 @@ Future<void> main(List<String> args) async {
         defaultsTo: false,
       );
 
+      PostQuantumOptions.addTo(parser, client: true);
+
       // Parse Args
       ArgResults parsedArgs = parser.parse(args);
 
@@ -320,6 +328,7 @@ Future<void> main(List<String> args) async {
 
       verbose = parsedArgs['verbose'];
       debug = parsedArgs['debug'];
+      final postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
       String clientAtSign = parsedArgs['from'];
       String daemonAtSign = parsedArgs['to'];
       String srvdAtSign = parsedArgs['srvd'] ?? '';
@@ -414,15 +423,20 @@ Future<void> main(List<String> args) async {
           verbose: parsedArgs['verbose'],
           syncDisabled: true,
           passPhrase: parsedArgs['passPhrase'],
-          preference: AtClientPreference()
+          preference: postQuantum.preference()
             ..atClientParticulars = cliParticulars('atsc.npt'));
+      if (!verbose) AtSignLogger.root_level = 'SHOUT';
 
       if (debug) {
         AtSignLogger.root_level = 'finest';
         cliBase.logger.logger.level = Level.FINEST;
       }
 
-      await cliBase.init();
+      await completePostQuantumStartUp(
+        await openNptClient(cliBase),
+        program: 'client',
+        publishes: clientPostQuantumNamespaces,
+      );
 
       String timeoutArg = parsedArgs['timeout'];
       if (timeoutArg == '0') {
@@ -620,6 +634,8 @@ Future<void> main(List<String> args) async {
       exitProgram(exitCode: 1);
     } on FormatException catch (error) {
       printUsage(error: error);
+      exitProgram(exitCode: 1);
+    } on StartRefusedException {
       exitProgram(exitCode: 1);
     } on SshnpException catch (error, stackTrace) {
       stderr.writeln('\nError : $error');

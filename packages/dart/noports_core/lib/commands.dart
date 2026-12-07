@@ -2,6 +2,8 @@ library noports_core_activate;
 
 // Implementations
 export 'package:noports_core/src/commands/activate/activate.dart';
+export 'package:noports_core/src/commands/at_activate/at_activate.dart'
+    show atActivateUsageNote, runAtActivate;
 export 'package:noports_core/src/commands/issue_keys/issue_keys.dart';
 
 // Utilities

@@ -53,7 +53,7 @@ Additional encryption protects the request and rendezvous information (on the re
 
 <summary>Is sshnp a reverse SSH tunnel?</summary>
 
-sshnp is similar to a reverse tunnel in that it has the remote device start an outbound SSH session. What makes sshnp better than a reverse SSH tunnel is that you don’t need access to the device to initiate it. This means you don’t need to leave open ports when not in use (i.e. there are no network attack surfaces).
+sshnp is similar to a reverse tunnel in that the remote device makes an outbound connection, to a NoPorts relay that the client also connects to. What makes sshnp better than a reverse SSH tunnel is that you don’t need access to the device to initiate it. This means you don’t need to leave open ports when not in use (i.e. there are no network attack surfaces).
 
 </details>
 

@@ -6,6 +6,7 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client_cli/at_client_cli.dart'
     show ServiceFactoryWithNoOpSyncService;
 import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/version.dart';
@@ -46,6 +47,7 @@ void main() {
           storagePath: path.join(scratch.path, 'storage'),
           namespace: 'sshnp',
           appName: 'atsc.test',
+          postQuantum: PostQuantumOptions(),
           rootDomain: 'root.invalid',
         ),
         throwsA(anything),
@@ -66,6 +68,7 @@ void main() {
         namespace: 'sshnp',
         rootDomain: 'root.example:1234',
         appName: 'atsc.sshnp',
+        postQuantum: PostQuantumOptions(),
       );
 
       expect(preference.atClientParticulars.appName, 'atsc.sshnp');
@@ -78,6 +81,34 @@ void main() {
       expect(preference.namespace, 'sshnp');
       expect(preference.rootDomain, 'root.example');
       expect(preference.rootPort, 1234);
+    });
+
+    test('runs at the posture and with the KEMs its post-quantum options'
+        ' give', () {
+      for (final options in [
+        PostQuantumOptions(),
+        PostQuantumOptions(
+          allowLegacyEncryption: true,
+          kems: ['x-wing', 'ml-kem-1024'],
+        ),
+      ]) {
+        final preference = cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'root.example',
+          appName: 'atsc.sshnp',
+          postQuantum: options,
+        );
+        final made = options.preference();
+
+        expect(preference.posture.writesPqByDefault, isTrue);
+        expect(preference.disallowLegacyEncryption,
+            !options.allowLegacyEncryption);
+        expect(preference.allowLegacyCryptoFallback,
+            options.allowLegacyEncryption);
+        expect(preference.keyEstablishmentAlgorithms, options.kems);
+        expect(preference.sealsToKeyAlgorithms, options.kems);
+        expect(preference.rolloutDifferencesFrom(made), isEmpty);
+      }
     });
   });
 

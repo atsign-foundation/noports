@@ -36,10 +36,12 @@ Future<void> main(List<String> args) async {
       defaultsTo: '3000');
 
   parser.addFlag('version', negatable: false, help: 'Print version');
+  PostQuantumOptions.addTo(parser);
 
   final ArgResults parsedArgs;
   final String bindIp;
   final int bindPort;
+  final PostQuantumOptions postQuantum;
   try {
     parsedArgs = parser.parse(args);
 
@@ -56,6 +58,7 @@ Future<void> main(List<String> args) async {
 
     bindIp = parsedArgs[bindIpArgName];
     bindPort = int.parse(parsedArgs[bindPortArgName]);
+    postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
   } on ArgumentError catch (e) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
@@ -88,7 +91,7 @@ Future<void> main(List<String> args) async {
     cli = await CLIBase.fromCommandLineArgs(
       args,
       parser: parser,
-      preference: AtClientPreference()
+      preference: postQuantum.preference()
         ..atClientParticulars = cliParticulars('atsc.np_admin'),
     );
   } on ArgumentError catch (e) {
@@ -109,6 +112,17 @@ Future<void> main(List<String> args) async {
         formatCliHelp(description: _description, optionsUsage: parser.usage));
     stderr.writeln(err);
     stderr.writeln(err.runtimeType);
+    exit(1);
+  }
+
+  try {
+    await completePostQuantumStartUp(
+      cli.atClient,
+      program: 'policy admin',
+      publishes: const [],
+    );
+  } catch (err) {
+    if (err is! StartRefusedException) stderr.writeln(err);
     exit(1);
   }
 

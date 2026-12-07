@@ -86,10 +86,6 @@ Enable this flag to pass the `-o, --local-ssh-options` to the initial ssh tunnel
 
 Which ssh-client to use, `openssh` (default) or `dart`.
 
-### --legacy-daemon
-
-Request is to a legacy (< 4.0.0) noports daemon.
-
 ### -x, --output-execution-command
 
 Output the ssh execution command instead of executing it.

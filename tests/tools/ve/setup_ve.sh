@@ -3,7 +3,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONTAINER_NAME="${1:-ve_npe2e}"
-VE_IMAGE="atsigncompany/virtualenv:vip"
+VE_IMAGE="${VE_IMAGE:-atsigncompany/virtualenv:vip}"
+# NOTE: with VIRTUALENV_BASE_PORT set, the atDirectory listens on it and the
+# atServers on the 40 ports after it; unset, on 64 and 25000-25039
+BASE="${VIRTUALENV_BASE_PORT:-}"
+if [ -n "$BASE" ]; then
+  PORT_ARGS=(-p "$BASE-$((BASE + 40)):$BASE-$((BASE + 40))" -e "VIRTUALENV_BASE_PORT=$BASE")
+  ROOT_DOMAIN="vip.ve.atsign.zone:$BASE"
+else
+  PORT_ARGS=(-p 64:64 -p 25000-25039:25000-25039)
+  ROOT_DOMAIN="vip.ve.atsign.zone"
+fi
 PKAM_LOAD_TIMEOUT=120
 
 ATKEYS_DIR="$HOME/.atsign/keys"
@@ -18,6 +28,9 @@ usage() {
   echo ""
   echo "Starts an atPlatform virtual environment and downloads demo atKeys."
   echo "  container_name  Docker container name (default: ve_npe2e)"
+  echo ""
+  echo "VE_IMAGE overrides the image. VIRTUALENV_BASE_PORT moves the atDirectory"
+  echo "to that port and the atServers to the 40 ports after it."
   echo ""
   echo "Prerequisites: 127.0.0.1 vip.ve.atsign.zone in /etc/hosts"
   exit 1
@@ -42,8 +55,7 @@ else
   echo "Starting VE container '$CONTAINER_NAME'..."
   docker run -d \
     --name "$CONTAINER_NAME" \
-    -p 64:64 \
-    -p 25000-25039:25000-25039 \
+    "${PORT_ARGS[@]}" \
     --add-host "vip.ve.atsign.zone:127.0.0.1" \
     "$VE_IMAGE"
   echo "VE container started."
@@ -107,6 +119,6 @@ done
 
 echo ""
 echo "=== VE Setup Complete ==="
-echo "Root domain: vip.ve.atsign.zone"
+echo "Root domain: $ROOT_DOMAIN"
 echo "Container:   $CONTAINER_NAME"
 echo "atKeys:      $ATKEYS_DIR"

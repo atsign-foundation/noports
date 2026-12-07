@@ -74,6 +74,26 @@ class _FakeNotificationService implements NotificationService {
       .putIfAbsent(regex!, () => StreamController.broadcast())
       .stream;
 
+  /// Sends the daemon its ping, and nothing else.
+  @override
+  Future<NotificationResult> notify(
+    NotificationParams notificationParams, {
+    bool waitForFinalDeliveryStatus = true,
+    bool checkForFinalDeliveryStatus = true,
+    bool encryptValue = true,
+    Function(NotificationResult)? onSuccess,
+    Function(NotificationResult)? onError,
+    Function(NotificationResult)? onSentToSecondary,
+  }) async {
+    final AtKey key = notificationParams.atKey;
+    if (key.key != 'ping' || key.namespace != 'test_device.sshnp') {
+      throw UnimplementedError('notify $key is not available');
+    }
+    return NotificationResult()
+      ..notificationID = 'ping'
+      ..notificationStatusEnum = NotificationStatusEnum.delivered;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not available');
@@ -274,8 +294,6 @@ void main() {
 
         // Fails asking the relay for a session: by then the daemon session
         // listener, the ping listener and the relay ack listener are all up.
-        // The ping's own notify fails too, after the relay's - which must not
-        // surface as an unhandled error.
         await expectLater(npt.runInline(), throwsA(isA<Object>()));
 
         expect(

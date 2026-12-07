@@ -53,6 +53,37 @@ void main() {
       );
     });
 
+    test('opens its client with the pass phrase it was given', () async {
+      final List<String?> given = [];
+      final opening = IssueKeys(
+        IssueKeysParams.fromArgs([
+          '-a',
+          '@impl_test',
+          '-r',
+          'root.test.com',
+          '--pass-phrase',
+          'test-passphrase',
+        ]),
+        openClient:
+            ({
+              required String atSign,
+              String? atKeysFilePath,
+              String? rootDomain,
+              String? passPhrase,
+              PqPosture? posture,
+              bool waitForPqStartup = true,
+              int maxConnectAttempts = 5,
+              String? appName,
+              String? appVersion,
+            }) async {
+              given.add(passPhrase);
+              throw StateError('not opened in this test');
+            },
+      );
+      await expectLater(opening.wrappedMain(), throwsStateError);
+      expect(given, ['test-passphrase']);
+    });
+
     group('IssueKeys.fromArgs factory', () {
       test('assert empty args throws', () {
         expect(() => IssueKeys.fromArgs([]), throwsA(isA<ArgumentError>()));

@@ -6,6 +6,8 @@ import 'package:at_base2e15/at_base2e15.dart';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show sayIfSentLegacy, sentOrSaidWhy, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart'
     show sshnpDeviceNameRegex;
 import 'package:archive/archive.dart';
@@ -70,7 +72,8 @@ mixin AtEventListener on AtClientBindings {
 
   /// namespace like `events.logging.sshnp` will result in the config being
   /// shared as `@bob:config.events.logging.sshnp@alice` etc, expiring after
-  /// [ttl] when given, and the recipient's cached copy with it.
+  /// [ttl] when given, and the recipient's cached copy with it, encrypted as
+  /// [unaskedSendProvider] says.
   Future<void> shareEventLoggingConfigWithAtsigns({
     required AtEventConfig config,
     required List<Atsign> atSigns,
@@ -86,7 +89,9 @@ mixin AtEventListener on AtClientBindings {
       await atClient.put(
         key,
         jsonEncode(config.toJson()),
-        putRequestOptions: _pro,
+        putRequestOptions: PutRequestOptions()
+          ..useRemoteAtServer = true
+          ..cryptoProviderId = unaskedSendProvider(atClient),
       );
     }
   }
@@ -134,6 +139,10 @@ mixin AtEventLogger on AtClientBindings {
   eventStreamController = StreamController<(AtEventConfig, AtEventEnvelope)>();
   bool eventLoggerRunning = false;
   Future<void>? _eventLoggerDone;
+
+  /// When the event logger may next say that it did not send an event: it
+  /// says so at most once a minute, however many events it drops.
+  DateTime _sayDroppedEventFrom = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// [atSign] `@alice` and [namespace] `events.logging.sshnp` and our atSign
   /// being `@bob` will result in the config being fetched from
@@ -183,15 +192,33 @@ mixin AtEventLogger on AtClientBindings {
           'bytes: json: ${envelope.payload.length},'
           ' compressed and encoded: ${envelope.encodedCompressed.length}',
         );
-        await notify(
-          AtKey.fromString(
-            '${config.atSign}:${config.topic}${atClient.getCurrentAtSign()!}',
-          )..metadata.namespaceAware = false,
+        final AtKey key = AtKey.fromString(
+          '${config.atSign}:${config.topic}${atClient.getCurrentAtSign()!}',
+        )..metadata.namespaceAware = false;
+        final NotificationResult sent = await notify(
+          key,
           jsonEncode(envelope.toJson()),
           ttln: Duration(milliseconds: config.ttln),
           waitForFinalDeliveryStatus: false,
           checkForFinalDeliveryStatus: false,
         );
+        sayIfSentLegacy(
+          atClient,
+          sent,
+          peer: 'Events receiver ${config.atSign}',
+        );
+        final DateTime now = DateTime.now();
+        if (sent.atClientException != null &&
+            !now.isBefore(_sayDroppedEventFrom)) {
+          _sayDroppedEventFrom = now.add(const Duration(minutes: 1));
+          sentOrSaidWhy(
+            logger,
+            atClient,
+            sent,
+            what: 'event $key',
+            peer: '${config.atSign}',
+          );
+        }
       } catch (e) {
         logger.severe('Error while sending ${envelope.payload} to $config');
       }

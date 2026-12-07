@@ -2,12 +2,18 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:noports_core/commands.dart';
+import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 
 class IssueKeysParams {
   final String atsign;
   final String? atKeysFilePath;
   final String? passPhrase;
   final String rootDomain;
+
+  /// The KEMs the approving client mints keys for and seals what it conveys
+  /// to, preferred first.
+  final List<String> kems;
 
   String? device;
   String? otp;
@@ -25,6 +31,7 @@ class IssueKeysParams {
     this.atKeysFilePath,
     this.passPhrase,
     required this.rootDomain,
+    this.kems = PostQuantumOptions.defaultKems,
     this.verbose = false,
     this.debug = false,
   });
@@ -42,6 +49,7 @@ class IssueKeysParams {
       atKeysFilePath: r['key-file'],
       passPhrase: r['pass-phrase'],
       rootDomain: r['root-server'],
+      kems: kemsIn(r),
       verbose: r['verbose'],
       debug: r['debug'],
     );
@@ -82,6 +90,8 @@ class IssueKeysParams {
       defaultsTo: 'root.atsign.org',
       help: 'atDirectory (aka root) server domain (e.g., root.atsign.org)',
     );
+
+    addKemsOption(p);
 
     p.addFlag(
       'help',

@@ -11,6 +11,7 @@ import 'package:at_utils/at_logger.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
 import 'package:noports_core/src/srvd/session_info.dart';
@@ -178,6 +179,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     final notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
@@ -1443,6 +1445,7 @@ void main() {
         localBindPort443: 443,
         signingKeyCheckSecs: 300,
         debug: false,
+        postQuantum: PostQuantumOptions(),
       );
 
       expect(params.reportedSigningKeyCheckSecs, 3);

@@ -20,12 +20,12 @@ for typeAndVersion in $daemonVersions; do
   version=$(echo "$typeAndVersion" | cut -d: -f2)
   if [[ $(versionIsAtLeast "$typeAndVersion" "d:5.3.0") == "true" ]]; then
     apkamApp=$(getApkamAppName)
-    apkamDev=$(getApkamDeviceName "daemon" "$commitId")
+    apkamDev=$(getApkamDeviceName "$(getApkamWhich daemon "$typeAndVersion")" "$commitId")
     # keysFile=$(getApkamKeysFile "$daemonAtSign" "$apkamApp" "$apkamDev") # OLD
     # the keys file is in the docker daemon
     # e.g. /atsign/.atsign/keys/@12alpaca.e2e_all.client_2064e58.atKeys
     keysFile="/atsign/.atsign/keys/$daemonAtSign.$apkamApp.$apkamDev".atKeys # NEW
-    extraFlags="-k $keysFile"
+    extraFlags="-k $keysFile $(getLegacyEncryptionFlag "$typeAndVersion")"
   else
     extraFlags=""
   fi

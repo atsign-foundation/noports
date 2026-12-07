@@ -49,7 +49,7 @@ More logging
 
 ### --ssh-client
 
-What to use for outbound ssh connections.
+Accepted so that existing command lines still start; sshnpd only logs it.
 
 \[openssh (default), dart]
 

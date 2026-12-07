@@ -1178,7 +1178,6 @@ device:
   name: 
 ssh:
   add-publickeys: true
-  ssh-client: openssh
   sshd-port: 22
 runtime:
   verbose: true

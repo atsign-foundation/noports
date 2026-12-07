@@ -208,7 +208,8 @@ jobs:
           - daemon_versions: "d:current"
             shard: d-current
           - daemon_versions: "c:c1.2.1"
-            shard: c-c1.2.1
+            shard: released-client-c-c1.2.1
+            released_client: true
           - daemon_versions: "c:current"
             shard: c-current
           - daemon_versions: "d:current"
@@ -470,7 +471,7 @@ jobs:
             --base-directory "$LOGS_DIR" \
             --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
             --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --self-relay-versions "d:v5.10.0,d:v5.14.13,d:current" \
+            --self-relay-versions "d:v5.10.0,d:v5.20.0,d:current" \
             --test-run-id "$TEST_RUN_ID" \
             --batch-size 3
 
