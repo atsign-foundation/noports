@@ -40,8 +40,8 @@ the notes for [your setup](#notes-for-your-setup).
 
 | If you have | Do this first |
 |---|---|
-| A Dart daemon older than v5.18.0 | Upgrade it to v5.18.0 or later. It can stay on v5 for now. |
-| A C daemon (including OpenWrt) or an Arduino daemon | Keep a v5 client, v5.18.0 or later, for those devices. A v6 client can't reach them yet. |
+| A Dart daemon older than v5.18.0, on an Atsign your clients also use | Upgrade it to v5.18.2 or later before any v6 client runs on that Atsign. It can stay on v5 for now. |
+| A C daemon (including OpenWrt) or an Arduino daemon | Keep a v5 client for those devices. A v6 client can't reach them yet. |
 | A device named `policy`, `logging`, `relays`, `profiles`, `heartbeat`, `session_mutexes`, `cached_pks`, `policy_v2` or `__rpcs`, or a name that starts with `__` or contains a `.` | Enrol the device again under another name. A v6 client can't reach a v6 daemon with one of these names unless the daemon keeps `--allow-legacy-encryption`. |
 | The same keyfile copied to several machines | Give each machine its own enrolment. Otherwise, after the first machine starts v6, copy its keyfile over the other copies. |
 | A program running in a container | Mount the directory that holds the keyfile, read-write. A v6 program saves new keys to its keyfile while it runs, and a keyfile mounted as a single file stops a v6 daemon from starting. |
@@ -123,12 +123,17 @@ conveyor anyway, then run a v6 client once on the keyfile that went first.
 
 ### Clients and devices on one Atsign
 
-The order is the same. Upgrade every daemon on the Atsign in step 2 before any
-client in step 3. A v6 client then reaches a v6 daemon on its first run.
-*(to confirm)*
+The order is the same, and v5 and v6 programs can share the Atsign while you
+work through it:
 
-If v5 and v6 programs will share the Atsign for more than a short while, see
-*(to confirm)* at the end before you start.
+- A v5 client reaches a v6 daemon that was started with
+  `--allow-legacy-encryption`.
+- A v6 client reaches v5 and v6 daemons.
+- A v6 client reaches a v6 daemon on its first run.
+
+A daemon older than v5.18.0 is the exception. While v6 clients are in use on
+its Atsign, sessions to it can fail. Upgrade it to v5.18.2 or later first. A
+daemon that old on an Atsign no client uses isn't affected.
 
 A daemon enrolled for its own device only, and started without
 `--allow-legacy-encryption` before any v6 client has run on the Atsign, can't
@@ -167,14 +172,14 @@ Arduino daemon.
 | `… has not been upgraded to NoPorts v6 (it has no post-quantum key), so this session uses the encryption earlier releases use` | The client reached a v5 daemon or relay. The session works. | Nothing. It stops once that program is on v6. |
 | `… has no post-quantum key, so nothing was sent to it` | A program that isn't allowed the older encryption tried to reach a v5 program. | For a client, leave out `--no-allow-legacy-encryption`. For anything else, start it with `--allow-legacy-encryption`, or upgrade the other program. |
 | `… publishes a post-quantum key at "sshnp" whose private half this client's keyfile does not hold` | Another keyfile of the Atsign created the key, and this one doesn't have its copy yet. | Start the [conveyor](#several-keyfiles-on-one-client-atsign) on the Atsign's original keys, then try again. |
+| A v5 client says `Daemon feature check timed out` | The daemon is on v6 and was started without `--allow-legacy-encryption`. | Start the daemon with the option until that client is on v6. |
 | `This daemon did not start: it could not write its keyfile …` | The keyfile or its directory is read-only. | Make both writable, then start it again. |
 | `a v6 daemon named "…" cannot have a post-quantum key` | The device name is one of the reserved names above. | Enrol the device again under another name. |
 | `… offers no post-quantum key under a KEM in --kems …` | Two programs were given `--kems` lists with nothing in common. | Give every program the same `--kems` list, or leave the option out everywhere. |
 
 ## Going back
 
-There's always a way back to a v5 device: use a v5 client, v5.18.0 or later,
-on its own keyfile.
+There's always a way back to a v5 device: use a v5 client on its own keyfile.
 
 To put a program back on v5:
 
@@ -192,17 +197,17 @@ To put a program back on v5:
   with `--no-allow-legacy-encryption`.
 - New keyfiles are enrolled the usual way, without `--posture legacy`.
 
+## What was tested
+
+v6 was tested with v5.13.0, v5.15.2, v5.17.0, v5.18.0, v5.18.1, v5.18.2 and
+v5.20.0. Nothing older than v5.13.0 was tested.
+
 ## Still to confirm
 
 These are being tested before v6.0.0. The guide will be updated with the
 results.
 
 - Atsign's relays are on a version that v6 programs can use.
-- First sessions when clients and devices share one Atsign.
-- v5.18.2 to v5.20.0 programs sharing an Atsign with v6 programs for longer
-  than the upgrade itself.
-- Whether a policy service still needs `--allow-legacy-encryption` after
-  step 5.
 - The oldest atServer version a self-hosted atServer can run.
 - A v5 client on a keyfile that a v6 program has used has been tested with
   v5.20.0 only.
