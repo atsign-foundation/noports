@@ -11,8 +11,6 @@ import 'package:noports_core/sshnp_foundation.dart';
 typedef RelayKey = ({String namespace, String messageType, List<String> topic});
 
 mixin SrvdUtilMixin {
-  AtSignLogger get logger;
-
   AtClient get atClient;
 
   /// [n]'s key as the relay reads it, lower-cased: the relay namespace it
@@ -34,18 +32,20 @@ mixin SrvdUtilMixin {
     return null;
   }
 
-  /// Why the relay does not serve [n], or null when it is a request the
-  /// relay serves. Decided from the key first, then the value. In either
-  /// relay namespace the relay serves:
+  /// Why [n], whose key reads as [key], is not a request a relay handles, or
+  /// null when it is one. Decided from the key first, then the value; whether
+  /// this relay serves the key's namespace is its caller's to check. In
+  /// either relay namespace a relay handles:
   /// - `<device>.request_ports`
   /// - `<device>.auth_modes`
   /// - `discover_request`
   ///
   /// and session logging: `logging.<sessionId>.sessions.sshrvd`, or
   /// `logging.<sessionId>.<device>.sessions.relays.sshnp`.
-  String? whyNotServed(AtNotification n) {
-    final RelayKey? key = relayKeyOf(n);
-    if (key == null) return 'its key ends in no relay namespace';
+  String? whyNotARequest(AtNotification n, RelayKey? key) {
+    if (key == null) {
+      return 'its key does not end in a relay namespace and its sender';
+    }
     final topic = key.topic;
     switch (key.messageType) {
       case 'request_ports':
@@ -69,16 +69,8 @@ mixin SrvdUtilMixin {
     return null;
   }
 
-  /// Whether [n] is a request the relay serves, as [whyNotServed] decides.
-  /// With [throwIfFalse], throws an [ArgumentError] saying why it is not.
-  bool wellFormedRequest(AtNotification n, {bool throwIfFalse = true}) {
-    final String? why = whyNotServed(n);
-    if (why != null && throwIfFalse) throw ArgumentError('${n.key}: $why');
-    return why == null;
-  }
-
   /// The device name a session request's key names, its first segment
-  /// lower-cased as [wellFormedRequest] lower-cases the key, when it matches
+  /// lower-cased as [relayKeyOf] lower-cases the key, when it matches
   /// [sshnpDeviceNameRegex] in full; null otherwise.
   String? deviceNameFromRequestKey(AtNotification n) {
     final RelayKey? key = relayKeyOf(n);
