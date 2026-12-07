@@ -8,8 +8,8 @@
   authentication by default
 * BREAKING CHANGE: a v6 client cannot yet reach a C or Arduino daemon; use a
   v5 client for those
-* BREAKING CHANGE: sshnpd no longer answers reverse ssh requests from
-  clients before v5.1.0
+* BREAKING CHANGE: sshnpd no longer answers the reverse ssh requests that
+  `sshnp --legacy-daemon` sent, up to v5.0.x
 * BREAKING CHANGE: sshnpd ignores `--ssh-client`
 * feat: sshnp and npt still reach daemons that have not been upgraded;
   `--no-allow-legacy-encryption` turns that off
