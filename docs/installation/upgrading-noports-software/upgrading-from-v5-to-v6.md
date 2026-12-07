@@ -73,7 +73,30 @@ Device "pump" on @device has not been upgraded to NoPorts v6 (it has no post-qua
 Step 4 is the one to hold back until you're sure. A v6 daemon without the
 option doesn't answer v5 clients at all.
 
+The NoPorts desktop app is still a v5 client. Keep the option on any daemon
+its users connect to until a v6 desktop app is released.
+
 ## Notes for your setup
+
+### A daemon installed from a package
+
+A daemon installed from a package takes its options from
+`/etc/noports/sshnpd.yaml`, not a command line. A v6 daemon reads the option
+as off when the file doesn't set it.
+
+Before you upgrade, take a copy of the file. Then find its `runtime:` section
+and add this line inside it:
+
+```yaml
+  allow-legacy-encryption: true
+```
+
+Don't add a second `runtime:` heading. The daemon won't start if the file has
+two.
+
+After the upgrade, check the file is still yours, and restart the daemon. It
+logs `legacy encryption allowed` or `legacy encryption not allowed` when it
+starts. Set the line to `false` at step 4.
 
 ### Several keyfiles on one client Atsign
 
@@ -166,6 +189,10 @@ Atsign with `--posture legacy`. The same goes for any keyfile for a C or
 Arduino daemon.
 
 ## Messages you may see
+
+A client run with `--legacy-daemon`, which v5.0 and earlier offered for v3
+daemons, gets no answer from a v6 daemon and times out.
+
 
 | Message | What it means | What to do |
 |---|---|---|
