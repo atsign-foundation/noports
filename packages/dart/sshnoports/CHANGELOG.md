@@ -4,6 +4,24 @@
 
 ## v6.0.0
 
+* BREAKING CHANGE: every Dart program uses post-quantum encryption and
+  authentication by default
+* BREAKING CHANGE: a v6 client cannot yet reach a C or Arduino daemon; use a
+  v5 client for those
+* BREAKING CHANGE: sshnpd no longer answers reverse ssh requests from
+  clients before v5.1.0
+* BREAKING CHANGE: sshnpd ignores `--ssh-client`
+* feat: sshnp and npt still reach daemons that have not been upgraded;
+  `--no-allow-legacy-encryption` turns that off
+* feat: daemons, relays and the policy service answer programs that have
+  not been upgraded when started with `--allow-legacy-encryption`
+* feat: `--kems` chooses the post-quantum key types a program uses
+* feat: `at_activate`, `noports activate` and `noports issue-keys` create
+  post-quantum keys
+* feat: `at_activate conveyor` shares an Atsign's post-quantum keys with its
+  other keyfiles
+* feat: the device listing shows a device whose details it cannot read,
+  where it used to leave it out
 * BREAKING CHANGE: srvd run with an enrollment learns that enrollment's
   grants when it starts, and does not start when it cannot learn them or
   when they do not include `sshrvd:rw`
