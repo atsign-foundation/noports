@@ -118,7 +118,7 @@ void main() {
       test('a request whose session id is not a UUID gets no reply, while a'
           ' valid one beside it does', () async {
         final harness = NoPortsHarness.create();
-        await harness.startDaemon(permitOpen: permitOpen);
+        await harness.startDaemon(permitOpen: permitOpen, refusesSsh: true);
         final alice = await harness.openClient(
           NoPortsHarness.clientAtSign,
           namespace: DefaultArgs.namespace,
@@ -148,7 +148,7 @@ void main() {
       test('a request missing its signature gets no reply, while a valid one'
           ' beside it does', () async {
         final harness = NoPortsHarness.create();
-        await harness.startDaemon(permitOpen: permitOpen);
+        await harness.startDaemon(permitOpen: permitOpen, refusesSsh: true);
         final alice = await harness.openClient(
           NoPortsHarness.clientAtSign,
           namespace: DefaultArgs.namespace,
@@ -176,7 +176,11 @@ void main() {
       test('a strict daemon refuses a request changed after it was signed, and'
           ' accepts one that was not', () async {
         final harness = NoPortsHarness.create();
-        await harness.startDaemon(permitOpen: permitOpen, strict: true);
+        await harness.startDaemon(
+          permitOpen: permitOpen,
+          strict: true,
+          refusesSsh: true,
+        );
         final alice = await harness.openClient(
           NoPortsHarness.clientAtSign,
           namespace: DefaultArgs.namespace,

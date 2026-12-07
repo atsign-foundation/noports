@@ -25,7 +25,10 @@ import 'package:npe2e/core_tests/tests/v5_openssh_print.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
+import 'package:npe2e/relay_tests/isolation.dart'
+    show isProductionAtDirectory, productionAtDirectory;
 import 'package:npe2e/shared_key_priming.dart';
 import 'package:npe2e/ssh_key_utils.dart';
 import 'package:npe2e/test_result.dart';
@@ -50,6 +53,11 @@ Future<void> _coreTests(
 ) async {
   final Stopwatch overallStopwatch = Stopwatch()..start();
 
+  if (isProductionAtDirectory(params.rootDomain)) {
+    throw ArgumentError(
+      'root-domain must not be the production atDirectory $productionAtDirectory',
+    );
+  }
   final List<NoPortsVersion> clientVersions = params.clientVersions
       .split(',')
       .map((entry) {
@@ -62,6 +70,18 @@ Future<void> _coreTests(
         return NoPortsVersion.fromLanguageVersionString(entry.trim());
       })
       .toList();
+
+  for (final NoPortsVersion clientVersion in clientVersions) {
+    for (final NoPortsVersion daemonVersion in daemonVersions) {
+      if (!clientReachesDaemon(clientVersion, daemonVersion)) {
+        print(
+          'Not run: client ${clientVersion.language.name}:${clientVersion.version} to '
+          'daemon ${daemonVersion.language.name}:${daemonVersion.version}, since a v6 '
+          'client signs with ML-DSA-65, which a C daemon refuses',
+        );
+      }
+    }
+  }
 
   // 2. Get testRunId - use provided value or default to git commit hash
   final String testRunId =
@@ -135,6 +155,7 @@ Future<void> _coreTests(
       );
 
   // Flow 1.2: Once we have the client binaries, set up APKAM keys (which depends on at_activate binary)
+  late final Map<String, File> legacyApkamKeys;
   final Future<Map<String, File>> apkamKeysFuture = Future.microtask(() async {
     final List<ClientBinary> clientBinaries = await clientBinariesFuture;
     final ClientBinary atActivateClientBinary = clientBinaries.firstWhere(
@@ -148,12 +169,13 @@ Future<void> _coreTests(
     ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: [...apkamAtsigns, ...legacyTwins(apkamAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: coreTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
@@ -161,6 +183,15 @@ Future<void> _coreTests(
       testRunId: testRunId,
       apkamApp: coreTestsApkamApp,
     );
+    legacyApkamKeys = await setUpLegacyApkamKeysParallel(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: apkamAtsigns,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: coreTestsApkamApp,
+    );
+    return keys;
   });
 
   final Future<List<DockerImage>> dockerImagesFuture =
@@ -193,6 +224,7 @@ Future<void> _coreTests(
   print('APKAM keys ready:');
   for (final String atsign in apkamKeys.keys) {
     print('    $atsign: ${apkamKeys[atsign]!.path}');
+    print('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
   }
   print('');
 
@@ -227,6 +259,7 @@ Future<void> _coreTests(
         testRunId: testRunId,
         daemonLogsDirectory: daemonLogsDirectory,
         daemonApkamKeysFile: apkamKeys[params.daemonAtsign]!,
+        legacyDaemonApkamKeysFile: legacyApkamKeys[params.daemonAtsign]!,
       );
   print('');
 
@@ -261,6 +294,14 @@ Future<void> _coreTests(
     clientBinaries: clientBinaries,
     dockerInstances: dockerInstances,
     apkamKeys: apkamKeys,
+    legacyApkamKeys: legacyApkamKeys,
+    unauthorizedKeysFile: File(
+      path.join(getHomeDirectory()!, '.atsign', 'keys',
+          '${params.unauthorizedAtsign}_key.atKeys'),
+    ).copySync(
+      path.join(apkamKeysDirectory.path,
+          '${params.unauthorizedAtsign}.unauthorized.atKeys'),
+    ),
     logsDirectory: logsDirectory,
   );
 

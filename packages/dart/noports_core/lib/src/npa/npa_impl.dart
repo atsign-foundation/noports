@@ -9,6 +9,7 @@ import 'package:noports_core/events.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/npa.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 
@@ -458,16 +459,23 @@ class PolicyInfoRpcRequestHandler
         ..isPublic = false
         ..isEncrypted = true
         ..namespaceAware = true);
-    await notify(
-      logKey,
-      jsonEncode({
-        'daemon': fromAtSign,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'payload': {'request': request, 'response': rpcResponse},
-      }),
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(hours: 1),
+    await sendOrSayWhy(
+      logger,
+      atClient,
+      notify(
+        logKey,
+        jsonEncode({
+          'daemon': fromAtSign,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+          'payload': {'request': request, 'response': rpcResponse},
+        }),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(hours: 1),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
+      what: '$logKey',
+      peer: policyAtsign,
     );
     return rpcResponse;
   }

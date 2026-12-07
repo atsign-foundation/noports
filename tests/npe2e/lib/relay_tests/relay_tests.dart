@@ -8,6 +8,7 @@ import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
 import 'package:npe2e/process_utils.dart';
@@ -166,6 +167,7 @@ Future<void> _relayTests(
     atsign: selfRelayAtsigns[branchRelayIndex * 2],
   );
   late final File sshrvdOnlyRelayKeys;
+  late final Map<String, File> legacyApkamKeys;
 
   final Future<List<ClientBinary>> clientBinariesFuture =
       fetchClientBinariesParallel(
@@ -195,12 +197,17 @@ Future<void> _relayTests(
       (which: 'pq_client', atsign: params.pqClientAtsign),
       (which: 'pq_daemon', atsign: params.pqDaemonAtsign),
     ];
+    final List<ApkamAtsign> sharedAtsigns = [
+      (which: 'client', atsign: params.clientAtsign),
+      (which: 'daemon', atsign: params.daemonAtsign),
+    ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: [...apkamAtsigns, ...legacyTwins(sharedAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
     final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
@@ -212,7 +219,20 @@ Future<void> _relayTests(
       postures: {
         params.pqClientAtsign: pqActivePosture,
         params.pqDaemonAtsign: pqActivePosture,
+        for (int i = 0; i < selfRelayAtsigns.length; i++)
+          if (!runsNoPortsV6(selfRelayVersions[i ~/ 2]))
+            selfRelayAtsigns[i]: legacyPosture,
+        for (final String atsign in productionRelayAtsigns)
+          atsign: legacyPosture,
       },
+    );
+    legacyApkamKeys = await setUpLegacyApkamKeysParallel(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: sharedAtsigns,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
     );
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
@@ -220,6 +240,7 @@ Future<void> _relayTests(
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
     sshrvdOnlyRelayKeys = await setUpApkamKeyForAtsign(
       atActivateClientBinary: atActivateClientBinary,
@@ -259,6 +280,9 @@ Future<void> _relayTests(
   for (final String atsign in apkamKeys.keys) {
     print('    $atsign: ${apkamKeys[atsign]!.path}');
   }
+  for (final String atsign in legacyApkamKeys.keys) {
+    print('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
+  }
   print('');
 
   print('Builds (Docker images, ${dockerImages.length + 1}):');
@@ -294,6 +318,7 @@ Future<void> _relayTests(
     baseDirectory: baseDirectory,
     logsDirectory: logsDirectory,
     apkamKeys: apkamKeys,
+    legacyApkamKeys: legacyApkamKeys,
     dockerImages: dockerImages,
     clientAtsign: params.clientAtsign,
     daemonAtsign: params.daemonAtsign,

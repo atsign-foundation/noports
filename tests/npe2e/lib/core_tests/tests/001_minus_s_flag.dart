@@ -6,6 +6,7 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -58,15 +59,30 @@ List<Future<CoreTestResult> Function()> run001MinusSFlagTests({
       )
       .noPortsVersion;
 
+  final List<NoPortsVersion> releasedClients = [
+    for (final ClientBinary cb in context.clientBinaries)
+      if (cb.binaryType == ClientBinaryType.sshnp &&
+          cb.noPortsVersion.language == Language.dart &&
+          !runsNoPortsV6(cb.noPortsVersion))
+        cb.noPortsVersion,
+  ]..sort((a, b) => versionIsLessThan(a, b) ? -1 : 1);
+
   final List<Future<CoreTestResult> Function()> testFactories = [];
   for (final NoPortsVersion daemonVersion in daemonVersions) {
+    final NoPortsVersion? setUpClient =
+        clientReachesDaemon(clientVersion, daemonVersion)
+        ? clientVersion
+        : releasedClients.lastOrNull;
+    if (setUpClient == null) {
+      continue;
+    }
     // Create a factory function that will create the future when called
     testFactories.add(
       () => _run001MinusSFlagTest(
         context: context,
         coreTestLogger: coreTestLogger,
         daemonVersion: daemonVersion,
-        clientVersion: clientVersion,
+        clientVersion: setUpClient,
       ),
     );
   }
@@ -306,8 +322,7 @@ List<String> _buildSshnpArgs({
     clientVersion,
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
-    args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.addAll(context.clientKeysArgs(clientVersion));
   }
 
   return args;

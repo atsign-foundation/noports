@@ -83,6 +83,7 @@ void main() {
       registerFallbackValue(AtKey());
       registerFallbackValue(GetRequestOptions());
       atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       when(
         () => atClient.get(
           any(),

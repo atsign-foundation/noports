@@ -1,5 +1,23 @@
 ---
 icon: upload
+layout:
+  width: default
+  title:
+    visible: true
+  description:
+    visible: true
+  tableOfContents:
+    visible: true
+  outline:
+    visible: true
+  pagination:
+    visible: false
+  metadata:
+    visible: true
+  tags:
+    visible: true
+  actions:
+    visible: true
 ---
 
 # NoPorts Daemon Upgrade
@@ -100,7 +118,7 @@ The installer automatically restarts your tmux session, no other steps required!
 
 ### Headless (cron + nohup)
 
-The installer stops the running job and its sshnpd. Start the job again with the command the installer prints, which is the command in Step 4 of the [headless installation guide](../advanced-installation-guides/device-installation-sshnpd/headless.md):
+The installer stops the running job and its sshnpd. Start the job again with the command the installer prints:
 
 ```bash
 nohup $HOME/.local/bin/sshnpd.sh > $HOME/.sshnpd/logs/sshnpd.log 2> $HOME/.sshnpd/logs/sshnpd.err &

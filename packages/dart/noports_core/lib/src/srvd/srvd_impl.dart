@@ -13,6 +13,7 @@ import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart';
 import 'package:noports_core/src/common/handle_server_events.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/common/types.dart' show RelayAuthMode;
 import 'package:noports_core/src/common/validation_utils.dart';
@@ -291,6 +292,11 @@ class SrvdImpl
     }
 
     servedNamespaces = await _learnServedNamespaces();
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'relay',
+      publishes: servedNamespaces,
+    );
 
     if (bind443) {
       final r = await spawnNewSinglePortIsolate(
@@ -590,6 +596,18 @@ class SrvdImpl
         return;
       }
 
+      if (clientMessageTypes.contains(messageType) &&
+          refusesLegacyAnswers(atClient) &&
+          n.receivedUnder == legacyCryptoProviderId) {
+        _warnLegacyRequestDropped(n, messageType);
+        return;
+      }
+      if (clientMessageTypes.contains(messageType) &&
+          !answersUnder(atClient, n)) {
+        _warnUnknownEncryption(n, messageType);
+        return;
+      }
+
       logger.info('$messageType received from ${n.from}');
       switch (messageType) {
         case 'request_ports':
@@ -612,6 +630,41 @@ class SrvdImpl
         ' from ${n.from}\nStack Trace:\n$st',
       );
     }
+  }
+
+  /// The types of the messages clients send a relay.
+  static const Set<String> clientMessageTypes = {
+    'request_ports',
+    'auth_modes',
+    'discover_request',
+  };
+
+  /// When this relay has said it dropped a legacy request from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings legacyRequestWarnings = LegacyRequestWarnings();
+
+  void _warnLegacyRequestDropped(AtNotification n, String messageType) {
+    final Atsign from = n.from.toAtsign();
+    if (!legacyRequestWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which was sent with the'
+      ' encryption earlier releases use; this relay answers it only when'
+      ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+    );
+  }
+
+  /// When this relay has said it dropped a request naming an encryption it
+  /// does not have, from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
+
+  void _warnUnknownEncryption(AtNotification n, String messageType) {
+    final Atsign from = n.from.toAtsign();
+    if (!unknownEncryptionWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which named an encryption this'
+      ' relay does not have ("${shownEncryption(n)}")',
+    );
   }
 
   /// Handles session message [key], which [n] carries:
@@ -744,7 +797,7 @@ class SrvdImpl
       }
     } on SrvdRequestRefused catch (e) {
       logger.shout('Unable to provide the socket pair for ${n.from}: $e');
-      if (e.nackOk) await _tryNack(e.sessionId, n.from, e.reason, namespace);
+      if (e.nackOk) await _tryNack(n, e.sessionId, e.reason, namespace);
       return;
     } on FormatException {
       logger.shout(
@@ -766,7 +819,7 @@ class SrvdImpl
           ' is denied: $refusal',
         );
         if (sessionParams.multipleAcksOk) {
-          await _tryNack(sessionParams.sessionId, n.from, refusal, namespace);
+          await _tryNack(n, sessionParams.sessionId, refusal, namespace);
         }
         return;
       }
@@ -869,7 +922,7 @@ class SrvdImpl
           ' but this relay is not bound to port 443';
       logger.shout(message);
       if (sessionParams.multipleAcksOk) {
-        await _tryNack(sessionParams.sessionId, n.from, message, namespace);
+        await _tryNack(n, sessionParams.sessionId, message, namespace);
       }
       return;
     }
@@ -911,15 +964,7 @@ class SrvdImpl
     );
 
     try {
-      await atClient.notificationService.notify(
-        NotificationParams.forUpdate(
-          atKey,
-          value: responseVal,
-          notificationExpiry: Duration(minutes: 1),
-        ),
-        waitForFinalDeliveryStatus: false,
-        checkForFinalDeliveryStatus: false,
-      );
+      await _answerOrSay(n, atKey, responseVal, namespace);
     } catch (e) {
       logger.shout("Error sending response to client");
     }
@@ -1088,24 +1133,59 @@ class SrvdImpl
       }
     }
 
-    final atKey = relayKey(
-      'discover_response',
-      n.from,
-      relayKeyOf(n)?.namespace ?? Srvd.namespace,
-      metadata,
-    );
+    final String namespace = relayKeyOf(n)?.namespace ?? Srvd.namespace;
+    final atKey = relayKey('discover_response', n.from, namespace, metadata);
 
-    final notificationParams = NotificationParams.forUpdate(
-      atKey,
-      value: jsonEncode(response),
-      notificationExpiry: Duration(minutes: 1),
-    );
+    await _answerOrSay(n, atKey, jsonEncode(response), namespace);
+  }
 
-    await atClient.notificationService.notify(
-      notificationParams,
+  /// Answers [request], made in relay namespace [namespace], with [value]
+  /// under [atKey], sealed as [answerRouting] says, to the asker's key at
+  /// [relayAnswerNamespace].
+  Future<NotificationResult> _answer(
+    AtNotification request,
+    AtKey atKey,
+    String value,
+    String namespace,
+  ) {
+    final routing = answerRouting(
+      request,
+      askerNamespace: relayAnswerNamespace(namespace),
+    );
+    return atClient.notificationService.notify(
+      NotificationParams.forUpdate(
+        atKey,
+        value: value,
+        notificationExpiry: Duration(minutes: 1),
+        cryptoProviderId: routing.cryptoProviderId,
+        sealToNamespace: routing.sealToNamespace,
+      ),
       waitForFinalDeliveryStatus: false,
       checkForFinalDeliveryStatus: false,
     );
+  }
+
+  /// Why [result], an answer to [request], was not sent, or null when it
+  /// was.
+  String? _whyNotAnswered(AtNotification request, NotificationResult result) {
+    final AtClientException? failure = result.atClientException;
+    if (failure == null) return null;
+    return postQuantumRefusal(atClient, failure, peer: request.from) ??
+        '$failure';
+  }
+
+  /// Answers [request] as [_answer] does, saying so when it is not sent.
+  Future<void> _answerOrSay(
+    AtNotification request,
+    AtKey atKey,
+    String value,
+    String namespace,
+  ) async {
+    final String? why = _whyNotAnswered(
+      request,
+      await _answer(request, atKey, value, namespace),
+    );
+    if (why != null) logger.shout('Did not send $atKey: $why');
   }
 
   Map<String, Map<String, dynamic>> preFetched = {};
@@ -1729,77 +1809,59 @@ class SrvdImpl
   }
 
   Future<void> _tryNack(
+    AtNotification request,
     String sessionId,
-    String to,
     String message,
     String namespace,
   ) async {
     Object? failure;
     try {
-      final NotificationResult result = await sendNack(
-        sessionId: sessionId,
-        requestingAtsign: to,
-        message: message,
-        namespace: namespace,
+      failure = _whyNotAnswered(
+        request,
+        await sendNack(
+          request: request,
+          sessionId: sessionId,
+          message: message,
+          namespace: namespace,
+        ),
       );
-      failure = result.atClientException;
     } catch (e) {
       failure = e;
     }
     if (failure != null) {
-      logger.shout('The NACK for session $sessionId to $to was not sent:'
-          ' $failure');
+      logger.shout('The NACK for session $sessionId to ${request.from} was not'
+          ' sent: $failure');
     }
   }
 
   /// The key [name] in relay namespace [namespace], shared with [to], with
-  /// [metadata]. In [Srvd.sshnpNamespace] the name carries the namespace and
-  /// the key is not namespace-aware, so at_client sends it as named rather
-  /// than folding it into this client's namespace, [Srvd.namespace].
+  /// [metadata]. It is not namespace-aware, so at_client sends it in
+  /// [namespace] rather than folding it into this client's own.
   @visibleForTesting
   AtKey relayKey(String name, String to, String namespace, Metadata metadata) =>
-      namespace == Srvd.namespace
-          ? (AtKey()
-            ..key = name
-            ..sharedBy = atSign
-            ..sharedWith = to
-            ..namespace = namespace
-            ..metadata = (metadata..namespaceAware = true))
-          : (AtKey()
-            ..key = '$name.$namespace'
-            ..sharedBy = atSign
-            ..sharedWith = to
-            ..metadata = (metadata..namespaceAware = false));
+      AtKey()
+        ..key = name
+        ..sharedBy = atSign
+        ..sharedWith = to
+        ..namespace = namespace
+        ..metadata = (metadata..namespaceAware = false);
 
-  /// Notifies [requestingAtsign], in relay namespace [namespace], that
-  /// session [sessionId] was refused, and why; the result says whether the
-  /// notification failed.
+  /// Notifies the sender of [request], made in relay namespace [namespace],
+  /// that session [sessionId] was refused, and why, as [_answer] answers;
+  /// the result says whether the notification failed.
   Future<NotificationResult> sendNack({
+    required AtNotification request,
     required String sessionId,
-    required String requestingAtsign,
     required String message,
     required String namespace,
-  }) async {
+  }) {
     var metaData = Metadata()
       ..isPublic = false
       ..isEncrypted = true;
 
-    var atKey = relayKey(
-      'nack.$sessionId',
-      requestingAtsign,
-      namespace,
-      metaData,
-    );
+    var atKey = relayKey('nack.$sessionId', request.from, namespace, metaData);
 
-    return atClient.notificationService.notify(
-      NotificationParams.forUpdate(
-        atKey,
-        value: message,
-        notificationExpiry: Duration(minutes: 1),
-      ),
-      waitForFinalDeliveryStatus: false,
-      checkForFinalDeliveryStatus: false,
-    );
+    return _answer(request, atKey, message, namespace);
   }
 }
 

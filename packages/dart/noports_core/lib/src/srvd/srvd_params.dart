@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/srvd/build_env.dart';
 import 'package:noports_core/src/srvd/loop_lag.dart';
 
@@ -51,6 +52,8 @@ class SrvdParams {
   /// benchmarking; 0 logs none. At most [maxReportLoopLagSecs].
   final int reportLoopLagSecs;
 
+  final PostQuantumOptions postQuantum;
+
   /// The longest [reportLoopLagSecs], [LoopLagProbe.maxReportEvery].
   static final int maxReportLoopLagSecs =
       LoopLagProbe.maxReportEvery.inSeconds;
@@ -73,6 +76,7 @@ class SrvdParams {
     required this.localBindPort443,
     required this.signingKeyCheckSecs,
     required this.debug,
+    required this.postQuantum,
     this.telemetryCollectorAtsign,
     this.reportLoopLagSecs = 0,
     int? reportedSigningKeyCheckSecs,
@@ -116,6 +120,7 @@ class SrvdParams {
         int.parse(r['reported-signing-key-check-secs']),
       ),
       debug: r['debug'],
+      postQuantum: PostQuantumOptions.fromArgResults(r),
       telemetryCollectorAtsign: _atsignOption(
         'telemetry-collector-atsign',
         r['telemetry-collector-atsign'],
@@ -294,6 +299,7 @@ class SrvdParams {
       help: 'How often (seconds) to log the event-loop lag, for benchmarks;'
           ' 0 logs none, and at most $maxReportLoopLagSecs.',
     );
+    PostQuantumOptions.addTo(parser);
     parser.addFlag(
       'help',
       defaultsTo: false,

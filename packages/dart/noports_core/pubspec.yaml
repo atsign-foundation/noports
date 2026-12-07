@@ -11,9 +11,10 @@ dependencies:
   args: ^2.4.2
   at_auth: ^4.0.0
   at_chops: ^3.7.0
-  at_client: ^4.2.0
+  at_client: ^4.3.1
   at_commons: ^5.21.0
-  at_client_cli: ^1.1.0
+  # NOTE lib imports src files of at_client_cli, so no later minor
+  at_client_cli: '>=1.1.0 <1.2.0'
   at_utils: ^4.0.0
   at_base2e15: ^1.0.0
   archive: ^4.0.7

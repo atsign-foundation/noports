@@ -11,13 +11,20 @@ ROOT_DOMAIN="$2"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/../../.."
-SRVD_DIR="/tmp/ve_srvd"
+SRVD_DIR="${VE_SRVD_DIR:-/tmp/ve_srvd}"
 mkdir -p "$SRVD_DIR"
 
-KEYS="$HOME/.atsign/keys/@${RELAY_ATSIGN#@}_key.atKeys"
-if [ ! -f "$KEYS" ]; then
-  echo "ERROR: atKeys not found at $KEYS"
+ATSIGN_KEYS="$HOME/.atsign/keys/@${RELAY_ATSIGN#@}_key.atKeys"
+if [ ! -f "$ATSIGN_KEYS" ]; then
+  echo "ERROR: atKeys not found at $ATSIGN_KEYS"
   exit 1
+fi
+# NOTE: srvd rewrites the keyfile it reads for NoPorts v6, after which every
+# legacy client of that keyfile runs at the post-quantum posture
+KEYS="$SRVD_DIR/@${RELAY_ATSIGN#@}_key.atKeys"
+if [ ! -f "$KEYS" ]; then
+  cp "$ATSIGN_KEYS" "$KEYS"
+  chmod 600 "$KEYS"
 fi
 
 cd "$REPO_ROOT"
@@ -36,7 +43,8 @@ RELAY_IP="${ROOT_DOMAIN%%:*}"
 LOG="$SRVD_DIR/srvd.log"
 
 echo "Starting srvd for $RELAY_ATSIGN..."
-"$SRVD_DIR/srvd" -a "$RELAY_ATSIGN" -k "$KEYS" --root-domain "$ROOT_DOMAIN" --ip "$RELAY_IP" -v >> "$LOG" 2>&1 &
+"$SRVD_DIR/srvd" -a "$RELAY_ATSIGN" -k "$KEYS" --root-domain "$ROOT_DOMAIN" --ip "$RELAY_IP" \
+  --allow-legacy-encryption -v >> "$LOG" 2>&1 &
 SRVD_PID=$!
 echo "$SRVD_PID" > "$SRVD_DIR/srvd.pid"
 

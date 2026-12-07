@@ -69,6 +69,7 @@ void main() {
 
   setUp(() async {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     remote = MockRemoteSecondary();
     notificationService = MockNotificationService();
     notified = [];

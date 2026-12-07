@@ -5,6 +5,7 @@ import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -371,7 +372,10 @@ runRelay001MinusSFlagSetup({
           context: context,
           testLogger: testLogger,
           environment: environment,
-          clientVersion: clientVersion,
+          clientVersion:
+              clientReachesDaemon(clientVersion, daemonTarget.daemonVersion)
+              ? clientVersion
+              : context.releasedVersion,
           daemonTarget: daemonTarget,
         ),
       ),
@@ -414,7 +418,14 @@ List<RelayCell> branchRelayMatrixCells({
                 daemonTarget.daemonVersion,
                 relayPair.relayVersion,
               ) &&
+              clientReachesDaemon(clientVersion, daemonTarget.daemonVersion) &&
               _supportsRelayCase(
+                clientVersion,
+                daemonTarget.daemonVersion,
+                relayPair.relayVersion,
+                relayCase,
+              ) &&
+              _relayAcceptsAuthentication(
                 clientVersion,
                 daemonTarget.daemonVersion,
                 relayPair.relayVersion,
@@ -1028,7 +1039,7 @@ Future<DockerInstance> _startDaemon({
     context: context,
     version: daemonVersion,
   );
-  final File daemonApkamKeysFile = context.apkamKeys[daemonAtsign]!;
+  final File daemonApkamKeysFile = context.keysFor(daemonAtsign, daemonVersion);
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(daemonApkamKeysFile.path)}';
   final String uniqueIdentifier =
@@ -1044,7 +1055,8 @@ Future<DockerInstance> _startDaemon({
         '-k $containerKeyFilePath '
         '--root-domain ${context.rootDomain} '
         '-d $deviceName '
-        '-v -s -u',
+        '-v -s -u'
+        '${legacyEncryptionArgs(daemonVersion).map((a) => ' $a').join()}',
   ];
   _admitContainer(context, uniqueIdentifier, command);
   return runDockerInstance(
@@ -1056,10 +1068,7 @@ Future<DockerInstance> _startDaemon({
     additionalDockerArgs: hostGatewayAddHostArgs(),
     entrypoint: command,
     volumeMappings: [
-      VolumeMapping(
-        local: daemonApkamKeysFile.absolute.path,
-        container: containerKeyFilePath,
-      ),
+      keyfileVolume(daemonApkamKeysFile),
     ],
   );
 }
@@ -1096,6 +1105,7 @@ Future<DockerInstance> _startSelfRelay({
     relayAlias,
     '-v',
     if (relayOnly443) ...['--443'],
+    if (!production) ...legacyEncryptionArgs(relayVersion),
   ];
   final String uniqueIdentifier =
       '_relay_${relayVersion.language.name}_${relayVersion.version}_$metadata';
@@ -1119,10 +1129,7 @@ Future<DockerInstance> _startSelfRelay({
     ],
     entrypoint: command,
     volumeMappings: [
-      VolumeMapping(
-        local: relayApkamKeysFile.absolute.path,
-        container: containerKeyFilePath,
-      ),
+      keyfileVolume(relayApkamKeysFile),
     ],
   );
 }
@@ -1182,12 +1189,15 @@ Future<DockerInstance> _runClientCommand({
     version: clientVersion,
   );
   final NoPortsVersion daemonVersion = daemonTarget.daemonVersion;
-  final File clientApkamKeysFile =
-      context.apkamKeys[daemonTarget.clientAtsign]!;
+  final File clientApkamKeysFile = context.keysFor(
+    daemonTarget.clientAtsign,
+    clientVersion,
+  );
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(clientApkamKeysFile.path)}';
   final String script = _clientScript(
     context: context,
+    clientVersion: clientVersion,
     daemonTarget: daemonTarget,
     relayInstanceCase: relayInstanceCase,
     relayCase: relayCase,
@@ -1206,10 +1216,7 @@ Future<DockerInstance> _runClientCommand({
         additionalDockerArgs: hostGatewayAddHostArgs(),
         entrypoint: command,
         volumeMappings: [
-          VolumeMapping(
-            local: clientApkamKeysFile.absolute.path,
-            container: containerKeyFilePath,
-          ),
+          keyfileVolume(clientApkamKeysFile),
         ],
         stdoutLogFile: testLogger.getClientStdoutLogFile(
           clientVersion: clientVersion,
@@ -1240,8 +1247,10 @@ Future<DockerInstance> _runSshnpPrimeCommand({
     version: clientVersion,
   );
   final NoPortsVersion daemonVersion = daemonTarget.daemonVersion;
-  final File clientApkamKeysFile =
-      context.apkamKeys[daemonTarget.clientAtsign]!;
+  final File clientApkamKeysFile = context.keysFor(
+    daemonTarget.clientAtsign,
+    clientVersion,
+  );
   final String containerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(clientApkamKeysFile.path)}';
   final List<String> sshnpArgs = [
@@ -1263,6 +1272,7 @@ Future<DockerInstance> _runSshnpPrimeCommand({
     '-s',
     '-k',
     containerKeyFilePath,
+    ...legacyEncryptionArgs(clientVersion),
     ..._sshnpNonInteractiveArgs(
       clientVersion: clientVersion,
       daemonVersion: daemonVersion,
@@ -1282,10 +1292,7 @@ Future<DockerInstance> _runSshnpPrimeCommand({
         additionalDockerArgs: hostGatewayAddHostArgs(),
         entrypoint: command,
         volumeMappings: [
-          VolumeMapping(
-            local: clientApkamKeysFile.absolute.path,
-            container: containerKeyFilePath,
-          ),
+          keyfileVolume(clientApkamKeysFile),
         ],
         stdoutLogFile: testLogger.getClientStdoutLogFile(
           clientVersion: clientVersion,
@@ -1303,6 +1310,7 @@ Future<DockerInstance> _runSshnpPrimeCommand({
 
 String _clientScript({
   required RelayTestsContext context,
+  required NoPortsVersion clientVersion,
   required RelayDaemonTarget daemonTarget,
   required RelayInstanceCase relayInstanceCase,
   required NptRelayCase relayCase,
@@ -1339,6 +1347,7 @@ String _clientScript({
       '-k',
       clientKeyPath,
       ...relayAuthArgs,
+      ...legacyEncryptionArgs(clientVersion),
     ];
     return '''
 set -e
@@ -1370,6 +1379,7 @@ eval "\$CMD -o StrictHostKeyChecking=accept-new echo TEST PASSED"
     '-k',
     clientKeyPath,
     ...relayAuthArgs,
+    ...legacyEncryptionArgs(clientVersion),
   ];
   final String nptCommand = nptArgs.map(_shellQuote).join(' ');
   if (!relayCase.expectSuccess) {
@@ -1488,6 +1498,29 @@ bool _supportsRelayCase(
   return _supportsEscr(clientVersion) &&
       _supportsEscr(daemonVersion) &&
       _supportsEscr(relayVersion);
+}
+
+/// Whether the relay of [relayVersion] accepts the relay authentication
+/// [relayCase] needs from its client and daemon, saying so when it does not.
+bool _relayAcceptsAuthentication(
+  NoPortsVersion clientVersion,
+  NoPortsVersion daemonVersion,
+  NoPortsVersion relayVersion,
+  NptRelayCase relayCase,
+) {
+  if (!relayCase.expectSuccess ||
+      (!relayCase.clientUses443 &&
+          relayCase.relayAuthMode != escrRelayAuthMode) ||
+      relayAuthenticatesV6(clientVersion, daemonVersion, relayVersion)) {
+    return true;
+  }
+  stdout.writeln(
+    'Not run: ${relayCase.testName} (client ${clientVersion.language.name}:'
+    '${clientVersion.version}, daemon ${daemonVersion.language.name}:'
+    '${daemonVersion.version}, relay ${relayVersion.language.name}:'
+    '${relayVersion.version}), since $oldRelayRefusesV6',
+  );
+  return false;
 }
 
 bool _supportsEscr(NoPortsVersion version) => versionIsAtLeast(

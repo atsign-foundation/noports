@@ -6,6 +6,7 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -274,8 +275,7 @@ List<String> _buildBaseSshnpArgs({
     clientBinary.noPortsVersion,
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
-    args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.addAll(context.clientKeysArgs(clientBinary.noPortsVersion));
   }
   args.addAll([
     '-f',
@@ -325,6 +325,9 @@ Set<(NoPortsVersion, NoPortsVersion)> _generateVersionCombinations({
             NoPortsVersion(language: Language.dart, version: 'v5.2.0'),
           )) {
         // -r was added in v5.2.0
+        continue;
+      }
+      if (!clientReachesDaemon(clientVersion, daemonVersion)) {
         continue;
       }
       combinations.add((clientVersion, daemonVersion));

@@ -25,29 +25,27 @@ The first is named for the device, so an enrollment that covers only the device'
 Any other daemon learns its enrollment's grants once when it starts, and takes the second key only when they let it write it; an enrollment that covers only the device's namespaces takes the first alone, and never asks for the second.
 
 ### Mutex Acquisition
-1. When sshnpd receives a session-based notification (`ssh_request`, `npt_request`, or legacy `sshd`), it takes at_client's server mutex (`tryAcquireServerMutex`) on each key in turn: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
+1. When sshnpd receives a session-based notification (`ssh_request` or `npt_request`), it takes at_client's server mutex (`tryAcquireServerMutex`) on each key in turn: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
 2. The first sshnpd instance to create the records acquires the mutex and processes the request
 3. Other instances find a record already there and ignore the request. Daemons from earlier releases write the same immutable record under the second key, so a group of daemons on mixed releases still lets only one instance handle each session. An instance whose enrollment covers only its device's namespace cannot write the second key, so it and an instance on a release before device-named locks share no lock: run every instance of a device on this release before enrolling one of them for its device alone
 4. The mutex key has a TTL of 30 seconds to prevent stale locks
 
 ### Session ID Extraction
 - **ssh_request/npt_request**: Session ID is extracted from the JSON payload
-- **Legacy sshd**: Session ID is extracted from the space-separated payload (5th parameter for sshnp >=2.0.0 clients) or generated using notification ID for older clients
-- A session ID the client supplies must be a UUID. A request whose session ID is missing or isn't a UUID is refused before the mutex is attempted; a legacy `sshd` request from a client too old to send one is the only request without one that proceeds
+- A session ID the client supplies must be a UUID. A request whose session ID is missing or isn't a UUID is refused before the mutex is attempted
 
 ### Supported Request Types
 - `ssh_request` - Modern SSH connection requests
 - `npt_request` - Network packet tunnel requests  
-- `sshd` - Legacy SSH connection requests
 
 ### Non-Session Requests
-Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) are processed by all daemons without mutex, as they don't require exclusive handling.
+Requests that don't have sessions (like `ping` and `sshpublickey`) are processed by all daemons without mutex, as they don't require exclusive handling.
 
 ## Implementation Details
 
 ### Key Methods
 - `tryAcquireSessionMutex()`: Attempts to acquire mutex for a session-based request
-- `extractSessionId()`: Extracts session ID from different notification formats
+- `extractSessionId()`: Extracts session ID from the JSON payload of an `ssh_request` or `npt_request`
 
 ### Error Handling
 - If the session ID can't be extracted, or isn't a UUID, the request is refused and logged at warning, before the mutex is attempted
@@ -69,16 +67,15 @@ Requests that don't have sessions (like `ping`, `sshpublickey`, `privatekey`) ar
 1. **Load Balancing**: Multiple sshnpd instances can share the load automatically
 2. **Redundancy**: If one instance fails, others can take over new sessions
 3. **No Configuration Changes**: Existing clients work without modification
-4. **Backward Compatibility**: Graceful degradation for older clients
+4. **Mixed Releases**: Instances on earlier releases take the lock every device shares, so one instance still handles each session
 
 ## Testing
 
 Unit tests verify:
-- Session ID extraction from various notification formats
+- Session ID extraction from `ssh_request` and `npt_request` payloads
 - Mutex acquisition success and failure scenarios
 - Graceful handling of malformed notifications
 - Refusal, before the mutex, of a session ID which is missing or isn't a UUID
-- Backward compatibility behavior
 
 ## Usage
 
