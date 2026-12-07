@@ -274,8 +274,8 @@ Feature: NoPorts programs use post-quantum encryption
 
   Scenario Outline: 20. A v6 daemon answers a post-quantum request with a post-quantum answer
     Given a v6 <daemon> daemon for "pump" on @d
-    When a v6 client on @c sends it a session request sealed to its device key
-    Then its answer is sealed to @c's key, pinned to "sshnp"
+    When a v6 client on @c, or on @d itself, sends it a session request sealed to its device key
+    Then its answer is sealed to the key of the client's Atsign, pinned to "sshnp"
 
     Examples:
       | daemon |
@@ -365,9 +365,9 @@ Feature: NoPorts programs use post-quantum encryption
 
   Scenario: 30. Without the flag, a daemon sends its device info and username post-quantum or not at all
     Given a v6 daemon started without the flag
-    When it sends its device info and its username to a manager Atsign
-    Then both are sealed to a post-quantum key of the manager Atsign
-    And to a manager Atsign with no post-quantum key it sends neither, and logs a warning naming it
+    When it sends its device info and its username to a manager Atsign, its own included
+    Then both are sealed to the manager Atsign's key, pinned to "sshnp"
+    And to a manager Atsign with no key there it sends neither, and logs a warning naming it
 
   Scenario: 31. With the flag, a policy service writes its own Atsign's records and the events config legacy
     Given a v6 policy service on @p started with the flag
