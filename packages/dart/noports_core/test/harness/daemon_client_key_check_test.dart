@@ -428,8 +428,62 @@ void main() {
       expect(harness.refused, isEmpty, reason: 'it reached for nothing');
     });
 
-    test('refuses an ssh request that is not for a direct session, and serves'
-        ' the next', () async {
+    test('The daemon ignores the original reverse ssh request', () async {
+      await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final reverse = Uuid().v4();
+      for (final (type, value) in [
+        ('privatekey', 'a-private-key'),
+        ('sshd', '2222 22 alice 127.0.0.1 $reverse'),
+      ]) {
+        await alice.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = type
+              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+              ..sharedBy = alice.getCurrentAtSign()
+              ..sharedWith = NoPortsHarness.daemonAtSign
+              ..metadata = (Metadata()..ttl = 10000),
+            value: value,
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+      }
+      final direct = Uuid().v4();
+
+      expect(
+        await replyTo(
+          direct,
+          await signAndWrapRequest(alice, _Signer(alice), sshPayload(direct)),
+          type: 'ssh_request',
+        ),
+        contains('Daemon does not permit connections'),
+        reason: 'the daemon has read past the reverse ssh request',
+      );
+      Iterable<String> ignored() =>
+          said.where((m) => m.contains('which names no request this daemon'));
+      await eventually('both requests reach the daemon',
+          () => ignored().length >= 2);
+      expect(
+        ignored(),
+        unorderedEquals(
+          [startsWith('Ignoring privatekey'), startsWith('Ignoring sshd')],
+        ),
+        reason: 'it reads neither as a request, so starts no session',
+      );
+      expect(heard, hasLength(1), reason: 'it sends no reply');
+    });
+
+    test('The daemon serves no ssh_request that is not for a direct session',
+        () async {
       await start(permitOpen: closed);
       final List<String> heard = [];
       final listening = replies.stream.listen(heard.add);
