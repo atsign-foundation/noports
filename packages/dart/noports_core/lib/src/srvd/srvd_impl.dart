@@ -580,8 +580,9 @@ class SrvdImpl
   Future<void> notificationHandler(AtNotification n) async {
     logger.info('Received notification: ${n.key} from ${n.from} to ${n.to}');
     try {
-      if (!wellFormedRequest(n)) {
-        logger.shout('Un-handled notification key: ${n.key}');
+      final String? why = whyNotServed(n);
+      if (why != null) {
+        logger.warning('Leaving ${n.key} from ${n.from} alone: $why');
         return;
       }
 

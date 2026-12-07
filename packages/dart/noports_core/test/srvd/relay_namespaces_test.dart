@@ -756,6 +756,83 @@ void main() {
     );
   });
 
+  group('srvd leaves alone a notification that is not one of its requests',
+      () {
+    AtNotification arriving(String key, String from, {String? value}) =>
+        AtNotification(
+          'notif-id',
+          key,
+          from,
+          '@relay',
+          DateTime.now().millisecondsSinceEpoch,
+          'key',
+          true,
+          value: value,
+        );
+
+    /// What [srvd] logs for [n]: one warning naming its key and sender,
+    /// nothing above a warning and no stack trace.
+    Future<void> expectLeftAlone(_Relay srvd, AtNotification n) async {
+      srvd.logger.level = 'all';
+      final records = <LogRecord>[];
+      final listening = srvd.logger.logger.onRecord.listen(records.add);
+      await srvd.notificationHandler(n);
+      await listening.cancel();
+      final atOrAboveWarning = [
+        for (final r in records)
+          if (r.level >= Level.WARNING) r,
+      ];
+      expect(atOrAboveWarning, hasLength(1), reason: n.key);
+      expect(atOrAboveWarning.single.level, Level.WARNING, reason: n.key);
+      expect(
+        atOrAboveWarning.single.message,
+        allOf(contains(n.key), contains(n.from)),
+      );
+      expect(
+        records.where((r) => r.message.contains('Stack Trace')),
+        isEmpty,
+        reason: n.key,
+      );
+      expect(sent, isEmpty, reason: 'it sends no reply to ${n.key}');
+      expect(srvd.sessions, isEmpty, reason: 'it starts no session');
+    }
+
+    test('The relay leaves alone a key that names no request it serves',
+        () async {
+      final srvd = await relay();
+      const id = '2052ed22-f56d-486d-bf74-3ee0b563f3f0';
+      for (final n in [
+        arriving('@relay:$id.0.9eb284e5b633b13f.__ssenv.sshrvd@relay', '@relay'),
+        arriving(
+          '@relay:$id.0.9eb284e5b633b13f.__ssenv.sshnp.sshrvd@relay',
+          '@relay',
+        ),
+        arriving('@relay:hello.relays.sshnp@alice', '@alice', value: '{}'),
+        arriving('@relay:a.pump.request_ports.sshrvd@alice', '@alice',
+            value: '{}'),
+        arriving('@relay:other.$sessionId.sessions.sshrvd@bob', '@bob',
+            value: '{}'),
+      ]) {
+        await expectLeftAlone(srvd, n);
+      }
+
+      await srvd.notificationHandler(requestPorts());
+      expect(srvd.sessions.keys, [sessionId], reason: 'the next is served');
+    });
+
+    test('The relay refuses a request that has no content', () async {
+      final srvd = await relay();
+
+      await expectLeftAlone(
+        srvd,
+        arriving('@relay:pump.request_ports.sshrvd@alice', '@alice'),
+      );
+
+      await srvd.notificationHandler(requestPorts());
+      expect(srvd.sessions.keys, [sessionId], reason: 'the next is served');
+    });
+  });
+
   group('Given an old and a new relay instance on one Atsign', () {
     test(
       '21 Old and new relay instances on one Atsign handle a request once',

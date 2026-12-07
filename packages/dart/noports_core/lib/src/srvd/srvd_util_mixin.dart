@@ -34,69 +34,47 @@ mixin SrvdUtilMixin {
     return null;
   }
 
-  /// In either relay namespace:
+  /// Why the relay does not serve [n], or null when it is a request the
+  /// relay serves. Decided from the key first, then the value. In either
+  /// relay namespace the relay serves:
   /// - `<device>.request_ports`
   /// - `<device>.auth_modes`
   /// - `discover_request`
   ///
   /// and session logging: `logging.<sessionId>.sessions.sshrvd`, or
   /// `logging.<sessionId>.<device>.sessions.relays.sshnp`.
-  bool wellFormedRequest(AtNotification n, {bool throwIfFalse = true}) {
-    if (n.value == null) {
-      if (throwIfFalse) {
-        throw ArgumentError('No content in notification ${n.key}');
-      }
-      return false;
-    }
-    try {
-      final RelayKey? key = relayKeyOf(n);
-      if (key == null) {
-        if (throwIfFalse) {
-          throw ArgumentError('malformed notification key ${n.key}');
+  String? whyNotServed(AtNotification n) {
+    final RelayKey? key = relayKeyOf(n);
+    if (key == null) return 'its key ends in no relay namespace';
+    final topic = key.topic;
+    switch (key.messageType) {
+      case 'request_ports':
+      case 'auth_modes':
+        if (topic.length > 1) {
+          return 'its key has more labels than a ${key.messageType} has';
         }
-        return false;
-      }
-      final topic = key.topic;
-
-      switch (key.messageType) {
-        case 'request_ports':
-          return topic.length <= 1;
-        case 'auth_modes':
-          return topic.length <= 1;
-        case 'sessions':
-          final bool sessionsWellFormed = key.namespace == Srvd.namespace
-              ? topic.length == 2 && topic[0] == 'logging'
-              : topic.length == 3 &&
-                    topic[0] == 'logging' &&
-                    RegExp('^$sshnpDeviceNameRegex\$').hasMatch(topic[2]);
-          if (!sessionsWellFormed && throwIfFalse) {
-            throw ArgumentError(
-              'Invalid sessions sub-topic ${topic.join('.')}',
-            );
-          }
-          return sessionsWellFormed;
-        case 'discover_request':
-          return true;
-
-        default:
-          if (throwIfFalse) {
-            throw ArgumentError(
-              'unknown "${key.messageType}" request received from ${n.from}',
-            );
-          }
-          return false;
-      }
-    } catch (e, st) {
-      logger.shout(
-        'Exception $e while checking if notification should be accepted\n'
-        'Stack Trace:\n'
-        '$st',
-      );
-      if (throwIfFalse) {
-        rethrow;
-      }
-      return false;
+      case 'sessions':
+        final bool wellFormed = key.namespace == Srvd.namespace
+            ? topic.length == 2 && topic[0] == 'logging'
+            : topic.length == 3 &&
+                  topic[0] == 'logging' &&
+                  RegExp('^$sshnpDeviceNameRegex\$').hasMatch(topic[2]);
+        if (!wellFormed) return 'its sessions key is not one the relay serves';
+      case 'discover_request':
+        break;
+      default:
+        return 'its key names no request this relay handles';
     }
+    if (n.value == null) return 'it has no content';
+    return null;
+  }
+
+  /// Whether [n] is a request the relay serves, as [whyNotServed] decides.
+  /// With [throwIfFalse], throws an [ArgumentError] saying why it is not.
+  bool wellFormedRequest(AtNotification n, {bool throwIfFalse = true}) {
+    final String? why = whyNotServed(n);
+    if (why != null && throwIfFalse) throw ArgumentError('${n.key}: $why');
+    return why == null;
   }
 
   /// The device name a session request's key names, its first segment
