@@ -82,6 +82,8 @@ bool monitor_reconnect_due(long now_ms);
  */
 void monitor_connection_alive(void);
 
+int sshnpd_connect_at_startup(const char *what, int (*connect)(bool *refused), void (*wait_a_second)(void));
+
 /**
  * @brief The request a notification key names: the text between "<to>:" and
  * ".<device>.sshnp<from>", matched against notification_key_map; NK_NONE when

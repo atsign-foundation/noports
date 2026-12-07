@@ -65,6 +65,26 @@ static int signal_process(pid_t pid, int sig, void *ctx) {
   return kill(pid, sig);
 }
 
+static int pkam_authenticate(atclient *client, atclient_authenticate_options *options, bool *refused) {
+  char *refusal = NULL;
+  int ret = atclient_pkam_authenticate(client, params.atsign, &atkeys, options, &refusal);
+  *refused = refusal != NULL;
+  free(refusal);
+  return ret;
+}
+
+static int connect_worker(bool *refused) { return pkam_authenticate(&worker, &worker_options, refused); }
+
+static int connect_monitor(bool *refused) {
+  int ret = pkam_authenticate(&monitor_ctx, &monitor_options, refused);
+  if (ret == 0) {
+    ret = atclient_monitor_start(&monitor_ctx, regex);
+  }
+  return ret;
+}
+
+static void wait_a_second(void) { sleep(1); }
+
 static void free_if_not_null(void *ptr) {
   if (ptr != NULL) {
     free(ptr);
@@ -346,13 +366,7 @@ int main(int argc, char **argv) {
     atclient_authenticate_options_set_atserver_port(&monitor_options, root_port);
   }
 
-  // 7.a.3 pkam auth the monitor client
   atclient_monitor_set_read_timeout(&monitor_ctx, MONITOR_READ_TIMEOUT_MS); // 5 seconds for timeout
-  res = atclient_monitor_pkam_authenticate(&monitor_ctx, params.atsign, &atkeys, &monitor_options);
-  if (res != 0 || !should_run) {
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
 
   // 7.b Initialize the worker atclient
   atclient_init(&worker);
@@ -378,7 +392,7 @@ int main(int argc, char **argv) {
     atclient_authenticate_options_set_atserver_port(&worker_options, root_port);
   }
 
-  res = atclient_pkam_authenticate(&worker, params.atsign, &atkeys, &worker_options, NULL);
+  res = sshnpd_connect_at_startup("worker", connect_worker, wait_a_second);
   if (res != 0 || !should_run) {
     atcommons_memlist_failure_free(&memlist);
     return res;
@@ -583,14 +597,8 @@ int main(int argc, char **argv) {
     snprintf(regex, regexlen, "(^%s|\\.%s)\\.%s@", params.device, params.device, SSHNP_NS);
   }
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Monitor filter: %s\n", regex);
-  res = atclient_monitor_start(&monitor_ctx, regex);
-  if (res != 0) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to start monitor\n");
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
-
-  if (!should_run) {
+  res = sshnpd_connect_at_startup("monitor", connect_monitor, wait_a_second);
+  if (res != 0 || !should_run) {
     atcommons_memlist_failure_free(&memlist);
     return res;
   }
