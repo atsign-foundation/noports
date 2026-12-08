@@ -15,6 +15,7 @@ import 'package:at_client_cli/src/commands/parser_usage.dart';
 import 'package:at_client_cli/src/register/onboarding_util.dart';
 import 'package:at_client_cli/src/util/keys_problem.dart'
     show reportKeysProblem;
+import 'package:at_client_cli/src/version.dart' show packageVersion;
 import 'package:at_utils/at_utils.dart' show AtUtils;
 import 'package:chalkdart/chalk.dart';
 import 'package:meta/meta.dart';
@@ -84,27 +85,16 @@ Future<int> runAtActivate(
   _addConveyorCommand();
   _addKemsOption();
   final implicit = auth_cli.withImplicitOnboard(arguments);
-  ArgResults? command;
+  ArgResults? top;
   try {
-    command = auth_cli.aca.parser.parse(implicit.arguments).command;
+    top = auth_cli.aca.parser.parse(implicit.arguments);
   } on FormatException {
-    command = null;
+    top = null;
   }
+  final ArgResults? command = top?.command;
   final String? name = command?.name;
-  if (name == conveyorCommand &&
-      command!.wasParsed(AuthCliArgs.argNameHelp)) {
-    auth_cli.aca.parser.commands[conveyorCommand]!.printAllCommandsUsage(
-      header: 'Usage: $conveyorCommand',
-      showSubCommandParams: true,
-    );
-    auth_cli.aca.sharedArgsParser.printAllCommandsUsage();
-    stderr.writeln('\n$conveyorUsage\n');
-    stderr.writeln(atActivateUsageNote);
-    return 0;
-  }
+  if (top != null && _usageOrVersion(top, programVersion)) return 0;
   if (command == null ||
-      command.wasParsed(AuthCliArgs.argNameHelp) ||
-      (name == 'onboard' && command.wasParsed(AuthCliArgs.argNameVersion)) ||
       !(name == 'onboard' ||
           name == 'enroll' ||
           name == conveyorCommand ||
@@ -114,11 +104,7 @@ Future<int> runAtActivate(
       program: program,
       programVersion: programVersion,
     );
-    if (command == null ||
-        name == 'help' ||
-        command.wasParsed(AuthCliArgs.argNameHelp)) {
-      stderr.writeln(atActivateUsageNote);
-    }
+    if (command == null) stderr.writeln(atActivateUsageNote);
     return code;
   }
 
@@ -136,13 +122,13 @@ Future<int> runAtActivate(
       kemsIn(command),
     );
     auth_cli.EnrollerSettings enrollerSettings() {
-      final at = _settingsAt(command!, posture, program, programVersion);
+      final at = _settingsAt(command, posture, program, programVersion);
       return settings?.call(at) ?? at;
     }
 
     Future<AtClient> open(PqPosture at, {required bool waitForPqStartup}) =>
         openClient(
-          atSign: command![AuthCliArgs.argNameAtSign],
+          atSign: command[AuthCliArgs.argNameAtSign],
           atKeysFilePath: command[AuthCliArgs.argNameAtKeys],
           rootDomain: command[AuthCliArgs.argNameRootServer],
           passPhrase: command[AuthCliArgs.argNamePassPhrase],
@@ -208,6 +194,89 @@ Future<int> runAtActivate(
     } catch (_) {}
   }
   return 0;
+}
+
+/// Prints what [top] asks for when that is at_activate's usage or its version,
+/// as at_client_cli prints them but naming [programVersion] and saying what
+/// an unset `--posture` means here; answers whether it printed.
+bool _usageOrVersion(ArgResults top, String programVersion) {
+  final parser = auth_cli.aca.parser;
+  final command = top.command;
+  final String? name = command?.name;
+  final String version =
+      'Version: $programVersion (at_client_cli $packageVersion)';
+  if (top.wasParsed(AuthCliArgs.argNameHelp)) {
+    stderr.writeln(version);
+    _sharedUsageParser().printAllCommandsUsage(
+      header: 'Arguments common to all commands: ',
+    );
+    parser.printAllCommandsUsage(showSubCommandParams: true);
+    stderr.writeln();
+  } else if (top.wasParsed(AuthCliArgs.argNameVersion) ||
+      name == 'version' ||
+      (name == 'onboard' && command!.wasParsed(AuthCliArgs.argNameVersion))) {
+    stdout.writeln(version);
+    return true;
+  } else if (command != null && command.wasParsed(AuthCliArgs.argNameHelp)) {
+    parser.commands[name]!.printAllCommandsUsage(
+      header: 'Usage: $name',
+      showSubCommandParams: true,
+    );
+    _sharedUsageParser().printAllCommandsUsage();
+    final String usage = name == conveyorCommand
+        ? conveyorUsage
+        : AuthCliCommand.values.byName(name!).usage;
+    stderr.writeln('\n$usage\n');
+  } else if (name == 'help') {
+    stderr.writeln(version);
+    parser.printAllCommandsUsage(showSubCommandParams: true);
+  } else {
+    return false;
+  }
+  stderr.writeln(atActivateUsageNote);
+  return true;
+}
+
+/// What at_client_cli's `--posture` help says an unset posture means.
+const String _unsetPostureInAtClientCli =
+    'Unset, every command runs at at_client\'s default posture';
+
+/// The arguments every command shares, as at_client_cli's usage shows them
+/// but with `--posture` saying an unset posture means [_defaultPostureName].
+ArgParser _sharedUsageParser() {
+  final shared = auth_cli.aca.sharedArgsParser;
+  final parser = ArgParser(usageLineLength: shared.usageLineLength);
+  for (final option in shared.options.values) {
+    final String? help = option.name == AuthCliArgs.argNamePosture
+        ? option.help?.replaceFirst(
+            _unsetPostureInAtClientCli,
+            'Unset, every command runs at $_defaultPostureName',
+          )
+        : option.help;
+    if (option.isFlag) {
+      parser.addFlag(
+        option.name,
+        abbr: option.abbr,
+        help: help,
+        defaultsTo: option.defaultsTo,
+        negatable: option.negatable ?? true,
+        hide: option.hide,
+      );
+    } else {
+      parser.addOption(
+        option.name,
+        abbr: option.abbr,
+        help: help,
+        valueHelp: option.valueHelp,
+        allowed: option.allowed,
+        allowedHelp: option.allowedHelp,
+        defaultsTo: option.defaultsTo,
+        mandatory: option.mandatory,
+        hide: option.hide,
+      );
+    }
+  }
+  return parser;
 }
 
 /// Adds `--kems` to at_client_cli's parsers: shown with the arguments every
