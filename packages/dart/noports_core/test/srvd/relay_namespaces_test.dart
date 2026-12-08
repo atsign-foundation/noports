@@ -698,11 +698,8 @@ void main() {
         '@relay:request_ports.relays.sshnp@alice',
         '@relay:auth_modes.relays.sshnp@alice',
       ]) {
-        expect(
-          srvd.wellFormedRequest(sentAs(key), throwIfFalse: false),
-          isTrue,
-          reason: key,
-        );
+        final n = sentAs(key);
+        expect(srvd.whyNotARequest(n, srvd.relayKeyOf(n)), isNull, reason: key);
       }
     });
 
@@ -715,12 +712,10 @@ void main() {
         '@relay:other.$sessionId.pump.sessions.relays.sshnp@bob',
         '@relay:logging.$sessionId.${'a' * 37}.sessions.relays.sshnp@bob',
       ]) {
+        final n = sentAs(key, from: '@bob');
         expect(
-          srvd.wellFormedRequest(
-            sentAs(key, from: '@bob'),
-            throwIfFalse: false,
-          ),
-          isFalse,
+          srvd.whyNotARequest(n, srvd.relayKeyOf(n)),
+          isNotNull,
           reason: key,
         );
       }
@@ -754,6 +749,163 @@ void main() {
         expect(srvd.sessions[sessionId]!.deviceName, isNull);
       },
     );
+  });
+
+  group('srvd leaves alone a notification that is not one of its requests',
+      () {
+    AtNotification arriving(String key, String from, {String? value}) =>
+        AtNotification(
+          'notif-id',
+          key,
+          from,
+          '@relay',
+          DateTime.now().millisecondsSinceEpoch,
+          'key',
+          true,
+          value: value,
+        );
+
+    /// What [srvd] logs for [n]: one warning naming its key and sender,
+    /// nothing above a warning and no stack trace.
+    Future<void> expectLeftAlone(
+      _Relay srvd,
+      AtNotification n,
+      String why,
+    ) async {
+      srvd.logger.level = 'all';
+      final records = <LogRecord>[];
+      final listening = srvd.logger.logger.onRecord.listen(records.add);
+      await srvd.notificationHandler(n);
+      await listening.cancel();
+      final atOrAboveWarning = [
+        for (final r in records)
+          if (r.level >= Level.WARNING) r,
+      ];
+      expect(atOrAboveWarning, hasLength(1), reason: n.key);
+      expect(atOrAboveWarning.single.level, Level.WARNING, reason: n.key);
+      expect(
+        atOrAboveWarning.single.message,
+        'Leaving ${n.key} from ${n.from} alone: $why',
+        reason: n.key,
+      );
+      expect(
+        records.where((r) => r.message.contains('Stack Trace')),
+        isEmpty,
+        reason: n.key,
+      );
+      expect(sent, isEmpty, reason: 'it sends no reply to ${n.key}');
+      expect(srvd.sessions, isEmpty, reason: 'it starts no session');
+    }
+
+    test('The relay leaves alone a key that names no request it serves',
+        () async {
+      final srvd = await relay();
+      const id = '2052ed22-f56d-486d-bf74-3ee0b563f3f0';
+      const noRequest = 'its key names no request this relay handles';
+      const noNamespace =
+          'its key does not end in a relay namespace and its sender';
+      for (final (n, why) in [
+        (
+          arriving(
+            '@relay:$id.0.9eb284e5b633b13f.__ssenv.sshrvd@relay',
+            '@relay',
+          ),
+          noRequest,
+        ),
+        (
+          arriving(
+            '@relay:$id.0.9eb284e5b633b13f.__ssenv.sshnp.sshrvd@relay',
+            '@relay',
+          ),
+          noRequest,
+        ),
+        (
+          arriving('@relay:hello.relays.sshnp@alice', '@alice', value: '{}'),
+          noRequest,
+        ),
+        (
+          arriving('@relay:x.sshrvd@bob', '@alice', value: '{}'),
+          noNamespace,
+        ),
+        (
+          arriving(
+            '@relay:x.request_ports.sshrvd@alice.y@alice',
+            '@alice',
+            value: '{}',
+          ),
+          noNamespace,
+        ),
+        (
+          arriving(
+            '@relay:a.pump.request_ports.sshrvd@alice',
+            '@alice',
+            value: '{}',
+          ),
+          'its key has more labels than a request_ports has',
+        ),
+        (
+          arriving(
+            '@relay:other.$sessionId.sessions.sshrvd@bob',
+            '@bob',
+            value: '{}',
+          ),
+          'its sessions key is not one the relay serves',
+        ),
+      ]) {
+        await expectLeftAlone(srvd, n, why);
+      }
+
+      await srvd.notificationHandler(requestPorts());
+      expect(srvd.sessions.keys, [sessionId], reason: 'the next is served');
+    });
+
+    test('The relay leaves alone a request in a namespace it does not serve',
+        () async {
+      final srvd = await relay(grants: {'sshrvd': 'rw'});
+      await srvd.run();
+      expect(srvd.servedNamespaces, ['sshrvd']);
+      sent = [];
+      srvd.logger.level = 'all';
+      final records = <LogRecord>[];
+      final listening = srvd.logger.logger.onRecord.listen(records.add);
+
+      final n = requestPorts(namespace: 'relays.sshnp');
+      await srvd.notificationHandler(n);
+      await listening.cancel();
+
+      final atOrAboveWarning = [
+        for (final r in records)
+          if (r.level >= Level.WARNING) r,
+      ];
+      expect(atOrAboveWarning.map((r) => r.level), [Level.WARNING]);
+      expect(
+        atOrAboveWarning.single.message,
+        'Ignoring ${n.key} from ${n.from}: this relay does not serve'
+        ' relays.sshnp',
+      );
+      expect(sent, isEmpty);
+      expect(srvd.sessions, isEmpty);
+    });
+
+    test('The relay refuses a request that has no content', () async {
+      final srvd = await relay();
+
+      for (final key in [
+        'pump.request_ports.sshrvd',
+        'pump.auth_modes.relays.sshnp',
+        'discover_request.sshrvd',
+        'logging.$sessionId.sessions.sshrvd',
+      ]) {
+        await expectLeftAlone(
+          srvd,
+          arriving('@relay:$key@alice', '@alice'),
+          'it has no content',
+        );
+      }
+
+      await srvd.notificationHandler(requestPorts());
+      expect(srvd.sessions.keys, [sessionId], reason: 'the next is served');
+    });
   });
 
   group('Given an old and a new relay instance on one Atsign', () {

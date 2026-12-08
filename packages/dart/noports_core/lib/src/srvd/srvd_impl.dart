@@ -580,13 +580,13 @@ class SrvdImpl
   Future<void> notificationHandler(AtNotification n) async {
     logger.info('Received notification: ${n.key} from ${n.from} to ${n.to}');
     try {
-      if (!wellFormedRequest(n)) {
-        logger.shout('Un-handled notification key: ${n.key}');
+      final RelayKey? key = relayKeyOf(n);
+      final String? why = whyNotARequest(n, key);
+      if (key == null || why != null) {
+        logger.warning('Leaving ${n.key} from ${n.from} alone: $why');
         return;
       }
 
-      logger.shout('Notification key: ${n.key}');
-      final RelayKey key = relayKeyOf(n)!;
       final String messageType = key.messageType;
       if (!servedNamespaces.contains(key.namespace)) {
         logger.warning(
@@ -595,6 +595,7 @@ class SrvdImpl
         );
         return;
       }
+      logger.shout('Notification key: ${n.key}');
 
       if (clientMessageTypes.contains(messageType) &&
           refusesLegacyAnswers(atClient) &&
@@ -619,10 +620,6 @@ class SrvdImpl
         case 'discover_request':
           logger.info('Received discover request from ${n.from}');
           return await handleDiscover(n);
-        default:
-          logger.warning(
-            'unknown "$messageType" request received from ${n.from}',
-          );
       }
     } catch (e, st) {
       logger.shout(
