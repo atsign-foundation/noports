@@ -23,7 +23,7 @@ RUN set -eux ; \
     mv build/srv ${OUTPUT_DIR}/srv
 
 
-FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:046ad5f326c5e83c7d510ea73bfde7dee0f854d566e53cf3d15e3ffa7396c868 AS runtime
+FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:fc701a2cb7856407f2fec3f4be7afa797665c0238aa6fcb6868c025ef80ab688 AS runtime
 
 ENV USER=atsign
 ENV HOMEDIR=/${USER}
