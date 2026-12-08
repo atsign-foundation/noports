@@ -572,6 +572,25 @@ void main() {
           contains(atActivateUsageNote),
           reason: 'at_activate ${arguments.join(' ')}',
         );
+        expect(
+          errors.text.toString(),
+          isNot(contains('at_client\'s default posture')),
+          reason: 'at_activate ${arguments.join(' ')}',
+        );
+        if (arguments.last == '--help') {
+          expect(
+            errors.text.toString(),
+            contains('Unset, every command runs at pqActive'),
+            reason: 'at_activate ${arguments.join(' ')}',
+          );
+        }
+        if (arguments.first != 'enroll') {
+          expect(
+            errors.text.toString(),
+            startsWith('Version: test (at_client_cli '),
+            reason: 'at_activate ${arguments.join(' ')}',
+          );
+        }
       }
       expect(atActivateUsageNote, contains('--posture pqActive'));
     });
