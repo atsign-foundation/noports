@@ -242,7 +242,6 @@ final class Checker {
 
 /// Whether [s] starts with `@` and is unchanged by canonicalisation.
 bool isCanonicalAtsign(String s) {
-  if (!s.startsWith('@')) return false;
   try {
     final String canonical = s.toAtsign();
     return canonical == s;
