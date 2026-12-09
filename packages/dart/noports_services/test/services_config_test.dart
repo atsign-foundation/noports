@@ -928,6 +928,40 @@ void main() {
     });
   });
 
+  group('Given two tunnels', () {
+    final base = tunnel();
+    final differing = <String, TunnelConfig>{
+      'name': tunnel(name: 'other'),
+      'on': tunnel(on: false),
+      'to': tunnel(to: '@other'),
+      'device': tunnel(device: 'other'),
+      'remoteHost': tunnel(remoteHost: 'example.com'),
+      'remotePort': tunnel(remotePort: 1884),
+      'localPort': tunnel(localPort: 11884),
+      'relays': tunnel(relays: ['@relay', '@relay2']),
+    };
+    test('when nothing differs, then they are equal', () {
+      expect(tunnel(), base);
+      expect(tunnel().hashCode, base.hashCode);
+    });
+    differing.forEach((field, other) {
+      test('when only $field differs, then they are not equal', () {
+        expect(other, isNot(base));
+        expect(base, isNot(other));
+      });
+    });
+  });
+
+  group('Given a schema that is a string', () {
+    test('when the rest is valid, then exactly one problem is reported', () {
+      final r = ServicesConfig.parse(
+        '{"schema":"1","version":5,"sshnpd":true,"tunnels":[]}',
+      );
+      expect(r.problems.map((p) => p.code), [ConfigProblemCode.wrongType]);
+      expect(r.problems.single.path, 'schema');
+    });
+  });
+
   group('Given a problem', () {
     test('when it is printed, then it names the field and what to change', () {
       final p = parseTunnel(set: {'remotePort': 70000}).problems.single;
@@ -948,6 +982,7 @@ void main() {
 
 TunnelConfig tunnel({
   String name = 'mqtt',
+  bool on = true,
   String to = '@hub',
   String device = 'hub',
   String remoteHost = 'localhost',
@@ -956,7 +991,7 @@ TunnelConfig tunnel({
   List<String> relays = const ['@relay'],
 }) => TunnelConfig(
   name: name,
-  on: true,
+  on: on,
   to: to,
   device: device,
   remoteHost: remoteHost,
