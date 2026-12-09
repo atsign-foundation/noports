@@ -1,0 +1,94 @@
+import 'dart:io';
+
+import 'package:at_client_cli/at_client_cli.dart'
+    show getDefaultAtKeysFilePath, getHomeDirectory;
+import 'package:config/config.dart';
+import 'package:noports_core/sshnpd.dart';
+import 'package:noports_core/utils.dart';
+
+/// The path of the daemon's settings file on Linux.
+const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
+
+/// The settings of the endpoint's own daemon that `atsc services` takes:
+/// who the endpoint is, and how its Atsign opens.
+final class DaemonSettings {
+  /// The endpoint's Atsign, in canonical form.
+  final String atsign;
+
+  /// The endpoint's device name.
+  final String device;
+
+  /// The path of the Atsign's keys file.
+  final String keysFile;
+
+  /// The keys file's passphrase; null when the settings file sets none.
+  final String? passPhrase;
+
+  /// The atDirectory address.
+  final String rootServer;
+
+  /// Creates settings.
+  const DaemonSettings({
+    required this.atsign,
+    required this.device,
+    required this.keysFile,
+    required this.passPhrase,
+    required this.rootServer,
+  });
+}
+
+/// The daemon's settings file could not be read, or lacks what is needed.
+final class SettingsException implements Exception {
+  /// What is wrong, in words a person can act on.
+  final String message;
+
+  /// Creates the exception.
+  const SettingsException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Reads the daemon's settings from the file at [path], as sshnpd reads it.
+///
+/// Throws [SettingsException] when the file cannot be read or names no Atsign
+/// or no device.
+DaemonSettings readDaemonSettings(String path) {
+  if (!File(path).existsSync()) {
+    throw SettingsException('$path does not exist');
+  }
+  final Configuration<SshnpdOption> c;
+  try {
+    c = Configuration<SshnpdOption>.resolveNoExcept(
+      options: SshnpdOption.values,
+      args: ['--config', path],
+      env: const {},
+      configBroker: SshnpdConfigBroker(),
+    );
+  } catch (e) {
+    throw SettingsException('$path could not be read: $e');
+  }
+  if (c.errors.isNotEmpty) {
+    throw SettingsException('$path: ${c.errors.join('; ')}');
+  }
+  final String? atsign = canonicalAtsign(c.optionalValue(SshnpdOption.atsign));
+  if (atsign == null) {
+    throw SettingsException('$path names no valid Atsign at /atsign/atsign');
+  }
+  if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
+    throw SettingsException('$path names no device at /device/name');
+  }
+  final String device = snakifyDeviceName(c.value(SshnpdOption.device));
+  if (invalidDeviceName(device)) {
+    throw SettingsException('$path: $invalidDeviceNameMsg');
+  }
+  final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
+  return DaemonSettings(
+    atsign: atsign,
+    device: device,
+    keysFile: c.optionalValue(SshnpdOption.keyfile) ??
+        getDefaultAtKeysFilePath(getHomeDirectory(throwIfNull: true)!, atsign),
+    passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
+    rootServer: c.value(SshnpdOption.rootServer),
+  );
+}

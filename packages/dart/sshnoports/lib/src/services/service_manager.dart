@@ -1,0 +1,145 @@
+import 'dart:io';
+
+import 'package:noports_services/noports_services.dart';
+
+/// The systemd unit of the endpoint's own daemon.
+const String sshnpdUnit = 'sshnpd.service';
+
+/// The systemd unit of the tunnel called [name].
+String tunnelUnit(String name) => 'npt@$name.service';
+
+/// What systemd reports about one unit.
+final class UnitState {
+  /// systemd's `ActiveState`, such as `active`, `activating` or `failed`.
+  final String activeState;
+
+  /// systemd's `NRestarts`: how many times systemd has restarted the unit.
+  final int restarts;
+
+  /// systemd's `ExecMainCode`: 0 while the main process has not exited,
+  /// else 1 (exited), 2 (killed) or 3 (dumped core).
+  final int execMainCode;
+
+  /// systemd's `ExecMainStatus`: the exit code, or the signal number.
+  final int execMainStatus;
+
+  /// Creates a unit state.
+  const UnitState({
+    required this.activeState,
+    required this.restarts,
+    required this.execMainCode,
+    required this.execMainStatus,
+  });
+
+  /// Whether the unit is running, or systemd is bringing it up or
+  /// restarting it.
+  bool get isUp => const {
+        'active',
+        'activating',
+        'reloading',
+        'refreshing',
+      }.contains(activeState);
+
+  /// How the unit's main process last ended, or null when it has not.
+  LastExit? get lastExit => switch (execMainCode) {
+        1 => LastExit(how: ExitHow.exited, status: execMainStatus),
+        2 => LastExit(how: ExitHow.killed, status: execMainStatus),
+        3 => LastExit(how: ExitHow.dumped, status: execMainStatus),
+        _ => null,
+      };
+}
+
+/// A unit action that systemd refused or that failed.
+final class UnitActionException implements Exception {
+  /// What failed and why.
+  final String message;
+
+  /// Creates the exception.
+  const UnitActionException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Starts, stops and reads the endpoint's systemd units.
+abstract interface class ServiceManager {
+  /// Starts [unit]; throws [UnitActionException] when that fails.
+  Future<void> start(String unit);
+
+  /// Stops [unit]; throws [UnitActionException] when that fails.
+  Future<void> stop(String unit);
+
+  /// Restarts [unit]; throws [UnitActionException] when that fails.
+  Future<void> restart(String unit);
+
+  /// Clears [unit]'s failed state; throws [UnitActionException] when that
+  /// fails.
+  Future<void> resetFailed(String unit);
+
+  /// What systemd reports about [unit]; throws [UnitActionException] when it
+  /// cannot be read.
+  Future<UnitState> show(String unit);
+}
+
+/// Runs a program with an argument list, as [Process.run] does.
+typedef ProcessRunner = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments,
+);
+
+/// A [ServiceManager] that runs `systemctl`.
+final class SystemctlServiceManager implements ServiceManager {
+  final ProcessRunner _run;
+
+  /// Creates a manager running `systemctl` through [run].
+  SystemctlServiceManager({ProcessRunner run = Process.run}) : _run = run;
+
+  Future<String> _systemctl(List<String> args) async {
+    final ProcessResult result;
+    try {
+      result = await _run('systemctl', args);
+    } on ProcessException catch (e) {
+      throw UnitActionException('systemctl ${args.join(' ')}: ${e.message}');
+    }
+    if (result.exitCode != 0) {
+      throw UnitActionException(
+        'systemctl ${args.join(' ')} exited ${result.exitCode}:'
+        ' ${'${result.stderr}'.trim()}',
+      );
+    }
+    return '${result.stdout}';
+  }
+
+  @override
+  Future<void> start(String unit) => _systemctl(['start', unit]);
+
+  @override
+  Future<void> stop(String unit) => _systemctl(['stop', unit]);
+
+  @override
+  Future<void> restart(String unit) => _systemctl(['restart', unit]);
+
+  @override
+  Future<void> resetFailed(String unit) => _systemctl(['reset-failed', unit]);
+
+  @override
+  Future<UnitState> show(String unit) async {
+    final String out = await _systemctl([
+      'show',
+      '--property=ActiveState,NRestarts,ExecMainCode,ExecMainStatus',
+      unit,
+    ]);
+    final Map<String, String> values = {
+      for (final String line in out.split('\n'))
+        if (line.contains('='))
+          line.substring(0, line.indexOf('=')):
+              line.substring(line.indexOf('=') + 1).trim(),
+    };
+    return UnitState(
+      activeState: values['ActiveState'] ?? 'unknown',
+      restarts: int.tryParse(values['NRestarts'] ?? '') ?? 0,
+      execMainCode: int.tryParse(values['ExecMainCode'] ?? '') ?? 0,
+      execMainStatus: int.tryParse(values['ExecMainStatus'] ?? '') ?? 0,
+    );
+  }
+}

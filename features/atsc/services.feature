@@ -1,0 +1,212 @@
+Feature: An endpoint runs the tunnels its configuration lists
+
+  Each endpoint has a configuration: a short list saying whether its NoPorts
+  daemon (sshnpd) should run, and which tunnels (npt) it should keep open.
+  The command `atsc services apply` reads that configuration and starts or
+  stops services until the endpoint matches it. Then it writes a status
+  saying what is running. It runs by itself every 5 minutes and shortly
+  after the endpoint boots, and anyone can run it by hand.
+
+  In these scenarios the endpoint is @endpoint_1, with device name
+  "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
+  device, @hub. The broker can only be reached through a NoPorts tunnel.
+
+  Where things live:
+  - The endpoint knows who it is (its Atsign, device name and keys) from its
+    own settings file, /etc/noports/sshnpd.yaml. The configuration cannot
+    change that, or any other setting of the daemon.
+  - The configuration is stored on the endpoint's own atServer, as the
+    record services_config.endpoint_1.sshnp@endpoint_1. The endpoint keeps a
+    copy of the last one it ran, for when the atServer cannot be reached.
+    (For demos only, one can also be applied by hand from a file: see the
+    scenario marked @interim.)
+  - The status is stored on the endpoint's own atServer, as the record
+    services_status.endpoint_1.sshnp@endpoint_1.
+
+  Races: only one run works at a time, so two runs can never mix their changes.
+  Replay: only the endpoint's own atServer could hand back an old
+  configuration, and we do not design against that.
+  DoS: the only writers of the configuration are the customer's management
+  service and the endpoint itself, and both already control the endpoint.
+  Forgery: every part of a tunnel is checked before anything is started, so
+  nothing in a configuration can add options to a command.
+  Impersonation: the endpoint's Atsign, keys and device name are its own.
+
+  Background:
+    Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
+    And NoPorts v6.0.0 or later is installed on it
+
+  # What a configuration does
+
+  Scenario: A tunnel that is switched on is opened
+    Given the configuration lists a tunnel called "mqtt" to port 1883 on @hub, switched on
+    And the tunnel listens on local port 11883 and goes through the relay @relay
+    When atsc services apply runs
+    Then the tunnel "mqtt" is running
+    And a program on the endpoint that connects to localhost:11883 reaches the MQTT broker on @hub
+
+  Scenario: A tunnel that is switched off is closed
+    Given the tunnel "mqtt" is running and a program is using it
+    And the configuration now has "mqtt" switched off
+    When atsc services apply runs
+    Then the tunnel "mqtt" is stopped and the program's connection is closed
+
+  Scenario: A tunnel taken out of the configuration is closed and forgotten
+    Given the tunnel "mqtt" is running
+    And the configuration no longer lists "mqtt"
+    When atsc services apply runs
+    Then the tunnel "mqtt" is stopped and nothing about it is left on the endpoint
+
+  Scenario: The daemon runs when the configuration says so
+    Given the configuration says the daemon is on
+    And the daemon is stopped
+    When atsc services apply runs
+    Then the daemon is running
+    And its settings file is unchanged
+
+  Scenario: The daemon is stopped when the configuration says so
+    Given the configuration says the daemon is off
+    And the daemon is running
+    When atsc services apply runs
+    Then the daemon is stopped
+
+  Scenario: Nothing is restarted when nothing has changed
+    Given the configuration has not changed since the last run
+    When atsc services apply runs
+    Then nothing is started, stopped or restarted
+
+  Scenario: Changing one tunnel leaves the others alone
+    Given the tunnels "mqtt" and "database" are running, both to @hub
+    And the configuration changes "database" to reach @hub_2 instead, and nothing else
+    When atsc services apply runs
+    Then "database" is restarted and now reaches @hub_2
+    And "mqtt" keeps running without a break
+
+  Scenario: A tunnel changed by hand on the endpoint is put back
+    Given someone on the endpoint has changed how the tunnel "mqtt" is run
+    When atsc services apply runs
+    Then "mqtt" runs as the configuration says again
+
+  # Where the configuration comes from
+
+  Scenario: A new configuration is picked up at the next run
+    Given the endpoint is running version 4 of its configuration
+    And version 5 has been stored on @endpoint_1's atServer
+    When atsc services apply runs
+    Then the endpoint is running version 5
+
+  Scenario: An endpoint with no configuration yet is left as it is
+    Given nothing has been stored as @endpoint_1's configuration
+    When atsc services apply runs
+    Then nothing is started or stopped
+    And the status says the endpoint has no configuration yet
+
+  Scenario: When the atServer cannot be reached, the endpoint carries on as it was
+    Given the endpoint is running version 4 of its configuration
+    And @endpoint_1's atServer cannot be reached
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+
+  Scenario: After a restart with no network, the endpoint runs its last configuration
+    Given the endpoint was running version 4 of its configuration
+    And the endpoint restarts while the network is down
+    When atsc services apply runs
+    Then everything version 4 lists is running
+
+  # Interim, for demos only: lets the team try an endpoint by hand before
+  # Control Center can publish a configuration. It goes away once publishing
+  # from Control Center is in place.
+  @interim
+  Scenario: For demos, a configuration can be applied once from a file on the endpoint
+    Given nothing has been stored as @endpoint_1's configuration
+    And a file tunnels.json on the endpoint holds a configuration
+    When someone runs atsc services apply --file tunnels.json
+    Then the endpoint runs what tunnels.json lists
+    And the status says the configuration came from a file on the endpoint
+    And it keeps running that way until a configuration is stored on @endpoint_1's atServer, which the next run then follows
+
+  # Configurations that are turned down
+
+  Scenario: A configuration with something the endpoint does not understand is turned down
+    Given the endpoint is running version 4 of its configuration
+    And version 5 has a setting this version of NoPorts does not know
+    When atsc services apply runs
+    Then nothing changes: everything version 4 lists is still running
+    And the status says version 5 was turned down, and why
+
+  Scenario Outline: A configuration with a badly formed tunnel is turned down
+    Given the stored configuration has a tunnel whose <part> is <value>
+    When atsc services apply runs
+    Then nothing changes
+    And the status says the configuration was turned down, and why
+
+    Examples:
+      | part            | value                |
+      | name            | mqtt; rm -rf /       |
+      | Atsign to reach | hub                  |
+      | device to reach | a name with spaces   |
+      | host to reach   | localhost --srvd @x  |
+      | port to reach   | 70000                |
+      | local port      | 70000                |
+      | relay           | relay1               |
+
+  Scenario: Two tunnels cannot share a name or a local port
+    Given the stored configuration has two tunnels that both listen on local port 11883
+    When atsc services apply runs
+    Then nothing changes
+    And the status says the configuration was turned down, and why
+
+  # Runs
+
+  Scenario: Two runs at the same time take turns
+    Given atsc services apply is already running
+    When it is started a second time
+    Then the second run waits until the first has finished
+
+  Scenario: A run that has to wait more than a minute gives up
+    Given atsc services apply has been running for more than a minute
+    When it is started a second time
+    Then the second run stops without changing anything, and says why
+
+  Scenario: One tunnel that will not start does not stop the others
+    Given the configuration lists the tunnels "mqtt" and "database"
+    And "mqtt" cannot be started
+    When atsc services apply runs
+    Then "database" is running
+    And the status says "mqtt" is failing
+
+  Scenario: atsc services apply does not run as root
+    When atsc services apply runs by itself, on its timer
+    Then it runs as the same user as the daemon
+    And it can start and stop the daemon and the tunnels, and no other service on the endpoint
+
+  # Status
+
+  Scenario: Every run reports what the endpoint is running
+    When atsc services apply runs and can reach @endpoint_1's atServer
+    Then the status on the atServer says when the run happened and which version of the configuration is running
+    And for the daemon and for each tunnel it gives the state, how many times it restarted since the last run, and how it last stopped
+
+  Scenario Outline: Each service is in one of four states
+    Given <what happened>
+    When atsc services apply runs
+    Then the status says that service is "<state>"
+
+    Examples:
+      | what happened                                              | state    |
+      | the service is up and has not restarted since the last run | running  |
+      | this run has just started the service                      | starting |
+      | the service has restarted since the last run               | failing  |
+      | the configuration has the service switched off             | off      |
+
+  Scenario: A tunnel that keeps stopping and restarting is reported as failing
+    Given the tunnel "mqtt" stops straight after every start, and is started again each time
+    When atsc services apply runs twice, 5 minutes apart
+    Then the second status says "mqtt" is failing
+    And it says how many times "mqtt" restarted and how it last stopped
+
+  Scenario: Anyone on the endpoint can see what should run and what does
+    Given the endpoint is running version 5 of its configuration and "mqtt" is failing
+    When someone runs atsc services status
+    Then it shows the version and each service's state beside what the configuration asks for
+    And it works with no network
