@@ -38,9 +38,11 @@ const String uncheckableSignatureRefusedTitle =
     'The daemon that requires enrollment signatures refuses one it cannot '
     'verify';
 
-/// What such a daemon says when it refuses a request it could not check.
+/// What such a daemon says, to the client and in its log, when it refuses a
+/// request whose signature it cannot verify.
 const String uncheckableSignaturePhrase =
-    'Could not check the enrollment signature';
+    'Could not check the enrollment signature: this daemon verifies rsa2048 '
+    'enrollment signatures only';
 
 /// How often the daemons and srvd under test check signing keys, in seconds
 const int _keyCheckSecs = 3;
