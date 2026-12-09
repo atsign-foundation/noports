@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "at": "2026-12-09T12:00:00Z",
+  "running": {
+    "version": 5,
+    "from": "atserver"
+  },
+  "turnedDown": null,
+  "sshnpd": {
+    "state": "running",
+    "restarts": 0,
+    "lastExit": null
+  },
+  "tunnels": [
+    {
+      "name": "mqtt",
+      "state": "failing",
+      "restarts": 12,
+      "lastExit": {
+        "how": "exited",
+        "status": 1
+      }
+    }
+  ]
+}

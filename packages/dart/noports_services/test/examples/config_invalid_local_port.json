@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "version": 5,
+  "sshnpd": true,
+  "tunnels": [
+    {
+      "name": "mqtt",
+      "on": true,
+      "to": "@hub",
+      "device": "hub",
+      "remoteHost": "localhost",
+      "remotePort": 1883,
+      "localPort": 70000,
+      "relays": [
+        "@relay"
+      ]
+    }
+  ]
+}
