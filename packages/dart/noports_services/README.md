@@ -30,6 +30,22 @@ A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
 the rest. Each record is at most 16 KiB.
 
+## How the records change
+
+The rules inside a schema never change: a record that one release accepts
+under a schema, every release that reads that schema accepts.
+
+A new configuration field comes only with a new configuration schema. An
+endpoint refuses a configuration in a schema it does not read, and keeps
+running the one it has; its status lists in `readsSchemas` the configuration
+schemas it reads, so a publisher can tell which endpoints can take a schema
+before it publishes one.
+
+A status may gain fields within status schema 1, and a reader ignores fields
+it does not know. A new value of an existing status field, such as a new
+`state`, is not a new field: a reader refuses the whole status when a field
+holds a value it does not know.
+
 ## What the checker promises
 
 No accepted `name`, `device`, `remoteHost`, `to` or relay starts with `-` or
