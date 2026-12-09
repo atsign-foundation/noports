@@ -41,16 +41,17 @@ Feature: A C or Arduino daemon and an enrollment signature it cannot verify
     Then the daemon refuses the request, naming the key's owner and the requester
     And it opens no session
 
-  Scenario Outline: The daemon refuses an RSA-2048 signature when the client's signing key record offers another algorithm
-    Given a client whose signing key record offers an active "rsa2048" key and an active "<algorithm>" key
+  Scenario: The daemon refuses an RSA-2048 signature when the client's signing key record offers ML-DSA-65
+    Given a client whose signing key record offers an active "rsa2048" key and an active "mldsa65" key
     When that client sends a session request with a valid RSA-2048 enrollment signature
-    Then the daemon refuses the request, saying the record offers an algorithm other than rsa2048
+    Then the daemon refuses the request, saying the record offers mldsa65, the strongest algorithm it offers
     And it opens no session
 
-    Examples:
-      | algorithm |
-      | mldsa65   |
-      | mldsa87   |
+  Scenario: The daemon verifies an RSA-2048 signature beside a key whose algorithm it does not know
+    Given a client whose signing key record offers an active "rsa2048" key and an active "not-yet-invented" key
+    When that client sends a session request with a valid RSA-2048 enrollment signature
+    Then the daemon verifies the signature against the "rsa2048" key
+    And it opens the session and ends it once that enrollment is revoked
 
   Scenario: A v6 client opens a session to a C daemon
     Given a C daemon run without --require-enrollment-signature

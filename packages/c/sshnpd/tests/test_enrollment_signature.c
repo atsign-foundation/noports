@@ -241,24 +241,21 @@ int main() {
   fake_lookup only_retired = {PUBLIC_LOOKUP_FOUND, ad_retired, 0, ""};
   check("only a retired key", envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &only_retired,
         "@alice", ENROLLMENT_SIGNATURE_REFUSED, "advertises no key NoPorts can verify", NULL);
-  const char *const other_algorithms[] = {"mldsa65", "mldsa87", NULL};
-  for (const char *const *alg = other_algorithms; *alg != NULL; alg++) {
-    char keys[2048];
-    snprintf(keys, sizeof(keys),
-             "[{\"kid\":\"8899aabbccddeeff\",\"use\":\"sign\",\"alg\":\"%s\",\"pub\":\"AAAA\"},"
-             "{\"kid\":\"%s\",\"use\":\"sign\",\"alg\":\"rsa2048\",\"pub\":\"%s\"}]",
-             *alg, TEST_KID, TEST_PUBLIC_KEY_B64);
-    char *ad = advertisement(keys);
-    fake_lookup offers_another = {PUBLIC_LOOKUP_FOUND, ad, 0, ""};
-    char name[160];
-    snprintf(name, sizeof(name),
-             "The daemon refuses an RSA-2048 signature when the client's signing key record offers another "
-             "algorithm (%s)",
-             *alg);
-    check(name, envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &offers_another, "@alice",
-          ENROLLMENT_SIGNATURE_REFUSED, "offers an algorithm other than rsa2048", NULL);
-    free(ad);
-  }
+  fake_lookup mldsa = {PUBLIC_LOOKUP_FOUND, ad_mldsa, 0, ""};
+  check("The daemon refuses an RSA-2048 signature when the client's signing key record offers ML-DSA-65",
+        envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &mldsa, "@alice",
+        ENROLLMENT_SIGNATURE_REFUSED, "advertises mldsa65, the strongest algorithm it offers", NULL);
+  char with_unknown[2048];
+  snprintf(with_unknown, sizeof(with_unknown),
+           "[{\"kid\":\"8899aabbccddeeff\",\"use\":\"sign\",\"alg\":\"not-yet-invented\",\"pub\":\"AAAA\"},"
+           "{\"kid\":\"%s\",\"use\":\"sign\",\"alg\":\"rsa2048\",\"pub\":\"%s\"}]",
+           TEST_KID, TEST_PUBLIC_KEY_B64);
+  char *ad_unknown = advertisement(with_unknown);
+  fake_lookup unknown = {PUBLIC_LOOKUP_FOUND, ad_unknown, 0, ""};
+  check("The daemon verifies an RSA-2048 signature beside a key whose algorithm it does not know",
+        envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", NULL, NULL), &unknown, "@alice",
+        ENROLLMENT_SIGNATURE_VERIFIED, NULL, SK);
+  free(ad_unknown);
 
   free(ad_single);
   free(ad_two);

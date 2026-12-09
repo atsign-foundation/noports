@@ -154,8 +154,8 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       OPT_INTEGER(0, "client-key-check-secs", &params->client_key_check_secs,
                   "How often (seconds) to check that the enrollment each client signed its session request with is "
                   "still valid. A session is ended once that enrollment is revoked, superseded, deleted or expires. "
-                  "Only requests with an rsa2048 signature are checked (see --require-enrollment-signature), and only while this daemon "
-                  "runs. 0 turns the check off. (defaults to 10)"),
+                  "Only requests with an rsa2048 signature are checked (see --require-enrollment-signature), and only "
+                  "while this daemon runs. 0 turns the check off. (defaults to 10)"),
       OPT_BOOLEAN(0, "require-enrollment-signature", &params->require_enrollment_signature,
                   "Refuse session requests that aren't signed with the client's enrollment key, or whose signature "
                   "can't be checked: the client's atServer can't be reached, or the signature isn't rsa2048, the only "

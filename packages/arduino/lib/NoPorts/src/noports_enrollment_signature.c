@@ -153,7 +153,7 @@ static enum noports_enrollment_signature active_apsk_keys(const char *uri, char 
     }
     bool active = status == NULL || cJSON_IsNull(status) ||
                   (cJSON_IsString(status) && strcmp(status->valuestring, "active") == 0);
-    if (!active) {
+    if (!active || (strcmp(alg->valuestring, "rsa2048") != 0 && strcmp(alg->valuestring, "mldsa65") != 0)) {
       continue;
     }
     apsk_key *key = &(*keys)[(*count)++];
@@ -291,12 +291,12 @@ enum noports_enrollment_signature noports_verify_enrollment_signature(const cJSO
   size_t count = 0;
   enum noports_enrollment_signature result = active_apsk_keys(canonical, apsk, &json, &keys, &count, why, why_size);
   if (result == NOPORTS_ENROLLMENT_SIGNATURE_VERIFIED) {
-    bool offers_another = false;
+    bool offers_mldsa = false;
     size_t candidates = 0;
     const apsk_key *key = NULL;
     for (size_t i = 0; i < count; i++) {
-      if (strcmp(keys[i].alg, "rsa2048") != 0) {
-        offers_another = true;
+      if (strcmp(keys[i].alg, "mldsa65") == 0) {
+        offers_mldsa = true;
       } else {
         candidates++;
         if (key == NULL && (kid == NULL || strcmp(keys[i].kid_text, kid) == 0)) {
@@ -304,9 +304,9 @@ enum noports_enrollment_signature noports_verify_enrollment_signature(const cJSO
         }
       }
     }
-    if (offers_another) {
+    if (offers_mldsa) {
       result = explain(NOPORTS_ENROLLMENT_SIGNATURE_REFUSED, why, why_size,
-                       "Signed with rsa2048, but %s offers an algorithm other than rsa2048", canonical);
+                       "Signed with rsa2048, but %s advertises mldsa65, the strongest algorithm it offers", canonical);
     } else if (kid == NULL && candidates != 1) {
       result = explain(NOPORTS_ENROLLMENT_SIGNATURE_REFUSED, why, why_size,
                        "The signature names no key, and %s advertises %zu rsa2048 keys", canonical, candidates);
