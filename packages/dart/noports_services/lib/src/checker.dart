@@ -11,7 +11,7 @@ final RegExp _dnsLabel = RegExp(
 );
 final RegExp _digitsAndDots = RegExp(r'^[0-9.]+$');
 final RegExp _timestamp = RegExp(
-  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$',
+  r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$',
 );
 
 /// Collects the problems found while reading a decoded JSON value into a
@@ -23,6 +23,28 @@ final class Checker {
   /// Records a problem.
   void add(ConfigProblemCode code, String path, String message) =>
       problems.add(ConfigProblem(code, path, message));
+
+  /// Records that the encoded value is over [maxRecordBytes].
+  void tooLarge() => add(
+    ConfigProblemCode.tooLarge,
+    '',
+    'the value is over $maxRecordBytes bytes',
+  );
+
+  /// Decodes JSON [text] to a value; a text that is too large or not JSON
+  /// adds a problem and decodes to null.
+  Object? decode(String text) {
+    if (isTooLarge(text)) {
+      tooLarge();
+      return null;
+    }
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      add(ConfigProblemCode.invalidJson, '', 'the value is not valid JSON');
+      return null;
+    }
+  }
 
   /// Joins a parent path and a field name.
   static String join(String parent, String key) =>
@@ -78,14 +100,18 @@ final class Checker {
     return null;
   }
 
-  /// Reports every key of [map] not in [known].
+  /// Reports every key of [map] not in [known], each cut to 64 characters
+  /// wherever it is shown.
   void rejectUnknown(Map<String, Object?> map, String path, Set<String> known) {
     for (final key in map.keys) {
       if (!known.contains(key)) {
+        final shown = key.runes.length <= 64
+            ? key
+            : String.fromCharCodes(key.runes.take(64));
         add(
           ConfigProblemCode.unknownField,
-          join(path, key),
-          '$key is not a field this schema defines',
+          join(path, shown),
+          '$shown is not a field this schema defines',
         );
       }
     }
@@ -102,19 +128,21 @@ final class Checker {
     return null;
   }
 
-  /// Reads an integer, within [min] and [max] when given.
+  /// Reads an integer, within [min] and [max] when given. A number with a
+  /// fraction is refused; a runtime that cannot tell `1.0` from `1` accepts
+  /// both.
   int? integer(Object? v, String path, {int? min, int? max}) {
     final label = _label(path);
-    if (v is double) {
-      add(
-        ConfigProblemCode.notAnInteger,
-        path,
-        '$label must be a whole number, with no fraction or exponent',
-      );
-      return null;
-    }
     if (v is! int) {
-      add(ConfigProblemCode.wrongType, path, '$label must be an integer');
+      if (v is double) {
+        add(
+          ConfigProblemCode.notAnInteger,
+          path,
+          '$label must be a whole number, with no fraction or exponent',
+        );
+      } else {
+        add(ConfigProblemCode.wrongType, path, '$label must be an integer');
+      }
       return null;
     }
     if ((min != null && v < min) || (max != null && v > max)) {
@@ -149,8 +177,7 @@ final class Checker {
       add(
         ConfigProblemCode.unsupportedSchema,
         path,
-        'schema $n is not one this reader supports; supported: '
-        '${(supported.toList()..sort()).join(', ')}',
+        'schema $n is not one this reader supports',
       );
       return null;
     }
@@ -228,15 +255,15 @@ final class Checker {
   E? enumValue<E extends Enum>(Object? v, String path, List<E> values) {
     final s = string(v, path);
     if (s == null) return null;
-    for (final value in values) {
-      if (value.name == s) return value;
+    final value = values.asNameMap()[s];
+    if (value == null) {
+      add(
+        ConfigProblemCode.unknownValue,
+        path,
+        '${_label(path)} must be one of ${values.map((e) => e.name).join(', ')}',
+      );
     }
-    add(
-      ConfigProblemCode.unknownValue,
-      path,
-      '${_label(path)} must be one of ${values.map((e) => e.name).join(', ')}',
-    );
-    return null;
+    return value;
   }
 }
 
@@ -268,75 +295,19 @@ bool isValidHost(String s) {
       return false;
     }
   }
-  if (s.isEmpty || s.length > 253) return false;
+  if (s.length > 253) return false;
   return s.split('.').every(_dnsLabel.hasMatch);
 }
 
-/// Parses an RFC 3339 UTC timestamp, or returns null.
+/// Parses an RFC 3339 UTC timestamp, or returns null. A date or time the SDK
+/// would shift to another one, such as month 00 or 30 February, is refused.
 DateTime? parseTimestamp(String s) {
-  final m = _timestamp.firstMatch(s);
-  if (m == null) return null;
-  final year = int.parse(m[1]!);
-  final month = int.parse(m[2]!);
-  final day = int.parse(m[3]!);
-  final hour = int.parse(m[4]!);
-  final minute = int.parse(m[5]!);
-  final second = int.parse(m[6]!);
-  if (month < 1 || month > 12) return null;
-  if (hour > 23 || minute > 59 || second > 59) return null;
-  if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return null;
-  final fraction = (m[7] ?? '').padRight(6, '0');
-  return DateTime.utc(
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-    int.parse(fraction.substring(0, 3)),
-    int.parse(fraction.substring(3)),
-  );
-}
-
-/// Formats [at] as an RFC 3339 UTC timestamp, with a fraction only when the
-/// time has one.
-String formatTimestamp(DateTime at) {
-  final u = at.toUtc();
-  String two(int n) => n.toString().padLeft(2, '0');
-  final micros = u.millisecond * 1000 + u.microsecond;
-  final fraction = micros == 0
-      ? ''
-      : '.${micros.toString().padLeft(6, '0').replaceFirst(RegExp(r'0+$'), '')}';
-  return '${u.year.toString().padLeft(4, '0')}-${two(u.month)}-${two(u.day)}'
-      'T${two(u.hour)}:${two(u.minute)}:${two(u.second)}${fraction}Z';
+  if (!_timestamp.hasMatch(s)) return null;
+  final at = DateTime.tryParse(s);
+  if (at == null) return null;
+  return at.toIso8601String().startsWith(s.substring(0, 19)) ? at : null;
 }
 
 /// Whether [text] takes more than [maxRecordBytes] bytes as UTF-8.
 bool isTooLarge(String text) =>
     text.length > maxRecordBytes || utf8.encode(text).length > maxRecordBytes;
-
-/// The problem reported for a value over [maxRecordBytes].
-ConfigProblem tooLargeProblem() => const ConfigProblem(
-  ConfigProblemCode.tooLarge,
-  '',
-  'the value is over $maxRecordBytes bytes',
-);
-
-/// Decodes [text] to a JSON value, or adds a problem to [checker] and returns
-/// null; the decoded value itself may be null.
-({bool ok, Object? tree}) decodeJson(String text, Checker checker) {
-  if (isTooLarge(text)) {
-    checker.problems.add(tooLargeProblem());
-    return (ok: false, tree: null);
-  }
-  try {
-    return (ok: true, tree: jsonDecode(text));
-  } on FormatException {
-    checker.add(
-      ConfigProblemCode.invalidJson,
-      '',
-      'the value is not valid JSON',
-    );
-    return (ok: false, tree: null);
-  }
-}

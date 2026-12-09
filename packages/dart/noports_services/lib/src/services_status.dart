@@ -1,9 +1,6 @@
 import 'dart:convert';
 
-import 'package:meta/meta.dart';
-
 import 'checker.dart';
-import 'equality.dart';
 import 'limits.dart';
 import 'problem.dart';
 
@@ -44,7 +41,6 @@ enum ExitHow {
 }
 
 /// The configuration an endpoint is running.
-@immutable
 final class RunningConfig {
   /// The version of the configuration in force.
   final int version;
@@ -57,20 +53,9 @@ final class RunningConfig {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'version': version, 'from': from.name};
-
-  @override
-  bool operator ==(Object other) =>
-      other is RunningConfig && other.version == version && other.from == from;
-
-  @override
-  int get hashCode => Object.hash(version, from);
-
-  @override
-  String toString() => 'RunningConfig(${jsonEncode(toJson())})';
 }
 
 /// A configuration the endpoint read and refused.
-@immutable
 final class TurnedDown {
   /// The version of the refused configuration, or null when none could be read.
   final int? version;
@@ -91,20 +76,9 @@ final class TurnedDown {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'version': version, 'reason': reason};
-
-  @override
-  bool operator ==(Object other) =>
-      other is TurnedDown && other.version == version && other.reason == reason;
-
-  @override
-  int get hashCode => Object.hash(version, reason);
-
-  @override
-  String toString() => 'TurnedDown(${jsonEncode(toJson())})';
 }
 
 /// How a service last ended.
-@immutable
 final class LastExit {
   /// How it ended.
   final ExitHow how;
@@ -117,20 +91,9 @@ final class LastExit {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'how': how.name, 'status': status};
-
-  @override
-  bool operator ==(Object other) =>
-      other is LastExit && other.how == how && other.status == status;
-
-  @override
-  int get hashCode => Object.hash(how, status);
-
-  @override
-  String toString() => 'LastExit(${jsonEncode(toJson())})';
 }
 
 /// The state of the endpoint's own daemon.
-@immutable
 final class ServiceStatus {
   /// How the service is doing.
   final ServiceState state;
@@ -154,23 +117,9 @@ final class ServiceStatus {
     'restarts': restarts,
     'lastExit': lastExit?.toJson(),
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is ServiceStatus &&
-      other.state == state &&
-      other.restarts == restarts &&
-      other.lastExit == lastExit;
-
-  @override
-  int get hashCode => Object.hash(state, restarts, lastExit);
-
-  @override
-  String toString() => 'ServiceStatus(${jsonEncode(toJson())})';
 }
 
 /// The state of one tunnel.
-@immutable
 final class TunnelStatus {
   /// The name of a tunnel in the running configuration.
   final String name;
@@ -199,24 +148,9 @@ final class TunnelStatus {
     'restarts': restarts,
     'lastExit': lastExit?.toJson(),
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is TunnelStatus &&
-      other.name == name &&
-      other.state == state &&
-      other.restarts == restarts &&
-      other.lastExit == lastExit;
-
-  @override
-  int get hashCode => Object.hash(name, state, restarts, lastExit);
-
-  @override
-  String toString() => 'TunnelStatus(${jsonEncode(toJson())})';
 }
 
 /// What an endpoint reports about itself after a run.
-@immutable
 final class ServicesStatus {
   /// The schema this status is written in.
   final int schema;
@@ -250,60 +184,42 @@ final class ServicesStatus {
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
   /// field, a wrong type, an unknown enum value or an over-long reason is a
-  /// problem. It never throws on bad input.
+  /// problem. It never throws on bad input. The size limit applies to the
+  /// bytes of [json] as given, whitespace included. A JSON key given twice
+  /// takes its last value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
-    final decoded = decodeJson(json, checker);
-    if (!decoded.ok) return Refused(checker.problems);
-    final status = _readStatus(checker, decoded.tree);
-    if (status == null || checker.problems.isNotEmpty) {
-      return Refused(checker.problems);
-    }
-    return Parsed(status);
+    final tree = checker.decode(json);
+    if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    final status = _readStatus(checker, tree);
+    return status == null ? Refused(checker.problems) : Parsed(status);
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
-  /// [parse] does for the same data.
+  /// [parse] does for the text [encode] returns.
   List<ConfigProblem> check() {
-    final json = toJson();
     final checker = Checker();
-    _readStatus(checker, json);
-    if (isTooLarge(jsonEncode(json))) checker.problems.add(tooLargeProblem());
+    if (isTooLarge(encode())) {
+      checker.tooLarge();
+    } else {
+      _readStatus(checker, toJson());
+    }
     return checker.problems;
   }
+
+  /// The compact canonical JSON text of this status: the text to publish, and
+  /// the text the size limit is judged on.
+  String encode() => jsonEncode(toJson());
 
   /// The status as a JSON map in canonical key order.
   Map<String, Object?> toJson() => {
     'schema': schema,
-    'at': formatTimestamp(at),
+    'at': at.toIso8601String(),
     'running': running?.toJson(),
     'turnedDown': turnedDown?.toJson(),
     'sshnpd': sshnpd?.toJson(),
     'tunnels': [for (final t in tunnels) t.toJson()],
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is ServicesStatus &&
-      other.schema == schema &&
-      other.at == at &&
-      other.running == running &&
-      other.turnedDown == turnedDown &&
-      other.sshnpd == sshnpd &&
-      listsEqual(other.tunnels, tunnels);
-
-  @override
-  int get hashCode => Object.hash(
-    schema,
-    at,
-    running,
-    turnedDown,
-    sshnpd,
-    Object.hashAll(tunnels),
-  );
-
-  @override
-  String toString() => 'ServicesStatus(${jsonEncode(toJson())})';
 }
 
 ServicesStatus? _readStatus(Checker c, Object? tree) {
@@ -448,13 +364,12 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   final tunnels = <TunnelStatus>[];
   for (var i = 0; i < list.length; i++) {
     final tunnel = _readTunnel(c, list[i], '$path[$i]');
     if (tunnel != null) tunnels.add(tunnel);
   }
-  return c.problems.length == start ? tunnels : null;
+  return tunnels;
 }
 
 TunnelStatus? _readTunnel(Checker c, Object? v, String path) {

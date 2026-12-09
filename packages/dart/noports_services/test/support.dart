@@ -71,6 +71,24 @@ Map<String, Object?> statusMap({
   return m;
 }
 
+/// Reads a [ParseResult] by matching, for tests.
+extension ParseResultReading<T> on ParseResult<T> {
+  /// The parsed record; fails the test when the result was refused.
+  T get parsed => switch (this) {
+    Parsed(:final value) => value,
+    Refused(:final problems) => throw TestFailure('refused: $problems'),
+  };
+
+  /// Every problem found; empty when the record parsed.
+  List<ConfigProblem> get problems => switch (this) {
+    Parsed() => const [],
+    Refused(:final problems) => problems,
+  };
+
+  /// Whether the record parsed.
+  bool get isValid => this is Parsed<T>;
+}
+
 /// Expects [result] to be refused with a problem of [code] on [path].
 void expectRefused(
   ParseResult<Object?> result,

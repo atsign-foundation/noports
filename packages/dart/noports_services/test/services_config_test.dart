@@ -24,7 +24,7 @@ void main() {
         '"relays":["@relay"]}]}';
 
     test('when it is parsed, then every field is read', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
       expect(config.schema, 1);
       expect(config.version, 5);
       expect(config.sshnpd, isTrue);
@@ -40,7 +40,8 @@ void main() {
     });
 
     test('when it is encoded, then keys come out in canonical order', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
+      expect(config.encode(), wire);
       expect(jsonEncode(config.toJson()), wire);
     });
 
@@ -52,8 +53,8 @@ void main() {
             '"remotePort":1883,"remoteHost":"localhost","device":"hub",'
             '"to":"@hub","on":true,"name":"mqtt"}],"sshnpd":true,'
             '"version":5,"schema":1}';
-        final a = ServicesConfig.parse(wire).value!;
-        final b = ServicesConfig.parse(shuffled).value!;
+        final a = ServicesConfig.parse(wire).parsed;
+        final b = ServicesConfig.parse(shuffled).parsed;
         expect(b, a);
         expect(b.hashCode, a.hashCode);
         expect(jsonEncode(b.toJson()), wire);
@@ -61,23 +62,23 @@ void main() {
     );
 
     test('when one field differs, then the values are not equal', () {
-      final a = ServicesConfig.parse(wire).value!;
+      final a = ServicesConfig.parse(wire).parsed;
       final b = ServicesConfig.parse(
         wire.replaceAll('"on":true', '"on":false'),
-      ).value!;
+      ).parsed;
       final c = ServicesConfig.parse(
         wire.replaceAll('@relay', '@relay2'),
-      ).value!;
+      ).parsed;
       expect(b, isNot(a));
       expect(c, isNot(a));
     });
 
     test('when check is called, then there are no problems', () {
-      expect(ServicesConfig.parse(wire).value!.check(), isEmpty);
+      expect(ServicesConfig.parse(wire).parsed.check(), isEmpty);
     });
 
     test('when its tunnel list is changed, then the change is refused', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
       expect(() => config.tunnels.clear(), throwsUnsupportedError);
       expect(
         () => config.tunnels.single.relays.add('@x'),
@@ -626,6 +627,27 @@ void main() {
         );
       },
     );
+    test('when its key is 200 characters, then it is shown as 64', () {
+      final key = 'k' * 200;
+      final r = parseRoot(set: {key: 1});
+      final problem = r.problems.single;
+      expect(problem.code, ConfigProblemCode.unknownField);
+      expect(problem.path, 'k' * 64);
+      expect(problem.message, startsWith('${'k' * 64} '));
+    });
+    test('when its key is 64 characters, then it is shown whole', () {
+      final key = 'k' * 64;
+      expectRefused(
+        parseRoot(set: {key: 1}),
+        key,
+        ConfigProblemCode.unknownField,
+      );
+    });
+    test('when its key holds an emoji at the cut, then no half is shown', () {
+      final key = '${'k' * 63}😀😀';
+      final problem = parseRoot(set: {key: 1}).problems.single;
+      expect(problem.path, '${'k' * 63}😀');
+    });
     test('when a key differs only in case, then it is refused', () {
       expectRefused(
         parseTunnel(set: {'LocalPort': 1}),
@@ -660,6 +682,53 @@ void main() {
         'tunnels[0].name',
         ConfigProblemCode.wrongType,
       );
+    });
+  });
+
+  group('Given a configuration that is refused', () {
+    int? versionOf(String text) => switch (ServicesConfig.parse(text)) {
+      Refused(:final version) => version,
+      Parsed() => fail('expected the text to be refused'),
+    };
+
+    test('when only an unknown field is wrong, then its version is given', () {
+      expect(
+        versionOf(
+          '{"schema":1,"version":5,"sshnpd":true,"tunnels":[],"extra":1}',
+        ),
+        5,
+      );
+    });
+    test('when the schema is 2, then its version is still given', () {
+      expect(
+        versionOf('{"schema":2,"version":6,"sshnpd":true,"tunnels":[]}'),
+        6,
+      );
+    });
+    test('when a tunnel is wrong, then its version is given', () {
+      expect(
+        versionOf(
+          '{"schema":1,"version":7,"sshnpd":true,"tunnels":[{"name":"x"}]}',
+        ),
+        7,
+      );
+    });
+    for (final text in [
+      '{"schema":1,"version":0,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":2147483648,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":5.5,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":"5","sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"sshnpd":true,"tunnels":[],"extra":1}',
+      '[5]',
+      '{',
+      '',
+    ]) {
+      test('when the text is $text, then no version is given', () {
+        expect(versionOf(text), isNull);
+      });
+    }
+    test('when the text is too large, then no version is given', () {
+      expect(versionOf('{"version":5}${' ' * 20000}'), isNull);
     });
   });
 
@@ -748,6 +817,7 @@ void main() {
           ],
         );
         expect(config.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
+        expect(utf8.encode(config.encode()).length, greaterThan(16384));
       },
     );
   });
@@ -858,6 +928,40 @@ void main() {
     });
   });
 
+  group('Given two tunnels', () {
+    final base = tunnel();
+    final differing = <String, TunnelConfig>{
+      'name': tunnel(name: 'other'),
+      'on': tunnel(on: false),
+      'to': tunnel(to: '@other'),
+      'device': tunnel(device: 'other'),
+      'remoteHost': tunnel(remoteHost: 'example.com'),
+      'remotePort': tunnel(remotePort: 1884),
+      'localPort': tunnel(localPort: 11884),
+      'relays': tunnel(relays: ['@relay', '@relay2']),
+    };
+    test('when nothing differs, then they are equal', () {
+      expect(tunnel(), base);
+      expect(tunnel().hashCode, base.hashCode);
+    });
+    differing.forEach((field, other) {
+      test('when only $field differs, then they are not equal', () {
+        expect(other, isNot(base));
+        expect(base, isNot(other));
+      });
+    });
+  });
+
+  group('Given a schema that is a string', () {
+    test('when the rest is valid, then exactly one problem is reported', () {
+      final r = ServicesConfig.parse(
+        '{"schema":"1","version":5,"sshnpd":true,"tunnels":[]}',
+      );
+      expect(r.problems.map((p) => p.code), [ConfigProblemCode.wrongType]);
+      expect(r.problems.single.path, 'schema');
+    });
+  });
+
   group('Given a problem', () {
     test('when it is printed, then it names the field and what to change', () {
       final p = parseTunnel(set: {'remotePort': 70000}).problems.single;
@@ -878,6 +982,7 @@ void main() {
 
 TunnelConfig tunnel({
   String name = 'mqtt',
+  bool on = true,
   String to = '@hub',
   String device = 'hub',
   String remoteHost = 'localhost',
@@ -886,7 +991,7 @@ TunnelConfig tunnel({
   List<String> relays = const ['@relay'],
 }) => TunnelConfig(
   name: name,
-  on: true,
+  on: on,
   to: to,
   device: device,
   remoteHost: remoteHost,

@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:meta/meta.dart';
-
 import 'checker.dart';
 import 'equality.dart';
 import 'limits.dart';
@@ -20,7 +18,12 @@ const Set<String> _tunnelKeys = {
 };
 
 /// One tunnel an endpoint keeps open.
-@immutable
+///
+/// No accepted [name], [device], [remoteHost], [to] or relay starts with `-` or
+/// holds whitespace, a comma or a line break, so each can be passed as one
+/// `--option=value` argument. An Atsign may still hold other punctuation and
+/// non-ASCII characters, so a caller must pass each value as its own argument,
+/// never through a shell or a unit file.
 final class TunnelConfig {
   /// The tunnel's name, unique within the configuration.
   final String name;
@@ -100,7 +103,6 @@ final class TunnelConfig {
 }
 
 /// The configuration an endpoint's management service publishes.
-@immutable
 final class ServicesConfig {
   /// The schema this configuration is written in.
   final int schema;
@@ -124,27 +126,35 @@ final class ServicesConfig {
   }) : tunnels = List.unmodifiable(tunnels);
 
   /// Reads a configuration from JSON text, or returns every problem found.
-  /// It never throws on bad input.
+  /// It never throws on bad input. The size limit applies to the bytes of
+  /// [json] as given, whitespace included. A JSON key given twice takes its
+  /// last value.
   static ParseResult<ServicesConfig> parse(String json) {
     final checker = Checker();
-    final decoded = decodeJson(json, checker);
-    if (!decoded.ok) return Refused(checker.problems);
-    final config = _readConfig(checker, decoded.tree);
-    if (config == null || checker.problems.isNotEmpty) {
-      return Refused(checker.problems);
+    final tree = checker.decode(json);
+    if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    final config = _readConfig(checker, tree);
+    if (config == null) {
+      return Refused(checker.problems, version: _readableVersion(tree));
     }
     return Parsed(config);
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
-  /// [parse] does for the same data.
+  /// [parse] does for the text [encode] returns.
   List<ConfigProblem> check() {
-    final json = toJson();
     final checker = Checker();
-    _readConfig(checker, json);
-    if (isTooLarge(jsonEncode(json))) checker.problems.add(tooLargeProblem());
+    if (isTooLarge(encode())) {
+      checker.tooLarge();
+    } else {
+      _readConfig(checker, toJson());
+    }
     return checker.problems;
   }
+
+  /// The compact canonical JSON text of this configuration: the text to publish, and
+  /// the text the size limit is judged on.
+  String encode() => jsonEncode(toJson());
 
   /// The configuration as a JSON map in canonical key order.
   Map<String, Object?> toJson() => {
@@ -170,6 +180,10 @@ final class ServicesConfig {
   String toString() => 'ServicesConfig(${jsonEncode(toJson())})';
 }
 
+int? _readableVersion(Object? tree) => tree is Map<String, Object?>
+    ? Checker().version(tree['version'], '')
+    : null;
+
 ServicesConfig? _readConfig(Checker c, Object? tree) {
   final root = c.object(tree, '');
   if (root == null) return null;
@@ -180,7 +194,7 @@ ServicesConfig? _readConfig(Checker c, Object? tree) {
     'schema',
     (v, p) => c.schema(v, p, supportedSchemas),
   );
-  if (root.containsKey('schema') && schema == null && root['schema'] is int) {
+  if (schema == null && root['schema'] is int) {
     return null;
   }
   c.rejectUnknown(root, '', _configKeys);
@@ -199,7 +213,6 @@ ServicesConfig? _readConfig(Checker c, Object? tree) {
 List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   if (list.length > maxTunnels) {
     c.add(
       ConfigProblemCode.wrongCount,
@@ -214,7 +227,7 @@ List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
     final tunnel = _readTunnel(c, list[i], '$path[$i]', names, localPorts);
     if (tunnel != null) tunnels.add(tunnel);
   }
-  return c.problems.length == start ? tunnels : null;
+  return tunnels;
 }
 
 TunnelConfig? _readTunnel(
@@ -276,7 +289,6 @@ TunnelConfig? _readTunnel(
 List<String>? _readRelays(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   if (list.isEmpty || list.length > maxRelays) {
     c.add(
       ConfigProblemCode.wrongCount,
@@ -299,5 +311,5 @@ List<String>? _readRelays(Checker c, Object? v, String path) {
       relays.add(relay);
     }
   }
-  return c.problems.length == start ? relays : null;
+  return relays;
 }

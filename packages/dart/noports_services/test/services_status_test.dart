@@ -13,14 +13,14 @@ ParseResult<ServicesStatus> parseStatus({
 void main() {
   group('Given a valid status', () {
     const wire =
-        '{"schema":1,"at":"2026-12-09T12:00:00Z",'
+        '{"schema":1,"at":"2026-12-09T12:00:00.000Z",'
         '"running":{"version":5,"from":"atserver"},"turnedDown":null,'
         '"sshnpd":{"state":"running","restarts":0,"lastExit":null},'
         '"tunnels":[{"name":"mqtt","state":"failing","restarts":12,'
         '"lastExit":{"how":"exited","status":1}}]}';
 
     test('when it is parsed, then every field is read', () {
-      final s = ServicesStatus.parse(wire).value!;
+      final s = ServicesStatus.parse(wire).parsed;
       expect(s.schema, 1);
       expect(s.at, DateTime.utc(2026, 12, 9, 12));
       expect(s.running!.version, 5);
@@ -38,26 +38,25 @@ void main() {
     });
 
     test('when it is encoded, then it gives the same text', () {
-      expect(jsonEncode(ServicesStatus.parse(wire).value!.toJson()), wire);
+      expect(ServicesStatus.parse(wire).parsed.encode(), wire);
     });
 
-    test('when two are parsed from the same text, then they are equal', () {
-      final a = ServicesStatus.parse(wire).value!;
-      final b = ServicesStatus.parse(wire).value!;
-      expect(a, b);
-      expect(a.hashCode, b.hashCode);
-    });
-
-    test('when one field differs, then the values are not equal', () {
-      final a = ServicesStatus.parse(wire).value!;
-      final b = ServicesStatus.parse(
-        wire.replaceAll('"restarts":12', '"restarts":13'),
-      ).value!;
-      expect(b, isNot(a));
-    });
+    test(
+      'when the text is changed in one field, then the encoding differs',
+      () {
+        final changed = ServicesStatus.parse(
+          wire.replaceAll('"restarts":12', '"restarts":13'),
+        ).parsed;
+        expect(changed.tunnels.single.restarts, 13);
+        expect(
+          changed.encode(),
+          wire.replaceAll('"restarts":12', '"restarts":13'),
+        );
+      },
+    );
 
     test('when check is called, then there are no problems', () {
-      expect(ServicesStatus.parse(wire).value!.check(), isEmpty);
+      expect(ServicesStatus.parse(wire).parsed.check(), isEmpty);
     });
   });
 
@@ -67,7 +66,7 @@ void main() {
         set: {'running': null, 'sshnpd': null, 'tunnels': <Object?>[]},
       );
       expectAccepted(r);
-      expect(r.value!.running, isNull);
+      expect(r.parsed.running, isNull);
     });
     test(
       'when it was turned down with no readable version, then it is accepted',
@@ -81,7 +80,7 @@ void main() {
           },
         );
         expectAccepted(r);
-        expect(r.value!.turnedDown!.version, isNull);
+        expect(r.parsed.turnedDown!.version, isNull);
       },
     );
     test('when sshnpd is set while running is null, then it is refused', () {
@@ -116,7 +115,10 @@ void main() {
       (tunnel['lastExit']! as Map<String, Object?>)['extra'] = 1;
       final r = ServicesStatus.parse(jsonEncode(m));
       expectAccepted(r);
-      expect(r.value, ServicesStatus.parse(jsonEncode(statusMap())).value);
+      expect(
+        r.parsed.encode(),
+        ServicesStatus.parse(jsonEncode(statusMap())).parsed.encode(),
+      );
     });
     test('when one is inside turnedDown, then it is ignored', () {
       expectAccepted(
@@ -443,14 +445,14 @@ void main() {
       'when it is a UTC time with a fraction, then it is accepted and kept',
       () {
         final r = parseStatus(set: {'at': '2026-12-09T12:00:00.25Z'});
-        expect(r.value!.at, DateTime.utc(2026, 12, 9, 12, 0, 0, 250));
-        expect(r.value!.toJson()['at'], '2026-12-09T12:00:00.25Z');
+        expect(r.parsed.at, DateTime.utc(2026, 12, 9, 12, 0, 0, 250));
+        expect(r.parsed.toJson()['at'], '2026-12-09T12:00:00.250Z');
       },
     );
     test('when it is built from a local time, then it is stored in UTC', () {
       final s = ServicesStatus(at: DateTime.utc(2026, 12, 9, 12).toLocal());
       expect(s.at.isUtc, isTrue);
-      expect(s.toJson()['at'], '2026-12-09T12:00:00Z');
+      expect(s.toJson()['at'], '2026-12-09T12:00:00.000Z');
     });
     for (final bad in [
       '2026-12-09 12:00:00Z',
@@ -462,6 +464,12 @@ void main() {
       '2026-12-09T24:00:00Z',
       '2026-12-09T12:60:00Z',
       '2026-12-09T12:00:60Z',
+      '2026-00-09T12:00:00Z',
+      '2026-12-00T12:00:00Z',
+      'x2026-12-09T12:00:00Z',
+      '2026-12-09T12:00:00Zx',
+      '2026-12-09T12:00:00.1234567Z',
+      '2026-12-09T12:00:00.Z',
       '2026-12-09',
       'yesterday',
       '',
@@ -489,6 +497,81 @@ void main() {
         ConfigProblemCode.invalidTimestamp,
       );
     });
+  });
+
+  group('Given further status cases', () {
+    test(
+      'when tunnels is a string and running is null, then it is refused',
+      () {
+        final r = ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","running":null,'
+          '"turnedDown":null,"sshnpd":null,"tunnels":"x"}',
+        );
+        expectRefused(r, 'tunnels', ConfigProblemCode.wrongType);
+        expect(r.problems, hasLength(1));
+      },
+    );
+    test('when the schema is 2, then exactly one problem is reported', () {
+      final r = ServicesStatus.parse(
+        '{"schema":2,"at":"nope","running":7,"turnedDown":7,"sshnpd":7,'
+        '"tunnels":7,"extra":1}',
+      );
+      expectRefused(r, 'schema', ConfigProblemCode.unsupportedSchema);
+      expect(r.problems, hasLength(1));
+    });
+    test(
+      'when the schema is a string, then exactly one problem is reported',
+      () {
+        final r = ServicesStatus.parse(
+          '{"schema":"1","at":"2026-12-09T12:00:00Z","running":null,'
+          '"turnedDown":null,"sshnpd":null,"tunnels":[]}',
+        );
+        expect(r.problems.map((p) => p.code), [ConfigProblemCode.wrongType]);
+        expect(r.problems.single.path, 'schema');
+      },
+    );
+    test('when turnedDown.version is 0, then it is refused', () {
+      expectRefused(
+        ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","running":null,'
+          '"turnedDown":{"version":0,"reason":"no"},"sshnpd":null,'
+          '"tunnels":[]}',
+        ),
+        'turnedDown.version',
+        ConfigProblemCode.outOfRange,
+      );
+    });
+    test('when a tunnel has restarts -1, then it is refused', () {
+      expectRefused(
+        ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
+          '"running":{"version":5,"from":"file"},"turnedDown":null,'
+          '"sshnpd":null,"tunnels":[{"name":"mqtt","state":"off",'
+          '"restarts":-1,"lastExit":null}]}',
+        ),
+        'tunnels[0].restarts',
+        ConfigProblemCode.outOfRange,
+      );
+    });
+    test(
+      'when 400 tunnels encode past 16 KiB, then check refuses it alone',
+      () {
+        final status = ServicesStatus(
+          at: DateTime.utc(2026),
+          running: const RunningConfig(version: 1, from: ConfigSource.file),
+          tunnels: [
+            for (var i = 0; i < 400; i++)
+              TunnelStatus(
+                name: 'tunnel_$i',
+                state: ServiceState.off,
+                restarts: 0,
+              ),
+          ],
+        );
+        expect(utf8.encode(status.encode()).length, greaterThan(16384));
+        expect(status.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
+      },
+    );
   });
 
   group('Given the reason of a turned-down configuration', () {
@@ -545,7 +628,7 @@ void main() {
         turnedDown: TurnedDown(reason: 'x' * 900),
       );
       expect(s.check(), isEmpty);
-      expect(ServicesStatus.parse(jsonEncode(s.toJson())).value, s);
+      expect(ServicesStatus.parse(s.encode()).parsed.encode(), s.encode());
     });
     test('when built with an empty reason, then check refuses it', () {
       final s = ServicesStatus(

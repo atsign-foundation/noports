@@ -1,5 +1,3 @@
-import 'package:meta/meta.dart';
-
 /// Why a field or a whole record was refused.
 enum ConfigProblemCode {
   /// The encoded value is over the size limit.
@@ -61,7 +59,6 @@ enum ConfigProblemCode {
 }
 
 /// One reason a record was refused, with the field it concerns.
-@immutable
 final class ConfigProblem {
   /// What kind of problem this is; stable across releases.
   final ConfigProblemCode code;
@@ -90,42 +87,33 @@ final class ConfigProblem {
   String toString() => path.isEmpty ? message : '$path: $message';
 }
 
-/// The outcome of parsing a record: the value, or the problems that refused it.
+/// The outcome of parsing a record; read it by matching [Parsed] and
+/// [Refused].
 sealed class ParseResult<T> {
   const ParseResult();
-
-  /// The parsed value, or null when it was refused.
-  T? get value;
-
-  /// The problems found; empty when the value parsed.
-  List<ConfigProblem> get problems;
-
-  /// Whether the value parsed.
-  bool get isValid => value != null;
 }
 
 /// A record that parsed with no problems.
 final class Parsed<T> extends ParseResult<T> {
-  @override
+  /// The parsed record.
   final T value;
 
   /// Wraps a parsed [value].
   const Parsed(this.value);
-
-  @override
-  List<ConfigProblem> get problems => const [];
 }
 
-/// A record that was refused; [problems] is never empty.
+/// A record that was refused.
 final class Refused<T> extends ParseResult<T> {
-  @override
+  /// Every problem found; never empty.
   final List<ConfigProblem> problems;
 
+  /// The version of a refused configuration, when its text was an object
+  /// whose `version` was an integer in range, whatever else was wrong; null
+  /// otherwise, and always null for a status.
+  final int? version;
+
   /// Wraps the [problems] that refused the record.
-  Refused(List<ConfigProblem> problems)
+  Refused(List<ConfigProblem> problems, {this.version})
     : assert(problems.isNotEmpty),
       problems = List.unmodifiable(problems);
-
-  @override
-  T? get value => null;
 }
