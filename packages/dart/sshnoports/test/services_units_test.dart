@@ -52,7 +52,6 @@ void main() {
         '--local-port=11883',
         '--local-host=127.0.0.1',
         '--srvd=@relay',
-        '--keep-alive',
         '--timeout=0',
         '--key-file=/home/np/.atsign/keys/@endpoint_1_key.atKeys',
         '--root-server=root.atsign.org',
@@ -75,7 +74,7 @@ void main() {
         rootServer: 'vip.ve.atsign.zone',
       );
 
-      expect(nptArgs(_tunnel(), withPassPhrase).sublist(10), [
+      expect(nptArgs(_tunnel(), withPassPhrase).sublist(9), [
         '--key-file=/k.atKeys',
         '--root-server=vip.ve.atsign.zone',
         '--passPhrase=a pass phrase',

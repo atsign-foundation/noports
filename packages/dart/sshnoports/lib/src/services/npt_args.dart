@@ -15,7 +15,6 @@ List<String> nptArgs(TunnelConfig tunnel, DaemonSettings settings) => [
       '--local-port=${tunnel.localPort}',
       '--local-host=127.0.0.1',
       '--srvd=${tunnel.relays.join(',')}',
-      '--keep-alive',
       '--timeout=0',
       '--key-file=${settings.keysFile}',
       '--root-server=${settings.rootServer}',

@@ -52,7 +52,6 @@ void main() {
           '--local-port=11883',
           '--local-host=127.0.0.1',
           '--srvd=@relay',
-          '--keep-alive',
           '--timeout=0',
           '--key-file=/home/np/.atsign/keys/@endpoint_1_key.atKeys',
           '--root-server=root.atsign.org',
