@@ -42,7 +42,8 @@ void main() {
   String versionOf(String name) =>
       '$name ${binaries.packageVersion} (core ${core.packageVersion})\n';
 
-  /// Expects [usage] to be atsc's usage, listing exactly [subcommands].
+  /// Expects [usage] to be atsc's usage, listing exactly [subcommands] and
+  /// [atscOnlySubcommands], in order.
   void expectAtscUsage(String usage) {
     final List<String> lines = usage.split('\n');
     expect(lines.first, 'Usage: atsc <command> [arguments]');
@@ -53,7 +54,11 @@ void main() {
           .skip(1)
           .takeWhile((String line) => line.isNotEmpty)
           .toList(),
-      [for (final String name in subcommands) '  $name'],
+      [
+        for (final String name in [...subcommands, ...atscOnlySubcommands]
+          ..sort())
+          '  $name',
+      ],
     );
   }
 

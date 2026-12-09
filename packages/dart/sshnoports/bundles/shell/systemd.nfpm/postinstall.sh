@@ -1,6 +1,12 @@
 #!/bin/sh
 set -e
 
+# The npt@ tunnels, atsc-apply and their polkit rule run as sshnpd's user
+user=$(sed -n 's/^[[:space:]]*User[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' \
+    /etc/systemd/system/sshnpd.service.d/override.conf | tail -n 1)
+/usr/lib/noports/set-services-user.sh "$user" ||
+    echo "atsc services apply cannot manage units until set-services-user.sh names a user"
+
 # Check if systemd is running (PID 1 is systemd)
 if [ -d /run/systemd/system ]; then
     echo "Systemd detected. Configuring sshnpd service..."
@@ -13,6 +19,9 @@ if [ -d /run/systemd/system ]; then
     
     # Start the service now
     systemctl start sshnpd.service
+
+    # Running tunnels move to the new binary
+    systemctl try-restart 'npt@*.service' || true
 else
     echo "Systemd not detected or not running. Skipping service activation."
 fi

@@ -1,0 +1,10 @@
+[Unit]
+Description=NoPorts tunnel %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/atsc services tunnel %i
+Restart=always
+RestartSec=3
