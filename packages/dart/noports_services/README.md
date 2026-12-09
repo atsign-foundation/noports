@@ -18,6 +18,9 @@ with `check()`, which gives the same answers as parsing the text `encode()`
 returns. Publishers store what `encode()` returns: the 16 KiB limit is judged
 on those compact bytes by `check()`, and on the bytes given by `parse`.
 
+A refused configuration still reports its `version` when one could be read, so
+a status can say which version was turned down.
+
 A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
 the rest. Each record is at most 16 KiB.

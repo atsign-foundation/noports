@@ -110,8 +110,13 @@ final class Refused<T> extends ParseResult<T> {
   /// Every problem found; never empty.
   final List<ConfigProblem> problems;
 
+  /// The version of a refused configuration, when its text was an object
+  /// whose `version` was an integer in range, whatever else was wrong; null
+  /// otherwise, and always null for a status.
+  final int? version;
+
   /// Wraps the [problems] that refused the record.
-  Refused(List<ConfigProblem> problems)
+  Refused(List<ConfigProblem> problems, {this.version})
     : assert(problems.isNotEmpty),
       problems = List.unmodifiable(problems);
 }

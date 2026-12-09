@@ -664,6 +664,53 @@ void main() {
     });
   });
 
+  group('Given a configuration that is refused', () {
+    int? versionOf(String text) => switch (ServicesConfig.parse(text)) {
+      Refused(:final version) => version,
+      Parsed() => fail('expected the text to be refused'),
+    };
+
+    test('when only an unknown field is wrong, then its version is given', () {
+      expect(
+        versionOf(
+          '{"schema":1,"version":5,"sshnpd":true,"tunnels":[],"extra":1}',
+        ),
+        5,
+      );
+    });
+    test('when the schema is 2, then its version is still given', () {
+      expect(
+        versionOf('{"schema":2,"version":6,"sshnpd":true,"tunnels":[]}'),
+        6,
+      );
+    });
+    test('when a tunnel is wrong, then its version is given', () {
+      expect(
+        versionOf(
+          '{"schema":1,"version":7,"sshnpd":true,"tunnels":[{"name":"x"}]}',
+        ),
+        7,
+      );
+    });
+    for (final text in [
+      '{"schema":1,"version":0,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":2147483648,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":5.5,"sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"version":"5","sshnpd":true,"tunnels":[],"extra":1}',
+      '{"schema":1,"sshnpd":true,"tunnels":[],"extra":1}',
+      '[5]',
+      '{',
+      '',
+    ]) {
+      test('when the text is $text, then no version is given', () {
+        expect(versionOf(text), isNull);
+      });
+    }
+    test('when the text is too large, then no version is given', () {
+      expect(versionOf('{"version":5}${' ' * 20000}'), isNull);
+    });
+  });
+
   group('Given text that is not a configuration', () {
     final cases = {
       '': ConfigProblemCode.invalidJson,

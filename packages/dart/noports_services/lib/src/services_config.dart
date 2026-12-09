@@ -132,7 +132,7 @@ final class ServicesConfig {
     if (!decoded.ok) return Refused(checker.problems);
     final config = _readConfig(checker, decoded.tree);
     if (config == null || checker.problems.isNotEmpty) {
-      return Refused(checker.problems);
+      return Refused(checker.problems, version: _readableVersion(decoded.tree));
     }
     return Parsed(config);
   }
@@ -176,6 +176,10 @@ final class ServicesConfig {
   @override
   String toString() => 'ServicesConfig(${jsonEncode(toJson())})';
 }
+
+int? _readableVersion(Object? tree) => tree is Map<String, Object?>
+    ? Checker().version(tree['version'], '')
+    : null;
 
 ServicesConfig? _readConfig(Checker c, Object? tree) {
   final root = c.object(tree, '');
