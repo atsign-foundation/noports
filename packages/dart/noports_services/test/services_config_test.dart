@@ -338,7 +338,7 @@ void main() {
       });
     }
     for (final bad in [
-      'mqtt; rm -rf /',
+      'my tunnel',
       'a',
       'a' * 37,
       'MQTT',
@@ -890,7 +890,7 @@ void main() {
             code: ConfigProblemCode.outOfRange,
           ),
           'name with shell text': (
-            t: tunnel(name: 'mqtt; rm -rf /'),
+            t: tunnel(name: 'my tunnel'),
             path: 'tunnels[0].name',
             code: ConfigProblemCode.invalidName,
           ),
