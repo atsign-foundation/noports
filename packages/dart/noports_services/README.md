@@ -10,7 +10,8 @@ network or Atsign client access.
   in force, one that was turned down, and the state of the daemon and each
   tunnel.
 
-Both read from JSON text with `parse`, which never throws on bad input and
+Both read from JSON text with `parse`, which on the Dart VM and in native
+builds never throws on bad input (it is not tested compiled to JavaScript) and
 returns `Parsed` holding the value or `Refused` holding a list of
 `ConfigProblem`s; read it by matching on the two. Each problem has a
 stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
