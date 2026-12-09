@@ -102,19 +102,21 @@ final class Checker {
     return null;
   }
 
-  /// Reads an integer, within [min] and [max] when given.
+  /// Reads an integer, within [min] and [max] when given. A number with a
+  /// fraction is refused; a runtime that cannot tell `1.0` from `1` accepts
+  /// both.
   int? integer(Object? v, String path, {int? min, int? max}) {
     final label = _label(path);
-    if (v is double) {
-      add(
-        ConfigProblemCode.notAnInteger,
-        path,
-        '$label must be a whole number, with no fraction or exponent',
-      );
-      return null;
-    }
     if (v is! int) {
-      add(ConfigProblemCode.wrongType, path, '$label must be an integer');
+      if (v is double) {
+        add(
+          ConfigProblemCode.notAnInteger,
+          path,
+          '$label must be a whole number, with no fraction or exponent',
+        );
+      } else {
+        add(ConfigProblemCode.wrongType, path, '$label must be an integer');
+      }
       return null;
     }
     if ((min != null && v < min) || (max != null && v > max)) {
