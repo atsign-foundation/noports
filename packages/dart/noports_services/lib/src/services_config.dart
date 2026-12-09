@@ -19,11 +19,13 @@ const Set<String> _tunnelKeys = {
 
 /// One tunnel an endpoint keeps open.
 ///
-/// No accepted [name], [device], [remoteHost], [to] or relay starts with `-` or
-/// holds whitespace, a comma or a line break, so each can be passed as one
-/// `--option=value` argument. An Atsign may still hold other punctuation and
-/// non-ASCII characters, so a caller must pass each value as its own argument,
-/// never through a shell or a unit file.
+/// No accepted [name], [device], [remoteHost], [to] or relay starts with `-`
+/// or holds a space, a comma or a line break, so each can be passed as one
+/// `--option=value` argument. [to] and relays are judged by `toAtsign()`,
+/// which accepts some characters a caller may not expect (quotes, `%`, `\`,
+/// invisible and bidirectional-control characters, an unpaired surrogate), so
+/// a caller must pass each value as its own argument, never through a shell or
+/// a unit file.
 final class TunnelConfig {
   /// The tunnel's name, unique within the configuration.
   final String name;
