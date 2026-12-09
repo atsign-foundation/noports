@@ -20,7 +20,7 @@ void main() {
         '"lastExit":{"how":"exited","status":1}}]}';
 
     test('when it is parsed, then every field is read', () {
-      final s = ServicesStatus.parse(wire).value!;
+      final s = ServicesStatus.parse(wire).parsed;
       expect(s.schema, 1);
       expect(s.at, DateTime.utc(2026, 12, 9, 12));
       expect(s.running!.version, 5);
@@ -38,26 +38,26 @@ void main() {
     });
 
     test('when it is encoded, then it gives the same text', () {
-      expect(ServicesStatus.parse(wire).value!.encode(), wire);
+      expect(ServicesStatus.parse(wire).parsed.encode(), wire);
     });
 
     test('when two are parsed from the same text, then they are equal', () {
-      final a = ServicesStatus.parse(wire).value!;
-      final b = ServicesStatus.parse(wire).value!;
+      final a = ServicesStatus.parse(wire).parsed;
+      final b = ServicesStatus.parse(wire).parsed;
       expect(a, b);
       expect(a.hashCode, b.hashCode);
     });
 
     test('when one field differs, then the values are not equal', () {
-      final a = ServicesStatus.parse(wire).value!;
+      final a = ServicesStatus.parse(wire).parsed;
       final b = ServicesStatus.parse(
         wire.replaceAll('"restarts":12', '"restarts":13'),
-      ).value!;
+      ).parsed;
       expect(b, isNot(a));
     });
 
     test('when check is called, then there are no problems', () {
-      expect(ServicesStatus.parse(wire).value!.check(), isEmpty);
+      expect(ServicesStatus.parse(wire).parsed.check(), isEmpty);
     });
   });
 
@@ -67,7 +67,7 @@ void main() {
         set: {'running': null, 'sshnpd': null, 'tunnels': <Object?>[]},
       );
       expectAccepted(r);
-      expect(r.value!.running, isNull);
+      expect(r.parsed.running, isNull);
     });
     test(
       'when it was turned down with no readable version, then it is accepted',
@@ -81,7 +81,7 @@ void main() {
           },
         );
         expectAccepted(r);
-        expect(r.value!.turnedDown!.version, isNull);
+        expect(r.parsed.turnedDown!.version, isNull);
       },
     );
     test('when sshnpd is set while running is null, then it is refused', () {
@@ -116,7 +116,10 @@ void main() {
       (tunnel['lastExit']! as Map<String, Object?>)['extra'] = 1;
       final r = ServicesStatus.parse(jsonEncode(m));
       expectAccepted(r);
-      expect(r.value, ServicesStatus.parse(jsonEncode(statusMap())).value);
+      expect(
+        r.parsed.encode(),
+        ServicesStatus.parse(jsonEncode(statusMap())).parsed.encode(),
+      );
     });
     test('when one is inside turnedDown, then it is ignored', () {
       expectAccepted(
@@ -443,8 +446,8 @@ void main() {
       'when it is a UTC time with a fraction, then it is accepted and kept',
       () {
         final r = parseStatus(set: {'at': '2026-12-09T12:00:00.25Z'});
-        expect(r.value!.at, DateTime.utc(2026, 12, 9, 12, 0, 0, 250));
-        expect(r.value!.toJson()['at'], '2026-12-09T12:00:00.25Z');
+        expect(r.parsed.at, DateTime.utc(2026, 12, 9, 12, 0, 0, 250));
+        expect(r.parsed.toJson()['at'], '2026-12-09T12:00:00.25Z');
       },
     );
     test('when it is built from a local time, then it is stored in UTC', () {
@@ -545,7 +548,7 @@ void main() {
         turnedDown: TurnedDown(reason: 'x' * 900),
       );
       expect(s.check(), isEmpty);
-      expect(ServicesStatus.parse(jsonEncode(s.toJson())).value, s);
+      expect(ServicesStatus.parse(s.encode()).parsed.encode(), s.encode());
     });
     test('when built with an empty reason, then check refuses it', () {
       final s = ServicesStatus(

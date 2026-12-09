@@ -24,7 +24,7 @@ void main() {
         '"relays":["@relay"]}]}';
 
     test('when it is parsed, then every field is read', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
       expect(config.schema, 1);
       expect(config.version, 5);
       expect(config.sshnpd, isTrue);
@@ -40,7 +40,7 @@ void main() {
     });
 
     test('when it is encoded, then keys come out in canonical order', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
       expect(config.encode(), wire);
       expect(jsonEncode(config.toJson()), wire);
     });
@@ -53,8 +53,8 @@ void main() {
             '"remotePort":1883,"remoteHost":"localhost","device":"hub",'
             '"to":"@hub","on":true,"name":"mqtt"}],"sshnpd":true,'
             '"version":5,"schema":1}';
-        final a = ServicesConfig.parse(wire).value!;
-        final b = ServicesConfig.parse(shuffled).value!;
+        final a = ServicesConfig.parse(wire).parsed;
+        final b = ServicesConfig.parse(shuffled).parsed;
         expect(b, a);
         expect(b.hashCode, a.hashCode);
         expect(jsonEncode(b.toJson()), wire);
@@ -62,23 +62,23 @@ void main() {
     );
 
     test('when one field differs, then the values are not equal', () {
-      final a = ServicesConfig.parse(wire).value!;
+      final a = ServicesConfig.parse(wire).parsed;
       final b = ServicesConfig.parse(
         wire.replaceAll('"on":true', '"on":false'),
-      ).value!;
+      ).parsed;
       final c = ServicesConfig.parse(
         wire.replaceAll('@relay', '@relay2'),
-      ).value!;
+      ).parsed;
       expect(b, isNot(a));
       expect(c, isNot(a));
     });
 
     test('when check is called, then there are no problems', () {
-      expect(ServicesConfig.parse(wire).value!.check(), isEmpty);
+      expect(ServicesConfig.parse(wire).parsed.check(), isEmpty);
     });
 
     test('when its tunnel list is changed, then the change is refused', () {
-      final config = ServicesConfig.parse(wire).value!;
+      final config = ServicesConfig.parse(wire).parsed;
       expect(() => config.tunnels.clear(), throwsUnsupportedError);
       expect(
         () => config.tunnels.single.relays.add('@x'),

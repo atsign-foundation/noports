@@ -90,42 +90,28 @@ final class ConfigProblem {
   String toString() => path.isEmpty ? message : '$path: $message';
 }
 
-/// The outcome of parsing a record: the value, or the problems that refused it.
+/// The outcome of parsing a record; read it by matching [Parsed] and
+/// [Refused].
 sealed class ParseResult<T> {
   const ParseResult();
-
-  /// The parsed value, or null when it was refused.
-  T? get value;
-
-  /// The problems found; empty when the value parsed.
-  List<ConfigProblem> get problems;
-
-  /// Whether the value parsed.
-  bool get isValid => value != null;
 }
 
 /// A record that parsed with no problems.
 final class Parsed<T> extends ParseResult<T> {
-  @override
+  /// The parsed record.
   final T value;
 
   /// Wraps a parsed [value].
   const Parsed(this.value);
-
-  @override
-  List<ConfigProblem> get problems => const [];
 }
 
-/// A record that was refused; [problems] is never empty.
+/// A record that was refused.
 final class Refused<T> extends ParseResult<T> {
-  @override
+  /// Every problem found; never empty.
   final List<ConfigProblem> problems;
 
   /// Wraps the [problems] that refused the record.
   Refused(List<ConfigProblem> problems)
     : assert(problems.isNotEmpty),
       problems = List.unmodifiable(problems);
-
-  @override
-  T? get value => null;
 }
