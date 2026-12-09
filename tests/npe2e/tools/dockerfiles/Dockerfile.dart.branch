@@ -1,4 +1,4 @@
-FROM dart:3.14.1@sha256:03af67a8d531455f8389a37a5cc58db468406d85e4cbb14d320aa4dabb030c70 AS buildimage
+FROM dart:3.15.0-118.1.beta@sha256:b12f89a0ea8bef93f77db5db2497386e3869b4f18e4c1e293e3e8442a6381541 AS buildimage
 
 ENV URL=https://github.com/atsign-foundation/noports.git
 ENV REPO_DIR=/app/repo
