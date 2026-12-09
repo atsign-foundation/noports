@@ -1,0 +1,90 @@
+# noports_services
+
+The two JSON records that a NoPorts endpoint and its management service
+exchange, and the one set of rules that checks them. It is pure Dart: no file,
+network or Atsign client access.
+
+- `ServicesConfig`: the configuration an endpoint should run: the daemon on or
+  off, and a list of tunnels.
+- `ServicesStatus`: what the endpoint reports back: the configuration version
+  in force, one that was turned down, and the state of the daemon and each
+  tunnel.
+
+Both read from JSON text with `parse`, which never throws on bad input and
+returns either the value or a list of `ConfigProblem`s. Each problem has a
+stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
+and a message a person can act on. A configuration built from a form checks
+with `check()`, which gives the same answers as parsing its JSON.
+
+A configuration is refused whole for an unknown field, a wrong type, a missing
+field or a schema it does not read. A status ignores unknown fields and refuses
+the rest. Each record is at most 16 KiB.
+
+## Configuration
+
+```dart
+import 'package:noports_services/noports_services.dart';
+
+const text = '''
+{"schema": 1, "version": 5, "sshnpd": true,
+ "tunnels": [{"name": "mqtt", "on": true, "to": "@hub", "device": "hub",
+              "remoteHost": "localhost", "remotePort": 1883,
+              "localPort": 11883, "relays": ["@relay"]}]}
+''';
+
+void main() {
+  switch (ServicesConfig.parse(text)) {
+    case Parsed(:final value):
+      print('version ${value.version}, ${value.tunnels.length} tunnel(s)');
+    case Refused(:final problems):
+      for (final p in problems) {
+        print(p); // for example: tunnels[0].remotePort: remotePort must be ...
+      }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `schema` | integer; `1` is the only one read |
+| `version` | integer, 1 to 2147483647 |
+| `sshnpd` | boolean |
+| `tunnels` | up to 64; names unique; `localPort`s unique |
+| `name`, `device` | 2 to 36 characters of `a-z`, `0-9`, `_`, `-`, not starting with `-` |
+| `on` | boolean |
+| `to`, `relays[]` | an Atsign in canonical form, starting with `@` |
+| `remoteHost` | an IPv4 or IPv6 address, or a DNS name |
+| `remotePort`, `localPort` | integer, 1 to 65535 |
+| `relays` | 1 to 8 Atsigns, no duplicates |
+
+## Status
+
+```dart
+import 'package:noports_services/noports_services.dart';
+
+void main() {
+  final status = ServicesStatus(
+    at: DateTime.now(),
+    running: const RunningConfig(version: 5, from: ConfigSource.atserver),
+    sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
+    tunnels: const [
+      TunnelStatus(
+        name: 'mqtt',
+        state: ServiceState.failing,
+        restarts: 12,
+        lastExit: LastExit(how: ExitHow.exited, status: 1),
+      ),
+    ],
+  );
+  print(status.toJson());
+}
+```
+
+A `reason` for a turned-down configuration is at most 500 characters: building
+a `TurnedDown` cuts a longer one, and parsing refuses it.
+
+## Examples for other implementations
+
+`test/examples/` holds valid and invalid configurations and two statuses as
+JSON files, with `manifest.json` saying which are valid and, for the invalid
+ones, which field is at fault. Another implementation can run the same files.
