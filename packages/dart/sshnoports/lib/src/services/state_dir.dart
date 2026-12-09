@@ -119,14 +119,20 @@ Future<void> _chmod(String file, String mode) async {
   }
 }
 
-/// Whether this process runs as root; false when `id` cannot say.
-bool runningAsRoot() {
+/// Whether this process runs as root, by what [userId] answers, by default
+/// the output of `id -u`; false when it cannot say.
+bool runningAsRoot({String Function() userId = _idU}) {
   try {
-    return '${Process.runSync('id', ['-u']).stdout}'.trim() == '0';
+    return userId().trim() == '0';
   } catch (_) {
     return false;
   }
 }
+
+String _idU() => '${Process.runSync('id', ['-u']).stdout}';
+
+const String _runAs = 'run it as the user sshnpd runs as (see User= in the'
+    " sshnpd unit's override)";
 
 /// Makes the state directory [directory] ready for a run, and answers why
 /// the run must not go on, or null. It creates the directory's
@@ -136,8 +142,7 @@ bool runningAsRoot() {
 /// when this user cannot write it.
 Future<String?> prepareStateDir(String directory, {required bool root}) async {
   if (root) {
-    return 'atsc services does not run as root: run it as the user sshnpd'
-        ' runs as, with sudo -u <that user> atsc services apply';
+    return 'atsc services does not run as root: $_runAs';
   }
   try {
     if (!Directory(directory).existsSync()) {
@@ -149,8 +154,7 @@ Future<String?> prepareStateDir(String directory, {required bool root}) async {
       probe.createSync();
       probe.deleteSync();
     } on FileSystemException {
-      return '$directory is not writable by this user: run atsc services'
-          ' as the user sshnpd runs as, the one set-services-user.sh named';
+      return '$directory is not writable by this user: $_runAs';
     }
     final Directory storage = Directory(path.join(directory, storageDir));
     if (!storage.existsSync()) {

@@ -99,6 +99,39 @@ bool _unreachable(Object e) =>
 /// Opens a client for the endpoint [settings] describe.
 typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);
 
+/// Creates a client as [createAtClientCli] does.
+typedef ClientCreator = Future<AtClient> Function({
+  required String atsign,
+  required String atKeysFilePath,
+  String? passPhrase,
+  required AtServiceFactory atServiceFactory,
+  required String storagePath,
+  required String namespace,
+  required String appName,
+  required PostQuantumOptions postQuantum,
+  String rootDomain,
+  Duration onlineBudget,
+});
+
+/// The opener of [AtServerRecordStore]: a client of the endpoint's Atsign,
+/// with the daemon's keys, atDirectory and post-quantum options, keeping its
+/// files under [storagePath], made by [create].
+ClientOpener clientOpener(
+  String storagePath, {
+  ClientCreator create = createAtClientCli,
+}) =>
+    (settings) => create(
+          atsign: settings.atsign,
+          atKeysFilePath: settings.keysFile,
+          passPhrase: settings.passPhrase ?? '',
+          rootDomain: settings.rootServer,
+          storagePath: storagePath,
+          namespace: DefaultArgs.namespace,
+          appName: 'atsc.services',
+          postQuantum: settings.postQuantum,
+          atServiceFactory: ServiceFactoryWithNoOpSyncService(),
+        );
+
 /// A [RecordStore] on the endpoint's atServer, read and written remotely,
 /// with no sync.
 final class AtServerRecordStore implements RecordStore {
@@ -114,18 +147,7 @@ final class AtServerRecordStore implements RecordStore {
     Duration timeout = const Duration(seconds: 30),
     ClientOpener? opener,
   })  : _timeout = timeout,
-        _opener = opener ??
-            ((settings) => createAtClientCli(
-                  atsign: settings.atsign,
-                  atKeysFilePath: settings.keysFile,
-                  passPhrase: settings.passPhrase ?? '',
-                  rootDomain: settings.rootServer,
-                  storagePath: storagePath,
-                  namespace: DefaultArgs.namespace,
-                  appName: 'atsc.services',
-                  postQuantum: settings.postQuantum,
-                  atServiceFactory: ServiceFactoryWithNoOpSyncService(),
-                ));
+        _opener = opener ?? clientOpener(storagePath);
 
   Future<AtClient> _open(DaemonSettings settings) async =>
       _client ??= await _opener(settings).timeout(_timeout);

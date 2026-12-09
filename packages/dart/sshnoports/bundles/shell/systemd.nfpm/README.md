@@ -84,9 +84,12 @@ share an Atsign could write one another's configuration.
   `/etc/systemd/system/atsc-apply.service.d`. It also writes
   `/etc/polkit-1/rules.d/50-noports-services.rules`, which lets that user
   start, stop, restart and reset-failed `sshnpd.service` and the `npt@`
-  units, and nothing else, and gives that user the state directory. The
-  install runs it with the `User=` of `sshnpd.service`; run it again if you
-  change that user.
+  units, and nothing else, and gives that user, with their primary group,
+  the state directory and everything in it. It reloads systemd. The install
+  runs it with the `User=` of `sshnpd.service`; run it again if you change
+  that user, then restart the running tunnels with
+  `sudo systemctl restart 'npt@*.service'`. It refuses a user name that is
+  not of letters, digits, `_` and `-`.
 - The rule needs polkit 0.106 or later, which the package recommends. On an
   endpoint without it, every service is reported `failing`, and the log says
   "not permitted to manage units".
@@ -94,7 +97,9 @@ share an Atsign could write one another's configuration.
   installs. Anyone on the endpoint can read the last status; the rest, such
   as the last configuration applied and the Atsign's local files, only that
   user can read. `atsc services apply` and `tunnel` refuse to run as root,
-  and stop when the directory is missing or that user cannot write it.
+  and stop when the directory is missing or this user cannot write it; run
+  them as the user named by `User=` in
+  `/etc/systemd/system/sshnpd.service.d/override.conf`.
 
 ### Usage
 

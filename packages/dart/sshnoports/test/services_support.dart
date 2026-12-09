@@ -124,9 +124,13 @@ class FakeRecordStore implements RecordStore {
   /// Whether writing the status fails.
   bool failWrite = false;
 
+  /// Thrown by the next read of the configuration record, when set.
+  Object? failWith;
+
   @override
   Future<ConfigFetch> readConfig(DaemonSettings settings) async {
     reads++;
+    if (failWith case final Object e) throw e;
     return fetch;
   }
 

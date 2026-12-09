@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -410,15 +411,14 @@ void main() {
       }
     });
 
-    test('makes the storage private to the state directory\'s owner',
-        () async {
+    test('makes the storage private to the state directory\'s owner', () async {
       expect(await prepareStateDir(scratch.path, root: false), isNull);
       expect(
         FileStat.statSync(path.join(scratch.path, storageDir)).mode & 0x1ff,
         0x1c0,
       );
-      expect(scratch.listSync().map((e) => path.basename(e.path)),
-          [storageDir]);
+      expect(
+          scratch.listSync().map((e) => path.basename(e.path)), [storageDir]);
     });
 
     test('a missing state directory stops the run and is not created',
@@ -433,12 +433,21 @@ void main() {
       expect(Directory(dir).existsSync(), isFalse);
     });
 
+    test('root is what id -u says, and not root when it cannot say', () {
+      expect(runningAsRoot(userId: () => '0\n'), isTrue);
+      expect(runningAsRoot(userId: () => '1000\n'), isFalse);
+      expect(runningAsRoot(userId: () => throw ProcessException('id', [])),
+          isFalse);
+      expect(runningAsRoot(), _root);
+    });
+
     test('root is refused before anything is touched', () async {
       final String dir = path.join(scratch.path, 'state');
 
       expect(
         await prepareStateDir(dir, root: true),
-        contains('does not run as root: run it as the user sshnpd runs as'),
+        'atsc services does not run as root: run it as the user sshnpd runs'
+        " as (see User= in the sshnpd unit's override)",
       );
       expect(Directory(dir).existsSync(), isFalse);
     });
@@ -451,8 +460,8 @@ void main() {
 
       expect(
         await prepareStateDir(dir, root: false),
-        contains('is not writable by this user: run atsc services as the user'
-            ' sshnpd runs as'),
+        '$dir is not writable by this user: run it as the user sshnpd runs as'
+        " (see User= in the sshnpd unit's override)",
       );
     }, skip: _root ? 'root can write any directory' : null);
   }, testOn: '!windows');
@@ -607,6 +616,64 @@ void main() {
           any(),
           getRequestOptions: any(named: 'getRequestOptions'),
         )).thenAnswer((_) => answer());
+
+    test(
+        "opens its client with the daemon's Atsign, keys, atDirectory, KEMs "
+        'and legacy encryption setting', () async {
+      final Map<String, Object?> opened = {};
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.addAll({
+            'atsign': atsign,
+            'atKeysFilePath': atKeysFilePath,
+            'passPhrase': passPhrase,
+            'storagePath': storagePath,
+            'namespace': namespace,
+            'appName': appName,
+            'rootDomain': rootDomain,
+            'kems': postQuantum.kems,
+            'allowLegacyEncryption': postQuantum.allowLegacyEncryption,
+          });
+          return client;
+        },
+      );
+
+      expect(
+        await open(const DaemonSettings(
+          atsign: '@endpoint_1',
+          device: 'endpoint_1',
+          keysFile: '/k/e.atKeys',
+          passPhrase: 'p w',
+          rootServer: 'vip.ve.atsign.zone',
+          allowLegacyEncryption: true,
+          kems: ['x-wing', 'ml-kem-1024'],
+        )),
+        same(client),
+      );
+      expect(opened, {
+        'atsign': '@endpoint_1',
+        'atKeysFilePath': '/k/e.atKeys',
+        'passPhrase': 'p w',
+        'storagePath': '/state/storage',
+        'namespace': 'sshnp',
+        'appName': 'atsc.services',
+        'rootDomain': 'vip.ve.atsign.zone',
+        'kems': ['x-wing', 'ml-kem-1024'],
+        'allowLegacyEncryption': true,
+      });
+    });
 
     test('reads the configuration record remotely', () async {
       get(() async => AtValue()..value = '{"x":1}');
@@ -976,8 +1043,8 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.events.where((e) => e.startsWith('reset-failed ')),
-          isEmpty);
+      expect(
+          endpoint.events.where((e) => e.startsWith('reset-failed ')), isEmpty);
     });
 
     test(
@@ -991,7 +1058,8 @@ void main() {
 
       expect(endpoint.state.files.keys, isNot(contains(startedFile('old'))));
       expect(endpoint.state.files.keys, contains(startedFile('mqtt')));
-      expect(endpoint.services.actions, isNot(contains('stop npt@old.service')));
+      expect(
+          endpoint.services.actions, isNot(contains('stop npt@old.service')));
     });
 
     test(
@@ -1269,6 +1337,14 @@ void main() {
       expect(nptRuns, isEmpty);
     }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
 
+    test('apply reports any failure it did not expect, and exits 1', () async {
+      records.failWith = StateError('the record store broke');
+
+      expect(await runServices(['apply'], host()), 1);
+
+      expect('$err', 'apply failed: Bad state: the record store broke\n');
+    });
+
     test('--help lists the subcommands and the exit codes', () async {
       expect(await runServices(['--help'], host()), 0);
 
@@ -1351,10 +1427,14 @@ void main() {
     expect(rules, isNot(contains('NOPORTS_USER"')));
     final String state = path.join(root, 'var/lib/noports/services');
     expect(FileStat.statSync(state).mode & 0x1ff, 0x1ed);
+    final String group = '${Process.runSync('id', ['-gn']).stdout}'.trim();
     expect(
-      '${Process.runSync('stat', [if (Platform.isMacOS) '-f%Su' else '-c%U', state]).stdout}'
+      '${Process.runSync('stat', [
+            if (Platform.isMacOS) '-f%Su:%Sg' else '-c%U:%G',
+            state
+          ]).stdout}'
           .trim(),
-      me,
+      '$me:$group',
     );
 
     final ProcessResult refused = Process.runSync(

@@ -2,7 +2,8 @@
 set -e
 
 # The npt@ tunnels, atsc-apply and their polkit rule run as sshnpd's user
-user=$(sed -n 's/^User=//p' /etc/systemd/system/sshnpd.service.d/override.conf | tail -n 1)
+user=$(sed -n 's/^[[:space:]]*User[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' \
+    /etc/systemd/system/sshnpd.service.d/override.conf | tail -n 1)
 /usr/lib/noports/set-services-user.sh "$user" ||
     echo "atsc services apply cannot manage units until set-services-user.sh names a user"
 
