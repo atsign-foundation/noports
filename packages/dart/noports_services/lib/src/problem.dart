@@ -1,5 +1,3 @@
-import 'package:meta/meta.dart';
-
 /// Why a field or a whole record was refused.
 enum ConfigProblemCode {
   /// The encoded value is over the size limit.
@@ -61,7 +59,6 @@ enum ConfigProblemCode {
 }
 
 /// One reason a record was refused, with the field it concerns.
-@immutable
 final class ConfigProblem {
   /// What kind of problem this is; stable across releases.
   final ConfigProblemCode code;

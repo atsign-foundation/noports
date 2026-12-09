@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:meta/meta.dart';
-
 import 'checker.dart';
 import 'equality.dart';
 import 'limits.dart';
@@ -20,7 +18,6 @@ const Set<String> _tunnelKeys = {
 };
 
 /// One tunnel an endpoint keeps open.
-@immutable
 final class TunnelConfig {
   /// The tunnel's name, unique within the configuration.
   final String name;
@@ -100,7 +97,6 @@ final class TunnelConfig {
 }
 
 /// The configuration an endpoint's management service publishes.
-@immutable
 final class ServicesConfig {
   /// The schema this configuration is written in.
   final int schema;
@@ -128,11 +124,11 @@ final class ServicesConfig {
   /// [json] as given, whitespace included.
   static ParseResult<ServicesConfig> parse(String json) {
     final checker = Checker();
-    final decoded = decodeJson(json, checker);
-    if (!decoded.ok) return Refused(checker.problems);
-    final config = _readConfig(checker, decoded.tree);
-    if (config == null || checker.problems.isNotEmpty) {
-      return Refused(checker.problems, version: _readableVersion(decoded.tree));
+    final tree = checker.decode(json);
+    if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    final config = _readConfig(checker, tree);
+    if (config == null) {
+      return Refused(checker.problems, version: _readableVersion(tree));
     }
     return Parsed(config);
   }
@@ -142,7 +138,7 @@ final class ServicesConfig {
   List<ConfigProblem> check() {
     final checker = Checker();
     if (isTooLarge(encode())) {
-      checker.problems.add(tooLargeProblem());
+      checker.tooLarge();
     } else {
       _readConfig(checker, toJson());
     }
@@ -191,7 +187,7 @@ ServicesConfig? _readConfig(Checker c, Object? tree) {
     'schema',
     (v, p) => c.schema(v, p, supportedSchemas),
   );
-  if (root.containsKey('schema') && schema == null && root['schema'] is int) {
+  if (schema == null && root['schema'] is int) {
     return null;
   }
   c.rejectUnknown(root, '', _configKeys);
@@ -210,7 +206,6 @@ ServicesConfig? _readConfig(Checker c, Object? tree) {
 List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   if (list.length > maxTunnels) {
     c.add(
       ConfigProblemCode.wrongCount,
@@ -225,7 +220,7 @@ List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
     final tunnel = _readTunnel(c, list[i], '$path[$i]', names, localPorts);
     if (tunnel != null) tunnels.add(tunnel);
   }
-  return c.problems.length == start ? tunnels : null;
+  return tunnels;
 }
 
 TunnelConfig? _readTunnel(
@@ -287,7 +282,6 @@ TunnelConfig? _readTunnel(
 List<String>? _readRelays(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   if (list.isEmpty || list.length > maxRelays) {
     c.add(
       ConfigProblemCode.wrongCount,
@@ -310,5 +304,5 @@ List<String>? _readRelays(Checker c, Object? v, String path) {
       relays.add(relay);
     }
   }
-  return c.problems.length == start ? relays : null;
+  return relays;
 }

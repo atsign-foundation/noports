@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:meta/meta.dart';
-
 import 'checker.dart';
 import 'equality.dart';
 import 'limits.dart';
@@ -44,7 +42,6 @@ enum ExitHow {
 }
 
 /// The configuration an endpoint is running.
-@immutable
 final class RunningConfig {
   /// The version of the configuration in force.
   final int version;
@@ -70,7 +67,6 @@ final class RunningConfig {
 }
 
 /// A configuration the endpoint read and refused.
-@immutable
 final class TurnedDown {
   /// The version of the refused configuration, or null when none could be read.
   final int? version;
@@ -104,7 +100,6 @@ final class TurnedDown {
 }
 
 /// How a service last ended.
-@immutable
 final class LastExit {
   /// How it ended.
   final ExitHow how;
@@ -130,7 +125,6 @@ final class LastExit {
 }
 
 /// The state of the endpoint's own daemon.
-@immutable
 final class ServiceStatus {
   /// How the service is doing.
   final ServiceState state;
@@ -170,7 +164,6 @@ final class ServiceStatus {
 }
 
 /// The state of one tunnel.
-@immutable
 final class TunnelStatus {
   /// The name of a tunnel in the running configuration.
   final String name;
@@ -216,7 +209,6 @@ final class TunnelStatus {
 }
 
 /// What an endpoint reports about itself after a run.
-@immutable
 final class ServicesStatus {
   /// The schema this status is written in.
   final int schema;
@@ -254,13 +246,10 @@ final class ServicesStatus {
   /// bytes of [json] as given, whitespace included.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
-    final decoded = decodeJson(json, checker);
-    if (!decoded.ok) return Refused(checker.problems);
-    final status = _readStatus(checker, decoded.tree);
-    if (status == null || checker.problems.isNotEmpty) {
-      return Refused(checker.problems);
-    }
-    return Parsed(status);
+    final tree = checker.decode(json);
+    if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    final status = _readStatus(checker, tree);
+    return status == null ? Refused(checker.problems) : Parsed(status);
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
@@ -268,7 +257,7 @@ final class ServicesStatus {
   List<ConfigProblem> check() {
     final checker = Checker();
     if (isTooLarge(encode())) {
-      checker.problems.add(tooLargeProblem());
+      checker.tooLarge();
     } else {
       _readStatus(checker, toJson());
     }
@@ -455,13 +444,12 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  final start = c.problems.length;
   final tunnels = <TunnelStatus>[];
   for (var i = 0; i < list.length; i++) {
     final tunnel = _readTunnel(c, list[i], '$path[$i]');
     if (tunnel != null) tunnels.add(tunnel);
   }
-  return c.problems.length == start ? tunnels : null;
+  return tunnels;
 }
 
 TunnelStatus? _readTunnel(Checker c, Object? v, String path) {

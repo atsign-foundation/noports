@@ -24,6 +24,28 @@ final class Checker {
   void add(ConfigProblemCode code, String path, String message) =>
       problems.add(ConfigProblem(code, path, message));
 
+  /// Records that the encoded value is over [maxRecordBytes].
+  void tooLarge() => add(
+    ConfigProblemCode.tooLarge,
+    '',
+    'the value is over $maxRecordBytes bytes',
+  );
+
+  /// Decodes JSON [text] to a value; a text that is too large or not JSON
+  /// adds a problem and decodes to null.
+  Object? decode(String text) {
+    if (isTooLarge(text)) {
+      tooLarge();
+      return null;
+    }
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      add(ConfigProblemCode.invalidJson, '', 'the value is not valid JSON');
+      return null;
+    }
+  }
+
   /// Joins a parent path and a field name.
   static String join(String parent, String key) =>
       parent.isEmpty ? key : '$parent.$key';
@@ -151,8 +173,7 @@ final class Checker {
       add(
         ConfigProblemCode.unsupportedSchema,
         path,
-        'schema $n is not one this reader supports; supported: '
-        '${(supported.toList()..sort()).join(', ')}',
+        'schema $n is not one this reader supports',
       );
       return null;
     }
@@ -230,15 +251,15 @@ final class Checker {
   E? enumValue<E extends Enum>(Object? v, String path, List<E> values) {
     final s = string(v, path);
     if (s == null) return null;
-    for (final value in values) {
-      if (value.name == s) return value;
+    final value = values.asNameMap()[s];
+    if (value == null) {
+      add(
+        ConfigProblemCode.unknownValue,
+        path,
+        '${_label(path)} must be one of ${values.map((e) => e.name).join(', ')}',
+      );
     }
-    add(
-      ConfigProblemCode.unknownValue,
-      path,
-      '${_label(path)} must be one of ${values.map((e) => e.name).join(', ')}',
-    );
-    return null;
+    return value;
   }
 }
 
@@ -270,7 +291,7 @@ bool isValidHost(String s) {
       return false;
     }
   }
-  if (s.isEmpty || s.length > 253) return false;
+  if (s.length > 253) return false;
   return s.split('.').every(_dnsLabel.hasMatch);
 }
 
@@ -286,29 +307,3 @@ DateTime? parseTimestamp(String s) {
 /// Whether [text] takes more than [maxRecordBytes] bytes as UTF-8.
 bool isTooLarge(String text) =>
     text.length > maxRecordBytes || utf8.encode(text).length > maxRecordBytes;
-
-/// The problem reported for a value over [maxRecordBytes].
-ConfigProblem tooLargeProblem() => const ConfigProblem(
-  ConfigProblemCode.tooLarge,
-  '',
-  'the value is over $maxRecordBytes bytes',
-);
-
-/// Decodes [text] to a JSON value, or adds a problem to [checker] and returns
-/// null; the decoded value itself may be null.
-({bool ok, Object? tree}) decodeJson(String text, Checker checker) {
-  if (isTooLarge(text)) {
-    checker.problems.add(tooLargeProblem());
-    return (ok: false, tree: null);
-  }
-  try {
-    return (ok: true, tree: jsonDecode(text));
-  } on FormatException {
-    checker.add(
-      ConfigProblemCode.invalidJson,
-      '',
-      'the value is not valid JSON',
-    );
-    return (ok: false, tree: null);
-  }
-}

@@ -8,7 +8,6 @@ environment:
 
 dependencies:
   at_commons: ^5.21.0
-  meta: ^1.9.1
 
 dev_dependencies:
   lints: ^4.0.0
