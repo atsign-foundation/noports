@@ -175,10 +175,28 @@ void main() {
             '{"schema":1,"version":99999999999999999999999,"sshnpd":true,"tunnels":[]}',
           ),
           'version',
-          ConfigProblemCode.notAnInteger,
+          ConfigProblemCode.outOfRange,
         );
       },
     );
+    for (final big in ['1e999', '-1e999', '99999999999999999999999']) {
+      test('when it is $big, then it is refused as too large', () {
+        final r = ServicesConfig.parse(
+          '{"schema":1,"version":$big,"sshnpd":true,"tunnels":[]}',
+        );
+        expectRefused(r, 'version', ConfigProblemCode.outOfRange);
+        expect(r.problems.single.message, contains('too large'));
+      });
+    }
+    test('when it is 1e2, then it is refused as not an integer', () {
+      expectRefused(
+        ServicesConfig.parse(
+          '{"schema":1,"version":1e2,"sshnpd":true,"tunnels":[]}',
+        ),
+        'version',
+        ConfigProblemCode.notAnInteger,
+      );
+    });
     test('when it is missing, then it is refused', () {
       expectRefused(
         parseRoot(remove: ['version']),
@@ -416,6 +434,9 @@ void main() {
       'localhost',
       'example.com',
       'a-b.example.com',
+      'a_b.example.com',
+      'my_db',
+      'db_1-x.internal',
       'Example.COM',
       '10.0.0.1',
       '::1',
@@ -442,7 +463,10 @@ void main() {
       'a' * 64,
       '${'a' * 63}.${'b' * 63}.${'c' * 63}.${'d' * 62}',
       'localhost\n',
-      'a_b.com',
+      '_a.com',
+      'a_.com',
+      'a._b.com',
+      'a_b._c',
       'a b',
       'a;b',
       'a,b',
@@ -646,7 +670,25 @@ void main() {
     test('when its key holds an emoji at the cut, then no half is shown', () {
       final key = '${'k' * 63}😀😀';
       final problem = parseRoot(set: {key: 1}).problems.single;
-      expect(problem.path, '${'k' * 63}😀');
+      expect(problem.path, '"${'k' * 63}😀"');
+    });
+    test('when its key holds a line break, then it is shown JSON-escaped', () {
+      final problem = parseRoot(set: {'a\nb': 1}).problems.single;
+      expect(problem.path, r'"a\nb"');
+      expect(problem.message, startsWith(r'"a\nb" '));
+      expect(problem.path, isNot(contains('\n')));
+    });
+    test('when its key is empty, then it is shown as two quotes', () {
+      final problem = parseRoot(set: {'': 1}).problems.single;
+      expect(problem.path, '""');
+      expect(problem.code, ConfigProblemCode.unknownField);
+    });
+    test('when its key holds a quote or an unpaired surrogate, then it is '
+        'escaped', () {
+      final problem = ServicesConfig.parse(
+        r'{"schema":1,"version":5,"sshnpd":true,"tunnels":[],"a\"b\ud800":1}',
+      ).problems.single;
+      expect(problem.path, r'"a\"b\ud800"');
     });
     test('when a key differs only in case, then it is refused', () {
       expectRefused(
@@ -952,6 +994,16 @@ void main() {
     });
   });
 
+  group('Given a schema of the wrong type and other problems', () {
+    test('when a sibling is also wrong, then both are reported', () {
+      final r = ServicesConfig.parse(
+        '{"schema":"1","version":0,"sshnpd":true,"tunnels":[]}',
+      );
+      expectRefused(r, 'schema', ConfigProblemCode.wrongType);
+      expectRefused(r, 'version', ConfigProblemCode.outOfRange);
+    });
+  });
+
   group('Given a schema that is a string', () {
     test('when the rest is valid, then exactly one problem is reported', () {
       final r = ServicesConfig.parse(
@@ -968,15 +1020,26 @@ void main() {
       expect(p.toString(), startsWith('tunnels[0].remotePort: '));
       expect(p.message, contains('1 to 65535'));
     });
+    ConfigProblem built(ConfigProblemCode code, String path, String message) =>
+        ConfigProblem(code, [path].join(), [message].join());
+
     test(
-      'when two problems match in code, path and message, then they are equal',
+      'when two problems built at run time match in every field, then they are '
+      'equal',
       () {
-        const a = ConfigProblem(ConfigProblemCode.outOfRange, 'p', 'm');
-        const b = ConfigProblem(ConfigProblemCode.outOfRange, 'p', 'm');
+        final a = built(ConfigProblemCode.outOfRange, 'p', 'm');
+        final b = built(ConfigProblemCode.outOfRange, 'p', 'm');
+        expect(identical(a, b), isFalse);
         expect(a, b);
         expect(a.hashCode, b.hashCode);
       },
     );
+    test('when one field differs, then the problems are not equal', () {
+      final base = built(ConfigProblemCode.outOfRange, 'p', 'm');
+      expect(built(ConfigProblemCode.wrongType, 'p', 'm'), isNot(base));
+      expect(built(ConfigProblemCode.outOfRange, 'q', 'm'), isNot(base));
+      expect(built(ConfigProblemCode.outOfRange, 'p', 'n'), isNot(base));
+    });
   });
 }
 
