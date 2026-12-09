@@ -52,6 +52,21 @@ contents:
   - src: ./bundles/shell/systemd.nfpm/sshnpd.service.d/override.conf
     dst: /etc/systemd/system/sshnpd.service.d/override.conf
     type: config
+  - src: ./bundles/shell/systemd.nfpm/npt@.service
+    dst: /lib/systemd/system/npt@.service
+  - src: ./bundles/shell/systemd.nfpm/npt@.service.d/override.conf
+    dst: /etc/systemd/system/npt@.service.d/override.conf
+    type: config
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.service
+    dst: /lib/systemd/system/atsc-apply.service
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.service.d/override.conf
+    dst: /etc/systemd/system/atsc-apply.service.d/override.conf
+    type: config
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.timer
+    dst: /lib/systemd/system/atsc-apply.timer
+  - src: ./bundles/shell/systemd.nfpm/50-noports-services.rules
+    dst: /etc/polkit-1/rules.d/50-noports-services.rules
+    type: config
   - src: ./LICENSE
     dst: /usr/share/doc/noports/copyright
   - src: ./sshnp/atsc.1.gz

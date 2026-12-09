@@ -1,0 +1,12 @@
+// Lets the user sshnpd runs as start, stop and restart sshnpd.service and
+// the npt@<name>.service tunnel units, for atsc services apply, and nothing
+// else. NOTE "NOPORTS_USER" must be the User= of sshnpd.service, by name.
+polkit.addRule(function(action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units") return;
+  if (subject.user !== "NOPORTS_USER") return;
+  var unit = action.lookup("unit");
+  var verb = action.lookup("verb");
+  var okUnit = unit === "sshnpd.service" || /^npt@[a-z0-9_][a-z0-9_-]{1,35}\.service$/.test(unit);
+  var okVerb = verb === "start" || verb === "stop" || verb === "restart";
+  if (okUnit && okVerb) return polkit.Result.YES;
+});
