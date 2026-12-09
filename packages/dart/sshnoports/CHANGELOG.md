@@ -5,8 +5,9 @@
 ## v6.1.0
 
 * feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
-  and the tunnels the endpoint's configuration on its atServer lists, and
-  `atsc services status` shows what each is doing
+  and the tunnels the endpoint's configuration on its atServer lists, every
+  5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
+  shows what each was doing at the last run
 
 ## v6.0.0
 

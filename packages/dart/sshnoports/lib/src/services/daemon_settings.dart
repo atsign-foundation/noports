@@ -27,6 +27,13 @@ final class DaemonSettings {
   /// The atDirectory address.
   final String rootServer;
 
+  /// Whether the daemon may send with legacy encryption.
+  final bool allowLegacyEncryption;
+
+  /// The KEMs the daemon mints and seals to, preferred first, as at_client
+  /// names them.
+  final List<String> kems;
+
   /// Creates settings.
   const DaemonSettings({
     required this.atsign,
@@ -34,7 +41,15 @@ final class DaemonSettings {
     required this.keysFile,
     required this.passPhrase,
     required this.rootServer,
+    required this.allowLegacyEncryption,
+    required this.kems,
   });
+
+  /// The post-quantum options the daemon runs with.
+  PostQuantumOptions get postQuantum => PostQuantumOptions(
+        allowLegacyEncryption: allowLegacyEncryption,
+        kems: kems,
+      );
 }
 
 /// The daemon's settings file could not be read, or lacks what is needed.
@@ -83,6 +98,12 @@ DaemonSettings readDaemonSettings(String path) {
     throw SettingsException('$path: $invalidDeviceNameMsg');
   }
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
+  final List<String> kems;
+  try {
+    kems = PostQuantumOptions.parseKems(c.value(SshnpdOption.kems));
+  } on ArgumentError catch (e) {
+    throw SettingsException('$path: ${e.message}');
+  }
   return DaemonSettings(
     atsign: atsign,
     device: device,
@@ -90,5 +111,7 @@ DaemonSettings readDaemonSettings(String path) {
         getDefaultAtKeysFilePath(getHomeDirectory(throwIfNull: true)!, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
     rootServer: c.value(SshnpdOption.rootServer),
+    allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
+    kems: kems,
   );
 }

@@ -70,6 +70,10 @@ contents:
     dst: /usr/lib/noports/set-services-user.sh
     file_info:
       mode: 0755
+  - dst: /var/lib/noports/services
+    type: dir
+    file_info:
+      mode: 0755
   - src: ./LICENSE
     dst: /usr/share/doc/noports/copyright
   - src: ./sshnp/atsc.1.gz

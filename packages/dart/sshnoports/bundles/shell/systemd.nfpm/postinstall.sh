@@ -18,6 +18,9 @@ if [ -d /run/systemd/system ]; then
     
     # Start the service now
     systemctl start sshnpd.service
+
+    # Running tunnels move to the new binary
+    systemctl try-restart 'npt@*.service' || true
 else
     echo "Systemd not detected or not running. Skipping service activation."
 fi

@@ -14,8 +14,7 @@ final class SavedConfig {
   const SavedConfig(this.config, this.from);
 
   /// The text saved in the state directory.
-  String encode() => '{"from":${jsonEncode(from.name)},'
-      '"config":${config.encode()}}';
+  String encode() => jsonEncode({'from': from.name, 'config': config.toJson()});
 
   /// Reads [text] as [encode] wrote it; null when it is not such text or
   /// its configuration has problems.

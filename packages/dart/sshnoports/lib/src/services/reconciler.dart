@@ -31,6 +31,12 @@ final class ApplyResult {
 
 enum _Action { started, restarted, failed }
 
+/// The most problems the local status keeps; the journal has every one.
+const int maxProblems = 20;
+
+/// The most characters of one problem the local status keeps.
+const int maxProblemLength = 200;
+
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
 /// and reports what they are doing.
 final class Reconciler {
@@ -160,7 +166,15 @@ final class Reconciler {
     }
     await _state.write(
       statusFile,
-      jsonEncode({...status.toJson(), 'problems': _problems}),
+      jsonEncode({
+        ...status.toJson(),
+        'problems': [
+          for (final String p in _problems.take(maxProblems))
+            p.length > maxProblemLength
+                ? p.substring(0, maxProblemLength)
+                : p,
+        ],
+      }),
     );
     return turnedDown;
   }
@@ -189,11 +203,31 @@ final class Reconciler {
       }
     }
 
+    Future<void> stop(String unit, UnitState state) async {
+      if (state.isUp) {
+        try {
+          await _services.stop(unit);
+        } on UnitActionException catch (e) {
+          _warn('$unit is asked off but is still running, because it could'
+              ' not be stopped: $e');
+          actions[unit] = _Action.failed;
+          return;
+        }
+      } else if (state.activeState != 'failed') {
+        return;
+      }
+      try {
+        await _services.resetFailed(unit);
+      } on UnitActionException catch (e) {
+        _warn('$unit: $e');
+      }
+    }
+
     final UnitState daemon = await _show(sshnpdUnit);
     if (config.sshnpd && !daemon.isUp) {
       await act(sshnpdUnit, _services.start, _Action.started);
-    } else if (!config.sshnpd && daemon.isUp) {
-      await act(sshnpdUnit, _services.stop);
+    } else if (!config.sshnpd) {
+      await stop(sshnpdUnit, daemon);
     }
 
     final Map<String, List<String>> wanted = {
@@ -202,21 +236,17 @@ final class Reconciler {
     };
     final Set<String> names = {
       ...await _tunnelsLoaded(),
+      ...await _tunnelsStarted(),
       for (final TunnelConfig t in config.tunnels) t.name,
     };
     for (final String name in names) {
       final String unit = tunnelUnit(name);
       final List<String>? args = wanted[name];
-      final bool up = (await _show(unit)).isUp;
+      final UnitState state = await _show(unit);
+      final bool up = state.isUp;
       if (args == null) {
         await _state.delete(startedFile(name));
-        if (up && await act(unit, _services.stop)) {
-          try {
-            await _services.resetFailed(unit);
-          } on UnitActionException catch (e) {
-            _warn('$unit: $e');
-          }
-        }
+        await stop(unit, state);
         continue;
       }
       final bool same = await _startedWith(name) == jsonEncode(args);
@@ -241,7 +271,7 @@ final class Reconciler {
       final LastExit? lastExit = state.lastExit ?? seen[unit]?.lastExit;
       nextSeen[unit] = {
         'restarts': state.restarts,
-        'lastExit': lastExit?.toJson(),
+        'lastExit': state.lastExit?.toJson(),
       };
       final _Action? action = actions[unit];
       final ServiceState reported;
@@ -299,6 +329,11 @@ final class Reconciler {
     }
   }
 
+  Future<Iterable<String>> _tunnelsStarted() async => [
+        for (final String file in await _state.names())
+          if (_startedName.firstMatch(file) case final m?) m.group(1)!,
+      ];
+
   Future<UnitState> _show(String unit) async {
     try {
       return await _services.show(unit);
@@ -331,6 +366,8 @@ final class Reconciler {
     return {};
   }
 }
+
+final RegExp _startedName = RegExp(r'^npt@(.+)\.args$');
 
 /// A unit's restart count and last exit as the previous run saw them.
 typedef _Seen = ({int restarts, LastExit? lastExit});

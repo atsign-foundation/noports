@@ -28,11 +28,10 @@ Future<AtClient> Function(CLIBase cliBase) openNptClient = (cliBase) async {
   return cliBase.atClient;
 };
 
-/// The name of a per-session storage directory: the time [now] in
-/// milliseconds and the process id [processId], by default this process's,
-/// so that two npt processes started in the same millisecond never share one.
-String perSessionStorageId({DateTime? now, int? processId}) =>
-    '${(now ?? DateTime.now()).millisecondsSinceEpoch}_${processId ?? pid}';
+/// The name of a per-session storage directory: the time in milliseconds
+/// and this process's id, so that two npt processes started in the same
+/// millisecond never share one.
+String perSessionStorageId() => '${DateTime.now().millisecondsSinceEpoch}_$pid';
 
 /// Runs npt with the command-line arguments [args].
 Future<void> main(List<String> args) async {

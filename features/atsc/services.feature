@@ -142,7 +142,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
     Examples:
       | part            | value                |
-      | name            | mqtt; rm -rf /       |
+      | name            | my tunnel            |
       | Atsign to reach | hub                  |
       | device to reach | a name with spaces   |
       | host to reach   | localhost --srvd @x  |

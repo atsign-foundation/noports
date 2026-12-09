@@ -123,7 +123,7 @@ final class AtServerRecordStore implements RecordStore {
                   storagePath: storagePath,
                   namespace: DefaultArgs.namespace,
                   appName: 'atsc.services',
-                  postQuantum: PostQuantumOptions(),
+                  postQuantum: settings.postQuantum,
                   atServiceFactory: ServiceFactoryWithNoOpSyncService(),
                 ));
 

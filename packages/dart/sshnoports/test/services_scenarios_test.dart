@@ -55,6 +55,8 @@ void main() {
           '--timeout=0',
           '--key-file=/home/np/.atsign/keys/@endpoint_1_key.atKeys',
           '--root-server=root.atsign.org',
+          '--kems=ml-kem-1024,x-wing',
+          '--no-allow-legacy-encryption',
         ],
       );
     });
@@ -315,7 +317,7 @@ void main() {
 
     test('A configuration with a badly formed tunnel is turned down', () async {
       final Map<String, (Map<String, Object?>, String)> examples = {
-        'name': (tunnel('mqtt; rm -rf /'), 'tunnels[0].name'),
+        'name': (tunnel('my tunnel'), 'tunnels[0].name'),
         'Atsign to reach': (tunnel('mqtt', to: 'hub'), 'tunnels[0].to'),
         'device to reach': (
           tunnel('mqtt', device: 'a name with spaces'),
@@ -500,7 +502,7 @@ void main() {
         'sshnpd.service',
       ]);
 
-      for (final String dir in ['systemd.nfpm', 'systemd']) {
+      for (final String dir in ['systemd.nfpm']) {
         String bundle(String name) =>
             File(path.join('bundles', 'shell', dir, name)).readAsStringSync();
         String user(String override) => RegExp(r'^User=(.*)$', multiLine: true)
@@ -532,6 +534,7 @@ void main() {
       endpoint.records.fetch = ConfigText(version4());
       await endpoint.apply();
       endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
         ..restarts = 2
         ..execMainCode = 1
         ..execMainStatus = 3;
@@ -614,6 +617,7 @@ void main() {
         tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
       ));
       endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
         ..restarts = 3
         ..execMainCode = 1
         ..execMainStatus = 1;

@@ -40,6 +40,9 @@ final class ServicesHost {
   /// Runs npt with the given arguments.
   final Future<void> Function(List<String> args) npt;
 
+  /// Whether this process runs as root.
+  final bool Function() root;
+
   /// Creates a host.
   ServicesHost({
     this.settingsPath = defaultDaemonSettingsPath,
@@ -47,6 +50,7 @@ final class ServicesHost {
     this.services = const SystemctlServiceManager(),
     this.records = _atServerRecords,
     this.npt = _npt,
+    this.root = runningAsRoot,
     StringSink? out,
     StringSink? err,
   })  : out = out ?? stdout,
@@ -170,7 +174,8 @@ final class _Apply extends _ServicesCommand {
         return 1;
       }
     }
-    final String? problem = prepareStateDir(host.stateDir);
+    final String? problem =
+        await prepareStateDir(host.stateDir, root: host.root());
     if (problem != null) {
       host.err.writeln(problem);
       return 1;
@@ -190,6 +195,9 @@ final class _Apply extends _ServicesCommand {
       return result.exitCode;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    } catch (e) {
+      host.err.writeln('$name failed: $e');
       return 1;
     } finally {
       await records.close();
@@ -237,7 +245,8 @@ final class _Tunnel extends _ServicesCommand {
   @override
   Future<int> run() async {
     final String tunnel = rest(1).single;
-    final String? problem = prepareStateDir(host.stateDir);
+    final String? problem =
+        await prepareStateDir(host.stateDir, root: host.root());
     if (problem != null) {
       host.err.writeln(problem);
       return 1;
@@ -259,6 +268,9 @@ final class _Tunnel extends _ServicesCommand {
       return 1;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    } catch (e) {
+      host.err.writeln('$name failed: $e');
       return 1;
     }
     await host.npt(args);

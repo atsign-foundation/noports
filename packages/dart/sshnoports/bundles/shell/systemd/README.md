@@ -98,8 +98,8 @@ journalctl -u srvd -f
 `atsc services apply` reads an endpoint's configuration from its own atServer
 and starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit. This managed mode is installed by the deb and rpm
-packages only, for now; the unit files here are not installed by
-`install.sh`.
+packages only, for now, from the unit files in `../systemd.nfpm`; `install.sh`
+does not install them.
 
 Managed mode reads the endpoint's identity (its Atsign, device name and
 keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this

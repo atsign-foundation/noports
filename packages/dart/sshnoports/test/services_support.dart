@@ -15,6 +15,8 @@ const DaemonSettings endpoint1 = DaemonSettings(
   keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
 );
 
 /// One systemd unit as the fake holds it.
@@ -164,6 +166,9 @@ class FakeStateDir implements StateDir {
 
   @override
   Future<void> delete(String name) async => files.remove(name);
+
+  @override
+  Future<List<String>> names() async => files.keys.toList();
 
   @override
   Future<bool> tryLock() async {

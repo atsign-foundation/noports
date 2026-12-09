@@ -18,5 +18,9 @@ List<String> nptArgs(TunnelConfig tunnel, DaemonSettings settings) => [
       '--timeout=0',
       '--key-file=${settings.keysFile}',
       '--root-server=${settings.rootServer}',
+      '--kems=${settings.kems.join(',')}',
+      settings.allowLegacyEncryption
+          ? '--allow-legacy-encryption'
+          : '--no-allow-legacy-encryption',
       if (settings.passPhrase != null) '--passPhrase=${settings.passPhrase}',
     ];

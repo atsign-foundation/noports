@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
-import 'package:posix/posix.dart' as posix;
 
 /// The directory `atsc services` keeps its state in on Linux.
 const String defaultStateDir = '/var/lib/noports/services';
@@ -37,6 +36,9 @@ abstract interface class StateDir {
   /// Removes the file [name], if it exists.
   Future<void> delete(String name);
 
+  /// The names of the files the directory holds.
+  Future<List<String>> names();
+
   /// Takes the run lock if no other run holds it; answers whether it did.
   Future<bool> tryLock();
 
@@ -67,7 +69,7 @@ final class FileStateDir implements StateDir {
   Future<void> write(String name, String text) async {
     final File temp = _file('.$name.$pid.tmp');
     await temp.create();
-    posix.chmod(temp.path, name == statusFile ? '644' : '600');
+    await _chmod(temp.path, name == statusFile ? '644' : '600');
     await temp.writeAsString(text, flush: true);
     await temp.rename(_file(name).path);
   }
@@ -79,10 +81,16 @@ final class FileStateDir implements StateDir {
   }
 
   @override
+  Future<List<String>> names() async => [
+        for (final FileSystemEntity e in Directory(directory).listSync())
+          if (e is File) path.basename(e.path),
+      ];
+
+  @override
   Future<bool> tryLock() async {
     final File file = _file(lockFile);
     final RandomAccessFile handle = await file.open(mode: FileMode.append);
-    posix.chmod(file.path, '600');
+    await _chmod(file.path, '600');
     try {
       await handle.lock(FileLock.exclusive);
     } on FileSystemException {
@@ -102,37 +110,56 @@ final class FileStateDir implements StateDir {
   }
 }
 
-/// Makes the state directory [directory] ready for a run by the current
-/// user, and answers why the run must not go on, or null. It creates the
-/// directory with mode 0755, and its [storageDir] with mode 0700, when they
-/// do not exist.
-///
-/// It refuses when the current user cannot write the directory, and when
-/// root would write into another user's directory.
-String? prepareStateDir(String directory) {
-  try {
-    final String? created = _create(directory, '755');
-    if (created != null) return created;
-    final int owner = posix.stat(directory).uid;
-    final int me = posix.geteuid();
-    final bool writable = posix.access(directory, posix.W_OK) == 0;
-    if (me != owner && (me == 0 || !writable)) {
-      final String name = posix.getUserNameByUID(owner);
-      return '$directory belongs to $name: run this as $name, with'
-          ' sudo -u $name atsc services apply';
-    }
-    if (!writable) return '$directory is not writable by this user';
-    return _create(path.join(directory, storageDir), '700');
-  } on Exception catch (e) {
-    return '$directory could not be used: $e';
+/// Gives [file] the octal [mode]; throws [FileSystemException] when it
+/// cannot.
+Future<void> _chmod(String file, String mode) async {
+  final ProcessResult result = await Process.run('chmod', [mode, file]);
+  if (result.exitCode != 0) {
+    throw FileSystemException('chmod $mode: ${result.stderr}'.trim(), file);
   }
 }
 
-String? _create(String directory, String mode) {
-  if (Directory(directory).existsSync()) return null;
-  Directory(directory).createSync(recursive: true);
-  posix.chmod(directory, mode);
-  return FileStat.statSync(directory).mode & 0x1ff == int.parse(mode, radix: 8)
-      ? null
-      : 'created $directory, but could not give it mode $mode';
+/// Whether this process runs as root; false when `id` cannot say.
+bool runningAsRoot() {
+  try {
+    return '${Process.runSync('id', ['-u']).stdout}'.trim() == '0';
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Makes the state directory [directory] ready for a run, and answers why
+/// the run must not go on, or null. It creates the directory's
+/// [storageDir], with mode 0700, when it does not exist.
+///
+/// It refuses when [root] is true, when the directory does not exist, and
+/// when this user cannot write it.
+Future<String?> prepareStateDir(String directory, {required bool root}) async {
+  if (root) {
+    return 'atsc services does not run as root: run it as the user sshnpd'
+        ' runs as, with sudo -u <that user> atsc services apply';
+  }
+  try {
+    if (!Directory(directory).existsSync()) {
+      return '$directory does not exist: install the noports package, or'
+          ' run /usr/lib/noports/set-services-user.sh <user> as root';
+    }
+    final File probe = File(path.join(directory, '.probe.$pid.tmp'));
+    try {
+      probe.createSync();
+      probe.deleteSync();
+    } on FileSystemException {
+      return '$directory is not writable by this user: run atsc services'
+          ' as the user sshnpd runs as, the one set-services-user.sh named';
+    }
+    final Directory storage = Directory(path.join(directory, storageDir));
+    if (!storage.existsSync()) {
+      storage.createSync();
+      await _chmod(storage.path, '700');
+    }
+    return null;
+  } catch (e) {
+    // NOTE an Error too, so that no failure here ends in a stack trace.
+    return '$directory could not be used: $e';
+  }
 }

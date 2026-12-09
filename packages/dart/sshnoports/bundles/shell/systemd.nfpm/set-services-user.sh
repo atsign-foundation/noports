@@ -1,7 +1,8 @@
 #!/bin/sh
-# Makes <user> the user the npt@ tunnels and atsc-apply run as, and the user
-# the polkit rule lets start, stop and restart sshnpd and the tunnels. Give
-# it the user sshnpd runs as. Run as root.
+# Makes <user> the user the npt@ tunnels and atsc-apply run as, the user the
+# polkit rule lets start, stop, restart and reset-failed sshnpd and the
+# tunnels, and the owner of the state directory /var/lib/noports/services.
+# Give it the user sshnpd runs as. Run as root.
 set -e
 
 if [ $# -ne 1 ] || [ -z "$1" ]; then
@@ -25,3 +26,8 @@ mkdir -p "$(dirname "$rules")"
 sed "s/\"NOPORTS_USER\"/\"$name\"/" "$(dirname "$0")/50-noports-services.rules" >"$rules.tmp"
 chmod 644 "$rules.tmp"
 mv "$rules.tmp" "$rules"
+
+state="$root/var/lib/noports/services"
+mkdir -p "$state"
+chown "$name" "$state"
+chmod 755 "$state"

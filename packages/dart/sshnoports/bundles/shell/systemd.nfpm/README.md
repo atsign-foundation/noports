@@ -66,8 +66,8 @@ journalctl -u srvd -f
 
 `atsc services apply` reads this endpoint's configuration from its own
 atServer and starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then writes a status. This managed mode is installed by
-the deb and rpm packages only, for now.
+`npt@<name>` unit, then writes a status. This managed mode comes with
+NoPorts v6.1.0 and is installed by the deb and rpm packages only, for now.
 
 It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and
@@ -83,15 +83,18 @@ share an Atsign could write one another's configuration.
   `/etc/systemd/system/npt@.service.d` and
   `/etc/systemd/system/atsc-apply.service.d`. It also writes
   `/etc/polkit-1/rules.d/50-noports-services.rules`, which lets that user
-  start, stop and restart `sshnpd.service` and the `npt@` units, and nothing
-  else. The install runs it with the `User=` of `sshnpd.service`; run it
-  again if you change that user.
+  start, stop, restart and reset-failed `sshnpd.service` and the `npt@`
+  units, and nothing else, and gives that user the state directory. The
+  install runs it with the `User=` of `sshnpd.service`; run it again if you
+  change that user.
 - The rule needs polkit 0.106 or later, which the package recommends. On an
   endpoint without it, every service is reported `failing`, and the log says
   "not permitted to manage units".
-- The state is kept in `/var/lib/noports/services`. Anyone on the endpoint
-  can read the last status; the rest, such as the last configuration
-  applied and the Atsign's local files, only that user can read.
+- The state is kept in `/var/lib/noports/services`, which the package
+  installs. Anyone on the endpoint can read the last status; the rest, such
+  as the last configuration applied and the Atsign's local files, only that
+  user can read. `atsc services apply` and `tunnel` refuse to run as root,
+  and stop when the directory is missing or that user cannot write it.
 
 ### Usage
 
@@ -129,9 +132,40 @@ after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again.
 
 The tunnels are started only by `atsc services apply`; do not enable the
-`npt@` units. A drop-in added to an `npt@` unit by hand is not undone. To
-view a tunnel's logs:
+`npt@` units. A tunnel that cannot be set up, or whose session ends, exits,
+and systemd starts it again 3 seconds later. To view a tunnel's logs, and
+those of the runs of `atsc services apply`:
 
 ```sh
 journalctl -u npt@<name> -f
+journalctl -u atsc-apply
 ```
+
+### What it does not do
+
+- A tunnel stopped or started by hand, or a state file edited by hand, is
+  put back at the next run. A drop-in added to an `npt@` unit by hand, with
+  `systemctl edit` for example, is not undone.
+- Nothing runs by itself until the timer is enabled: the install does not
+  enable it, the operator does, with the command above.
+- Deleting the configuration record from the atServer stops nothing: the
+  last configuration applied stays in force.
+- A configuration applied with `--file` is replaced at the next run when the
+  endpoint's atServer holds a configuration.
+- The status record on the atServer has no field for why a run could not do
+  something, such as a configuration record that could not be read or a
+  unit that could not be stopped. The reason is in the local status, which
+  `atsc services status` prints, and in the journal. A service asked off
+  that could not be stopped is reported `failing`.
+- `last exit` is how a unit last stopped as a run saw it. systemd forgets
+  it once the unit is running again, so a run sees it only while the unit
+  waits to restart, and it is shown for one more run after that.
+- `atsc services apply` exits 0 whenever it ran, whatever state the
+  services are in, a configuration on the atServer turned down included. It
+  exits 1 only when it could not run, or when a configuration given with
+  `--file` was turned down.
+- Removing the package leaves the polkit rule in
+  `/etc/polkit-1/rules.d/50-noports-services.rules` and the state directory,
+  which holds the Atsign's local files and each tunnel's arguments,
+  including the keys passphrase when `sshnpd.yaml` sets one. Delete both by
+  hand when they are no longer wanted.
