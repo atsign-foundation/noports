@@ -288,11 +288,25 @@ class Endpoint {
   Map<String, Object?> get status =>
       jsonDecode(state.files[statusFile]!) as Map<String, Object?>;
 
+  /// The version and source of the configuration the last run saved as
+  /// running, or null when none was.
+  Map<String, Object?>? get inForce => switch (status['running']) {
+        final Map<String, Object?> running => {
+            'version': running['version'],
+            'from': running['from'],
+          },
+        _ => null,
+      };
+
+  /// The status the last run saved, for the daemon.
+  Map<String, Object?> get daemonStatus =>
+      (status['running'] as Map)['sshnpd'] as Map<String, Object?>;
+
   /// The status the last run saved, for tunnel [name].
   Map<String, Object?> tunnelStatus(String name) =>
-      (status['tunnels'] as List).cast<Map<String, Object?>>().singleWhere(
-            (t) => t['name'] == name,
-          );
+      ((status['running'] as Map)['tunnels'] as List)
+          .cast<Map<String, Object?>>()
+          .singleWhere((t) => t['name'] == name);
 
   /// The saved configuration in force, as JSON.
   Map<String, Object?> get applied =>

@@ -966,7 +966,7 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.status['running'], {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
       expect(endpoint.applied['from'], 'atserver');
     });
 
@@ -1014,7 +1014,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, isEmpty);
-      expect((endpoint.status['sshnpd'] as Map)['state'], 'off');
+      expect(endpoint.daemonStatus['state'], 'off');
     });
 
     test('a stop that fails is reported failing, never off', () async {
@@ -1030,7 +1030,7 @@ void main() {
 
       await endpoint.apply();
 
-      expect((endpoint.status['sshnpd'] as Map)['state'], 'failing');
+      expect(endpoint.daemonStatus['state'], 'failing');
       expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
     });
 
@@ -1152,7 +1152,7 @@ void main() {
       expect(result.exitCode, 0);
       expect(result.error, isNull);
       expect((endpoint.status['turnedDown'] as Map)['version'], 5);
-      expect((endpoint.status['running'] as Map)['version'], 4);
+      expect(endpoint.inForce!['version'], 4);
     });
 
     test('a refused reset-failed changes no status', () async {
@@ -1209,7 +1209,7 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.status['running'], {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
       expect(endpoint.records.written, hasLength(written + 1));
       expect(
         describeServices(
@@ -1342,6 +1342,7 @@ void main() {
 
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3, from a file on the endpoint',
+        'Reads configuration schemas: 1',
         'sshnpd       state starting  restarts 0  last exit none',
         'tunnel mqtt  state starting  restarts 0  last exit none',
         '',

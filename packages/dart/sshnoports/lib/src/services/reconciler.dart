@@ -37,6 +37,8 @@ const int maxProblems = 20;
 /// The most characters of one problem the local status keeps.
 const int maxProblemLength = 200;
 
+final List<int> _readsSchemas = supportedSchemas.toList()..sort();
+
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
 /// and reports what they are doing.
 final class Reconciler {
@@ -151,7 +153,11 @@ final class Reconciler {
     }
 
     final ServicesStatus status = inForce == null
-        ? ServicesStatus(at: _clock.now(), turnedDown: turnedDown)
+        ? ServicesStatus(
+            at: _clock.now(),
+            readsSchemas: _readsSchemas,
+            turnedDown: turnedDown,
+          )
         : await _converge(settings, inForce, turnedDown);
 
     if (fetch is! AtServerUnreachable) {
@@ -304,14 +310,18 @@ final class Reconciler {
 
     return ServicesStatus(
       at: _clock.now(),
-      running: RunningConfig(version: config.version, from: inForce.from),
-      turnedDown: turnedDown,
-      sshnpd: ServiceStatus(
-        state: daemonState,
-        restarts: daemonRestarts,
-        lastExit: daemonExit,
+      readsSchemas: _readsSchemas,
+      running: RunningConfig(
+        version: config.version,
+        from: inForce.from,
+        sshnpd: ServiceStatus(
+          state: daemonState,
+          restarts: daemonRestarts,
+          lastExit: daemonExit,
+        ),
+        tunnels: tunnels,
       ),
-      tunnels: tunnels,
+      turnedDown: turnedDown,
     );
   }
 

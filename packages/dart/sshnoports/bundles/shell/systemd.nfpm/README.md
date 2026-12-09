@@ -122,8 +122,9 @@ To apply a configuration from a file, for a demo, run it as that user:
 sudo -u <user> atsc services apply --file tunnels.json
 ```
 
-To see the configuration in force and what each service was doing at the
-last run, with no network, as any user:
+To see the configuration in force, the configuration schemas this version
+reads, and what each service was doing at the last run, with no network, as
+any user:
 
 ```sh
 atsc services status

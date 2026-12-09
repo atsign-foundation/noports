@@ -125,7 +125,7 @@ void main() {
 
       expect(endpoint.services.actions, ['stop sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
-      expect((endpoint.status['sshnpd'] as Map)['state'], 'off');
+      expect(endpoint.daemonStatus['state'], 'off');
     });
 
     test('Nothing is restarted when nothing has changed', () async {
@@ -208,7 +208,7 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.status['running'], {'version': 5, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
       expect((endpoint.applied['config'] as Map)['version'], 5);
       expect(endpoint.services.actions, ['start npt@database.service']);
     });
@@ -221,10 +221,13 @@ void main() {
       expect(result.exitCode, 0);
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.status['running'], isNull);
-      expect(endpoint.status['sshnpd'], isNull);
-      expect(endpoint.status['tunnels'], isEmpty);
-      expect(jsonDecode(endpoint.records.written.single),
-          containsPair('running', null));
+      expect(jsonDecode(endpoint.records.written.single), {
+        'schema': 1,
+        'at': '2026-12-09T12:00:00.000Z',
+        'readsSchemas': [1],
+        'running': null,
+        'turnedDown': null,
+      });
     });
 
     test(
@@ -240,7 +243,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.status['running'], {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
       expect(endpoint.records.written, hasLength(written));
     });
 
@@ -261,7 +264,7 @@ void main() {
         'start sshnpd.service',
         'start npt@mqtt.service',
       ]);
-      expect(endpoint.status['running'], {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
     });
 
     test(
@@ -277,18 +280,18 @@ void main() {
       );
 
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
-      expect(endpoint.status['running'], {'version': 3, 'from': 'file'});
+      expect(endpoint.inForce, {'version': 3, 'from': 'file'});
 
       endpoint.events.clear();
       await endpoint.apply();
 
       expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.status['running'], {'version': 3, 'from': 'file'});
+      expect(endpoint.inForce, {'version': 3, 'from': 'file'});
 
       endpoint.records.fetch = ConfigText(configText(version: 6));
       await endpoint.apply();
 
-      expect(endpoint.status['running'], {'version': 6, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 6, 'from': 'atserver'});
       expect(endpoint.services.actions, ['stop npt@mqtt.service']);
     });
   });
@@ -309,7 +312,7 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.state.files[appliedFile], applied);
-      expect(endpoint.status['running'], {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
       final Map turnedDown = endpoint.status['turnedDown'] as Map;
       expect(turnedDown['version'], 5);
       expect(turnedDown['reason'], contains('priority'));
@@ -545,17 +548,21 @@ void main() {
       expect(jsonDecode(endpoint.records.written.last), {
         'schema': 1,
         'at': '2026-12-09T12:05:00.000Z',
-        'running': {'version': 4, 'from': 'atserver'},
+        'readsSchemas': [1],
+        'running': {
+          'version': 4,
+          'from': 'atserver',
+          'sshnpd': {'state': 'running', 'restarts': 0, 'lastExit': null},
+          'tunnels': [
+            {
+              'name': 'mqtt',
+              'state': 'failing',
+              'restarts': 2,
+              'lastExit': {'how': 'exited', 'status': 3},
+            },
+          ],
+        },
         'turnedDown': null,
-        'sshnpd': {'state': 'running', 'restarts': 0, 'lastExit': null},
-        'tunnels': [
-          {
-            'name': 'mqtt',
-            'state': 'failing',
-            'restarts': 2,
-            'lastExit': {'how': 'exited', 'status': 3},
-          },
-        ],
       });
     });
 
@@ -631,6 +638,7 @@ void main() {
       expect(shown.split('\n'), [
         "Configuration: version 5, from the endpoint's atServer",
         'Last run: 2026-12-09T12:00:00.000Z',
+        'Reads configuration schemas: 1',
         'sshnpd           asked on   state running  restarts 0'
             '  last exit none',
         'tunnel mqtt      asked on   state failing  restarts 3'

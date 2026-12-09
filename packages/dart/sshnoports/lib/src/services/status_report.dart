@@ -20,9 +20,12 @@ String describeServices({String? appliedText, String? statusText}) {
   };
   final StringBuffer out = StringBuffer();
 
-  final RunningConfig? running = saved == null
-      ? status?.running
-      : RunningConfig(version: saved.config.version, from: saved.from);
+  final RunningConfig? inForce = status?.running;
+  final ({int version, ConfigSource from})? running = saved != null
+      ? (version: saved.config.version, from: saved.from)
+      : inForce == null
+          ? null
+          : (version: inForce.version, from: inForce.from);
   if (running == null) {
     out.writeln('Configuration: none yet');
   } else {
@@ -39,6 +42,7 @@ String describeServices({String? appliedText, String? statusText}) {
     return out.toString();
   }
   out.writeln('Last run: ${status.at.toIso8601String()}');
+  out.writeln('Reads configuration schemas: ${status.readsSchemas.join(', ')}');
   for (final Object? problem in _problems(statusText!)) {
     out.writeln('Problem: $problem');
   }
@@ -48,20 +52,22 @@ String describeServices({String? appliedText, String? statusText}) {
     out.writeln('Turned down${version == null ? '' : ' version $version'}:'
         ' ${turnedDown.reason}');
   }
+  final List<TunnelStatus> reported = inForce?.tunnels ?? const [];
   final Map<String, TunnelStatus> tunnels = {
-    for (final TunnelStatus t in status.tunnels) t.name: t,
+    for (final TunnelStatus t in reported) t.name: t,
   };
+  final ServiceStatus? daemon = inForce?.sshnpd;
   final List<(String, bool?, ServiceState?, int?, LastExit?)> rows = [
-    if (saved != null || status.sshnpd != null)
+    if (saved != null || daemon != null)
       (
         'sshnpd',
         saved?.config.sshnpd,
-        status.sshnpd?.state,
-        status.sshnpd?.restarts,
-        status.sshnpd?.lastExit,
+        daemon?.state,
+        daemon?.restarts,
+        daemon?.lastExit,
       ),
     for (final (String name, bool? on) in saved == null
-        ? [for (final TunnelStatus t in status.tunnels) (t.name, null)]
+        ? [for (final TunnelStatus t in reported) (t.name, null)]
         : [for (final TunnelConfig t in saved.config.tunnels) (t.name, t.on)])
       (
         'tunnel $name',
