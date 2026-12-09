@@ -8,4 +8,3 @@ Type=simple
 ExecStart=/usr/local/bin/atsc services tunnel %i
 Restart=always
 RestartSec=3
-KillMode=control-group

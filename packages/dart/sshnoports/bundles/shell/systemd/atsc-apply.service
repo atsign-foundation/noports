@@ -6,6 +6,8 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 StateDirectory=noports/services
+StateDirectoryMode=0700
+TimeoutStartSec=120
 # The line below reads the configuration from this endpoint's atServer, with
 # the endpoint's settings from /etc/noports/sshnpd.yaml
 ExecStart=/usr/local/bin/atsc services apply
