@@ -18,6 +18,10 @@ const String statusFile = 'status.json';
 /// The file a run locks while it works.
 const String lockFile = 'apply.lock';
 
+/// The subdirectory, private to its owner, where the Atsign's client keeps
+/// its files.
+const String storageDir = 'storage';
+
 /// The file holding the npt arguments the tunnel [name] was started with.
 String startedFile(String name) => 'npt@$name.args';
 
@@ -40,7 +44,8 @@ abstract interface class StateDir {
   Future<void> unlock();
 }
 
-/// A [StateDir] on disk, whose files only their owner can read.
+/// A [StateDir] on disk, whose files only their owner can read, except
+/// [statusFile], which anyone can.
 final class FileStateDir implements StateDir {
   /// The directory.
   final String directory;
@@ -62,7 +67,7 @@ final class FileStateDir implements StateDir {
   Future<void> write(String name, String text) async {
     final File temp = _file('.$name.$pid.tmp');
     await temp.create();
-    posix.chmod(temp.path, '600');
+    posix.chmod(temp.path, name == statusFile ? '644' : '600');
     await temp.writeAsString(text, flush: true);
     await temp.rename(_file(name).path);
   }
@@ -98,31 +103,36 @@ final class FileStateDir implements StateDir {
 }
 
 /// Makes the state directory [directory] ready for a run by the current
-/// user, creating it private to its owner when it does not exist, and
-/// answers why the run must not go on, or null.
+/// user, and answers why the run must not go on, or null. It creates the
+/// directory with mode 0755, and its [storageDir] with mode 0700, when they
+/// do not exist.
 ///
 /// It refuses when the current user cannot write the directory, and when
 /// root would write into another user's directory.
 String? prepareStateDir(String directory) {
   try {
-    if (!Directory(directory).existsSync()) {
-      Directory(directory).createSync(recursive: true);
-      posix.chmod(directory, '700');
-      if (FileStat.statSync(directory).mode & 0x3f != 0) {
-        return 'created $directory, but could not make it private to its'
-            ' owner';
-      }
-    }
+    final String? created = _create(directory, '755');
+    if (created != null) return created;
     final int owner = posix.stat(directory).uid;
     final int me = posix.geteuid();
     final bool writable = posix.access(directory, posix.W_OK) == 0;
-    if (me == owner || (me != 0 && writable)) {
-      return writable ? null : '$directory is not writable by this user';
+    if (me != owner && (me == 0 || !writable)) {
+      final String name = posix.getUserNameByUID(owner);
+      return '$directory belongs to $name: run this as $name, with'
+          ' sudo -u $name atsc services apply';
     }
-    final String name = posix.getUserNameByUID(owner);
-    return '$directory belongs to $name: run this as $name, with'
-        ' sudo -u $name atsc services apply';
+    if (!writable) return '$directory is not writable by this user';
+    return _create(path.join(directory, storageDir), '700');
   } on Exception catch (e) {
     return '$directory could not be used: $e';
   }
+}
+
+String? _create(String directory, String mode) {
+  if (Directory(directory).existsSync()) return null;
+  Directory(directory).createSync(recursive: true);
+  posix.chmod(directory, mode);
+  return FileStat.statSync(directory).mode & 0x1ff == int.parse(mode, radix: 8)
+      ? null
+      : 'created $directory, but could not give it mode $mode';
 }

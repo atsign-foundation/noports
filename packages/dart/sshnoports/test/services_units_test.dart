@@ -172,8 +172,11 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.tunnelStatus('mqtt')['restarts'], 1);
-      expect(jsonDecode(endpoint.state.files[restartsFile]!),
-          {'sshnpd.service': 0, 'npt@mqtt.service': 1});
+      // NOTE restarts.json is pinned raw: a later run reads it back.
+      expect(
+          endpoint.state.files[restartsFile],
+          '{"sshnpd.service":{"restarts":0,"lastExit":null},'
+          '"npt@mqtt.service":{"restarts":1,"lastExit":null}}');
     });
 
     test('a status the atServer does not take leaves the run working',
@@ -343,27 +346,38 @@ void main() {
       expect(await probe(), 'free');
     });
 
-    test('makes the lock file and the state files readable by the owner only',
-        () async {
+    test(
+        'makes the status readable by anyone and the other files by the '
+        'owner only', () async {
       final FileStateDir state = FileStateDir(scratch.path);
       await state.tryLock();
       addTearDown(state.unlock);
       await state.write(statusFile, '{}');
+      await state.write(appliedFile, '{}');
+      await state.write(startedFile('mqtt'), '[]');
 
-      for (final String name in [lockFile, statusFile]) {
+      for (final (String name, int mode) in [
+        (statusFile, 0x1a4),
+        (lockFile, 0x180),
+        (appliedFile, 0x180),
+        (startedFile('mqtt'), 0x180),
+      ]) {
         expect(
           File(path.join(scratch.path, name)).statSync().mode & 0x1ff,
-          0x180,
-          reason: '$name is 0600',
+          mode,
+          reason: name,
         );
       }
     });
 
-    test('a missing state directory is created private to its owner', () {
+    test(
+        'a missing state directory is created readable by anyone, with its '
+        'storage private to its owner', () {
       final String dir = path.join(scratch.path, 'a', 'state');
 
       expect(prepareStateDir(dir), isNull);
-      expect(FileStat.statSync(dir).mode & 0x1ff, 0x1c0);
+      expect(FileStat.statSync(dir).mode & 0x1ff, 0x1ed);
+      expect(FileStat.statSync(path.join(dir, storageDir)).mode & 0x1ff, 0x1c0);
     });
 
     test('a state directory another user owns names the user to run as', () {
@@ -455,6 +469,20 @@ void main() {
       expect(state.activeState, 'activating');
       expect(state.restarts, 7);
       expect(state.lastExit?.toJson(), {'how': 'killed', 'status': 15});
+    });
+
+    test('clearing the failed state of a unit no longer loaded is done',
+        () async {
+      await manager(
+        exitCode: 1,
+        stderr: 'Failed to reset failed state of unit npt@bad.service: Unit'
+            ' npt@bad.service not loaded.',
+      ).resetFailed('npt@bad.service');
+
+      await expectLater(
+        manager(exitCode: 1, stderr: 'Access denied').resetFailed('x.service'),
+        throwsA(isA<UnitActionException>()),
+      );
     });
 
     test('lists the loaded tunnel units, failed ones included', () async {
@@ -753,6 +781,35 @@ void main() {
       expect(endpoint.applied['from'], 'atserver');
     });
 
+    test(
+        'a tunnel restarted by systemd keeps the last exit it showed while '
+        'it waited, and a signal is reported as killed', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
+        ..restarts = 3
+        ..execMainCode = 2
+        ..execMainStatus = 9;
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['lastExit'],
+          {'how': 'killed', 'status': 9});
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'active'
+        ..execMainCode = 0
+        ..execMainStatus = 0;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'), {
+        'name': 'mqtt',
+        'state': 'running',
+        'restarts': 0,
+        'lastExit': {'how': 'killed', 'status': 9},
+      });
+    });
+
     test('the daemon switched off and already stopped is left stopped',
         () async {
       final Endpoint endpoint = Endpoint();
@@ -923,7 +980,7 @@ void main() {
       expect(code, 0, reason: '$err');
       expect(calls, contains(equals(['start', 'npt@mqtt.service'])));
       final String state = path.join(scratch.path, 'state');
-      expect(FileStat.statSync(state).mode & 0x1ff, 0x1c0);
+      expect(FileStat.statSync(state).mode & 0x1ff, 0x1ed);
       expect(
         FileStat.statSync(path.join(state, appliedFile)).mode & 0x1ff,
         0x180,
@@ -937,6 +994,42 @@ void main() {
       expect('$out',
           startsWith('Configuration: version 3, from a file on the endpoint'));
     }, testOn: '!windows');
+
+    test(
+        'status, for a user who can read only the status, shows the status '
+        'alone', () async {
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+      expect(await runServices(['apply', '--file', file], host()), 0);
+      final String state = path.join(scratch.path, 'state');
+      final List<String> hidden = [
+        appliedFile,
+        lockFile,
+        restartsFile,
+        'npt@mqtt.args',
+        storageDir,
+      ];
+      for (final String name in hidden) {
+        Process.runSync('chmod', ['000', path.join(state, name)]);
+      }
+      addTearDown(() {
+        for (final String name in hidden) {
+          Process.runSync('chmod', ['700', path.join(state, name)]);
+        }
+      });
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+
+      expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
+        'Configuration: version 3, from a file on the endpoint',
+        'sshnpd       state starting  restarts 0  last exit none',
+        'tunnel mqtt  state starting  restarts 0  last exit none',
+        '',
+      ]);
+    }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
 
     test('tunnel runs npt with the saved arguments and records them', () async {
       final String file = path.join(scratch.path, 'tunnels.json');
@@ -958,6 +1051,18 @@ void main() {
       expect('$err', contains('lists no tunnel "printer"'));
       expect(nptRuns, hasLength(1));
     }, testOn: '!windows');
+
+    test('tunnel refuses a state directory this user cannot write', () async {
+      final String state = path.join(scratch.path, 'state');
+      Directory(state).createSync();
+      Process.runSync('chmod', ['555', state]);
+      addTearDown(() => Process.runSync('chmod', ['755', state]));
+
+      expect(await runServices(['tunnel', 'mqtt'], host()), 1);
+
+      expect('$err', contains('not writable'));
+      expect(nptRuns, isEmpty);
+    }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
 
     test('--help lists the subcommands and the exit codes', () async {
       expect(await runServices(['--help'], host()), 0);

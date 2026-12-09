@@ -122,10 +122,18 @@ abstract class _ServicesCommand extends Command<int> {
     return rest;
   }
 
+  /// What `status` prints. A user other than the state directory's owner
+  /// can read only the status, so the saved configuration is optional.
   Future<String> describe() async {
     final StateDir state = FileStateDir(host.stateDir);
+    String? applied;
+    try {
+      applied = await state.read(appliedFile);
+    } on FileSystemException {
+      applied = null;
+    }
     return describeServices(
-      appliedText: await state.read(appliedFile),
+      appliedText: applied,
       statusText: await state.read(statusFile),
     );
   }
@@ -168,7 +176,7 @@ final class _Apply extends _ServicesCommand {
       return 1;
     }
     final RecordStore records =
-        host.records(path.join(host.stateDir, 'storage'));
+        host.records(path.join(host.stateDir, storageDir));
     try {
       final ApplyResult result = await Reconciler(
         services: host.services,
@@ -206,8 +214,8 @@ final class _Status extends _ServicesCommand {
       host.out.write(await describe());
       return 0;
     } on FileSystemException catch (e) {
-      host.err.writeln('${host.stateDir} could not be read'
-          ' (${e.osError ?? e}): run this as the user sshnpd runs as');
+      host.err.writeln('${e.path ?? host.stateDir} could not be read'
+          ' (${e.osError ?? e})');
       return 1;
     }
   }
@@ -229,6 +237,11 @@ final class _Tunnel extends _ServicesCommand {
   @override
   Future<int> run() async {
     final String tunnel = rest(1).single;
+    final String? problem = prepareStateDir(host.stateDir);
+    if (problem != null) {
+      host.err.writeln(problem);
+      return 1;
+    }
     final StateDir state = FileStateDir(host.stateDir);
     final List<String> args;
     try {

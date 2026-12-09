@@ -89,8 +89,9 @@ share an Atsign could write one another's configuration.
 - The rule needs polkit 0.106 or later, which the package recommends. On an
   endpoint without it, every service is reported `failing`, and the log says
   "not permitted to manage units".
-- The state, including the last configuration applied, is kept in
-  `/var/lib/noports/services`, readable only by that user.
+- The state is kept in `/var/lib/noports/services`. Anyone on the endpoint
+  can read the last status; the rest, such as the last configuration
+  applied and the Atsign's local files, only that user can read.
 
 ### Usage
 
@@ -114,11 +115,14 @@ sudo -u <user> atsc services apply --file tunnels.json
 ```
 
 To see the configuration in force and what each service was doing at the
-last run, with no network, as that user or root:
+last run, with no network, as any user:
 
 ```sh
-sudo atsc services status
+atsc services status
 ```
+
+Run by a user other than sshnpd's, it shows the status alone, without what
+the configuration asks of each service.
 
 `sshnpd.service` stays enabled, so on a configuration with the daemon off,
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to

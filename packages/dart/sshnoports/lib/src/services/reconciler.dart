@@ -228,16 +228,21 @@ final class Reconciler {
       }
     }
 
-    final Map<String, int> baselines = await _readBaselines();
-    final Map<String, int> nextBaselines = {};
+    final Map<String, _Seen> seen = await _readSeen();
+    final Map<String, Map<String, Object?>> nextSeen = {};
 
     Future<(ServiceState, int, LastExit?)> report(String unit, bool on) async {
       final UnitState state = await _show(unit);
-      final int baseline = baselines[unit] ?? 0;
+      final int baseline = seen[unit]?.restarts ?? 0;
       final int rise = state.restarts >= baseline
           ? state.restarts - baseline
           : state.restarts;
-      nextBaselines[unit] = state.restarts;
+      // NOTE systemd clears the last exit once a restarted process runs.
+      final LastExit? lastExit = state.lastExit ?? seen[unit]?.lastExit;
+      nextSeen[unit] = {
+        'restarts': state.restarts,
+        'lastExit': lastExit?.toJson(),
+      };
       final _Action? action = actions[unit];
       final ServiceState reported;
       if (rise > 0 || action == _Action.failed) {
@@ -249,7 +254,7 @@ final class Reconciler {
       } else {
         reported = ServiceState.running;
       }
-      return (reported, rise, state.lastExit);
+      return (reported, rise, lastExit);
     }
 
     final (daemonState, daemonRestarts, daemonExit) =
@@ -265,7 +270,7 @@ final class Reconciler {
         lastExit: lastExit,
       ));
     }
-    await _state.write(restartsFile, jsonEncode(nextBaselines));
+    await _state.write(restartsFile, jsonEncode(nextSeen));
 
     return ServicesStatus(
       at: _clock.now(),
@@ -308,7 +313,7 @@ final class Reconciler {
     }
   }
 
-  Future<Map<String, int>> _readBaselines() async {
+  Future<Map<String, _Seen>> _readSeen() async {
     final String? text = await _state.read(restartsFile);
     if (text == null) return {};
     try {
@@ -316,12 +321,23 @@ final class Reconciler {
       if (tree is Map<String, Object?>) {
         return {
           for (final MapEntry(:key, :value) in tree.entries)
-            if (value is int) key: value,
+            if (value case {'restarts': final int restarts})
+              key: (restarts: restarts, lastExit: _lastExit(value['lastExit'])),
         };
       }
     } on FormatException {
-      // NOTE an unreadable baseline file counts as none.
+      // NOTE an unreadable restarts file counts as none.
     }
     return {};
   }
 }
+
+/// A unit's restart count and last exit as the previous run saw them.
+typedef _Seen = ({int restarts, LastExit? lastExit});
+
+LastExit? _lastExit(Object? json) => switch (json) {
+      {'how': final String how, 'status': final int status}
+          when ExitHow.values.asNameMap().containsKey(how) =>
+        LastExit(how: ExitHow.values.byName(how), status: status),
+      _ => null,
+    };

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:noports_services/noports_services.dart';
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
@@ -249,9 +250,21 @@ class Endpoint {
         settings: settings,
       );
 
-  /// Runs `atsc services apply` once, with [file] as `--file` gives it.
-  Future<ApplyResult> apply({ConfigFile? file}) =>
-      reconciler().apply(file: file);
+  /// Runs `atsc services apply` once, with [file] as `--file` gives it, and
+  /// throws unless every status it wrote passes the record's own checks.
+  Future<ApplyResult> apply({ConfigFile? file}) async {
+    final ApplyResult result = await reconciler().apply(file: file);
+    for (final String? text in [
+      state.files[statusFile],
+      if (records.written.isNotEmpty) records.written.last,
+    ]) {
+      if (text == null) continue;
+      if (ServicesStatus.parse(text) case Refused(:final problems)) {
+        throw StateError('the status written fails its checks: $problems');
+      }
+    }
+    return result;
+  }
 
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.

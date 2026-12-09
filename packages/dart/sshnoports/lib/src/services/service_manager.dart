@@ -128,7 +128,14 @@ final class SystemctlServiceManager implements ServiceManager {
   Future<void> restart(String unit) => _systemctl(['restart', unit]);
 
   @override
-  Future<void> resetFailed(String unit) => _systemctl(['reset-failed', unit]);
+  Future<void> resetFailed(String unit) async {
+    try {
+      await _systemctl(['reset-failed', unit]);
+    } on UnitActionException catch (e) {
+      // NOTE a unit systemd has already unloaded has no failed state.
+      if (!e.message.contains('not loaded')) rethrow;
+    }
+  }
 
   @override
   Future<UnitState> show(String unit) async {
