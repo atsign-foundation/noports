@@ -65,8 +65,11 @@ contents:
   - src: ./bundles/shell/systemd.nfpm/atsc-apply.timer
     dst: /lib/systemd/system/atsc-apply.timer
   - src: ./bundles/shell/systemd.nfpm/50-noports-services.rules
-    dst: /etc/polkit-1/rules.d/50-noports-services.rules
-    type: config
+    dst: /usr/lib/noports/50-noports-services.rules
+  - src: ./bundles/shell/systemd.nfpm/set-services-user.sh
+    dst: /usr/lib/noports/set-services-user.sh
+    file_info:
+      mode: 0755
   - src: ./LICENSE
     dst: /usr/share/doc/noports/copyright
   - src: ./sshnp/atsc.1.gz
@@ -104,6 +107,11 @@ overrides:
   deb:
     depends:
       - libc6
+    recommends:
+      - polkitd (>= 0.106)
+  rpm:
+    recommends:
+      - polkit >= 0.106
 rpm:
   signature:
     key_file: ./gpg.key

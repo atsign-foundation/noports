@@ -95,39 +95,14 @@ journalctl -u srvd -f
 
 ## atsc services apply and the npt@ tunnels
 
-`atsc services apply` reads this endpoint's configuration from its own
-atServer and starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then writes a status. It takes the endpoint's Atsign,
-device name and keys from `/etc/noports/sshnpd.yaml` (or the file given with
-`--config`), which must name both `/atsign/atsign` and `/device/name`.
+`atsc services apply` reads an endpoint's configuration from its own atServer
+and starts and stops `sshnpd` and the tunnels it lists, each as an
+`npt@<name>` unit. This managed mode is installed by the deb and rpm
+packages only, for now; the unit files here are not installed by
+`install.sh`.
 
-### Installation
-
-- `npt@.service`, `atsc-apply.service` and `atsc-apply.timer` should be
-  placed in `/etc/systemd/system` (as root).
-- Put each `override.conf` in `/etc/systemd/system/npt@.service.d` and
-  `/etc/systemd/system/atsc-apply.service.d`, and set its `User=` to the
-  user sshnpd runs as.
-- Copy `50-noports-services.rules` to `/etc/polkit-1/rules.d` and replace
-  `NOPORTS_USER` with that user's name. It lets that user start, stop and
-  restart `sshnpd.service` and the `npt@` units, and nothing else.
-- Then run `sudo systemctl daemon-reload`.
-
-### Usage
-
-To run `atsc services apply` 30 seconds after boot and every 5 minutes after
-that:
-
-```sh
-sudo systemctl enable --now atsc-apply.timer
-```
-
-To see the configuration in force and what each service is doing, with no
-network:
-
-```sh
-/usr/local/bin/atsc services status
-```
-
-The tunnels are started only by `atsc services apply`; do not enable the
-`npt@` units.
+Managed mode reads the endpoint's identity (its Atsign, device name and
+keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
+folder does not use: it takes them from its `override.conf`. Each endpoint
+must have an Atsign of its own: devices that share an Atsign could write one
+another's configuration.
