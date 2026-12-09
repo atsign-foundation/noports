@@ -186,6 +186,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs and can reach @endpoint_1's atServer
     Then the status on the atServer says when the run happened and which version of the configuration is running
     And for the daemon and for each tunnel it gives the state, how many times it restarted since the last run, and how it last stopped
+    And it lists the configuration schemas this NoPorts build reads
 
   Scenario Outline: Each service is in one of four states
     Given <what happened>
