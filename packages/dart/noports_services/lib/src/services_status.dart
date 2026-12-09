@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'checker.dart';
-import 'equality.dart';
 import 'limits.dart';
 import 'problem.dart';
 
@@ -54,16 +53,6 @@ final class RunningConfig {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'version': version, 'from': from.name};
-
-  @override
-  bool operator ==(Object other) =>
-      other is RunningConfig && other.version == version && other.from == from;
-
-  @override
-  int get hashCode => Object.hash(version, from);
-
-  @override
-  String toString() => 'RunningConfig(${jsonEncode(toJson())})';
 }
 
 /// A configuration the endpoint read and refused.
@@ -87,16 +76,6 @@ final class TurnedDown {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'version': version, 'reason': reason};
-
-  @override
-  bool operator ==(Object other) =>
-      other is TurnedDown && other.version == version && other.reason == reason;
-
-  @override
-  int get hashCode => Object.hash(version, reason);
-
-  @override
-  String toString() => 'TurnedDown(${jsonEncode(toJson())})';
 }
 
 /// How a service last ended.
@@ -112,16 +91,6 @@ final class LastExit {
 
   /// The record as a JSON map.
   Map<String, Object?> toJson() => {'how': how.name, 'status': status};
-
-  @override
-  bool operator ==(Object other) =>
-      other is LastExit && other.how == how && other.status == status;
-
-  @override
-  int get hashCode => Object.hash(how, status);
-
-  @override
-  String toString() => 'LastExit(${jsonEncode(toJson())})';
 }
 
 /// The state of the endpoint's own daemon.
@@ -148,19 +117,6 @@ final class ServiceStatus {
     'restarts': restarts,
     'lastExit': lastExit?.toJson(),
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is ServiceStatus &&
-      other.state == state &&
-      other.restarts == restarts &&
-      other.lastExit == lastExit;
-
-  @override
-  int get hashCode => Object.hash(state, restarts, lastExit);
-
-  @override
-  String toString() => 'ServiceStatus(${jsonEncode(toJson())})';
 }
 
 /// The state of one tunnel.
@@ -192,20 +148,6 @@ final class TunnelStatus {
     'restarts': restarts,
     'lastExit': lastExit?.toJson(),
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is TunnelStatus &&
-      other.name == name &&
-      other.state == state &&
-      other.restarts == restarts &&
-      other.lastExit == lastExit;
-
-  @override
-  int get hashCode => Object.hash(name, state, restarts, lastExit);
-
-  @override
-  String toString() => 'TunnelStatus(${jsonEncode(toJson())})';
 }
 
 /// What an endpoint reports about itself after a run.
@@ -277,29 +219,6 @@ final class ServicesStatus {
     'sshnpd': sshnpd?.toJson(),
     'tunnels': [for (final t in tunnels) t.toJson()],
   };
-
-  @override
-  bool operator ==(Object other) =>
-      other is ServicesStatus &&
-      other.schema == schema &&
-      other.at == at &&
-      other.running == running &&
-      other.turnedDown == turnedDown &&
-      other.sshnpd == sshnpd &&
-      listsEqual(other.tunnels, tunnels);
-
-  @override
-  int get hashCode => Object.hash(
-    schema,
-    at,
-    running,
-    turnedDown,
-    sshnpd,
-    Object.hashAll(tunnels),
-  );
-
-  @override
-  String toString() => 'ServicesStatus(${jsonEncode(toJson())})';
 }
 
 ServicesStatus? _readStatus(Checker c, Object? tree) {

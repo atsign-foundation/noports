@@ -41,20 +41,19 @@ void main() {
       expect(ServicesStatus.parse(wire).parsed.encode(), wire);
     });
 
-    test('when two are parsed from the same text, then they are equal', () {
-      final a = ServicesStatus.parse(wire).parsed;
-      final b = ServicesStatus.parse(wire).parsed;
-      expect(a, b);
-      expect(a.hashCode, b.hashCode);
-    });
-
-    test('when one field differs, then the values are not equal', () {
-      final a = ServicesStatus.parse(wire).parsed;
-      final b = ServicesStatus.parse(
-        wire.replaceAll('"restarts":12', '"restarts":13'),
-      ).parsed;
-      expect(b, isNot(a));
-    });
+    test(
+      'when the text is changed in one field, then the encoding differs',
+      () {
+        final changed = ServicesStatus.parse(
+          wire.replaceAll('"restarts":12', '"restarts":13'),
+        ).parsed;
+        expect(changed.tunnels.single.restarts, 13);
+        expect(
+          changed.encode(),
+          wire.replaceAll('"restarts":12', '"restarts":13'),
+        );
+      },
+    );
 
     test('when check is called, then there are no problems', () {
       expect(ServicesStatus.parse(wire).parsed.check(), isEmpty);
