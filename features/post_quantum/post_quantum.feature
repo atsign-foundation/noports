@@ -8,9 +8,9 @@ Feature: NoPorts programs use post-quantum encryption
   upgraded before its daemons still reaches them, and say so each time they
   do; "--no-allow-legacy-encryption" makes them refuse instead ("strict").
   Every other program sends legacy only when started with the flag. The C
-  and Arduino daemons are not part of this feature, and a v6 client cannot
-  open a session to a released C or Arduino daemon until those daemons
-  accept its ML-DSA-65 signature.
+  and Arduino daemons are not part of this feature: they hold no
+  post-quantum key, and a v6 client's ML-DSA-65 signature is one they cannot
+  verify (features/sshnpd/unverifiable_enrollment_signature.feature).
 
   In these scenarios a "v6" program is one from this release and a "v5"
   program is any earlier Dart release. @c is a client Atsign, @d a device

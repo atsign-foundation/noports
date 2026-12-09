@@ -36,7 +36,7 @@ Feature: Sessions through the production relay and through the branch relay
     one side pqActive   A session in which only one side's keys are pqActive.
                         It is followed up apart from the relays.
     C daemon, pqActive  The C daemon signs relay authentication with RSA-2048
-                        and refuses requests signed with ML-DSA, so scenario 10
+                        and cannot verify requests signed with ML-DSA, so scenario 10
                         has a Dart daemon only.
     Arduino daemon      No container rig exists for it.
 
