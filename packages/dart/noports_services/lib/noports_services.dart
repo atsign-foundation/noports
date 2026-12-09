@@ -5,3 +5,4 @@ library;
 export 'src/limits.dart';
 export 'src/problem.dart';
 export 'src/services_config.dart';
+export 'src/services_status.dart';
