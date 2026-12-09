@@ -157,7 +157,8 @@ struct NoPortsConfig {
   // revoked, superseded, deleted or expires; 0 turns the check off
   uint32_t client_key_check_secs;
   // Refuse session requests not signed with the client's enrollment key, or
-  // whose signature can't be checked
+  // whose signature can't be checked, as a NoPorts v6 client's can't: it is
+  // ML-DSA-65, and this daemon verifies rsa2048 only
   bool     require_enrollment_signature;
 
   // Keys – raw base64-encoded atKeys (loaded from SPIFFS/LittleFS or hardcoded)
