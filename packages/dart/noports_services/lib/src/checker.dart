@@ -100,14 +100,18 @@ final class Checker {
     return null;
   }
 
-  /// Reports every key of [map] not in [known].
+  /// Reports every key of [map] not in [known], each cut to 64 characters
+  /// wherever it is shown.
   void rejectUnknown(Map<String, Object?> map, String path, Set<String> known) {
     for (final key in map.keys) {
       if (!known.contains(key)) {
+        final shown = key.runes.length <= 64
+            ? key
+            : String.fromCharCodes(key.runes.take(64));
         add(
           ConfigProblemCode.unknownField,
-          join(path, key),
-          '$key is not a field this schema defines',
+          join(path, shown),
+          '$shown is not a field this schema defines',
         );
       }
     }

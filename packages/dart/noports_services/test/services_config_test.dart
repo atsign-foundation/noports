@@ -627,6 +627,27 @@ void main() {
         );
       },
     );
+    test('when its key is 200 characters, then it is shown as 64', () {
+      final key = 'k' * 200;
+      final r = parseRoot(set: {key: 1});
+      final problem = r.problems.single;
+      expect(problem.code, ConfigProblemCode.unknownField);
+      expect(problem.path, 'k' * 64);
+      expect(problem.message, startsWith('${'k' * 64} '));
+    });
+    test('when its key is 64 characters, then it is shown whole', () {
+      final key = 'k' * 64;
+      expectRefused(
+        parseRoot(set: {key: 1}),
+        key,
+        ConfigProblemCode.unknownField,
+      );
+    });
+    test('when its key holds an emoji at the cut, then no half is shown', () {
+      final key = '${'k' * 63}😀😀';
+      final problem = parseRoot(set: {key: 1}).problems.single;
+      expect(problem.path, '${'k' * 63}😀');
+    });
     test('when a key differs only in case, then it is refused', () {
       expectRefused(
         parseTunnel(set: {'LocalPort': 1}),

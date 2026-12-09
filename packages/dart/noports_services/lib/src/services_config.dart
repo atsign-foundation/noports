@@ -18,6 +18,12 @@ const Set<String> _tunnelKeys = {
 };
 
 /// One tunnel an endpoint keeps open.
+///
+/// No accepted [name], [device], [remoteHost], [to] or relay starts with `-` or
+/// holds whitespace, a comma or a line break, so each can be passed as one
+/// `--option=value` argument. An Atsign may still hold other punctuation and
+/// non-ASCII characters, so a caller must pass each value as its own argument,
+/// never through a shell or a unit file.
 final class TunnelConfig {
   /// The tunnel's name, unique within the configuration.
   final String name;
@@ -121,7 +127,8 @@ final class ServicesConfig {
 
   /// Reads a configuration from JSON text, or returns every problem found.
   /// It never throws on bad input. The size limit applies to the bytes of
-  /// [json] as given, whitespace included.
+  /// [json] as given, whitespace included. A JSON key given twice takes its
+  /// last value.
   static ParseResult<ServicesConfig> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);

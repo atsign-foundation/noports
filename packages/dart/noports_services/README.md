@@ -11,7 +11,8 @@ network or Atsign client access.
   tunnel.
 
 Both read from JSON text with `parse`, which never throws on bad input and
-returns either the value or a list of `ConfigProblem`s. Each problem has a
+returns `Parsed` holding the value or `Refused` holding a list of
+`ConfigProblem`s; read it by matching on the two. Each problem has a
 stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
 and a message a person can act on. A configuration built from a form checks
 with `check()`, which gives the same answers as parsing the text `encode()`
@@ -21,9 +22,21 @@ on those compact bytes by `check()`, and on the bytes given by `parse`.
 A refused configuration still reports its `version` when one could be read, so
 a status can say which version was turned down.
 
+A JSON key given twice takes its last value; a reader in another language must
+do the same.
+
 A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
 the rest. Each record is at most 16 KiB.
+
+## What the checker promises
+
+No accepted `name`, `device`, `remoteHost`, `to` or relay starts with `-` or
+holds whitespace, a comma or a line break, so each can be passed as one
+`--option=value` argument. An Atsign may still hold other punctuation and
+non-ASCII characters, so a caller must pass each value as its own argument,
+never through a shell or a unit file. An unknown key shown in a problem is cut
+to 64 characters.
 
 ## Configuration
 

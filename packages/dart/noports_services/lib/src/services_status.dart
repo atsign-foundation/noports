@@ -185,7 +185,8 @@ final class ServicesStatus {
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
   /// field, a wrong type, an unknown enum value or an over-long reason is a
   /// problem. It never throws on bad input. The size limit applies to the
-  /// bytes of [json] as given, whitespace included.
+  /// bytes of [json] as given, whitespace included. A JSON key given twice
+  /// takes its last value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);
