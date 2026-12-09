@@ -8,28 +8,40 @@ import 'support.dart';
 ParseResult<ServicesStatus> parseStatus({
   Map<String, Object?> set = const {},
   List<String> remove = const [],
-}) => ServicesStatus.parse(jsonEncode(statusMap(set: set, remove: remove)));
+  Map<String, Object?> setRunning = const {},
+  List<String> removeRunning = const [],
+}) => ServicesStatus.parse(
+  jsonEncode(
+    statusMap(
+      set: set,
+      remove: remove,
+      setRunning: setRunning,
+      removeRunning: removeRunning,
+    ),
+  ),
+);
 
 void main() {
   group('Given a valid status', () {
     const wire =
-        '{"schema":1,"at":"2026-12-09T12:00:00.000Z",'
-        '"running":{"version":5,"from":"atserver"},"turnedDown":null,'
+        '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
+        '"running":{"version":5,"from":"atserver",'
         '"sshnpd":{"state":"running","restarts":0,"lastExit":null},'
         '"tunnels":[{"name":"mqtt","state":"failing","restarts":12,'
-        '"lastExit":{"how":"exited","status":1}}]}';
+        '"lastExit":{"how":"exited","status":1}}]},"turnedDown":null}';
 
     test('when it is parsed, then every field is read', () {
       final s = ServicesStatus.parse(wire).parsed;
       expect(s.schema, 1);
       expect(s.at, DateTime.utc(2026, 12, 9, 12));
+      expect(s.readsSchemas, [1]);
       expect(s.running!.version, 5);
       expect(s.running!.from, ConfigSource.atserver);
       expect(s.turnedDown, isNull);
-      expect(s.sshnpd!.state, ServiceState.running);
-      expect(s.sshnpd!.restarts, 0);
-      expect(s.sshnpd!.lastExit, isNull);
-      final t = s.tunnels.single;
+      expect(s.running!.sshnpd.state, ServiceState.running);
+      expect(s.running!.sshnpd.restarts, 0);
+      expect(s.running!.sshnpd.lastExit, isNull);
+      final t = s.running!.tunnels.single;
       expect(t.name, 'mqtt');
       expect(t.state, ServiceState.failing);
       expect(t.restarts, 12);
@@ -47,7 +59,7 @@ void main() {
         final changed = ServicesStatus.parse(
           wire.replaceAll('"restarts":12', '"restarts":13'),
         ).parsed;
-        expect(changed.tunnels.single.restarts, 13);
+        expect(changed.running!.tunnels.single.restarts, 13);
         expect(
           changed.encode(),
           wire.replaceAll('"restarts":12', '"restarts":13'),
@@ -61,10 +73,8 @@ void main() {
   });
 
   group('Given an endpoint with no configuration yet', () {
-    test('when running, sshnpd and tunnels are empty, then it is accepted', () {
-      final r = parseStatus(
-        set: {'running': null, 'sshnpd': null, 'tunnels': <Object?>[]},
-      );
+    test('when running is null, then it is accepted', () {
+      final r = parseStatus(set: {'running': null});
       expectAccepted(r);
       expect(r.parsed.running, isNull);
     });
@@ -74,8 +84,6 @@ void main() {
         final r = parseStatus(
           set: {
             'running': null,
-            'sshnpd': null,
-            'tunnels': <Object?>[],
             'turnedDown': {'version': null, 'reason': 'not JSON'},
           },
         );
@@ -83,32 +91,16 @@ void main() {
         expect(r.parsed.turnedDown!.version, isNull);
       },
     );
-    test('when sshnpd is set while running is null, then it is refused', () {
-      expectRefused(
-        parseStatus(set: {'running': null, 'tunnels': <Object?>[]}),
-        'sshnpd',
-        ConfigProblemCode.inconsistent,
-      );
-    });
-    test(
-      'when tunnels are listed while running is null, then it is refused',
-      () {
-        expectRefused(
-          parseStatus(set: {'running': null, 'sshnpd': null}),
-          'tunnels',
-          ConfigProblemCode.inconsistent,
-        );
-      },
-    );
   });
 
   group('Given unknown fields in a status', () {
     test('when they are at every depth, then they are ignored', () {
       final m = statusMap(set: {'extra': 1});
-      (m['running']! as Map<String, Object?>)['extra'] = 1;
-      (m['sshnpd']! as Map<String, Object?>)['extra'] = 1;
+      final running = m['running']! as Map<String, Object?>;
+      running['extra'] = 1;
+      (running['sshnpd']! as Map<String, Object?>)['extra'] = 1;
       final tunnel =
-          (m['tunnels']! as List<Object?>).single as Map<String, Object?>;
+          (running['tunnels']! as List<Object?>).single as Map<String, Object?>;
       tunnel['extra'] = {
         'a': [1],
       };
@@ -149,7 +141,7 @@ void main() {
   });
 
   group('Given a required field of a status', () {
-    for (final key in ['at', 'running', 'turnedDown', 'sshnpd', 'tunnels']) {
+    for (final key in ['at', 'readsSchemas', 'running', 'turnedDown']) {
       test('when $key is missing, then it is refused', () {
         expectRefused(
           parseStatus(remove: [key]),
@@ -158,28 +150,15 @@ void main() {
         );
       });
     }
-    test('when running.version is missing, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          set: {
-            'running': {'from': 'file'},
-          },
-        ),
-        'running.version',
-        ConfigProblemCode.missingField,
-      );
-    });
-    test('when running.from is missing, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          set: {
-            'running': {'version': 5},
-          },
-        ),
-        'running.from',
-        ConfigProblemCode.missingField,
-      );
-    });
+    for (final key in ['version', 'from', 'sshnpd', 'tunnels']) {
+      test('when running.$key is missing, then it is refused', () {
+        expectRefused(
+          parseStatus(removeRunning: [key]),
+          'running.$key',
+          ConfigProblemCode.missingField,
+        );
+      });
+    }
     test('when turnedDown.reason is missing, then it is refused', () {
       expectRefused(
         parseStatus(
@@ -205,53 +184,53 @@ void main() {
     test('when sshnpd.state is missing, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {'restarts': 0, 'lastExit': null},
           },
         ),
-        'sshnpd.state',
+        'running.sshnpd.state',
         ConfigProblemCode.missingField,
       );
     });
     test('when sshnpd.restarts is missing, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {'state': 'off', 'lastExit': null},
           },
         ),
-        'sshnpd.restarts',
+        'running.sshnpd.restarts',
         ConfigProblemCode.missingField,
       );
     });
     test('when sshnpd.lastExit is missing, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {'state': 'off', 'restarts': 0},
           },
         ),
-        'sshnpd.lastExit',
+        'running.sshnpd.lastExit',
         ConfigProblemCode.missingField,
       );
     });
     test('when a tunnel has no name, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [
               {'state': 'off', 'restarts': 0, 'lastExit': null},
             ],
           },
         ),
-        'tunnels[0].name',
+        'running.tunnels[0].name',
         ConfigProblemCode.missingField,
       );
     });
     test('when lastExit.how is missing, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {
               'state': 'off',
               'restarts': 0,
@@ -259,14 +238,14 @@ void main() {
             },
           },
         ),
-        'sshnpd.lastExit.how',
+        'running.sshnpd.lastExit.how',
         ConfigProblemCode.missingField,
       );
     });
     test('when lastExit.status is missing, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {
               'state': 'off',
               'restarts': 0,
@@ -274,7 +253,7 @@ void main() {
             },
           },
         ),
-        'sshnpd.lastExit.status',
+        'running.sshnpd.lastExit.status',
         ConfigProblemCode.missingField,
       );
     });
@@ -296,40 +275,32 @@ void main() {
     });
     test('when running.from is "network", then it is refused', () {
       expectRefused(
-        parseStatus(
-          set: {
-            'running': {'version': 5, 'from': 'network'},
-          },
-        ),
+        parseStatus(setRunning: {'from': 'network'}),
         'running.from',
         ConfigProblemCode.unknownValue,
       );
     });
     test('when running.from is "file", then it is accepted', () {
       expectAccepted(
-        parseStatus(
-          set: {
-            'running': {'version': 5, 'from': 'file'},
-          },
-        ),
+        parseStatus(setRunning: {'from': 'file'}),
       );
     });
     for (final state in ['running', 'starting', 'failing', 'off']) {
       test('when sshnpd.state is "$state", then it is accepted', () {
-        expectAccepted(parseStatus(set: {'sshnpd': sshnpd(state, 0)}));
+        expectAccepted(parseStatus(setRunning: {'sshnpd': sshnpd(state, 0)}));
       });
     }
     test('when sshnpd.state is "stopped", then it is refused', () {
       expectRefused(
-        parseStatus(set: {'sshnpd': sshnpd('stopped', 0)}),
-        'sshnpd.state',
+        parseStatus(setRunning: {'sshnpd': sshnpd('stopped', 0)}),
+        'running.sshnpd.state',
         ConfigProblemCode.unknownValue,
       );
     });
     test('when a tunnel state is "Running", then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [
               {
                 'name': 'mqtt',
@@ -340,21 +311,21 @@ void main() {
             ],
           },
         ),
-        'tunnels[0].state',
+        'running.tunnels[0].state',
         ConfigProblemCode.unknownValue,
       );
     });
     test('when restarts is negative, then it is refused', () {
       expectRefused(
-        parseStatus(set: {'sshnpd': sshnpd('running', -1)}),
-        'sshnpd.restarts',
+        parseStatus(setRunning: {'sshnpd': sshnpd('running', -1)}),
+        'running.sshnpd.restarts',
         ConfigProblemCode.outOfRange,
       );
     });
     test('when restarts is a string, then it is refused', () {
       expectRefused(
-        parseStatus(set: {'sshnpd': sshnpd('running', '1')}),
-        'sshnpd.restarts',
+        parseStatus(setRunning: {'sshnpd': sshnpd('running', '1')}),
+        'running.sshnpd.restarts',
         ConfigProblemCode.wrongType,
       );
     });
@@ -365,7 +336,7 @@ void main() {
       expect(text, contains('0.5'));
       expectRefused(
         ServicesStatus.parse(text),
-        'sshnpd.restarts',
+        'running.sshnpd.restarts',
         ConfigProblemCode.notAnInteger,
       );
     });
@@ -373,7 +344,7 @@ void main() {
       test('when lastExit.how is "$how", then it is accepted', () {
         expectAccepted(
           parseStatus(
-            set: {
+            setRunning: {
               'sshnpd': {
                 'state': 'failing',
                 'restarts': 1,
@@ -387,7 +358,7 @@ void main() {
     test('when lastExit.how is "crashed", then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {
               'state': 'failing',
               'restarts': 1,
@@ -395,14 +366,14 @@ void main() {
             },
           },
         ),
-        'sshnpd.lastExit.how',
+        'running.sshnpd.lastExit.how',
         ConfigProblemCode.unknownValue,
       );
     });
     test('when lastExit.status is a string, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'sshnpd': {
               'state': 'failing',
               'restarts': 1,
@@ -410,30 +381,26 @@ void main() {
             },
           },
         ),
-        'sshnpd.lastExit.status',
+        'running.sshnpd.lastExit.status',
         ConfigProblemCode.wrongType,
       );
     });
     test('when a tunnel name has spaces, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [
               {'name': 'a b', 'state': 'off', 'restarts': 0, 'lastExit': null},
             ],
           },
         ),
-        'tunnels[0].name',
+        'running.tunnels[0].name',
         ConfigProblemCode.invalidName,
       );
     });
     test('when running.version is 0, then it is refused', () {
       expectRefused(
-        parseStatus(
-          set: {
-            'running': {'version': 0, 'from': 'file'},
-          },
-        ),
+        parseStatus(setRunning: {'version': 0}),
         'running.version',
         ConfigProblemCode.outOfRange,
       );
@@ -450,7 +417,10 @@ void main() {
       },
     );
     test('when it is built from a local time, then it is stored in UTC', () {
-      final s = ServicesStatus(at: DateTime.utc(2026, 12, 9, 12).toLocal());
+      final s = ServicesStatus(
+        at: DateTime.utc(2026, 12, 9, 12).toLocal(),
+        readsSchemas: const [1],
+      );
       expect(s.at.isUtc, isTrue);
       expect(s.toJson()['at'], '2026-12-09T12:00:00.000Z');
     });
@@ -509,20 +479,22 @@ void main() {
 
   group('Given further status cases', () {
     test(
-      'when tunnels is a string and running is null, then it is refused',
+      'when running.tunnels is a string, then exactly one problem is reported',
       () {
         final r = ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00Z","running":null,'
-          '"turnedDown":null,"sshnpd":null,"tunnels":"x"}',
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":{"version":5,"from":"file",'
+          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
+          '"tunnels":"x"},"turnedDown":null}',
         );
-        expectRefused(r, 'tunnels', ConfigProblemCode.wrongType);
+        expectRefused(r, 'running.tunnels', ConfigProblemCode.wrongType);
         expect(r.problems, hasLength(1));
       },
     );
     test('when the schema is 2, then exactly one problem is reported', () {
       final r = ServicesStatus.parse(
-        '{"schema":2,"at":"nope","running":7,"turnedDown":7,"sshnpd":7,'
-        '"tunnels":7,"extra":1}',
+        '{"schema":2,"at":"nope","readsSchemas":7,"running":7,'
+        '"turnedDown":7,"extra":1}',
       );
       expectRefused(r, 'schema', ConfigProblemCode.unsupportedSchema);
       expect(r.problems, hasLength(1));
@@ -531,8 +503,8 @@ void main() {
       'when the schema is a string, then exactly one problem is reported',
       () {
         final r = ServicesStatus.parse(
-          '{"schema":"1","at":"2026-12-09T12:00:00Z","running":null,'
-          '"turnedDown":null,"sshnpd":null,"tunnels":[]}',
+          '{"schema":"1","at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":null,"turnedDown":null}',
         );
         expect(r.problems.map((p) => p.code), [ConfigProblemCode.wrongType]);
         expect(r.problems.single.path, 'schema');
@@ -541,9 +513,8 @@ void main() {
     test('when turnedDown.version is 0, then it is refused', () {
       expectRefused(
         ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00Z","running":null,'
-          '"turnedDown":{"version":0,"reason":"no"},"sshnpd":null,'
-          '"tunnels":[]}',
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":null,"turnedDown":{"version":0,"reason":"no"}}',
         ),
         'turnedDown.version',
         ConfigProblemCode.outOfRange,
@@ -552,12 +523,13 @@ void main() {
     test('when a tunnel has restarts -1, then it is refused', () {
       expectRefused(
         ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
-          '"running":{"version":5,"from":"file"},"turnedDown":null,'
-          '"sshnpd":null,"tunnels":[{"name":"mqtt","state":"off",'
-          '"restarts":-1,"lastExit":null}]}',
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":{"version":5,"from":"file",'
+          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
+          '"tunnels":[{"name":"mqtt","state":"off","restarts":-1,'
+          '"lastExit":null}]},"turnedDown":null}',
         ),
-        'tunnels[0].restarts',
+        'running.tunnels[0].restarts',
         ConfigProblemCode.outOfRange,
       );
     });
@@ -566,15 +538,20 @@ void main() {
       () {
         final status = ServicesStatus(
           at: DateTime.utc(2026),
-          running: const RunningConfig(version: 1, from: ConfigSource.file),
-          tunnels: [
-            for (var i = 0; i < 400; i++)
-              TunnelStatus(
-                name: 'tunnel_$i',
-                state: ServiceState.off,
-                restarts: 0,
-              ),
-          ],
+          readsSchemas: const [1],
+          running: RunningConfig(
+            version: 1,
+            from: ConfigSource.file,
+            sshnpd: const ServiceStatus(state: ServiceState.off, restarts: 0),
+            tunnels: [
+              for (var i = 0; i < 400; i++)
+                TunnelStatus(
+                  name: 'tunnel_$i',
+                  state: ServiceState.off,
+                  restarts: 0,
+                ),
+            ],
+          ),
         );
         expect(utf8.encode(status.encode()).length, greaterThan(16384));
         expect(status.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
@@ -597,14 +574,14 @@ void main() {
 
     for (final ok in [0, 2147483647]) {
       test('when restarts is $ok, then it is accepted', () {
-        expectAccepted(parseStatus(set: daemon(ok)));
+        expectAccepted(parseStatus(setRunning: daemon(ok)));
       });
     }
     for (final bad in [2147483648, -1]) {
       test('when restarts is $bad, then it is refused', () {
         expectRefused(
-          parseStatus(set: daemon(bad)),
-          'sshnpd.restarts',
+          parseStatus(setRunning: daemon(bad)),
+          'running.sshnpd.restarts',
           ConfigProblemCode.outOfRange,
         );
       });
@@ -612,38 +589,42 @@ void main() {
     test('when a tunnel has restarts 2147483648, then it is refused', () {
       expectRefused(
         ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
-          '"running":{"version":5,"from":"file"},"turnedDown":null,'
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
           '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648,'
-          '"lastExit":null}]}',
+          '"lastExit":null}]},"turnedDown":null}',
         ),
-        'tunnels[0].restarts',
+        'running.tunnels[0].restarts',
         ConfigProblemCode.outOfRange,
       );
     });
     for (final big in ['1e999', '-1e999']) {
       test('when restarts is $big, then it is refused as too large', () {
         final r = ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
-          '"running":{"version":5,"from":"file"},"turnedDown":null,'
+          '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":$big,"lastExit":null},'
-          '"tunnels":[]}',
+          '"tunnels":[]},"turnedDown":null}',
         );
-        expectRefused(r, 'sshnpd.restarts', ConfigProblemCode.outOfRange);
+        expectRefused(
+          r,
+          'running.sshnpd.restarts',
+          ConfigProblemCode.outOfRange,
+        );
         expect(r.problems, hasLength(1));
       });
     }
     for (final ok in [0, 1, 255]) {
       test('when lastExit.status is $ok, then it is accepted', () {
-        expectAccepted(parseStatus(set: daemon(1, exit(ok))));
+        expectAccepted(parseStatus(setRunning: daemon(1, exit(ok))));
       });
     }
     for (final bad in [256, -1, 4294967296]) {
       test('when lastExit.status is $bad, then it is refused', () {
         expectRefused(
-          parseStatus(set: daemon(1, exit(bad))),
-          'sshnpd.lastExit.status',
+          parseStatus(setRunning: daemon(1, exit(bad))),
+          'running.sshnpd.lastExit.status',
           ConfigProblemCode.outOfRange,
         );
       });
@@ -651,7 +632,7 @@ void main() {
     test('when a tunnel lastExit.status is 256, then it is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [
               {
                 'name': 'mqtt',
@@ -662,7 +643,7 @@ void main() {
             ],
           },
         ),
-        'tunnels[0].lastExit.status',
+        'running.tunnels[0].lastExit.status',
         ConfigProblemCode.outOfRange,
       );
     });
@@ -679,18 +660,18 @@ void main() {
     test('when a name is listed twice, then the second is refused', () {
       expectRefused(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [tunnel('mqtt'), tunnel('web'), tunnel('mqtt')],
           },
         ),
-        'tunnels[2].name',
+        'running.tunnels[2].name',
         ConfigProblemCode.duplicateName,
       );
     });
     test('when the names differ, then they are accepted', () {
       expectAccepted(
         parseStatus(
-          set: {
+          setRunning: {
             'tunnels': [tunnel('mqtt'), tunnel('web')],
           },
         ),
@@ -701,21 +682,79 @@ void main() {
   group('Given a running configuration', () {
     test('when sshnpd is null, then it is refused', () {
       expectRefused(
-        parseStatus(set: {'sshnpd': null}),
-        'sshnpd',
-        ConfigProblemCode.inconsistent,
+        parseStatus(setRunning: {'sshnpd': null}),
+        'running.sshnpd',
+        ConfigProblemCode.wrongType,
       );
+    });
+    test('when tunnels is null, then it is refused', () {
+      expectRefused(
+        parseStatus(setRunning: {'tunnels': null}),
+        'running.tunnels',
+        ConfigProblemCode.wrongType,
+      );
+    });
+    test('when it holds no tunnels, then it is accepted', () {
+      expectAccepted(parseStatus(setRunning: {'tunnels': <Object?>[]}));
     });
     test('when sshnpd is set, then it is accepted', () {
       expectAccepted(parseStatus());
     });
   });
 
+  group('Given the readsSchemas field', () {
+    for (final ok in [
+      [1],
+      [1, 2],
+      [2, 5, 9],
+      [for (var i = 1; i <= 16; i++) i],
+      [2147483647],
+    ]) {
+      test('when it is ${jsonEncode(ok)}, then it is accepted', () {
+        final r = parseStatus(set: {'readsSchemas': ok});
+        expectAccepted(r);
+        expect(r.parsed.readsSchemas, ok);
+      });
+    }
+    for (final (bad, path, code) in [
+      (<int>[], 'readsSchemas', ConfigProblemCode.wrongCount),
+      (
+        [for (var i = 1; i <= 17; i++) i],
+        'readsSchemas',
+        ConfigProblemCode.wrongCount,
+      ),
+      ([0], 'readsSchemas[0]', ConfigProblemCode.outOfRange),
+      ([-1], 'readsSchemas[0]', ConfigProblemCode.outOfRange),
+      ([2147483648], 'readsSchemas[0]', ConfigProblemCode.outOfRange),
+      ([1, 1], 'readsSchemas[1]', ConfigProblemCode.outOfRange),
+      ([2, 1], 'readsSchemas[1]', ConfigProblemCode.outOfRange),
+      (['1'], 'readsSchemas[0]', ConfigProblemCode.wrongType),
+      ([1.5], 'readsSchemas[0]', ConfigProblemCode.notAnInteger),
+      (1, 'readsSchemas', ConfigProblemCode.wrongType),
+      (null, 'readsSchemas', ConfigProblemCode.wrongType),
+    ]) {
+      test('when it is ${jsonEncode(bad)}, then it is refused', () {
+        expectRefused(parseStatus(set: {'readsSchemas': bad}), path, code);
+      });
+    }
+    test('when it is built empty, then check refuses it', () {
+      final s = ServicesStatus(at: DateTime.utc(2026), readsSchemas: const []);
+      expect(s.check().map((p) => p.code), [ConfigProblemCode.wrongCount]);
+    });
+    test('when it is built from a list, then the list is copied', () {
+      final schemas = [1];
+      final s = ServicesStatus(at: DateTime.utc(2026), readsSchemas: schemas);
+      schemas.add(2);
+      expect(s.readsSchemas, [1]);
+      expect(() => s.readsSchemas.add(3), throwsUnsupportedError);
+    });
+  });
+
   group('Given a schema of the wrong type in a status', () {
     test('when a sibling is also wrong, then both are reported', () {
       final r = ServicesStatus.parse(
-        '{"schema":"1","at":"nope","running":null,"turnedDown":null,'
-        '"sshnpd":null,"tunnels":[]}',
+        '{"schema":"1","at":"nope","readsSchemas":[1],"running":null,'
+        '"turnedDown":null}',
       );
       expectRefused(r, 'schema', ConfigProblemCode.wrongType);
       expectRefused(r, 'at', ConfigProblemCode.invalidTimestamp);
@@ -773,6 +812,7 @@ void main() {
     test('when a cut reason is encoded, then it parses back', () {
       final s = ServicesStatus(
         at: DateTime.utc(2026, 12, 9),
+        readsSchemas: const [1],
         turnedDown: TurnedDown(reason: 'x' * 900),
       );
       expect(s.check(), isEmpty);
@@ -781,6 +821,7 @@ void main() {
     test('when built with an empty reason, then check refuses it', () {
       final s = ServicesStatus(
         at: DateTime.utc(2026, 12, 9),
+        readsSchemas: const [1],
         turnedDown: TurnedDown(reason: ''),
       );
       expect(s.check(), [

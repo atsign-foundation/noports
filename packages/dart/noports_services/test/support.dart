@@ -50,12 +50,12 @@ String configWithTunnel({
 Map<String, Object?> statusMap({
   Map<String, Object?> set = const {},
   List<String> remove = const [],
+  Map<String, Object?> setRunning = const {},
+  List<String> removeRunning = const [],
 }) {
-  final m = <String, Object?>{
-    'schema': 1,
-    'at': '2026-12-09T12:00:00Z',
-    'running': {'version': 5, 'from': 'atserver'},
-    'turnedDown': null,
+  final running = <String, Object?>{
+    'version': 5,
+    'from': 'atserver',
     'sshnpd': {'state': 'running', 'restarts': 0, 'lastExit': null},
     'tunnels': [
       {
@@ -65,6 +65,15 @@ Map<String, Object?> statusMap({
         'lastExit': {'how': 'exited', 'status': 1},
       },
     ],
+  };
+  running.addAll(setRunning);
+  removeRunning.forEach(running.remove);
+  final m = <String, Object?>{
+    'schema': 1,
+    'at': '2026-12-09T12:00:00Z',
+    'readsSchemas': [1],
+    'running': running,
+    'turnedDown': null,
   };
   m.addAll(set);
   remove.forEach(m.remove);
