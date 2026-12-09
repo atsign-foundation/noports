@@ -2,6 +2,12 @@
 
 <!-- pyml disable md034-->
 
+## v6.1.0
+
+* feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
+  and the tunnels the endpoint's configuration on its atServer lists, and
+  `atsc services status` shows what each is doing
+
 ## v6.0.0
 
 * BREAKING CHANGE: every Dart program uses post-quantum encryption and
