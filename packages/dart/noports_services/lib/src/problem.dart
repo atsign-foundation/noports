@@ -53,9 +53,6 @@ enum ConfigProblemCode {
 
   /// A tunnel names the same relay twice.
   duplicateRelay,
-
-  /// Two fields contradict each other.
-  inconsistent,
 }
 
 /// One reason a record was refused, with the field it concerns.

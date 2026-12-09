@@ -40,7 +40,7 @@ enum ExitHow {
   dumped,
 }
 
-/// The configuration an endpoint is running.
+/// The configuration an endpoint is running, and the state of what it runs.
 final class RunningConfig {
   /// The version of the configuration in force.
   final int version;
@@ -48,11 +48,27 @@ final class RunningConfig {
   /// Where that configuration was read from.
   final ConfigSource from;
 
-  /// Creates a running-configuration record.
-  const RunningConfig({required this.version, required this.from});
+  /// The endpoint's own daemon.
+  final ServiceStatus sshnpd;
+
+  /// The tunnels of the configuration in force.
+  final List<TunnelStatus> tunnels;
+
+  /// Creates a running-configuration record; [tunnels] is copied.
+  RunningConfig({
+    required this.version,
+    required this.from,
+    required this.sshnpd,
+    List<TunnelStatus> tunnels = const [],
+  }) : tunnels = List.unmodifiable(tunnels);
 
   /// The record as a JSON map.
-  Map<String, Object?> toJson() => {'version': version, 'from': from.name};
+  Map<String, Object?> toJson() => {
+    'version': version,
+    'from': from.name,
+    'sshnpd': sshnpd.toJson(),
+    'tunnels': [for (final t in tunnels) t.toJson()],
+  };
 }
 
 /// A configuration the endpoint read and refused.
@@ -158,29 +174,25 @@ final class ServicesStatus {
   /// When the run ended, in UTC.
   final DateTime at;
 
-  /// The configuration in force; null when none has been accepted yet, in
-  /// which case [sshnpd] is null and [tunnels] is empty.
+  /// The configuration schemas the endpoint reads, lowest first.
+  final List<int> readsSchemas;
+
+  /// The configuration in force with the state of its daemon and tunnels;
+  /// null when none has been accepted yet.
   final RunningConfig? running;
 
   /// The configuration read this run and refused; null once one is accepted.
   final TurnedDown? turnedDown;
 
-  /// The endpoint's own daemon.
-  final ServiceStatus? sshnpd;
-
-  /// The tunnels of the running configuration.
-  final List<TunnelStatus> tunnels;
-
-  /// Creates a status; [tunnels] is copied and [at] is converted to UTC.
+  /// Creates a status; [readsSchemas] is copied and [at] is converted to UTC.
   ServicesStatus({
     this.schema = 1,
     required DateTime at,
+    required List<int> readsSchemas,
     this.running,
     this.turnedDown,
-    this.sshnpd,
-    List<TunnelStatus> tunnels = const [],
   }) : at = at.toUtc(),
-       tunnels = List.unmodifiable(tunnels);
+       readsSchemas = List.unmodifiable(readsSchemas);
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
   /// field, a wrong type, an unknown enum value or an over-long reason is a
@@ -215,10 +227,9 @@ final class ServicesStatus {
   Map<String, Object?> toJson() => {
     'schema': schema,
     'at': at.toIso8601String(),
+    'readsSchemas': readsSchemas,
     'running': running?.toJson(),
     'turnedDown': turnedDown?.toJson(),
-    'sshnpd': sshnpd?.toJson(),
-    'tunnels': [for (final t in tunnels) t.toJson()],
   };
 }
 
@@ -237,6 +248,12 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
   );
   if (schema == null && root['schema'] is int) return null;
   final at = c.read(root, '', 'at', c.timestamp);
+  final readsSchemas = c.read(
+    root,
+    '',
+    'readsSchemas',
+    (v, p) => _readSchemas(c, v, p),
+  );
   final running = c.readOrNull(
     root,
     '',
@@ -249,45 +266,13 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     'turnedDown',
     (v, p) => _readTurnedDown(c, v, p),
   );
-  final sshnpd = c.readOrNull(
-    root,
-    '',
-    'sshnpd',
-    (v, p) => _readService(c, v, p),
-  );
-  final tunnels = c.read(root, '', 'tunnels', (v, p) => _readTunnels(c, v, p));
-  if (c.problems.length == start) {
-    if (running == null) {
-      if (sshnpd != null) {
-        c.add(
-          ConfigProblemCode.inconsistent,
-          'sshnpd',
-          'sshnpd must be null while running is null',
-        );
-      }
-      if (tunnels!.isNotEmpty) {
-        c.add(
-          ConfigProblemCode.inconsistent,
-          'tunnels',
-          'tunnels must be empty while running is null',
-        );
-      }
-    } else if (sshnpd == null) {
-      c.add(
-        ConfigProblemCode.inconsistent,
-        'sshnpd',
-        'sshnpd must be set while running is set',
-      );
-    }
-  }
   if (c.problems.length != start) return null;
   return ServicesStatus(
     schema: schema!,
     at: at!,
+    readsSchemas: readsSchemas!,
     running: running,
     turnedDown: turnedDown,
-    sshnpd: sshnpd,
-    tunnels: tunnels!,
   );
 }
 
@@ -302,8 +287,45 @@ RunningConfig? _readRunning(Checker c, Object? v, String path) {
     'from',
     (v, p) => c.enumValue(v, p, ConfigSource.values),
   );
+  final sshnpd = c.read(map, path, 'sshnpd', (v, p) => _readService(c, v, p));
+  final tunnels = c.read(map, path, 'tunnels', (v, p) => _readTunnels(c, v, p));
   if (c.problems.length != start) return null;
-  return RunningConfig(version: version!, from: from!);
+  return RunningConfig(
+    version: version!,
+    from: from!,
+    sshnpd: sshnpd!,
+    tunnels: tunnels!,
+  );
+}
+
+List<int>? _readSchemas(Checker c, Object? v, String path) {
+  final list = c.list(v, path);
+  if (list == null) return null;
+  final start = c.problems.length;
+  if (list.isEmpty || list.length > maxReadsSchemas) {
+    c.add(
+      ConfigProblemCode.wrongCount,
+      path,
+      'readsSchemas must hold 1 to $maxReadsSchemas schemas, '
+      'found ${list.length}',
+    );
+  }
+  final schemas = <int>[];
+  for (var i = 0; i < list.length; i++) {
+    final n = c.integer(list[i], '$path[$i]', min: 1, max: maxVersion);
+    if (n == null) continue;
+    if (schemas.isNotEmpty && n <= schemas.last) {
+      c.add(
+        ConfigProblemCode.outOfRange,
+        '$path[$i]',
+        'schema $n must be greater than the one before it: '
+        'list each schema once, lowest first',
+      );
+      continue;
+    }
+    schemas.add(n);
+  }
+  return c.problems.length == start ? schemas : null;
 }
 
 TurnedDown? _readTurnedDown(Checker c, Object? v, String path) {

@@ -6,9 +6,9 @@ network or Atsign client access.
 
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
   off, and a list of tunnels.
-- `ServicesStatus`: what the endpoint reports back: the configuration version
-  in force, one that was turned down, and the state of the daemon and each
-  tunnel.
+- `ServicesStatus`: what the endpoint reports back: the configuration schemas
+  it reads, the configuration version in force with the state of the daemon
+  and each tunnel, and a configuration that was turned down.
 
 Both read from JSON text with `parse`, which on the Dart VM and in native
 builds never throws on bad input (it is not tested compiled to JavaScript) and
@@ -87,24 +87,50 @@ import 'package:noports_services/noports_services.dart';
 void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
-    running: const RunningConfig(version: 5, from: ConfigSource.atserver),
-    sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
-    tunnels: const [
-      TunnelStatus(
-        name: 'mqtt',
-        state: ServiceState.failing,
-        restarts: 12,
-        lastExit: LastExit(how: ExitHow.exited, status: 1),
-      ),
-    ],
+    readsSchemas: supportedSchemas.toList()..sort(),
+    running: RunningConfig(
+      version: 5,
+      from: ConfigSource.atserver,
+      sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
+      tunnels: const [
+        TunnelStatus(
+          name: 'mqtt',
+          state: ServiceState.failing,
+          restarts: 12,
+          lastExit: LastExit(how: ExitHow.exited, status: 1),
+        ),
+      ],
+    ),
   );
   print(status.encode());
 }
 ```
 
-A status's `restarts` is 0 to 2147483647 and a `lastExit.status` is 0 to 255.
-Tunnel names are listed once each. `running` and `sshnpd` are both null (no
-configuration accepted yet, with no tunnels) or both set.
+It prints one line like this, shown here wrapped:
+
+```json
+{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
+ "running":{"version":5,"from":"atserver",
+  "sshnpd":{"state":"running","restarts":0,"lastExit":null},
+  "tunnels":[{"name":"mqtt","state":"failing","restarts":12,
+   "lastExit":{"how":"exited","status":1}}]},
+ "turnedDown":null}
+```
+
+`running` is null until a configuration has been accepted; while it is null
+the status holds no daemon state and no tunnels.
+
+| Field | Rule |
+|---|---|
+| `schema` | integer; `1` is the only one read |
+| `at` | a UTC time such as `2026-12-09T12:00:00Z` |
+| `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
+| `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
+| `turnedDown` | null, or `version` (null when none could be read) and `reason` |
+| `state` | `running`, `starting`, `failing` or `off` |
+| `restarts` | integer, 0 to 2147483647 |
+| `lastExit` | null, or `how` (`exited`, `killed` or `dumped`) and `status`, 0 to 255 |
+| `tunnels` | names listed once each |
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.

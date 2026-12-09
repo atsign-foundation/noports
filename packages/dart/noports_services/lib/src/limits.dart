@@ -13,6 +13,9 @@ const int maxTunnels = 64;
 /// The most relays a tunnel may name.
 const int maxRelays = 8;
 
+/// The most configuration schemas a status may list as read.
+const int maxReadsSchemas = 16;
+
 /// The most characters a turned-down reason may hold.
 const int maxReasonCharacters = 500;
 
