@@ -10,7 +10,8 @@ network or Atsign client access.
   in force, one that was turned down, and the state of the daemon and each
   tunnel.
 
-Both read from JSON text with `parse`, which never throws on bad input and
+Both read from JSON text with `parse`, which on the Dart VM and in native
+builds never throws on bad input (it is not tested compiled to JavaScript) and
 returns `Parsed` holding the value or `Refused` holding a list of
 `ConfigProblem`s; read it by matching on the two. Each problem has a
 stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
@@ -32,11 +33,14 @@ the rest. Each record is at most 16 KiB.
 ## What the checker promises
 
 No accepted `name`, `device`, `remoteHost`, `to` or relay starts with `-` or
-holds whitespace, a comma or a line break, so each can be passed as one
-`--option=value` argument. An Atsign may still hold other punctuation and
-non-ASCII characters, so a caller must pass each value as its own argument,
-never through a shell or a unit file. An unknown key shown in a problem is cut
-to 64 characters.
+holds a space, a comma or a line break, so each can be passed as one
+`--option=value` argument. `to` and relays are judged by `toAtsign()`, which also
+refuses control characters, Unicode spaces and line separators, and some
+punctuation, but accepts other characters, among them quotes, `%`, `\`,
+invisible and bidirectional-control characters (U+200B, U+FEFF, U+202E, C1
+controls) and an unpaired surrogate. A caller must pass each value as its own
+argument, never through a shell or a unit file. An unknown key shown in a
+problem is cut to 64 characters and JSON-escaped.
 
 ## Configuration
 
@@ -71,7 +75,7 @@ void main() {
 | `name`, `device` | 2 to 36 characters of `a-z`, `0-9`, `_`, `-`, not starting with `-` |
 | `on` | boolean |
 | `to`, `relays[]` | an Atsign in canonical form, starting with `@` |
-| `remoteHost` | an IPv4 or IPv6 address, or a DNS name |
+| `remoteHost` | an IPv4 or IPv6 address, or a DNS name; a label may hold `_` and `-` inside it, never at either end; no trailing dot |
 | `remotePort`, `localPort` | integer, 1 to 65535 |
 | `relays` | 1 to 8 Atsigns, no duplicates |
 
@@ -97,6 +101,10 @@ void main() {
   print(status.encode());
 }
 ```
+
+A status's `restarts` is 0 to 2147483647 and a `lastExit.status` is 0 to 255.
+Tunnel names are listed once each. `running` and `sshnpd` are both null (no
+configuration accepted yet, with no tunnels) or both set.
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.

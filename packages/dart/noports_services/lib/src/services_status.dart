@@ -222,6 +222,9 @@ final class ServicesStatus {
   };
 }
 
+const int _maxRestarts = 2147483647;
+const int _maxExitStatus = 255;
+
 ServicesStatus? _readStatus(Checker c, Object? tree) {
   final root = c.object(tree, '');
   if (root == null) return null;
@@ -253,19 +256,27 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     (v, p) => _readService(c, v, p),
   );
   final tunnels = c.read(root, '', 'tunnels', (v, p) => _readTunnels(c, v, p));
-  if (c.problems.length == start && running == null) {
-    if (sshnpd != null) {
+  if (c.problems.length == start) {
+    if (running == null) {
+      if (sshnpd != null) {
+        c.add(
+          ConfigProblemCode.inconsistent,
+          'sshnpd',
+          'sshnpd must be null while running is null',
+        );
+      }
+      if (tunnels!.isNotEmpty) {
+        c.add(
+          ConfigProblemCode.inconsistent,
+          'tunnels',
+          'tunnels must be empty while running is null',
+        );
+      }
+    } else if (sshnpd == null) {
       c.add(
         ConfigProblemCode.inconsistent,
         'sshnpd',
-        'sshnpd must be null while running is null',
-      );
-    }
-    if (tunnels!.isNotEmpty) {
-      c.add(
-        ConfigProblemCode.inconsistent,
-        'tunnels',
-        'tunnels must be empty while running is null',
+        'sshnpd must be set while running is set',
       );
     }
   }
@@ -330,7 +341,12 @@ LastExit? _readLastExit(Checker c, Object? v, String path) {
     'how',
     (v, p) => c.enumValue(v, p, ExitHow.values),
   );
-  final status = c.read(map, path, 'status', c.integer);
+  final status = c.read(
+    map,
+    path,
+    'status',
+    (v, p) => c.integer(v, p, min: 0, max: _maxExitStatus),
+  );
   if (c.problems.length != start) return null;
   return LastExit(how: how!, status: status!);
 }
@@ -349,7 +365,7 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0),
+    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
   );
   final lastExit = c.readOrNull(
     map,
@@ -364,10 +380,19 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
+  final names = <String>{};
   final tunnels = <TunnelStatus>[];
   for (var i = 0; i < list.length; i++) {
     final tunnel = _readTunnel(c, list[i], '$path[$i]');
-    if (tunnel != null) tunnels.add(tunnel);
+    if (tunnel == null) continue;
+    if (!names.add(tunnel.name)) {
+      c.add(
+        ConfigProblemCode.duplicateName,
+        '$path[$i].name',
+        'name "${tunnel.name}" is listed twice; names must be unique',
+      );
+    }
+    tunnels.add(tunnel);
   }
   return tunnels;
 }
@@ -387,7 +412,7 @@ TunnelStatus? _readTunnel(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0),
+    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
   );
   final lastExit = c.readOrNull(
     map,

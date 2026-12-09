@@ -7,11 +7,13 @@ import 'problem.dart';
 
 final RegExp _namePattern = RegExp(r'^[a-z0-9_][a-z0-9_-]{1,35}$');
 final RegExp _dnsLabel = RegExp(
-  r'^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+  r'^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$',
 );
+final RegExp _plainKey = RegExp(r'^[A-Za-z0-9_-]+$');
 final RegExp _digitsAndDots = RegExp(r'^[0-9.]+$');
+// NOTE no end anchor: the SDK parser refuses any text after the zone letter.
 final RegExp _timestamp = RegExp(
-  r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$',
+  r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z',
 );
 
 /// Collects the problems found while reading a decoded JSON value into a
@@ -100,14 +102,16 @@ final class Checker {
     return null;
   }
 
-  /// Reports every key of [map] not in [known], each cut to 64 characters
-  /// wherever it is shown.
+  /// Reports every key of [map] not in [known]. A key is shown cut to 64
+  /// characters, and JSON-escaped in quotes unless it is plain letters,
+  /// digits, `_` and `-`.
   void rejectUnknown(Map<String, Object?> map, String path, Set<String> known) {
     for (final key in map.keys) {
       if (!known.contains(key)) {
-        final shown = key.runes.length <= 64
+        final cut = key.runes.length <= 64
             ? key
             : String.fromCharCodes(key.runes.take(64));
+        final shown = _plainKey.hasMatch(cut) ? cut : jsonEncode(cut);
         add(
           ConfigProblemCode.unknownField,
           join(path, shown),
@@ -129,12 +133,18 @@ final class Checker {
   }
 
   /// Reads an integer, within [min] and [max] when given. A number with a
-  /// fraction is refused; a runtime that cannot tell `1.0` from `1` accepts
-  /// both.
+  /// fraction is refused, and so is one too large to be an integer; a runtime
+  /// that cannot tell `1.0` from `1` accepts both.
   int? integer(Object? v, String path, {int? min, int? max}) {
     final label = _label(path);
+    if (v is double && !v.isFinite) {
+      add(ConfigProblemCode.outOfRange, path, '$label is too large');
+      return null;
+    }
     if (v is! int) {
-      if (v is double) {
+      if (v is double && v.abs() >= 9007199254740992) {
+        add(ConfigProblemCode.outOfRange, path, '$label is too large');
+      } else if (v is double) {
         add(
           ConfigProblemCode.notAnInteger,
           path,
