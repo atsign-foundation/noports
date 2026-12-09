@@ -469,6 +469,14 @@ void main() {
       'x2026-12-09T12:00:00Z',
       '2026-12-09T12:00:00Zx',
       '2026-12-09T12:00:00.1234567Z',
+      '-2026-12-09T12:00:00Z',
+      '+2026-12-09T12:00:00Z',
+      ' 2026-12-09T12:00:00Z',
+      '2026-12-09T12:00:00Z ',
+      '2026-12-09T12:00:00ZZ',
+      '2026-12-09T12:00:00Z+01:00',
+      '2026-12-09T12:00:00Z\n',
+      '12026-12-09T12:00:00Z',
       '2026-12-09T12:00:00.Z',
       '2026-12-09',
       'yesterday',
@@ -572,6 +580,146 @@ void main() {
         expect(status.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
       },
     );
+  });
+
+  group('Given counts and exit statuses in a status', () {
+    Map<String, Object?> daemon(Object? restarts, [Object? lastExit]) => {
+      'sshnpd': {
+        'state': 'failing',
+        'restarts': restarts,
+        'lastExit': lastExit,
+      },
+    };
+    Map<String, Object?> exit(Object? status) => {
+      'how': 'exited',
+      'status': status,
+    };
+
+    for (final ok in [0, 2147483647]) {
+      test('when restarts is $ok, then it is accepted', () {
+        expectAccepted(parseStatus(set: daemon(ok)));
+      });
+    }
+    for (final bad in [2147483648, -1]) {
+      test('when restarts is $bad, then it is refused', () {
+        expectRefused(
+          parseStatus(set: daemon(bad)),
+          'sshnpd.restarts',
+          ConfigProblemCode.outOfRange,
+        );
+      });
+    }
+    test('when a tunnel has restarts 2147483648, then it is refused', () {
+      expectRefused(
+        ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
+          '"running":{"version":5,"from":"file"},"turnedDown":null,'
+          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
+          '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648,'
+          '"lastExit":null}]}',
+        ),
+        'tunnels[0].restarts',
+        ConfigProblemCode.outOfRange,
+      );
+    });
+    for (final big in ['1e999', '-1e999']) {
+      test('when restarts is $big, then it is refused as too large', () {
+        final r = ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00Z",'
+          '"running":{"version":5,"from":"file"},"turnedDown":null,'
+          '"sshnpd":{"state":"off","restarts":$big,"lastExit":null},'
+          '"tunnels":[]}',
+        );
+        expectRefused(r, 'sshnpd.restarts', ConfigProblemCode.outOfRange);
+        expect(r.problems, hasLength(1));
+      });
+    }
+    for (final ok in [0, 1, 255]) {
+      test('when lastExit.status is $ok, then it is accepted', () {
+        expectAccepted(parseStatus(set: daemon(1, exit(ok))));
+      });
+    }
+    for (final bad in [256, -1, 4294967296]) {
+      test('when lastExit.status is $bad, then it is refused', () {
+        expectRefused(
+          parseStatus(set: daemon(1, exit(bad))),
+          'sshnpd.lastExit.status',
+          ConfigProblemCode.outOfRange,
+        );
+      });
+    }
+    test('when a tunnel lastExit.status is 256, then it is refused', () {
+      expectRefused(
+        parseStatus(
+          set: {
+            'tunnels': [
+              {
+                'name': 'mqtt',
+                'state': 'off',
+                'restarts': 0,
+                'lastExit': exit(256),
+              },
+            ],
+          },
+        ),
+        'tunnels[0].lastExit.status',
+        ConfigProblemCode.outOfRange,
+      );
+    });
+  });
+
+  group('Given the tunnels listed in a status', () {
+    Map<String, Object?> tunnel(String name) => {
+      'name': name,
+      'state': 'off',
+      'restarts': 0,
+      'lastExit': null,
+    };
+
+    test('when a name is listed twice, then the second is refused', () {
+      expectRefused(
+        parseStatus(
+          set: {
+            'tunnels': [tunnel('mqtt'), tunnel('web'), tunnel('mqtt')],
+          },
+        ),
+        'tunnels[2].name',
+        ConfigProblemCode.duplicateName,
+      );
+    });
+    test('when the names differ, then they are accepted', () {
+      expectAccepted(
+        parseStatus(
+          set: {
+            'tunnels': [tunnel('mqtt'), tunnel('web')],
+          },
+        ),
+      );
+    });
+  });
+
+  group('Given a running configuration', () {
+    test('when sshnpd is null, then it is refused', () {
+      expectRefused(
+        parseStatus(set: {'sshnpd': null}),
+        'sshnpd',
+        ConfigProblemCode.inconsistent,
+      );
+    });
+    test('when sshnpd is set, then it is accepted', () {
+      expectAccepted(parseStatus());
+    });
+  });
+
+  group('Given a schema of the wrong type in a status', () {
+    test('when a sibling is also wrong, then both are reported', () {
+      final r = ServicesStatus.parse(
+        '{"schema":"1","at":"nope","running":null,"turnedDown":null,'
+        '"sshnpd":null,"tunnels":[]}',
+      );
+      expectRefused(r, 'schema', ConfigProblemCode.wrongType);
+      expectRefused(r, 'at', ConfigProblemCode.invalidTimestamp);
+    });
   });
 
   group('Given the reason of a turned-down configuration', () {
