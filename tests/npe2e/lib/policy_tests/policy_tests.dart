@@ -109,10 +109,7 @@ Future<void> _policyTests(
   // 4. Set up Flow 1
   // Set up `clientBinariesToDownload` List of tuples e.g. (d:current, sshnp),...
   final List<(NoPortsVersion, ClientBinaryType)> clientBinariesToDownload = [];
-  for (final NoPortsVersion clientVersion in {
-    ...clientVersions,
-    ...narrowDeviceClientVersions(daemonVersions),
-  }) {
+  for (final NoPortsVersion clientVersion in clientVersions) {
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.sshnp));
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.npt));
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.srv));

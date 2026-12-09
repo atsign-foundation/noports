@@ -18,10 +18,25 @@ bool runsNoPortsV6(NoPortsVersion version) =>
 List<String> legacyEncryptionArgs(NoPortsVersion version) =>
     runsNoPortsV6(version) ? const [allowLegacyEncryptionOption] : const [];
 
-/// Whether a client of [client] can open a session to a daemon of [daemon].
-/// A v6 client signs its requests with ML-DSA-65, which a C daemon refuses.
+/// Whether a client of [client] can open a session to a daemon of [daemon]
+/// run without `--require-enrollment-signature`. A v6 client signs its
+/// requests with ML-DSA-65: the C daemon built from this checkout cannot
+/// check that signature and opens the session unwatched, and any other C
+/// daemon refuses it.
 bool clientReachesDaemon(NoPortsVersion client, NoPortsVersion daemon) =>
-    !(runsNoPortsV6(client) && daemon.language == Language.c);
+    !(runsNoPortsV6(client) &&
+        daemon.language == Language.c &&
+        daemon.version != 'current');
+
+/// Whether a daemon of [daemon] verifies the enrollment signature on a
+/// request from a client of [client], so it ends the session once the
+/// client's enrollment is revoked and accepts the request under
+/// `--require-enrollment-signature`. A C daemon verifies RSA-2048
+/// signatures only, and a v6 client signs with ML-DSA-65.
+bool daemonVerifiesEnrollmentSignature(
+  NoPortsVersion client,
+  NoPortsVersion daemon,
+) => !(runsNoPortsV6(client) && daemon.language == Language.c);
 
 /// The keyfile a program of [version] reads: [v6], an enrollment at the
 /// post-quantum posture, for a v6 build; [legacy], an enrollment at the

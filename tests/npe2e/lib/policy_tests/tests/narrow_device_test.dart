@@ -65,8 +65,8 @@ const String cDaemonNarrowHint =
 /// A device name enrolling refuses, so its daemon names keys as today's do.
 const String reservedDeviceName = 'policy';
 
-/// The release before this one whose policy service (16) and client (33) the
-/// narrow-device cases run.
+/// The release before this one whose policy service the narrow-device cases
+/// run (16).
 final NoPortsVersion narrowDeviceOlderRelease = NoPortsVersion(
   language: Language.dart,
   version: 'v5.20.0',
@@ -82,8 +82,7 @@ final NoPortsVersion _current = NoPortsVersion(
 /// this release, 16 with [narrowDeviceOlderRelease]'s policy service. 27 and
 /// 30 are not run, and say why ([oneAtsignMovesTogether]).
 /// None but 33 runs with the C daemon, which is a wide daemon whatever its
-/// enrollment holds, so never asks or reports under its device's name, and
-/// refuses this release's client, so 33 runs [narrowDeviceOlderRelease]'s.
+/// enrollment holds, so never asks or reports under its device's name.
 /// Each runs only when [clientVersions] holds this release; 17, 24 and 29 use
 /// the npp_atserver Atsign as their events receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
@@ -113,7 +112,7 @@ List<PolicyTestCase> getNarrowDeviceTestCases({
       PolicyTestCase(
         testName: scenario,
         tag: tag,
-        clientVersion: _narrowClientFor(daemonVersion),
+        clientVersion: _current,
         daemonVersion: daemonVersion,
         policyVersion: _current,
         policyAtsign: context.nppAtsign,
@@ -173,23 +172,6 @@ bool narrowDeviceCasesRunV6EventsReceiver({
     clientVersions.contains(_current) &&
     nppVersions.contains(_current) &&
     daemonVersions.contains(_current);
-
-/// The client a narrow-device case runs against a daemon of [daemon]: this
-/// release's, or [narrowDeviceOlderRelease]'s for a daemon it cannot reach.
-NoPortsVersion _narrowClientFor(NoPortsVersion daemon) =>
-    clientReachesDaemon(_current, daemon) ? _current : narrowDeviceOlderRelease;
-
-/// The clients the narrow-device cases need beyond this release's:
-/// [narrowDeviceOlderRelease], when a case runs a daemon this release's
-/// client cannot reach.
-List<NoPortsVersion> narrowDeviceClientVersions(
-  List<NoPortsVersion> daemonVersions,
-) => [
-  if (daemonVersions.any(
-    (v) => v.version == 'current' && !clientReachesDaemon(_current, v),
-  ))
-    narrowDeviceOlderRelease,
-];
 
 /// The Docker images the narrow-device cases need beyond [daemonVersions]:
 /// [narrowDeviceOlderRelease], when any case runs a daemon on this release.
@@ -891,7 +873,7 @@ class _NarrowRig {
       testLogger: testLogger,
       transcript: transcript,
       testName: scenario,
-      clientVersion: _narrowClientFor(daemonVersion),
+      clientVersion: _current,
       daemonVersion: daemonVersion,
       policyVersion: _current,
       daemon: daemon,

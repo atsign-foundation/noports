@@ -30,6 +30,18 @@ const String revocationTestsApkamApp = 'npe2e_revocation';
 /// signing key behind it has been withdrawn
 const String _withdrawnLogPhrase = 'has been withdrawn to r.__e';
 
+/// The title of the scenario in
+/// `features/sshnpd/unverifiable_enrollment_signature.feature` that the pack
+/// proves with a C daemon that cannot check a v6 client's signature, word for
+/// word.
+const String uncheckableSignatureRefusedTitle =
+    'The daemon that requires enrollment signatures refuses one it cannot '
+    'verify';
+
+/// What such a daemon says when it refuses a request it could not check.
+const String uncheckableSignaturePhrase =
+    'Could not check the enrollment signature';
+
 /// How often the daemons and srvd under test check signing keys, in seconds
 const int _keyCheckSecs = 3;
 
@@ -37,7 +49,8 @@ const int _keyCheckSecs = 3;
 /// Runs the revocation tests: for each daemon version, a session ends once
 /// its client's enrollment is revoked while a session of another enrollment
 /// carries on, and an unsigned request is refused under
-/// --require-enrollment-signature; and srvd ends an ESCR session once its
+/// --require-enrollment-signature, as is a v6 client's by a C daemon that
+/// cannot check its signature; and srvd ends an ESCR session once its
 /// client's enrollment is revoked. Revokes the run's enrollments and stops
 /// what it started, however it ends. Returns whether every test passed.
 Future<bool> revocationTests(RevocationTestsParams params) async {
@@ -175,7 +188,9 @@ Future<bool> _revocationTests(
   final NoPortsVersion releasedVersion =
       NoPortsVersion.fromLanguageVersionString(params.releasedVersion);
   NoPortsVersion signedClientFor(NoPortsVersion daemon) =>
-      clientReachesDaemon(current, daemon) ? current : releasedVersion;
+      daemonVerifiesEnrollmentSignature(current, daemon)
+      ? current
+      : releasedVersion;
 
   transcript.section('Setting up');
   final Future<List<ClientBinary>> binariesFuture = fetchClientBinariesParallel(
@@ -508,6 +523,23 @@ Future<bool> _revocationTests(
       ),
     ));
   }
+  for (final NoPortsVersion v in daemonVersions) {
+    if (daemonVerifiesEnrollmentSignature(current, v) ||
+        !clientReachesDaemon(current, v)) {
+      continue;
+    }
+    final _Daemon daemon = daemons['rq_${_short(v)}']!;
+    results.add((
+      '$uncheckableSignatureRefusedTitle: v6 npt, daemon'
+          ' ${v.language.name}:${v.version}',
+      await _uncheckableSignatureRefused(
+        context,
+        tag: 'uc_${_short(v)}',
+        daemon: daemon,
+        keys: enrollments['v6']!.keysFile,
+      ),
+    ));
+  }
   results.add((
     'srvd ends a revoked client\'s ESCR session',
     await _sessionEndsOnRevocation(
@@ -828,6 +860,39 @@ Future<bool> _unsignedRefused(
     t.error('The signed request was not accepted');
   }
   return refused && accepted;
+}
+
+/// Checks that [daemon], a daemon run with --require-enrollment-signature
+/// that cannot check a v6 client's enrollment signature, refuses the v6 npt
+/// with the keys in [keys], opens no session, and says why to npt and in its
+/// log
+Future<bool> _uncheckableSignatureRefused(
+  _Context context, {
+  required String tag,
+  required _Daemon daemon,
+  required File keys,
+}) async {
+  final Transcript t = context.transcript.withTag(tag);
+  t.section('v6 npt on ${daemon.deviceName}');
+  final (:int? port, :String output, elapsed: _) = await _openTunnel(
+    context,
+    tag,
+    context.npt,
+    daemon.deviceName,
+    keys,
+  );
+  final bool refused =
+      port == null && output.contains(uncheckableSignaturePhrase);
+  final bool logged =
+      await _waitForLog(() => daemon.log, uncheckableSignaturePhrase, 10);
+  if (refused && logged) {
+    t.ok('The request was refused, and npt and the daemon said why');
+  } else {
+    t.error('Expected no session and "$uncheckableSignaturePhrase" from npt'
+        ' and the daemon (local port $port, in the daemon log: $logged):'
+        '\n$output');
+  }
+  return refused && logged;
 }
 
 /// Checks that [npt], given [nptArgs] and the keys in [keys], opens a tunnel

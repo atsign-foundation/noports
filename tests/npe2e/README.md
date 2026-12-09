@@ -176,8 +176,12 @@ programs and the C daemon:
 - Each container gets its own copy of its keyfile, in a directory of its own
   mounted at `/atsign/.atsign/keys`, since a v6 program replaces its keyfile
   by renaming a new one over it.
-- The C daemon refuses the ML-DSA-65 signature of a v6 client, so a v6 client
-  is never paired with a C daemon; released clients reach it instead.
+- A C daemon verifies RSA-2048 enrollment signatures only. The C daemon built
+  from this checkout opens a v6 client's session without checking its
+  ML-DSA-65 signature, and does not end it when the client's enrollment is
+  revoked; a released C daemon refuses it. So a v6 client is paired with
+  `c:current` but not with a released C daemon, and a released client stands
+  in for it where a C daemon must check the signature (the revocation pack).
 
 `tests/tools/ve/setup_ve.sh` takes `VIRTUALENV_BASE_PORT` (the atDirectory
 moves there and the atServers to the ports after it), and `VE_IMAGE`;
