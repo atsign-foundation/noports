@@ -35,7 +35,9 @@ mv "$rules.tmp" "$rules"
 
 state="$root/var/lib/noports/services"
 mkdir -p "$state"
-chown -R "$name:$group" "$state"
+chown "$name:$group" "$state"
+# NOTE only directories and files with one link change owner, and no link is followed
+find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$name:$group" {} +
 chmod 755 "$state"
 
 if [ -z "$root" ] && [ -d /run/systemd/system ]; then
