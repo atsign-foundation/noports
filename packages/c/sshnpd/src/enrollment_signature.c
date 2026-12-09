@@ -9,9 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The algorithm names the Dart SDK knows, so a name outside them reads as
-// unknown rather than as unsupported
-static const char *const signing_algorithms[] = {"ecc_secp256r1", "rsa2048", "rsa4096", "ed25519", "mldsa65", NULL};
+// The hashing algorithm names the Dart SDK knows, so a name outside them
+// reads as unknown rather than as unsupported
 static const char *const hashing_algorithms[] = {"sha256", "sha512", "md5", "argon2id", NULL};
 
 static const char id_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
@@ -149,12 +148,12 @@ static enum enrollment_signature_result active_apsk_keys(const char *uri, char *
     const cJSON *pub = cJSON_GetObjectItemCaseSensitive(entry, "pub");
     const cJSON *status = cJSON_GetObjectItemCaseSensitive(entry, "status");
     if (!cJSON_IsString(kid) || !cJSON_IsString(use) || !cJSON_IsString(alg) || !cJSON_IsString(pub) ||
-        strcmp(use->valuestring, "sign") != 0 || !is_one_of(alg->valuestring, signing_algorithms)) {
+        strcmp(use->valuestring, "sign") != 0) {
       continue;
     }
     bool active = status == NULL || cJSON_IsNull(status) ||
                   (cJSON_IsString(status) && strcmp(status->valuestring, "active") == 0);
-    if (!active || (strcmp(alg->valuestring, "rsa2048") != 0 && strcmp(alg->valuestring, "mldsa65") != 0)) {
+    if (!active) {
       continue;
     }
     apsk_key *key = &(*keys)[(*count)++];
@@ -255,19 +254,15 @@ enum enrollment_signature_result verify_enrollment_signature(const cJSON *envelo
     return ENROLLMENT_SIGNATURE_REFUSED;
   }
   free(signer);
-  if (!is_one_of(sa, signing_algorithms) || !is_one_of(ha, hashing_algorithms)) {
+  if (strcmp(sa, "rsa2048") != 0) {
+    free(canonical);
+    return explain(ENROLLMENT_SIGNATURE_UNCHECKED, why, why_size,
+                   "this daemon verifies rsa2048 enrollment signatures only");
+  }
+  if (!is_one_of(ha, hashing_algorithms)) {
     free(canonical);
     return explain(ENROLLMENT_SIGNATURE_REFUSED, why, why_size, "%s names an algorithm NoPorts does not know",
                    ENROLLMENT_SIGNATURE_FIELD);
-  }
-  if (strcmp(sa, "mldsa65") == 0) {
-    free(canonical);
-    return explain(ENROLLMENT_SIGNATURE_REFUSED, why, why_size,
-                   "Unsupported signing algorithm mldsa65: this daemon can't verify ML-DSA signatures");
-  }
-  if (strcmp(sa, "rsa2048") != 0) {
-    free(canonical);
-    return explain(ENROLLMENT_SIGNATURE_REFUSED, why, why_size, "Unsupported signing algorithm %s", sa);
   }
   const cJSON *kid_item = cJSON_GetObjectItemCaseSensitive(field, "kid");
   if (kid_item != NULL && !cJSON_IsNull(kid_item) && !cJSON_IsString(kid_item)) {
@@ -296,12 +291,12 @@ enum enrollment_signature_result verify_enrollment_signature(const cJSON *envelo
   size_t count = 0;
   enum enrollment_signature_result result = active_apsk_keys(canonical, apsk, &json, &keys, &count, why, why_size);
   if (result == ENROLLMENT_SIGNATURE_VERIFIED) {
-    bool offers_mldsa = false;
+    bool offers_another = false;
     size_t candidates = 0;
     const apsk_key *key = NULL;
     for (size_t i = 0; i < count; i++) {
-      if (strcmp(keys[i].alg, "mldsa65") == 0) {
-        offers_mldsa = true;
+      if (strcmp(keys[i].alg, "rsa2048") != 0) {
+        offers_another = true;
       } else {
         candidates++;
         if (key == NULL && (kid == NULL || strcmp(keys[i].kid_text, kid) == 0)) {
@@ -309,9 +304,9 @@ enum enrollment_signature_result verify_enrollment_signature(const cJSON *envelo
         }
       }
     }
-    if (offers_mldsa) {
+    if (offers_another) {
       result = explain(ENROLLMENT_SIGNATURE_REFUSED, why, why_size,
-                       "Signed with rsa2048, but %s advertises mldsa65, the strongest algorithm it offers", canonical);
+                       "Signed with rsa2048, but %s offers an algorithm other than rsa2048", canonical);
     } else if (kid == NULL && candidates != 1) {
       result = explain(ENROLLMENT_SIGNATURE_REFUSED, why, why_size,
                        "The signature names no key, and %s advertises %zu rsa2048 keys", canonical, candidates);

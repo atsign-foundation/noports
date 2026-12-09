@@ -174,17 +174,33 @@ int main() {
     failures++;
   }
 
-  check("an unknown algorithm", envelope(PAYLOAD, PAYLOAD, SK, "rsa1024", "sha256", NULL, NULL), &f, "@alice",
-        ENROLLMENT_SIGNATURE_REFUSED, "an algorithm NoPorts does not know", NULL);
-  fake_lookup mldsa = {PUBLIC_LOOKUP_FOUND, ad_mldsa, 0, ""};
-  check("ML-DSA", envelope(PAYLOAD, PAYLOAD, SK, "mldsa65", "sha256", NULL, NULL), &mldsa, "@alice",
-        ENROLLMENT_SIGNATURE_REFUSED, "can't verify ML-DSA", NULL);
-  if (mldsa.calls != 0) {
-    printf("FAILED ML-DSA: looked up %s before refusing\n", mldsa.uri);
-    failures++;
+  const char *const unverifiable[] = {"mldsa65", "mldsa87", "not-yet-invented", NULL};
+  for (const char *const *sa = unverifiable; *sa != NULL; sa++) {
+    fake_lookup unlooked = {PUBLIC_LOOKUP_FOUND, ad_mldsa, 0, ""};
+    cJSON *e = envelope(PAYLOAD, PAYLOAD, SK, *sa, "sha256", NULL, NULL);
+    char *signing_key = NULL;
+    char why[1024];
+    enum enrollment_signature_result result =
+        verify_enrollment_signature(e, "@alice", lookup, &unlooked, &signing_key, why, sizeof(why));
+    if (result != ENROLLMENT_SIGNATURE_UNCHECKED || unlooked.calls != 0 || signing_key != NULL ||
+        strstr(why, *sa) != NULL) {
+      printf("FAILED The daemon opens a session whose enrollment signature it cannot verify (%s): result %d, "
+             "%d lookups, why \"%s\"\n",
+             *sa, result, unlooked.calls, why);
+      failures++;
+    }
+    free(signing_key);
+    cJSON_Delete(e);
   }
-  check("an algorithm NoPorts doesn't sign with", envelope(PAYLOAD, PAYLOAD, SK, "ecc_secp256r1", "sha256", NULL, NULL),
-        &f, "@alice", ENROLLMENT_SIGNATURE_REFUSED, "Unsupported signing algorithm ecc_secp256r1", NULL);
+  fake_lookup unknown_hash = {PUBLIC_LOOKUP_FOUND, ad_mldsa, 0, ""};
+  check("a signature it cannot verify, with a hashing algorithm it does not know",
+        envelope(PAYLOAD, PAYLOAD, SK, "not-yet-invented", "not-yet-invented", NULL, NULL), &unknown_hash, "@alice",
+        ENROLLMENT_SIGNATURE_UNCHECKED, "verifies rsa2048 enrollment signatures only", NULL);
+  check("The daemon refuses a signature it cannot verify that names another Atsign's key",
+        envelope(PAYLOAD, PAYLOAD, "public:_apsk.b.a.__e@bob", "mldsa65", "sha256", NULL, NULL), &f, "@alice",
+        ENROLLMENT_SIGNATURE_REFUSED, "belongs to @bob, not the requester @alice", NULL);
+  check("an unknown hashing algorithm", envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha1", NULL, NULL), &f, "@alice",
+        ENROLLMENT_SIGNATURE_REFUSED, "an algorithm NoPorts does not know", NULL);
   check("a kid that isn't a string",
         envelope(PAYLOAD, PAYLOAD, NULL, NULL, NULL, NULL,
                  "{\"sk\":\"public:_apsk.alice-enrollment.a.__e@alice\",\"sa\":\"rsa2048\",\"ha\":\"sha256\",\"kid\":7,"
@@ -225,8 +241,24 @@ int main() {
   fake_lookup only_retired = {PUBLIC_LOOKUP_FOUND, ad_retired, 0, ""};
   check("only a retired key", envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &only_retired,
         "@alice", ENROLLMENT_SIGNATURE_REFUSED, "advertises no key NoPorts can verify", NULL);
-  check("RSA where ML-DSA is offered", envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &mldsa,
-        "@alice", ENROLLMENT_SIGNATURE_REFUSED, "the strongest algorithm it offers", NULL);
+  const char *const other_algorithms[] = {"mldsa65", "mldsa87", NULL};
+  for (const char *const *alg = other_algorithms; *alg != NULL; alg++) {
+    char keys[2048];
+    snprintf(keys, sizeof(keys),
+             "[{\"kid\":\"8899aabbccddeeff\",\"use\":\"sign\",\"alg\":\"%s\",\"pub\":\"AAAA\"},"
+             "{\"kid\":\"%s\",\"use\":\"sign\",\"alg\":\"rsa2048\",\"pub\":\"%s\"}]",
+             *alg, TEST_KID, TEST_PUBLIC_KEY_B64);
+    char *ad = advertisement(keys);
+    fake_lookup offers_another = {PUBLIC_LOOKUP_FOUND, ad, 0, ""};
+    char name[160];
+    snprintf(name, sizeof(name),
+             "The daemon refuses an RSA-2048 signature when the client's signing key record offers another "
+             "algorithm (%s)",
+             *alg);
+    check(name, envelope(PAYLOAD, PAYLOAD, SK, "rsa2048", "sha256", TEST_KID, NULL), &offers_another, "@alice",
+          ENROLLMENT_SIGNATURE_REFUSED, "offers an algorithm other than rsa2048", NULL);
+    free(ad);
+  }
 
   free(ad_single);
   free(ad_two);
