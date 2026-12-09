@@ -37,8 +37,9 @@ For `c:current` only:
 - **The daemon that requires enrollment signatures refuses one it cannot
   verify.** The current npt, started with default options, is refused by the
   daemon of test 2, with no session, and both npt and the daemon say
-  `Could not check the enrollment signature`. Released C daemons refuse it
-  for another reason and are not run.
+  `Could not check the enrollment signature: this daemon verifies rsa2048
+  enrollment signatures only`. Released C daemons refuse it for another
+  reason and are not run.
 
 And once:
 
