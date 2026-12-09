@@ -87,9 +87,3 @@ void main() {
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.
-
-## Examples for other implementations
-
-`test/examples/` holds valid and invalid configurations and two statuses as
-JSON files, with `manifest.json` saying which are valid and, for the invalid
-ones, which field is at fault. Another implementation can run the same files.
