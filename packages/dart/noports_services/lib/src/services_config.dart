@@ -124,7 +124,8 @@ final class ServicesConfig {
   }) : tunnels = List.unmodifiable(tunnels);
 
   /// Reads a configuration from JSON text, or returns every problem found.
-  /// It never throws on bad input.
+  /// It never throws on bad input. The size limit applies to the bytes of
+  /// [json] as given, whitespace included.
   static ParseResult<ServicesConfig> parse(String json) {
     final checker = Checker();
     final decoded = decodeJson(json, checker);
@@ -137,14 +138,20 @@ final class ServicesConfig {
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
-  /// [parse] does for the same data.
+  /// [parse] does for the text [encode] returns.
   List<ConfigProblem> check() {
-    final json = toJson();
     final checker = Checker();
-    _readConfig(checker, json);
-    if (isTooLarge(jsonEncode(json))) checker.problems.add(tooLargeProblem());
+    if (isTooLarge(encode())) {
+      checker.problems.add(tooLargeProblem());
+    } else {
+      _readConfig(checker, toJson());
+    }
     return checker.problems;
   }
+
+  /// The compact canonical JSON text of this configuration: the text to publish, and
+  /// the text the size limit is judged on.
+  String encode() => jsonEncode(toJson());
 
   /// The configuration as a JSON map in canonical key order.
   Map<String, Object?> toJson() => {

@@ -38,7 +38,7 @@ void main() {
     });
 
     test('when it is encoded, then it gives the same text', () {
-      expect(jsonEncode(ServicesStatus.parse(wire).value!.toJson()), wire);
+      expect(ServicesStatus.parse(wire).value!.encode(), wire);
     });
 
     test('when two are parsed from the same text, then they are equal', () {

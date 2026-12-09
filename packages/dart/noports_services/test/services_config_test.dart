@@ -41,6 +41,7 @@ void main() {
 
     test('when it is encoded, then keys come out in canonical order', () {
       final config = ServicesConfig.parse(wire).value!;
+      expect(config.encode(), wire);
       expect(jsonEncode(config.toJson()), wire);
     });
 
@@ -748,6 +749,7 @@ void main() {
           ],
         );
         expect(config.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
+        expect(utf8.encode(config.encode()).length, greaterThan(16384));
       },
     );
   });

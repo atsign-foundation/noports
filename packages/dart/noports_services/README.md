@@ -14,7 +14,9 @@ Both read from JSON text with `parse`, which never throws on bad input and
 returns either the value or a list of `ConfigProblem`s. Each problem has a
 stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
 and a message a person can act on. A configuration built from a form checks
-with `check()`, which gives the same answers as parsing its JSON.
+with `check()`, which gives the same answers as parsing the text `encode()`
+returns. Publishers store what `encode()` returns: the 16 KiB limit is judged
+on those compact bytes by `check()`, and on the bytes given by `parse`.
 
 A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
@@ -76,7 +78,7 @@ void main() {
       ),
     ],
   );
-  print(status.toJson());
+  print(status.encode());
 }
 ```
 
