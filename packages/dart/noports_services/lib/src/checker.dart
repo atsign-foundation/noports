@@ -11,7 +11,7 @@ final RegExp _dnsLabel = RegExp(
 );
 final RegExp _digitsAndDots = RegExp(r'^[0-9.]+$');
 final RegExp _timestamp = RegExp(
-  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$',
+  r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$',
 );
 
 /// Collects the problems found while reading a decoded JSON value into a
@@ -274,43 +274,13 @@ bool isValidHost(String s) {
   return s.split('.').every(_dnsLabel.hasMatch);
 }
 
-/// Parses an RFC 3339 UTC timestamp, or returns null.
+/// Parses an RFC 3339 UTC timestamp, or returns null. A date or time the SDK
+/// would shift to another one, such as month 00 or 30 February, is refused.
 DateTime? parseTimestamp(String s) {
-  final m = _timestamp.firstMatch(s);
-  if (m == null) return null;
-  final year = int.parse(m[1]!);
-  final month = int.parse(m[2]!);
-  final day = int.parse(m[3]!);
-  final hour = int.parse(m[4]!);
-  final minute = int.parse(m[5]!);
-  final second = int.parse(m[6]!);
-  if (month < 1 || month > 12) return null;
-  if (hour > 23 || minute > 59 || second > 59) return null;
-  if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return null;
-  final fraction = (m[7] ?? '').padRight(6, '0');
-  return DateTime.utc(
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-    int.parse(fraction.substring(0, 3)),
-    int.parse(fraction.substring(3)),
-  );
-}
-
-/// Formats [at] as an RFC 3339 UTC timestamp, with a fraction only when the
-/// time has one.
-String formatTimestamp(DateTime at) {
-  final u = at.toUtc();
-  String two(int n) => n.toString().padLeft(2, '0');
-  final micros = u.millisecond * 1000 + u.microsecond;
-  final fraction = micros == 0
-      ? ''
-      : '.${micros.toString().padLeft(6, '0').replaceFirst(RegExp(r'0+$'), '')}';
-  return '${u.year.toString().padLeft(4, '0')}-${two(u.month)}-${two(u.day)}'
-      'T${two(u.hour)}:${two(u.minute)}:${two(u.second)}${fraction}Z';
+  if (!_timestamp.hasMatch(s)) return null;
+  final at = DateTime.tryParse(s);
+  if (at == null) return null;
+  return at.toIso8601String().startsWith(s.substring(0, 19)) ? at : null;
 }
 
 /// Whether [text] takes more than [maxRecordBytes] bytes as UTF-8.

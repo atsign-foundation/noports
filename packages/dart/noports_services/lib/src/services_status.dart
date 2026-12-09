@@ -282,7 +282,7 @@ final class ServicesStatus {
   /// The status as a JSON map in canonical key order.
   Map<String, Object?> toJson() => {
     'schema': schema,
-    'at': formatTimestamp(at),
+    'at': at.toIso8601String(),
     'running': running?.toJson(),
     'turnedDown': turnedDown?.toJson(),
     'sshnpd': sshnpd?.toJson(),

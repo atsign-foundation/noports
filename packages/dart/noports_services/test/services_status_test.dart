@@ -13,7 +13,7 @@ ParseResult<ServicesStatus> parseStatus({
 void main() {
   group('Given a valid status', () {
     const wire =
-        '{"schema":1,"at":"2026-12-09T12:00:00Z",'
+        '{"schema":1,"at":"2026-12-09T12:00:00.000Z",'
         '"running":{"version":5,"from":"atserver"},"turnedDown":null,'
         '"sshnpd":{"state":"running","restarts":0,"lastExit":null},'
         '"tunnels":[{"name":"mqtt","state":"failing","restarts":12,'
@@ -447,13 +447,13 @@ void main() {
       () {
         final r = parseStatus(set: {'at': '2026-12-09T12:00:00.25Z'});
         expect(r.parsed.at, DateTime.utc(2026, 12, 9, 12, 0, 0, 250));
-        expect(r.parsed.toJson()['at'], '2026-12-09T12:00:00.25Z');
+        expect(r.parsed.toJson()['at'], '2026-12-09T12:00:00.250Z');
       },
     );
     test('when it is built from a local time, then it is stored in UTC', () {
       final s = ServicesStatus(at: DateTime.utc(2026, 12, 9, 12).toLocal());
       expect(s.at.isUtc, isTrue);
-      expect(s.toJson()['at'], '2026-12-09T12:00:00Z');
+      expect(s.toJson()['at'], '2026-12-09T12:00:00.000Z');
     });
     for (final bad in [
       '2026-12-09 12:00:00Z',
