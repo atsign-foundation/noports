@@ -11,18 +11,22 @@ import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
 
+/// A configuration given by hand, from the file at [path].
+typedef ConfigFile = ({String path, String text});
+
 /// What a run of [Reconciler.apply] ended with.
 final class ApplyResult {
-  /// The process exit code: 0 when the run worked through.
+  /// The process exit code: 0 when the run did its job, 1 when it could not
+  /// run or the configuration given by hand was turned down.
   final int exitCode;
 
-  /// Why the run stopped early; null when it worked through.
+  /// Why the exit code is 1; null when it is 0.
   final String? error;
 
-  /// The status the run reported; null when it stopped early.
-  final ServicesStatus? status;
+  /// Whether the run got as far as writing a status.
+  final bool ran;
 
-  const ApplyResult._(this.exitCode, this.error, this.status);
+  const ApplyResult._(this.exitCode, this.error, {this.ran = false});
 }
 
 enum _Action { started, restarted, failed }
@@ -38,6 +42,7 @@ final class Reconciler {
   final Duration _lockWait;
   final Duration _lockPoll;
   final AtSignLogger _logger = AtSignLogger('atsc services');
+  final List<String> _problems = [];
 
   /// Creates a reconciler. [settings] reads the daemon's settings file and
   /// throws [SettingsException] when it cannot. A run waits at most
@@ -58,17 +63,16 @@ final class Reconciler {
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
-  /// Runs once: takes the lock, reads the configuration from [fileText] when
+  /// Runs once: takes the lock, reads the configuration from [file] when
   /// given or else from the atServer, saves it when it is new and valid,
   /// starts and stops units to match the configuration in force, and
   /// writes the status.
-  Future<ApplyResult> apply({String? fileText}) async {
+  Future<ApplyResult> apply({ConfigFile? file}) async {
     if (!await _takeLock()) {
       return ApplyResult._(
         1,
         'another atsc services apply run has held the lock for'
         ' ${_lockWait.inSeconds} seconds; nothing was changed',
-        null,
       );
     }
     try {
@@ -76,9 +80,13 @@ final class Reconciler {
       try {
         settings = _settings();
       } on SettingsException catch (e) {
-        return ApplyResult._(1, e.message, null);
+        return ApplyResult._(1, e.message);
       }
-      return ApplyResult._(0, null, await _run(settings, fileText));
+      _problems.clear();
+      final TurnedDown? turnedDown = await _run(settings, file);
+      return file != null && turnedDown != null
+          ? ApplyResult._(1, 'Turned down: ${turnedDown.reason}', ran: true)
+          : const ApplyResult._(0, null, ran: true);
     } finally {
       await _state.unlock();
     }
@@ -93,23 +101,28 @@ final class Reconciler {
     return true;
   }
 
-  Future<ServicesStatus> _run(DaemonSettings settings, String? fileText) async {
+  void _warn(String message) {
+    _logger.warning(message);
+    _problems.add(message);
+  }
+
+  Future<TurnedDown?> _run(DaemonSettings settings, ConfigFile? file) async {
     final String? savedText = await _state.read(appliedFile);
     final SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
     if (savedText != null && saved == null) {
-      _logger.warning('$appliedFile could not be read; it is ignored');
+      _warn('$appliedFile could not be read; it is ignored');
     }
 
-    final ConfigFetch fetch = fileText != null
-        ? ConfigText(fileText)
+    final ConfigFetch fetch = file != null
+        ? ConfigText(file.text)
         : await _records.readConfig(settings);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
     switch (fetch) {
       case ConfigText(:final text):
         final ConfigSource from =
-            fileText != null ? ConfigSource.file : ConfigSource.atserver;
+            file != null ? ConfigSource.file : ConfigSource.atserver;
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
             inForce = SavedConfig(value, from);
@@ -119,51 +132,60 @@ final class Reconciler {
           case Refused(:final problems, :final version):
             turnedDown = TurnedDown(
               version: version,
-              reason: problems.join('; '),
+              reason: '${file == null ? '' : '${file.path}: '}'
+                  '${problems.join('; ')}',
             );
         }
       case NoConfigRecord():
         break;
       case AtServerUnreachable(:final reason):
-        _logger.warning('The atServer could not be reached: $reason');
+        _warn('The atServer could not be reached: $reason');
+      case RecordReadFailed(:final reason):
+        _warn('The configuration record could not be read: $reason');
     }
 
     final ServicesStatus status = inForce == null
         ? ServicesStatus(at: _clock.now(), turnedDown: turnedDown)
-        : await _converge(settings, saved?.config, inForce, turnedDown);
+        : await _converge(settings, inForce, turnedDown);
 
-    final String statusText = status.encode();
-    await _state.write(statusFile, statusText);
     if (fetch is! AtServerUnreachable) {
       try {
-        await _records.writeStatus(settings, statusText);
-      } catch (e) {
-        _logger.warning('The status was not written to the atServer: $e');
+        await _records.writeStatus(settings, status.encode());
+      } on StatusNotWritten catch (e) {
+        _warn(e.unreachable
+            ? 'The status was not written: the atServer could not be'
+                ' reached: $e'
+            : 'The status was not written: $e');
       }
     }
-    return status;
+    await _state.write(
+      statusFile,
+      jsonEncode({...status.toJson(), 'problems': _problems}),
+    );
+    return turnedDown;
   }
 
   Future<ServicesStatus> _converge(
     DaemonSettings settings,
-    ServicesConfig? previous,
     SavedConfig inForce,
     TurnedDown? turnedDown,
   ) async {
     final ServicesConfig config = inForce.config;
     final Map<String, _Action> actions = {};
 
-    Future<void> act(
+    Future<bool> act(
       String unit,
-      Future<void> Function(String) action,
-      _Action done,
-    ) async {
+      Future<void> Function(String) action, [
+      _Action? done,
+    ]) async {
       try {
         await action(unit);
-        actions[unit] = done;
+        if (done != null) actions[unit] = done;
+        return true;
       } on UnitActionException catch (e) {
-        _logger.warning('$unit: $e');
+        _warn('$unit: $e');
         actions[unit] = _Action.failed;
+        return false;
       }
     }
 
@@ -171,36 +193,38 @@ final class Reconciler {
     if (config.sshnpd && !daemon.isUp) {
       await act(sshnpdUnit, _services.start, _Action.started);
     } else if (!config.sshnpd && daemon.isUp) {
-      await _stop(sshnpdUnit, resetFailed: false);
+      await act(sshnpdUnit, _services.stop);
     }
 
-    final Map<String, TunnelConfig> before = {
-      for (final TunnelConfig t in previous?.tunnels ?? const []) t.name: t,
+    final Map<String, List<String>> wanted = {
+      for (final TunnelConfig t in config.tunnels)
+        if (t.on) t.name: nptArgs(t, settings),
     };
-    for (final TunnelConfig tunnel in config.tunnels) {
-      final String unit = tunnelUnit(tunnel.name);
-      final UnitState state = await _show(unit);
-      if (tunnel.on) {
-        final TunnelConfig? was = before[tunnel.name];
-        if (!state.isUp) {
-          await act(unit, _services.start, _Action.started);
-        } else if (was == null || _argsDiffer(was, tunnel, settings)) {
-          await act(unit, _services.restart, _Action.restarted);
+    final Set<String> names = {
+      ...await _tunnelsLoaded(),
+      for (final TunnelConfig t in config.tunnels) t.name,
+    };
+    for (final String name in names) {
+      final String unit = tunnelUnit(name);
+      final List<String>? args = wanted[name];
+      final bool up = (await _show(unit)).isUp;
+      if (args == null) {
+        await _state.delete(startedFile(name));
+        if (up && await act(unit, _services.stop)) {
+          try {
+            await _services.resetFailed(unit);
+          } on UnitActionException catch (e) {
+            _warn('$unit: $e');
+          }
         }
-      } else if (state.isUp) {
-        await _stop(unit);
+        continue;
       }
-    }
-    final Set<String> names = {for (final t in config.tunnels) t.name};
-    final List<String> removed = [
-      for (final String name in before.keys)
-        if (!names.contains(name)) tunnelUnit(name),
-    ];
-    for (final String unit in removed) {
-      if ((await _show(unit)).isUp) {
-        await _stop(unit);
-      } else {
-        await _resetFailed(unit);
+      final bool same = await _startedWith(name) == jsonEncode(args);
+      final bool done = !up
+          ? await act(unit, _services.start, _Action.started)
+          : same || await act(unit, _services.restart, _Action.restarted);
+      if (done && !same) {
+        await _state.write(startedFile(name), jsonEncode(args));
       }
     }
 
@@ -256,31 +280,17 @@ final class Reconciler {
     );
   }
 
-  bool _argsDiffer(TunnelConfig a, TunnelConfig b, DaemonSettings settings) {
-    final List<String> x = nptArgs(a, settings);
-    final List<String> y = nptArgs(b, settings);
-    if (x.length != y.length) return true;
-    for (var i = 0; i < x.length; i++) {
-      if (x[i] != y[i]) return true;
-    }
-    return false;
+  Future<String?> _startedWith(String name) async {
+    final String? text = await _state.read(startedFile(name));
+    return text?.trim();
   }
 
-  Future<void> _stop(String unit, {bool resetFailed = true}) async {
+  Future<List<String>> _tunnelsLoaded() async {
     try {
-      await _services.stop(unit);
+      return await _services.tunnelsLoaded();
     } on UnitActionException catch (e) {
-      _logger.warning('$unit: $e');
-      return;
-    }
-    if (resetFailed) await _resetFailed(unit);
-  }
-
-  Future<void> _resetFailed(String unit) async {
-    try {
-      await _services.resetFailed(unit);
-    } on UnitActionException catch (e) {
-      _logger.warning('$unit: $e');
+      _warn('The tunnel units could not be listed: $e');
+      return const [];
     }
   }
 
@@ -288,7 +298,7 @@ final class Reconciler {
     try {
       return await _services.show(unit);
     } on UnitActionException catch (e) {
-      _logger.warning('$unit: $e');
+      _warn('$unit: $e');
       return const UnitState(
         activeState: 'unknown',
         restarts: 0,

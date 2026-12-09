@@ -1,6 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
+import 'package:args/command_runner.dart';
 import 'package:at_client_cli/at_client_cli.dart'
     show AtSignLogger, StdErrLoggingHandler;
 import 'package:noports_core/utils.dart';
@@ -15,187 +16,61 @@ import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
 
-/// What `atsc services` was asked to do.
-sealed class ServicesRequest {
-  const ServicesRequest();
-}
-
-/// Print the usage.
-final class ServicesHelp extends ServicesRequest {
-  /// Creates the request.
-  const ServicesHelp();
-}
-
-/// A request that reads the daemon's settings and the state directory.
-sealed class ServicesRunRequest extends ServicesRequest {
+/// What `atsc services` works on: the daemon's settings file, the state
+/// directory, systemd and the atServer. Only a test replaces them.
+final class ServicesHost {
   /// The daemon's settings file.
-  final String config;
+  final String settingsPath;
 
   /// The state directory.
   final String stateDir;
 
-  const ServicesRunRequest({required this.config, required this.stateDir});
+  /// The endpoint's systemd units.
+  final ServiceManager services;
+
+  /// The record store whose client keeps its files in the given directory.
+  final RecordStore Function(String storagePath) records;
+
+  /// Where the output goes.
+  final StringSink out;
+
+  /// Where errors go.
+  final StringSink err;
+
+  /// Runs npt with the given arguments.
+  final Future<void> Function(List<String> args) npt;
+
+  /// Creates a host.
+  ServicesHost({
+    this.settingsPath = defaultDaemonSettingsPath,
+    this.stateDir = defaultStateDir,
+    this.services = const SystemctlServiceManager(),
+    this.records = _atServerRecords,
+    this.npt = _npt,
+    StringSink? out,
+    StringSink? err,
+  })  : out = out ?? stdout,
+        err = err ?? stderr;
 }
 
-/// `atsc services apply`.
-final class ApplyRequest extends ServicesRunRequest {
-  /// The file to apply a configuration from; null to read the atServer.
-  final String? file;
+RecordStore _atServerRecords(String storagePath) =>
+    AtServerRecordStore(storagePath: storagePath);
 
-  /// Creates the request.
-  const ApplyRequest({
-    required super.config,
-    required super.stateDir,
-    this.file,
-  });
+Future<void> _npt(List<String> args) {
+  binaryName = 'npt';
+  return npt.main(args);
 }
 
-/// `atsc services status`.
-final class StatusRequest extends ServicesRunRequest {
-  /// Creates the request.
-  const StatusRequest({required super.config, required super.stateDir});
-}
-
-/// `atsc services tunnel <name>`.
-final class TunnelRequest extends ServicesRunRequest {
-  /// The tunnel's name.
-  final String name;
-
-  /// Creates the request.
-  const TunnelRequest({
-    required super.config,
-    required super.stateDir,
-    required this.name,
-  });
-}
-
-/// The command line of `atsc services` was refused.
-final class ServicesUsageException implements Exception {
-  /// What is wrong with it.
-  final String message;
-
-  /// Creates the exception.
-  const ServicesUsageException(this.message);
-
-  @override
-  String toString() => message;
-}
-
-const Map<String, String> _subcommands = {
-  'apply': 'Starts and stops the daemon and tunnels to match the'
-      " configuration on the endpoint's atServer, or in --file, and writes"
-      ' the status.',
-  'status': 'Prints the configuration in force and what each service is'
-      ' doing, from the last run. Needs no network.',
-  'tunnel': 'Runs the tunnel <name> of the configuration in force. Run only'
-      ' by the npt@<name> systemd unit.',
-};
-
-ArgParser _commandParser({bool file = false}) {
-  final ArgParser parser = ArgParser()
-    ..addOption(
-      'config',
-      defaultsTo: defaultDaemonSettingsPath,
-      help: "The daemon's settings file.",
-    )
-    ..addOption(
-      'state-dir',
-      defaultsTo: defaultStateDir,
-      help: 'Where the saved configuration and the last status are kept.',
-    )
-    ..addFlag('help', abbr: 'h', negatable: false, help: 'Print this usage.');
-  if (file) {
-    parser.addOption(
-      'file',
-      help: 'apply only: apply the configuration in this file, for demos,'
-          " instead of reading the endpoint's atServer.",
-    );
-  }
-  return parser;
-}
-
-ArgParser _servicesParser() => ArgParser()
-  ..addFlag('help', abbr: 'h', negatable: false, help: 'Print this usage.')
-  ..addCommand('apply', _commandParser(file: true))
-  ..addCommand('status', _commandParser())
-  ..addCommand('tunnel', _commandParser());
-
-/// The usage of `atsc services`, listing its subcommands.
-String servicesUsage() {
-  final StringBuffer out = StringBuffer()
-    ..writeln('Usage: atsc services <subcommand> [options]')
-    ..writeln()
-    ..writeln("Runs the services an endpoint's configuration lists.")
-    ..writeln()
-    ..writeln('Subcommands:');
-  for (final MapEntry(:key, :value) in _subcommands.entries) {
-    out.writeln('  ${key == 'tunnel' ? 'tunnel <name>' : key}');
-    out.writeln('      $value');
-  }
-  out
-    ..writeln()
-    ..writeln('Options of each subcommand:')
-    ..writeln(_commandParser(file: true)
-        .usage
-        .split('\n')
-        .map((line) => '  $line')
-        .join('\n'));
-  return out.toString();
-}
-
-/// Reads the command line of `atsc services`.
-///
-/// Throws [ServicesUsageException] when it is refused.
-ServicesRequest parseServicesArgs(List<String> args) {
-  final ArgResults results;
+/// Runs `atsc services` with [args] on [host], and answers the exit code.
+Future<int> runServices(List<String> args, ServicesHost host) async {
   try {
-    results = _servicesParser().parse(args);
-  } on FormatException catch (e) {
-    throw ServicesUsageException(e.message);
-  }
-  final ArgResults? command = results.command;
-  if (results['help'] == true || command?['help'] == true) {
-    return const ServicesHelp();
-  }
-  if (command == null) {
-    throw ServicesUsageException(
-      results.rest.isEmpty
-          ? 'Give a subcommand: ${_subcommands.keys.join(', ')}'
-          : 'Unknown subcommand: ${results.rest.first}',
-    );
-  }
-  final String config = command['config'];
-  final String stateDir = command['state-dir'];
-  switch (command.name) {
-    case 'apply':
-      _noRest(command);
-      return ApplyRequest(
-        config: config,
-        stateDir: stateDir,
-        file: command['file'],
-      );
-    case 'status':
-      _noRest(command);
-      return StatusRequest(config: config, stateDir: stateDir);
-    default:
-      if (command.rest.length != 1) {
-        throw const ServicesUsageException(
-          'tunnel takes exactly one argument: the name of the tunnel',
-        );
-      }
-      return TunnelRequest(
-        config: config,
-        stateDir: stateDir,
-        name: command.rest.single,
-      );
-  }
-}
-
-void _noRest(ArgResults command) {
-  if (command.rest.isNotEmpty) {
-    throw ServicesUsageException(
-      '${command.name} takes no arguments; found ${command.rest.join(' ')}',
-    );
+    return await _Runner(host).run(args) ?? 0;
+  } on UsageException catch (e) {
+    host.err
+      ..writeln(e.message)
+      ..writeln()
+      ..writeln(e.usage);
+    return 1;
   }
 }
 
@@ -203,85 +78,177 @@ void _noRest(ArgResults command) {
 Future<void> main(List<String> args) async {
   AtSignLogger.root_level = 'WARNING';
   AtSignLogger.defaultLoggingHandler = StdErrLoggingHandler();
-  final ServicesRequest request;
-  try {
-    request = parseServicesArgs(args);
-  } on ServicesUsageException catch (e) {
-    stderr
-      ..write(servicesUsage())
-      ..writeln()
-      ..writeln(e.message);
-    exit(1);
+  exit(await runServices(args, ServicesHost()));
+}
+
+final class _Runner extends CommandRunner<int> {
+  final ServicesHost host;
+
+  _Runner(this.host)
+      : super(
+          'atsc services',
+          "Runs the services an endpoint's configuration lists.",
+        ) {
+    addCommand(_Apply(host));
+    addCommand(_Status(host));
+    addCommand(_Tunnel(host));
   }
-  switch (request) {
-    case ServicesHelp():
-      stdout.write(servicesUsage());
-      exit(0);
-    case ApplyRequest():
-      exit(await _apply(request));
-    case StatusRequest():
-      stdout.write(await _status(request));
-      exit(0);
-    case TunnelRequest():
-      await _tunnel(request);
+
+  @override
+  String get usageFooter =>
+      '\nExit codes: 0 when the command did its job, whatever state the'
+      ' services are in (the status says that); 1 when it could not run,'
+      ' or when a configuration given with --file was turned down.';
+
+  @override
+  void printUsage() => host.out.writeln(usage);
+}
+
+abstract class _ServicesCommand extends Command<int> {
+  final ServicesHost host;
+
+  _ServicesCommand(this.host);
+
+  @override
+  void printUsage() => host.out.writeln(usage);
+
+  /// The arguments after the options, refused unless there are [count].
+  List<String> rest(int count) {
+    final List<String> rest = argResults!.rest;
+    if (rest.length != count) {
+      usageException('$name takes $count argument${count == 1 ? '' : 's'},'
+          ' found ${rest.length}');
+    }
+    return rest;
+  }
+
+  Future<String> describe() async {
+    final StateDir state = FileStateDir(host.stateDir);
+    return describeServices(
+      appliedText: await state.read(appliedFile),
+      statusText: await state.read(statusFile),
+    );
   }
 }
 
-Future<int> _apply(ApplyRequest request) async {
-  String? fileText;
-  final String? file = request.file;
-  if (file != null) {
+final class _Apply extends _ServicesCommand {
+  _Apply(super.host) {
+    argParser.addOption(
+      'file',
+      help: 'Apply the configuration in this file, for demos, instead of'
+          " reading the endpoint's atServer. The next run that finds a"
+          ' configuration on the atServer follows that one.',
+    );
+  }
+
+  @override
+  final String name = 'apply';
+
+  @override
+  final String description = 'Starts and stops the daemon and the tunnels to'
+      " match the endpoint's configuration, and writes the status. Run it as"
+      ' the user sshnpd runs as.';
+
+  @override
+  Future<int> run() async {
+    rest(0);
+    ConfigFile? file;
+    final String? filePath = argResults!['file'];
+    if (filePath != null) {
+      try {
+        file = (path: filePath, text: File(filePath).readAsStringSync());
+      } on FileSystemException catch (e) {
+        host.err.writeln('$filePath could not be read: ${e.osError ?? e}');
+        return 1;
+      }
+    }
+    final String? problem = prepareStateDir(host.stateDir);
+    if (problem != null) {
+      host.err.writeln(problem);
+      return 1;
+    }
+    final RecordStore records =
+        host.records(path.join(host.stateDir, 'storage'));
     try {
-      fileText = await File(file).readAsString();
+      final ApplyResult result = await Reconciler(
+        services: host.services,
+        records: records,
+        state: FileStateDir(host.stateDir),
+        clock: const SystemClock(),
+        settings: () => readDaemonSettings(host.settingsPath),
+      ).apply(file: file);
+      if (result.error != null) host.err.writeln(result.error);
+      if (result.ran) host.out.write(await describe());
+      return result.exitCode;
     } on FileSystemException catch (e) {
-      stderr.writeln('$file could not be read: ${e.osError?.message ?? e}');
+      host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    } finally {
+      await records.close();
+    }
+  }
+}
+
+final class _Status extends _ServicesCommand {
+  _Status(super.host);
+
+  @override
+  final String name = 'status';
+
+  @override
+  final String description = 'Prints the configuration in force and what'
+      ' each service was doing at the last run. Needs no network.';
+
+  @override
+  Future<int> run() async {
+    rest(0);
+    try {
+      host.out.write(await describe());
+      return 0;
+    } on FileSystemException catch (e) {
+      host.err.writeln('${host.stateDir} could not be read'
+          ' (${e.osError ?? e}): run this as the user sshnpd runs as');
       return 1;
     }
   }
-  final StateDir state = FileStateDir(request.stateDir);
-  final RecordStore records = AtServerRecordStore(
-    storagePath: path.join(request.stateDir, 'storage'),
-  );
-  final ApplyResult result = await Reconciler(
-    services: SystemctlServiceManager(),
-    records: records,
-    state: state,
-    clock: const SystemClock(),
-    settings: () => readDaemonSettings(request.config),
-  ).apply(fileText: fileText);
-  await records.close();
-  final String? error = result.error;
-  if (error != null) {
-    stderr.writeln(error);
-  } else {
-    stdout.write(await _status(request));
-  }
-  return result.exitCode;
 }
 
-Future<String> _status(ServicesRunRequest request) async {
-  final StateDir state = FileStateDir(request.stateDir);
-  return describeServices(
-    appliedText: await state.read(appliedFile),
-    statusText: await state.read(statusFile),
-  );
-}
+final class _Tunnel extends _ServicesCommand {
+  _Tunnel(super.host);
 
-Future<void> _tunnel(TunnelRequest request) async {
-  final List<String> args;
-  try {
-    args = tunnelNptArgs(
-      appliedText: await FileStateDir(request.stateDir).read(appliedFile),
-      settings: readDaemonSettings(request.config),
-      name: request.name,
-    );
-  } on SettingsException catch (e) {
-    stderr.writeln(e.message);
-    exit(1);
-  } on TunnelException catch (e) {
-    stderr.writeln(e.message);
-    exit(1);
+  @override
+  final String name = 'tunnel';
+
+  @override
+  final String invocation = 'atsc services tunnel <name>';
+
+  @override
+  final String description = 'Runs the tunnel <name> of the configuration in'
+      ' force. Run only by the npt@<name> systemd unit.';
+
+  @override
+  Future<int> run() async {
+    final String tunnel = rest(1).single;
+    final StateDir state = FileStateDir(host.stateDir);
+    final List<String> args;
+    try {
+      args = tunnelNptArgs(
+        appliedText: await state.read(appliedFile),
+        settings: readDaemonSettings(host.settingsPath),
+        name: tunnel,
+      );
+      await state.write(startedFile(tunnel), jsonEncode(args));
+    } on SettingsException catch (e) {
+      host.err.writeln(e.message);
+      return 1;
+    } on TunnelException catch (e) {
+      host.err.writeln(e.message);
+      return 1;
+    } on FileSystemException catch (e) {
+      host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    }
+    await host.npt(args);
+    return 0;
   }
-  binaryName = 'npt';
-  await npt.main(args);
 }

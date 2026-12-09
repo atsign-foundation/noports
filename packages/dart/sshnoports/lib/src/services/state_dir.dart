@@ -1,8 +1,9 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
+import 'package:posix/posix.dart' as posix;
 
-/// The default directory `atsc services` keeps its state in on Linux.
+/// The directory `atsc services` keeps its state in on Linux.
 const String defaultStateDir = '/var/lib/noports/services';
 
 /// The saved configuration in force, and where it came from.
@@ -17,6 +18,9 @@ const String statusFile = 'status.json';
 /// The file a run locks while it works.
 const String lockFile = 'apply.lock';
 
+/// The file holding the npt arguments the tunnel [name] was started with.
+String startedFile(String name) => 'npt@$name.args';
+
 /// The files `atsc services` keeps between runs, and the lock that lets one
 /// run work at a time.
 abstract interface class StateDir {
@@ -26,6 +30,9 @@ abstract interface class StateDir {
   /// Replaces the file [name] with [text], whole or not at all.
   Future<void> write(String name, String text);
 
+  /// Removes the file [name], if it exists.
+  Future<void> delete(String name);
+
   /// Takes the run lock if no other run holds it; answers whether it did.
   Future<bool> tryLock();
 
@@ -33,14 +40,14 @@ abstract interface class StateDir {
   Future<void> unlock();
 }
 
-/// A [StateDir] on disk.
+/// A [StateDir] on disk, whose files only their owner can read.
 final class FileStateDir implements StateDir {
   /// The directory.
   final String directory;
 
   RandomAccessFile? _lock;
 
-  /// Creates a state directory at [directory].
+  /// Creates a state directory at [directory], which must exist.
   FileStateDir(this.directory);
 
   File _file(String name) => File(path.join(directory, name));
@@ -53,34 +60,69 @@ final class FileStateDir implements StateDir {
 
   @override
   Future<void> write(String name, String text) async {
-    await Directory(directory).create(recursive: true);
     final File temp = _file('.$name.$pid.tmp');
+    await temp.create();
+    posix.chmod(temp.path, '600');
     await temp.writeAsString(text, flush: true);
     await temp.rename(_file(name).path);
   }
 
   @override
+  Future<void> delete(String name) async {
+    final File file = _file(name);
+    if (file.existsSync()) await file.delete();
+  }
+
+  @override
   Future<bool> tryLock() async {
-    if (_lock != null) return true;
-    await Directory(directory).create(recursive: true);
-    final RandomAccessFile file =
-        await _file(lockFile).open(mode: FileMode.append);
+    final File file = _file(lockFile);
+    final RandomAccessFile handle = await file.open(mode: FileMode.append);
+    posix.chmod(file.path, '600');
     try {
-      await file.lock(FileLock.exclusive);
+      await handle.lock(FileLock.exclusive);
     } on FileSystemException {
-      await file.close();
+      await handle.close();
       return false;
     }
-    _lock = file;
+    _lock = handle;
     return true;
   }
 
   @override
   Future<void> unlock() async {
-    final RandomAccessFile? file = _lock;
+    final RandomAccessFile? handle = _lock;
     _lock = null;
-    if (file == null) return;
-    await file.unlock();
-    await file.close();
+    // NOTE closing the file releases its lock.
+    await handle?.close();
+  }
+}
+
+/// Makes the state directory [directory] ready for a run by the current
+/// user, creating it private to its owner when it does not exist, and
+/// answers why the run must not go on, or null.
+///
+/// It refuses when the current user cannot write the directory, and when
+/// root would write into another user's directory.
+String? prepareStateDir(String directory) {
+  try {
+    if (!Directory(directory).existsSync()) {
+      Directory(directory).createSync(recursive: true);
+      posix.chmod(directory, '700');
+      if (FileStat.statSync(directory).mode & 0x3f != 0) {
+        return 'created $directory, but could not make it private to its'
+            ' owner';
+      }
+    }
+    final int owner = posix.stat(directory).uid;
+    final int me = posix.geteuid();
+    final bool writable = posix.access(directory, posix.W_OK) == 0;
+    if (me == owner || (me != 0 && writable)) {
+      return writable ? null : '$directory is not writable by this user';
+    }
+    final String name = posix.getUserNameByUID(owner);
+    return '$directory belongs to $name: run this as $name, with'
+        ' sudo -u $name atsc services apply';
+  } on Exception catch (e) {
+    return '$directory could not be used: $e';
   }
 }

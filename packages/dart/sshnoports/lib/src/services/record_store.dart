@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:noports_core/utils.dart';
@@ -26,7 +27,7 @@ final class NoConfigRecord extends ConfigFetch {
   const NoConfigRecord();
 }
 
-/// The atServer could not be reached, or the record could not be read.
+/// The atServer, or the atDirectory that names it, could not be reached.
 final class AtServerUnreachable extends ConfigFetch {
   /// Why.
   final String reason;
@@ -35,13 +36,38 @@ final class AtServerUnreachable extends ConfigFetch {
   const AtServerUnreachable(this.reason);
 }
 
+/// The record could not be read for another reason, such as the keys, the
+/// authentication or the decryption.
+final class RecordReadFailed extends ConfigFetch {
+  /// What failed.
+  final String reason;
+
+  /// Creates the outcome.
+  const RecordReadFailed(this.reason);
+}
+
+/// The status record was not written.
+final class StatusNotWritten implements Exception {
+  /// What failed.
+  final String message;
+
+  /// Whether the atServer could not be reached.
+  final bool unreachable;
+
+  /// Creates the exception.
+  const StatusNotWritten(this.message, {required this.unreachable});
+
+  @override
+  String toString() => message;
+}
+
 /// The endpoint's configuration and status records on its own atServer.
 abstract interface class RecordStore {
   /// Reads the configuration record of the endpoint [settings] describe.
   Future<ConfigFetch> readConfig(DaemonSettings settings);
 
   /// Writes [text] as the status record of the endpoint [settings]
-  /// describe; throws when it is not written.
+  /// describe; throws [StatusNotWritten] when it is not written.
   Future<void> writeStatus(DaemonSettings settings, String text);
 
   /// Releases what the store holds open.
@@ -61,33 +87,48 @@ AtKey _selfKey(String prefix, DaemonSettings settings) => AtKey()
   ..namespace = DefaultArgs.namespace
   ..sharedBy = settings.atsign;
 
+bool _unreachable(Object e) =>
+    e is SocketException ||
+    e is TimeoutException ||
+    e is AtTimeoutException ||
+    e is ConnectionInvalidException ||
+    e is SecondaryServerConnectivityException ||
+    e is RootServerConnectivityException ||
+    e is SecondaryNotFoundException;
+
+/// Opens a client for the endpoint [settings] describe.
+typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);
+
 /// A [RecordStore] on the endpoint's atServer, read and written remotely,
 /// with no sync.
 final class AtServerRecordStore implements RecordStore {
-  final String _storagePath;
+  final ClientOpener _opener;
   final Duration _timeout;
   AtClient? _client;
 
   /// Creates a store whose client keeps its local files under
-  /// [storagePath], waiting at most [timeout] for each record.
+  /// [storagePath], waiting at most [timeout] for each record. Only a test
+  /// gives [opener].
   AtServerRecordStore({
     required String storagePath,
     Duration timeout = const Duration(seconds: 30),
-  })  : _storagePath = storagePath,
-        _timeout = timeout;
+    ClientOpener? opener,
+  })  : _timeout = timeout,
+        _opener = opener ??
+            ((settings) => createAtClientCli(
+                  atsign: settings.atsign,
+                  atKeysFilePath: settings.keysFile,
+                  passPhrase: settings.passPhrase ?? '',
+                  rootDomain: settings.rootServer,
+                  storagePath: storagePath,
+                  namespace: DefaultArgs.namespace,
+                  appName: 'atsc.services',
+                  postQuantum: PostQuantumOptions(),
+                  atServiceFactory: ServiceFactoryWithNoOpSyncService(),
+                ));
 
   Future<AtClient> _open(DaemonSettings settings) async =>
-      _client ??= await createAtClientCli(
-        atsign: settings.atsign,
-        atKeysFilePath: settings.keysFile,
-        passPhrase: settings.passPhrase ?? '',
-        rootDomain: settings.rootServer,
-        storagePath: _storagePath,
-        namespace: DefaultArgs.namespace,
-        appName: 'atsc.services',
-        postQuantum: PostQuantumOptions(),
-        atServiceFactory: ServiceFactoryWithNoOpSyncService(),
-      );
+      _client ??= await _opener(settings).timeout(_timeout);
 
   @override
   Future<ConfigFetch> readConfig(DaemonSettings settings) async {
@@ -104,24 +145,34 @@ final class AtServerRecordStore implements RecordStore {
     } on AtKeyNotFoundException {
       return const NoConfigRecord();
     } catch (e) {
-      return AtServerUnreachable('$e');
+      return _unreachable(e)
+          ? AtServerUnreachable('$e')
+          : RecordReadFailed('$e');
     }
   }
 
   @override
   Future<void> writeStatus(DaemonSettings settings, String text) async {
-    final AtClient client = await _open(settings);
-    final bool written = await client
-        .put(
-          statusRecordKey(settings),
-          text,
-          putRequestOptions: PutRequestOptions()
-            ..shouldEncrypt = true
-            ..useRemoteAtServer = true,
-        )
-        .timeout(_timeout);
+    final bool written;
+    try {
+      final AtClient client = await _open(settings);
+      written = await client
+          .put(
+            statusRecordKey(settings),
+            text,
+            putRequestOptions: PutRequestOptions()
+              ..shouldEncrypt = true
+              ..useRemoteAtServer = true,
+          )
+          .timeout(_timeout);
+    } catch (e) {
+      throw StatusNotWritten('$e', unreachable: _unreachable(e));
+    }
     if (!written) {
-      throw StateError('the atServer did not store the status record');
+      throw const StatusNotWritten(
+        'the atServer did not store it',
+        unreachable: false,
+      );
     }
   }
 

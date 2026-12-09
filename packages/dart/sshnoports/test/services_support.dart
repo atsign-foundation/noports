@@ -32,6 +32,15 @@ class FakeServiceManager implements ServiceManager {
   /// Units whose start or restart fails.
   final Set<String> failing = {};
 
+  /// Units whose stop fails.
+  final Set<String> failingStop = {};
+
+  /// Units whose failed state may not be cleared.
+  final Set<String> refusedReset = {};
+
+  /// Units systemd cannot report on.
+  final Set<String> unreadable = {};
+
   /// Awaited before each start, stop or restart, when set.
   Future<void> Function()? beforeAction;
 
@@ -52,7 +61,7 @@ class FakeServiceManager implements ServiceManager {
   Future<void> _act(String verb, String name) async {
     await beforeAction?.call();
     events.add('$verb $name');
-    if (verb != 'stop' && failing.contains(name)) {
+    if ((verb == 'stop' ? failingStop : failing).contains(name)) {
       throw UnitActionException('$name failed to $verb');
     }
     unit(name).activeState = verb == 'stop' ? 'inactive' : 'active';
@@ -70,11 +79,24 @@ class FakeServiceManager implements ServiceManager {
   @override
   Future<void> resetFailed(String unit) async {
     events.add('reset-failed $unit');
+    if (refusedReset.contains(unit)) {
+      throw UnitActionException('systemctl reset-failed $unit: $notPermitted');
+    }
     if (units[unit]?.activeState != 'active') units.remove(unit);
   }
 
   @override
+  Future<List<String>> tunnelsLoaded() async => [
+        for (final String name in units.keys)
+          if (RegExp(r'^npt@(.+)\.service$').firstMatch(name) case final m?)
+            m.group(1)!,
+      ];
+
+  @override
   Future<UnitState> show(String name) async {
+    if (unreadable.contains(name)) {
+      throw UnitActionException('systemctl show $name: no answer');
+    }
     final FakeUnit u = units[name] ?? FakeUnit();
     return UnitState(
       activeState: u.activeState,
@@ -107,7 +129,9 @@ class FakeRecordStore implements RecordStore {
 
   @override
   Future<void> writeStatus(DaemonSettings settings, String text) async {
-    if (failWrite) throw StateError('the atServer refused the write');
+    if (failWrite) {
+      throw const StatusNotWritten('refused', unreachable: false);
+    }
     written.add(text);
   }
 
@@ -136,6 +160,9 @@ class FakeStateDir implements StateDir {
     events.add('write $name');
     files[name] = text;
   }
+
+  @override
+  Future<void> delete(String name) async => files.remove(name);
 
   @override
   Future<bool> tryLock() async {
@@ -222,9 +249,9 @@ class Endpoint {
         settings: settings,
       );
 
-  /// Runs `atsc services apply` once, with [fileText] as `--file` gives it.
-  Future<ApplyResult> apply({String? fileText}) =>
-      reconciler().apply(fileText: fileText);
+  /// Runs `atsc services apply` once, with [file] as `--file` gives it.
+  Future<ApplyResult> apply({ConfigFile? file}) =>
+      reconciler().apply(file: file);
 
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.

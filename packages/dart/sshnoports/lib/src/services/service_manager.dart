@@ -33,12 +33,7 @@ final class UnitState {
 
   /// Whether the unit is running, or systemd is bringing it up or
   /// restarting it.
-  bool get isUp => const {
-        'active',
-        'activating',
-        'reloading',
-        'refreshing',
-      }.contains(activeState);
+  bool get isUp => activeState == 'active' || activeState == 'activating';
 
   /// How the unit's main process last ended, or null when it has not.
   LastExit? get lastExit => switch (execMainCode) {
@@ -79,7 +74,15 @@ abstract interface class ServiceManager {
   /// What systemd reports about [unit]; throws [UnitActionException] when it
   /// cannot be read.
   Future<UnitState> show(String unit);
+
+  /// The names of the tunnels whose `npt@<name>.service` units systemd has
+  /// loaded, running or not; throws [UnitActionException] when they cannot
+  /// be listed.
+  Future<List<String>> tunnelsLoaded();
 }
+
+/// The words a refused unit action is reported with.
+const String notPermitted = 'not permitted to manage units';
 
 /// Runs a program with an argument list, as [Process.run] does.
 typedef ProcessRunner = Future<ProcessResult> Function(
@@ -92,7 +95,7 @@ final class SystemctlServiceManager implements ServiceManager {
   final ProcessRunner _run;
 
   /// Creates a manager running `systemctl` through [run].
-  SystemctlServiceManager({ProcessRunner run = Process.run}) : _run = run;
+  const SystemctlServiceManager({ProcessRunner run = Process.run}) : _run = run;
 
   Future<String> _systemctl(List<String> args) async {
     final ProcessResult result;
@@ -102,9 +105,14 @@ final class SystemctlServiceManager implements ServiceManager {
       throw UnitActionException('systemctl ${args.join(' ')}: ${e.message}');
     }
     if (result.exitCode != 0) {
+      final String stderr = '${result.stderr}'.trim();
       throw UnitActionException(
-        'systemctl ${args.join(' ')} exited ${result.exitCode}:'
-        ' ${'${result.stderr}'.trim()}',
+        stderr.contains('Access denied') ||
+                stderr.contains('authentication required')
+            ? 'systemctl ${args.join(' ')}: $notPermitted; this needs polkit'
+                ' 0.106 or later and /etc/polkit-1/rules.d/'
+                '50-noports-services.rules naming this user'
+            : 'systemctl ${args.join(' ')} exited ${result.exitCode}: $stderr',
       );
     }
     return '${result.stdout}';
@@ -142,4 +150,18 @@ final class SystemctlServiceManager implements ServiceManager {
       execMainStatus: int.tryParse(values['ExecMainStatus'] ?? '') ?? 0,
     );
   }
+
+  @override
+  Future<List<String>> tunnelsLoaded() async {
+    final String out = await _systemctl(
+      ['list-units', '--all', '--plain', '--no-legend', 'npt@*.service'],
+    );
+    return [
+      for (final String line in out.split('\n'))
+        for (final String word in line.split(' '))
+          if (_tunnelUnit.firstMatch(word) case final match?) match.group(1)!,
+    ];
+  }
 }
+
+final RegExp _tunnelUnit = RegExp(r'^npt@(.+)\.service$');

@@ -91,6 +91,7 @@ void main() {
       expect(endpoint.state.files[appliedFile], isNot(contains('mqtt')));
       expect(endpoint.state.files[restartsFile], isNot(contains('mqtt')));
       expect(endpoint.state.files[statusFile], isNot(contains('mqtt')));
+      expect(endpoint.state.files.keys, isNot(contains('npt@mqtt.args')));
     });
 
     test('The daemon runs when the configuration says so', () async {
@@ -136,6 +137,7 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.events, isNot(contains(startsWith('reset-failed'))));
+      expect(endpoint.events, isNot(contains('write applied.json')));
     });
 
     test('Changing one tunnel leaves the others alone', () async {
@@ -157,6 +159,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, ['restart npt@database.service']);
+      expect(endpoint.tunnelStatus('database')['state'], 'starting');
       expect(
         tunnelNptArgs(
           appliedText: endpoint.state.files[appliedFile],
@@ -169,8 +172,12 @@ void main() {
 
     test('A tunnel changed by hand on the endpoint is put back', () async {
       await endpoint.running(version4());
+      final String args = endpoint.state.files['npt@mqtt.args']!;
       endpoint.state.files[appliedFile] = endpoint.state.files[appliedFile]!
           .replaceFirst('"localPort":11883', '"localPort":12000');
+      // NOTE a start by hand runs the edited file and records what it ran.
+      endpoint.state.files['npt@mqtt.args'] =
+          args.replaceFirst('--local-port=11883', '--local-port=12000');
 
       await endpoint.apply();
 
@@ -179,6 +186,7 @@ void main() {
         endpoint.state.files[appliedFile],
         '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}',
       );
+      expect(endpoint.state.files['npt@mqtt.args'], args);
 
       endpoint.events.clear();
       endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
@@ -214,7 +222,8 @@ void main() {
       expect(endpoint.status['running'], isNull);
       expect(endpoint.status['sshnpd'], isNull);
       expect(endpoint.status['tunnels'], isEmpty);
-      expect(endpoint.records.written, [endpoint.state.files[statusFile]]);
+      expect(jsonDecode(endpoint.records.written.single),
+          containsPair('running', null));
     });
 
     test(
@@ -260,10 +269,11 @@ void main() {
       endpoint.records.fetch = const NoConfigRecord();
 
       await endpoint.apply(
-          fileText: configText(
-        version: 3,
-        tunnels: [tunnel('mqtt')],
-      ));
+        file: (
+          path: 'tunnels.json',
+          text: configText(version: 3, tunnels: [tunnel('mqtt')]),
+        ),
+      );
 
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
       expect(endpoint.status['running'], {'version': 3, 'from': 'file'});
@@ -451,7 +461,10 @@ void main() {
             args.first == 'show'
                 ? 'ActiveState=inactive\nNRestarts=0\nExecMainCode=0\n'
                     'ExecMainStatus=0\n'
-                : '',
+                : args.first == 'list-units'
+                    ? 'npt@mqtt.service loaded inactive dead NoPorts tunnel'
+                        ' mqtt\n'
+                    : '',
             '',
           );
         }),
@@ -465,12 +478,17 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(calls.map((c) => c.$1).toSet(), {'systemctl'});
-      expect(calls.map((c) => c.$2.last).toSet(),
-          {'sshnpd.service', 'npt@mqtt.service'});
+      expect(
+        {
+          for (final c in calls)
+            if (c.$2.first != 'list-units') c.$2.last
+        },
+        {'sshnpd.service', 'npt@mqtt.service'},
+      );
       expect(
         [
           for (final c in calls)
-            if (c.$2.first != 'show') c.$2
+            if (c.$2.first != 'show' && c.$2.first != 'list-units') c.$2
         ],
         [
           ['start', 'sshnpd.service'],
@@ -504,7 +522,7 @@ void main() {
         expect(
             rules,
             contains('verb === "start" || verb === "stop" || '
-                'verb === "restart"'),
+                'verb === "restart" || verb === "reset-failed"'),
             reason: dir);
       }
     });
@@ -601,14 +619,12 @@ void main() {
         ..execMainCode = 1
         ..execMainStatus = 1;
       await endpoint.apply();
-      final int reads = endpoint.records.reads;
 
       final String shown = describeServices(
         appliedText: endpoint.state.files[appliedFile],
         statusText: endpoint.state.files[statusFile],
       );
 
-      expect(endpoint.records.reads, reads);
       expect(shown.split('\n'), [
         "Configuration: version 5, from the endpoint's atServer",
         'Last run: 2026-12-09T12:00:00.000Z',

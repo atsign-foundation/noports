@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:noports_services/noports_services.dart';
 
 import 'saved_config.dart';
@@ -27,15 +29,20 @@ String describeServices({String? appliedText, String? statusText}) {
     out.writeln('Configuration: version ${saved.config.version}, from $from');
   }
   if (status == null) {
-    out.writeln('Status: none yet; atsc services apply has not run');
+    out.writeln(statusText == null
+        ? 'Status: none yet; atsc services apply has not run'
+        : 'Status: the last one could not be read');
     return out.toString();
   }
-  out.writeln('Last run: ${status.toJson()['at']}');
+  out.writeln('Last run: ${status.at.toIso8601String()}');
+  for (final Object? problem in _problems(statusText!)) {
+    out.writeln('Problem: $problem');
+  }
   final TurnedDown? turnedDown = status.turnedDown;
   if (turnedDown != null) {
-    final String version =
-        turnedDown.version == null ? '' : ' version ${turnedDown.version}';
-    out.writeln('Turned down:$version: ${turnedDown.reason}');
+    final int? version = turnedDown.version;
+    out.writeln('Turned down${version == null ? '' : ' version $version'}:'
+        ' ${turnedDown.reason}');
   }
   if (saved == null) return out.toString();
 
@@ -73,3 +80,8 @@ String describeServices({String? appliedText, String? statusText}) {
   }
   return out.toString();
 }
+
+List<Object?> _problems(String statusText) => switch (jsonDecode(statusText)) {
+      {'problems': final List<Object?> problems} => problems,
+      _ => const [],
+    };
