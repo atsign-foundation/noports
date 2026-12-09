@@ -21,6 +21,10 @@ const String lockFile = 'apply.lock';
 /// its files.
 const String storageDir = 'storage';
 
+/// The subdirectory, private to its owner, where a file is written before it
+/// replaces the one it is for.
+const String pendingDir = '.pending';
+
 /// The file holding the npt arguments the tunnel [name] was started with.
 String startedFile(String name) => 'npt@$name.args';
 
@@ -65,9 +69,16 @@ final class FileStateDir implements StateDir {
     return file.existsSync() ? file.readAsString() : null;
   }
 
+  /// The file a [write] of [name] fills before it replaces [name].
+  File pendingFile(String name) =>
+      File(path.join(directory, pendingDir, '$name.$pid.tmp'));
+
   @override
   Future<void> write(String name, String text) async {
-    final File temp = _file('.$name.$pid.tmp');
+    // NOTE a file is written where only its owner can reach it.
+    final File temp = pendingFile(name);
+    await temp.parent.create();
+    await _chmod(temp.parent.path, '700');
     await temp.create();
     await _chmod(temp.path, name == statusFile ? '644' : '600');
     await temp.writeAsString(text, flush: true);

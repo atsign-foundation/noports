@@ -337,8 +337,52 @@ void main() {
       expect(await state.read(appliedFile), 'new text');
       expect(
         scratch.listSync().map((f) => path.basename(f.path)),
-        [appliedFile],
+        unorderedEquals([appliedFile, pendingDir]),
       );
+      expect(
+        Directory(path.join(scratch.path, pendingDir)).listSync(),
+        isEmpty,
+      );
+    });
+
+    int mode(FileSystemEntity entity) => entity.statSync().mode & 0x1ff;
+
+    test('writes a file through a directory only its owner can enter',
+        () async {
+      final Directory pending = Directory(path.join(scratch.path, pendingDir))
+        ..createSync();
+      Process.runSync('chmod', ['755', pending.path]);
+
+      final FileStateDir state = FileStateDir(scratch.path);
+      expect(
+        state.pendingFile(startedFile('echo')).parent.path,
+        pending.path,
+      );
+
+      await state.write(startedFile('echo'), '["a"]');
+
+      expect(mode(pending), 0x1c0);
+      expect(pending.listSync(), isEmpty);
+      final File written = File(path.join(scratch.path, startedFile('echo')));
+      expect(written.readAsStringSync(), '["a"]');
+      expect(mode(written), 0x180);
+      expect(
+        scratch.listSync().map((e) => path.basename(e.path)).toSet(),
+        {pendingDir, startedFile('echo')},
+      );
+    });
+
+    test('leaves the status file readable by anyone', () async {
+      await FileStateDir(scratch.path).write(statusFile, '{}');
+
+      expect(mode(File(path.join(scratch.path, statusFile))), 0x1a4);
+    });
+
+    test('does not list the directory it writes through as a file', () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      await state.write(appliedFile, '{}');
+
+      expect(await state.names(), [appliedFile]);
     });
 
     test('reads null for a file it does not hold', () async {
