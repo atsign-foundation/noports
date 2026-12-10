@@ -2009,6 +2009,7 @@ class SshnpdImpl
   }
 
   void _scheduleConfigRetry() {
+    _configRetry?.cancel();
     _configRetry = _stopped
         ? null
         : Timer(_configRetryDelay, () {
@@ -2069,7 +2070,7 @@ class SshnpdImpl
       value: jsonEncode(heartbeatPayload),
       ttln: DefaultSshnpdArgs.policyHeartbeatFrequency,
     );
-    if (asks && sent) _askedForElc = true;
+    if (sent) _askedForElc = true;
   }
 
   /// The canonical `_apsk` record [requestingAtsign] signed [envelope] with,
