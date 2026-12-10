@@ -2,6 +2,7 @@ name: noports
 
 packages:
   - packages/dart/noports_core
+  - packages/dart/noports_services
   - packages/dart/sshnoports
   - packages/dart/npt_flutter
 

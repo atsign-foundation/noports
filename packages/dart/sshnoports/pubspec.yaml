@@ -9,6 +9,8 @@ environment:
 dependencies:
   noports_core:
     path: "../noports_core"
+  noports_services:
+    path: "../noports_services"
   at_commons: ^5.21.0
   at_client_cli: '>=1.1.0 <1.2.0'
   at_client: ^4.3.1

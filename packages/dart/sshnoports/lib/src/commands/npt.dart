@@ -28,6 +28,11 @@ Future<AtClient> Function(CLIBase cliBase) openNptClient = (cliBase) async {
   return cliBase.atClient;
 };
 
+/// The name of a per-session storage directory: the time in milliseconds
+/// and this process's id, so that two npt processes started in the same
+/// millisecond never share one.
+String perSessionStorageId() => '${DateTime.now().millisecondsSinceEpoch}_$pid';
+
 /// Runs npt with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   const int keepAliveDefaultTimeoutHours = 24;
@@ -383,7 +388,7 @@ Future<void> main(List<String> args) async {
       // We will point storage to temp directory and let OS clean up
       late String uniqueID;
       if (perSessionStorage) {
-        uniqueID = DateTime.now().millisecondsSinceEpoch.toString();
+        uniqueID = perSessionStorageId();
       } else {
         uniqueID = 'single';
       }

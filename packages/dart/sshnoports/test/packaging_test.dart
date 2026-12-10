@@ -122,7 +122,8 @@ void main() {
 
     final Map nfpm = loadYaml(File('nfpm.yaml').readAsStringSync());
     final List<String> sources = [
-      for (final Map content in nfpm['contents']) content['src'],
+      for (final Map content in nfpm['contents'])
+        if (content['src'] != null) content['src'],
       ...(nfpm['scripts'] as Map).values.cast<String>(),
     ];
     expect(sources.where((s) => s.startsWith('./sshnp/')), isNotEmpty);
