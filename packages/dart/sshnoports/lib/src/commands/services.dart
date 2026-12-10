@@ -1,0 +1,279 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/command_runner.dart';
+import 'package:at_client_cli/at_client_cli.dart'
+    show AtSignLogger, StdErrLoggingHandler;
+import 'package:noports_core/utils.dart';
+import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/npt.dart' as npt;
+import 'package:sshnoports/src/services/clock.dart';
+import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/reconciler.dart';
+import 'package:sshnoports/src/services/record_store.dart';
+import 'package:sshnoports/src/services/service_manager.dart';
+import 'package:sshnoports/src/services/state_dir.dart';
+import 'package:sshnoports/src/services/status_report.dart';
+import 'package:sshnoports/src/services/tunnel_args.dart';
+
+/// What `atsc services` works on: the daemon's settings file, the state
+/// directory, systemd and the atServer. Only a test replaces them.
+final class ServicesHost {
+  /// The daemon's settings file.
+  final String settingsPath;
+
+  /// The state directory.
+  final String stateDir;
+
+  /// The endpoint's systemd units.
+  final ServiceManager services;
+
+  /// The record store whose client keeps its files in the given directory.
+  final RecordStore Function(String storagePath) records;
+
+  /// Where the output goes.
+  final StringSink out;
+
+  /// Where errors go.
+  final StringSink err;
+
+  /// Runs npt with the given arguments.
+  final Future<void> Function(List<String> args) npt;
+
+  /// Whether this process runs as root.
+  final bool Function() root;
+
+  /// Creates a host.
+  ServicesHost({
+    this.settingsPath = defaultDaemonSettingsPath,
+    this.stateDir = defaultStateDir,
+    this.services = const SystemctlServiceManager(),
+    this.records = _atServerRecords,
+    this.npt = _npt,
+    this.root = runningAsRoot,
+    StringSink? out,
+    StringSink? err,
+  })  : out = out ?? stdout,
+        err = err ?? stderr;
+}
+
+RecordStore _atServerRecords(String storagePath) =>
+    AtServerRecordStore(storagePath: storagePath);
+
+Future<void> _npt(List<String> args) {
+  binaryName = 'npt';
+  return npt.main(args);
+}
+
+/// Runs `atsc services` with [args] on [host], and answers the exit code.
+Future<int> runServices(List<String> args, ServicesHost host) async {
+  try {
+    return await _Runner(host).run(args) ?? 0;
+  } on UsageException catch (e) {
+    host.err
+      ..writeln(e.message)
+      ..writeln()
+      ..writeln(e.usage);
+    return 1;
+  }
+}
+
+/// Runs `atsc services` with the command-line arguments [args].
+Future<void> main(List<String> args) async {
+  AtSignLogger.root_level = 'WARNING';
+  AtSignLogger.defaultLoggingHandler = StdErrLoggingHandler();
+  exit(await runServices(args, ServicesHost()));
+}
+
+final class _Runner extends CommandRunner<int> {
+  final ServicesHost host;
+
+  _Runner(this.host)
+      : super(
+          'atsc services',
+          "Runs the services an endpoint's configuration lists.",
+        ) {
+    addCommand(_Apply(host));
+    addCommand(_Status(host));
+    addCommand(_Tunnel(host));
+  }
+
+  @override
+  String get usageFooter =>
+      '\nExit codes: 0 when the command did its job, whatever state the'
+      ' services are in (the status says that); 1 when it could not run,'
+      ' or when a configuration given with --file was turned down.';
+
+  @override
+  void printUsage() => host.out.writeln(usage);
+}
+
+abstract class _ServicesCommand extends Command<int> {
+  final ServicesHost host;
+
+  _ServicesCommand(this.host);
+
+  @override
+  void printUsage() => host.out.writeln(usage);
+
+  /// The arguments after the options, refused unless there are [count].
+  List<String> rest(int count) {
+    final List<String> rest = argResults!.rest;
+    if (rest.length != count) {
+      usageException('$name takes $count argument${count == 1 ? '' : 's'},'
+          ' found ${rest.length}');
+    }
+    return rest;
+  }
+
+  /// What `status` prints. A user other than the state directory's owner
+  /// can read only the status, so the saved configuration is optional.
+  Future<String> describe() async {
+    final StateDir state = FileStateDir(host.stateDir);
+    String? applied;
+    try {
+      applied = await state.read(appliedFile);
+    } on FileSystemException {
+      applied = null;
+    }
+    return describeServices(
+      appliedText: applied,
+      statusText: await state.read(statusFile),
+    );
+  }
+}
+
+final class _Apply extends _ServicesCommand {
+  _Apply(super.host) {
+    argParser.addOption(
+      'file',
+      help: 'Apply the configuration in this file, for demos, instead of'
+          " reading the endpoint's atServer. The next run that finds a"
+          ' configuration on the atServer follows that one.',
+    );
+  }
+
+  @override
+  final String name = 'apply';
+
+  @override
+  final String description = 'Starts and stops the daemon and the tunnels to'
+      " match the endpoint's configuration, and writes the status. Run it as"
+      ' the user sshnpd runs as.';
+
+  @override
+  Future<int> run() async {
+    rest(0);
+    ConfigFile? file;
+    final String? filePath = argResults!['file'];
+    if (filePath != null) {
+      try {
+        file = (path: filePath, text: File(filePath).readAsStringSync());
+      } on FileSystemException catch (e) {
+        host.err.writeln('$filePath could not be read: ${e.osError ?? e}');
+        return 1;
+      }
+    }
+    final String? problem =
+        await prepareStateDir(host.stateDir, root: host.root());
+    if (problem != null) {
+      host.err.writeln(problem);
+      return 1;
+    }
+    final RecordStore records =
+        host.records(path.join(host.stateDir, storageDir));
+    try {
+      final ApplyResult result = await Reconciler(
+        services: host.services,
+        records: records,
+        state: FileStateDir(host.stateDir),
+        clock: const SystemClock(),
+        settings: () => readDaemonSettings(host.settingsPath),
+      ).apply(file: file);
+      if (result.error != null) host.err.writeln(result.error);
+      if (result.ran) host.out.write(await describe());
+      return result.exitCode;
+    } on FileSystemException catch (e) {
+      host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    } catch (e) {
+      host.err.writeln('$name failed: $e');
+      return 1;
+    } finally {
+      await records.close();
+    }
+  }
+}
+
+final class _Status extends _ServicesCommand {
+  _Status(super.host);
+
+  @override
+  final String name = 'status';
+
+  @override
+  final String description = 'Prints the configuration in force and what'
+      ' each service was doing at the last run. Needs no network.';
+
+  @override
+  Future<int> run() async {
+    rest(0);
+    try {
+      host.out.write(await describe());
+      return 0;
+    } on FileSystemException catch (e) {
+      host.err.writeln('${e.path ?? host.stateDir} could not be read'
+          ' (${e.osError ?? e})');
+      return 1;
+    }
+  }
+}
+
+final class _Tunnel extends _ServicesCommand {
+  _Tunnel(super.host);
+
+  @override
+  final String name = 'tunnel';
+
+  @override
+  final String invocation = 'atsc services tunnel <name>';
+
+  @override
+  final String description = 'Runs the tunnel <name> of the configuration in'
+      ' force. Run only by the npt@<name> systemd unit.';
+
+  @override
+  Future<int> run() async {
+    final String tunnel = rest(1).single;
+    final String? problem =
+        await prepareStateDir(host.stateDir, root: host.root());
+    if (problem != null) {
+      host.err.writeln(problem);
+      return 1;
+    }
+    final StateDir state = FileStateDir(host.stateDir);
+    final List<String> args;
+    try {
+      args = tunnelNptArgs(
+        appliedText: await state.read(appliedFile),
+        settings: readDaemonSettings(host.settingsPath),
+        name: tunnel,
+      );
+      await state.write(startedFile(tunnel), jsonEncode(args));
+    } on SettingsException catch (e) {
+      host.err.writeln(e.message);
+      return 1;
+    } on TunnelException catch (e) {
+      host.err.writeln(e.message);
+      return 1;
+    } on FileSystemException catch (e) {
+      host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
+      return 1;
+    } catch (e) {
+      host.err.writeln('$name failed: $e');
+      return 1;
+    }
+    await host.npt(args);
+    return 0;
+  }
+}
