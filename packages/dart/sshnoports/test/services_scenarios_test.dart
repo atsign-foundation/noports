@@ -481,8 +481,8 @@ void main() {
     });
 
     test(
-        'systemd does not cut short a run that waits as long as it is allowed '
-        'to', () {
+        'systemd does not stop a run while it waits for the lock or the '
+        'atServer', () {
       final String unit = File(
         path.join('bundles', 'shell', 'systemd.nfpm', 'atsc-apply.service'),
       ).readAsStringSync();
@@ -494,10 +494,11 @@ void main() {
         ),
       );
 
-      // NOTE a run opens the client, reads the record and writes the status.
-      final Duration longestRun = defaultLockWait + defaultRecordTimeout * 3;
+      // NOTE the atServer is asked three times: open, read and write.
+      final Duration lockAndAtServerWaits =
+          defaultLockWait + defaultRecordTimeout * 3;
 
-      expect(timeout, greaterThan(longestRun));
+      expect(timeout, greaterThan(lockAndAtServerWaits));
     });
 
     test('One tunnel that will not start does not stop the others', () async {

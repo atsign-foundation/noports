@@ -182,11 +182,11 @@ Feature: An endpoint runs the tunnels its configuration lists
     When it is started a second time
     Then the second run stops without changing anything, and says why
 
-  Scenario: systemd does not cut short a run that waits as long as it is allowed to
+  Scenario: systemd does not stop a run while it waits for the lock or the atServer
     Given atsc services apply waits its full minute for another run
     And each of its three requests to @endpoint_1's atServer takes its full 30 seconds
     When it runs on its timer
-    Then systemd lets it finish and write its status
+    Then systemd does not stop the run during those waits
 
   Scenario: One tunnel that will not start does not stop the others
     Given the configuration lists the tunnels "mqtt" and "database"
