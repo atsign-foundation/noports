@@ -185,6 +185,26 @@ void main() {
           '"npt@mqtt.service":{"restarts":1,"lastExit":null}}');
     });
 
+    test('when a tunnel last exited, then restarts.json holds its how and status',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
+        ..restarts = 3
+        ..execMainCode = 2
+        ..execMainStatus = 9;
+
+      await endpoint.apply();
+
+      expect(
+          endpoint.state.files[restartsFile],
+          '{"sshnpd.service":{"restarts":0,"lastExit":null},'
+          '"npt@mqtt.service":{"restarts":3,'
+          '"lastExit":{"how":"killed","status":9}}}');
+    });
+
     test('a status the atServer does not take leaves the run working',
         () async {
       final Endpoint endpoint = Endpoint();
@@ -597,7 +617,8 @@ void main() {
       ]);
       expect(state.activeState, 'activating');
       expect(state.restarts, 7);
-      expect(state.lastExit?.toJson(), {'how': 'killed', 'status': 15});
+      expect(state.lastExit?.how, ExitHow.killed);
+      expect(state.lastExit?.status, 15);
     });
 
     test('clearing the failed state of a unit no longer loaded is done',
