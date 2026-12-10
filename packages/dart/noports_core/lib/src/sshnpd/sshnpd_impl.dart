@@ -152,6 +152,8 @@ class SshnpdImpl
 
   bool _loggedElcMiss = false;
 
+  bool _askedForElc = false;
+
   final List<Timer> _timers = [];
 
   Timer? _configRetry;
@@ -2060,8 +2062,9 @@ class SshnpdImpl
     logger.info('Sending heartbeat to policy service $policyManagerAtsign');
 
     final Map<String, dynamic> heartbeatPayload = Map.of(pingResponse);
-    if (elc == null) {
+    if (elc == null || !_askedForElc) {
       heartbeatPayload['needEventLoggingConfig'] = true;
+      _askedForElc = true;
     }
 
     await _notify(

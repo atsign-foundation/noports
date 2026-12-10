@@ -232,7 +232,18 @@ void main() {
         expect(gets.single, contains('config.events.logging.sshnp'));
         expect(d.elc?.topic, shared.topic);
         expect(heartbeats, hasLength(1));
-        expect(heartbeats.single, isNot(contains('needEventLoggingConfig')));
+        expect(
+          heartbeats.single['needEventLoggingConfig'],
+          isTrue,
+          reason: 'a policy service started since shares it again',
+        );
+        async.elapse(DefaultSshnpdArgs.policyHeartbeatFrequency);
+        expect(heartbeats, hasLength(2));
+        expect(
+          heartbeats.last,
+          isNot(contains('needEventLoggingConfig')),
+          reason: 'only the first heartbeat of a run asks once it holds one',
+        );
         expect(async.nonPeriodicTimerCount, 0, reason: 'no retry is pending');
         async.elapse(const Duration(seconds: 30));
         expect(gets, hasLength(1), reason: 'no retry was needed');
