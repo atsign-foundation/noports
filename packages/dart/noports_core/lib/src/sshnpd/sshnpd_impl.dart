@@ -495,8 +495,9 @@ class SshnpdImpl
     }
 
     await subscribeToPolicyUpdates();
+    await _subscribeToEventLoggingConfigShares();
 
-    await _policyCycle();
+    if (policyManagerAtsign != null) unawaited(_startPolicyCycles());
     _addTimer(
       Timer.periodic(
         DefaultSshnpdArgs.policyHeartbeatFrequency,
@@ -1970,23 +1971,59 @@ class SshnpdImpl
 
   static const _configRetryDelay = Duration(seconds: 5);
 
-  Future<void> _policyCycle() async {
-    if (policyManagerAtsign == null) return;
-    await _sendHeartbeatToPolicy();
-    if (elc != null) return;
+  /// When using a policy service, subscribe to its sharing this daemon's
+  /// event logging config, and fetch the config each time it does. The
+  /// notification's value is never read.
+  Future<void> _subscribeToEventLoggingConfigShares() async {
+    if (policyManagerAtsign == null) {
+      return;
+    }
+    final String namespace = narrow
+        ? DefaultArgs.deviceEventLoggingNamespace(device)
+        : DefaultArgs.eventLoggingNamespace;
+    final String regex =
+        ':config\\.${RegExp.escape(namespace)}'
+        '${RegExp.escape('$policyManagerAtsign')}\$';
+    logger.info('Subscribing to $regex');
+    _addSubscription(
+      subscribe(regex: regex, shouldDecrypt: true).listen(
+        (_) => unawaited(_fetchEventLoggingConfig()),
+        onError: (e) => logger.severe('Notification Failed:$e'),
+      ),
+    );
+  }
 
-    await Future.delayed(_configRetryDelay);
+  Future<void> _startPolicyCycles() async {
     await _fetchEventLoggingConfig();
+    await _policyCycle();
+  }
+
+  Future<void> _policyCycle() async {
+    if (policyManagerAtsign == null || _stopped) return;
+    await _sendHeartbeatToPolicy();
+    if (elc == null) _scheduleConfigRetry();
+  }
+
+  void _scheduleConfigRetry() {
+    late final Timer retry;
+    retry = Timer(_configRetryDelay, () {
+      _timers.remove(retry);
+      if (elc == null) unawaited(_fetchEventLoggingConfig());
+    });
+    _addTimer(retry);
   }
 
   Future<void> _fetchEventLoggingConfig() async {
+    if (_stopped) return;
     try {
-      elc = await getEventLoggingConfig(
+      final AtEventConfig fetched = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
         namespace: narrow
             ? DefaultArgs.deviceEventLoggingNamespace(device)
             : DefaultArgs.eventLoggingNamespace,
       );
+      if (_stopped) return;
+      elc = fetched;
       _loggedElcMiss = false;
       logger.info('Fetched event logging config: $elc');
     } on AtKeyNotFoundException {
