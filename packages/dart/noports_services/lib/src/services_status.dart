@@ -63,11 +63,11 @@ final class RunningConfig {
   }) : tunnels = List.unmodifiable(tunnels);
 
   /// The record as a JSON map.
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> _toJson() => {
     'version': version,
     'from': from.name,
-    'sshnpd': sshnpd.toJson(),
-    'tunnels': [for (final t in tunnels) t.toJson()],
+    'sshnpd': sshnpd._toJson(),
+    'tunnels': [for (final t in tunnels) t._toJson()],
   };
 }
 
@@ -91,7 +91,7 @@ final class TurnedDown {
   }
 
   /// The record as a JSON map.
-  Map<String, Object?> toJson() => {'version': version, 'reason': reason};
+  Map<String, Object?> _toJson() => {'version': version, 'reason': reason};
 }
 
 /// How a service last ended.
@@ -106,7 +106,7 @@ final class LastExit {
   const LastExit({required this.how, required this.status});
 
   /// The record as a JSON map.
-  Map<String, Object?> toJson() => {'how': how.name, 'status': status};
+  Map<String, Object?> _toJson() => {'how': how.name, 'status': status};
 }
 
 /// The state of the endpoint's own daemon.
@@ -128,10 +128,10 @@ final class ServiceStatus {
   });
 
   /// The status as a JSON map.
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> _toJson() => {
     'state': state.name,
     'restarts': restarts,
-    'lastExit': lastExit?.toJson(),
+    'lastExit': lastExit?._toJson(),
   };
 }
 
@@ -158,11 +158,11 @@ final class TunnelStatus {
   });
 
   /// The status as a JSON map.
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> _toJson() => {
     'name': name,
     'state': state.name,
     'restarts': restarts,
-    'lastExit': lastExit?.toJson(),
+    'lastExit': lastExit?._toJson(),
   };
 }
 
@@ -195,32 +195,39 @@ final class ServicesStatus {
        readsSchemas = List.unmodifiable(readsSchemas);
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
-  /// field, a wrong type, an unknown enum value or an over-long reason is a
-  /// problem. It never throws on bad input. The size limit applies to the
-  /// bytes of [json] as given, whitespace included. A JSON key given twice
-  /// takes its last value.
+  /// field, a wrong type, an unknown enum value, an over-long reason or more
+  /// than [maxTunnels] tunnels is a problem. It never throws on bad input. The
+  /// size limit of [maxRecordBytes] applies to the bytes of [json] as given,
+  /// whitespace included. A JSON key given twice takes its last value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);
     if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    return _result(checker, tree);
+  }
+
+  /// Reads a status from an already decoded JSON value, or returns every
+  /// problem found, as [parse] does for the same tree. There is no size limit,
+  /// and a value JSON cannot hold, such as a `DateTime`, in a field that is
+  /// read is refused as the wrong type; an unknown field is ignored whatever
+  /// it holds. It never throws on bad input.
+  static ParseResult<ServicesStatus> read(Object? json) =>
+      _result(Checker(), json);
+
+  static ParseResult<ServicesStatus> _result(Checker checker, Object? tree) {
     final status = _readStatus(checker, tree);
     return status == null ? Refused(checker.problems) : Parsed(status);
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
-  /// [parse] does for the text [encode] returns.
+  /// [read] does for the map [toJson] returns.
   List<ConfigProblem> check() {
     final checker = Checker();
-    if (isTooLarge(encode())) {
-      checker.tooLarge();
-    } else {
-      _readStatus(checker, toJson());
-    }
+    _readStatus(checker, toJson());
     return checker.problems;
   }
 
-  /// The compact canonical JSON text of this status: the text to publish, and
-  /// the text the size limit is judged on.
+  /// The compact canonical JSON text of this status: the text to publish.
   String encode() => jsonEncode(toJson());
 
   /// The status as a JSON map in canonical key order.
@@ -228,8 +235,8 @@ final class ServicesStatus {
     'schema': schema,
     'at': at.toIso8601String(),
     'readsSchemas': readsSchemas,
-    'running': running?.toJson(),
-    'turnedDown': turnedDown?.toJson(),
+    'running': running?._toJson(),
+    'turnedDown': turnedDown?._toJson(),
   };
 }
 
@@ -402,6 +409,13 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
+  if (list.length > maxTunnels) {
+    c.add(
+      ConfigProblemCode.wrongCount,
+      path,
+      'at most $maxTunnels tunnels are allowed, found ${list.length}',
+    );
+  }
   final names = <String>{};
   final tunnels = <TunnelStatus>[];
   for (var i = 0; i < list.length; i++) {

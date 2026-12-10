@@ -1,6 +1,6 @@
 /// Why a field or a whole record was refused.
 enum ConfigProblemCode {
-  /// The encoded value is over the size limit.
+  /// The JSON text is over the size limit.
   tooLarge,
 
   /// The text is not JSON.

@@ -15,10 +15,14 @@ builds never throws on bad input (it is not tested compiled to JavaScript) and
 returns `Parsed` holding the value or `Refused` holding a list of
 `ConfigProblem`s; read it by matching on the two. Each problem has a
 stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
-and a message a person can act on. A configuration built from a form checks
-with `check()`, which gives the same answers as parsing the text `encode()`
-returns. Publishers store what `encode()` returns: the 16 KiB limit is judged
-on those compact bytes by `check()`, and on the bytes given by `parse`.
+and a message a person can act on. A caller that
+already holds a decoded JSON value reads it with `read`, which gives the same
+problems and the same `version` as `parse` for the same tree, with no size
+limit; a value JSON cannot hold, such as a `DateTime`, in a field that is read
+is refused as the wrong type. A configuration built from a form checks with `check()`, which gives the
+same answers as reading the map `toJson()` returns. Publishers store what
+`encode()` returns. The 256 KiB limit is judged on the text `parse` is given,
+whitespace included, and on nothing else.
 
 A refused configuration still reports its `version` when one could be read, so
 a status can say which version was turned down.
@@ -28,7 +32,7 @@ do the same.
 
 A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
-the rest. Each record is at most 16 KiB.
+the rest. The text `parse` is given is at most 256 KiB.
 
 ## How the records change
 
@@ -146,7 +150,7 @@ the status holds no daemon state and no tunnels.
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
 | `lastExit` | null, or `how` (`exited`, `killed` or `dumped`) and `status`, 0 to 255 |
-| `tunnels` | names listed once each |
+| `tunnels` | up to 64; names listed once each |
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.

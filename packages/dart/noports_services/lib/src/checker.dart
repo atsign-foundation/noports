@@ -26,11 +26,11 @@ final class Checker {
   void add(ConfigProblemCode code, String path, String message) =>
       problems.add(ConfigProblem(code, path, message));
 
-  /// Records that the encoded value is over [maxRecordBytes].
+  /// Records that the JSON text is over [maxRecordBytes].
   void tooLarge() => add(
     ConfigProblemCode.tooLarge,
     '',
-    'the value is over $maxRecordBytes bytes',
+    'the text is over $maxRecordBytes bytes',
   );
 
   /// Decodes JSON [text] to a value; a text that is too large or not JSON

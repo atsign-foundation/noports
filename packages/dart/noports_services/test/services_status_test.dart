@@ -533,30 +533,6 @@ void main() {
         ConfigProblemCode.outOfRange,
       );
     });
-    test(
-      'when 400 tunnels encode past 16 KiB, then check refuses it alone',
-      () {
-        final status = ServicesStatus(
-          at: DateTime.utc(2026),
-          readsSchemas: const [1],
-          running: RunningConfig(
-            version: 1,
-            from: ConfigSource.file,
-            sshnpd: const ServiceStatus(state: ServiceState.off, restarts: 0),
-            tunnels: [
-              for (var i = 0; i < 400; i++)
-                TunnelStatus(
-                  name: 'tunnel_$i',
-                  state: ServiceState.off,
-                  restarts: 0,
-                ),
-            ],
-          ),
-        );
-        expect(utf8.encode(status.encode()).length, greaterThan(16384));
-        expect(status.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
-      },
-    );
   });
 
   group('Given counts and exit statuses in a status', () {
@@ -842,13 +818,126 @@ void main() {
         },
       );
     }
-    test('when it is over 16384 bytes, then it is refused as too large', () {
-      final text = jsonEncode(statusMap()) + ' ' * 16384;
-      expectRefused(ServicesStatus.parse(text), '', ConfigProblemCode.tooLarge);
-    });
-    test('when it is exactly 16384 bytes, then it is accepted', () {
+  });
+
+  group('Given the size limit of 262144 bytes on the text parse is given', () {
+    String padded(int bytes) {
       final base = jsonEncode(statusMap());
-      expectAccepted(ServicesStatus.parse(base + ' ' * (16384 - base.length)));
+      return base + ' ' * (bytes - utf8.encode(base).length);
+    }
+
+    test(
+      'when a status text is 262145 bytes, then parse refuses it as tooLarge alone',
+      () {
+        final text = padded(262145);
+        expect(utf8.encode(text).length, 262145);
+        final r = ServicesStatus.parse(text);
+        expectRefused(r, '', ConfigProblemCode.tooLarge);
+        expect(r.problems, hasLength(1));
+      },
+    );
+    test(
+      'when a status text is exactly 262144 bytes, then parse accepts it',
+      () {
+        final text = padded(262144);
+        expect(utf8.encode(text).length, 262144);
+        expectAccepted(ServicesStatus.parse(text));
+      },
+    );
+    test(
+      'when an invalid JSON text is over the limit, then parse refuses it as tooLarge',
+      () {
+        expectRefused(
+          ServicesStatus.parse('{' * 262145),
+          '',
+          ConfigProblemCode.tooLarge,
+        );
+      },
+    );
+  });
+
+  group('Given a status from an endpoint', () {
+    ParseResult<ServicesStatus> parseTunnels(int count) => ServicesStatus.parse(
+      jsonEncode(
+        statusMap(
+          setRunning: {
+            'tunnels': [
+              for (var i = 0; i < count; i++)
+                {
+                  'name': 'tunnel_$i',
+                  'state': 'off',
+                  'restarts': 0,
+                  'lastExit': null,
+                },
+            ],
+          },
+        ),
+      ),
+    );
+
+    test('when it lists 65 tunnels, then parse refuses it with wrongCount', () {
+      final r = parseTunnels(65);
+      expectRefused(r, 'running.tunnels', ConfigProblemCode.wrongCount);
+      expect(r.problems, hasLength(1));
     });
+    test('when it lists 64 tunnels, then parse accepts it', () {
+      expectAccepted(parseTunnels(64));
+    });
+  });
+
+  group('Given a decoded JSON tree', () {
+    test(
+      'when ServicesStatus.read is given a valid tree, then it returns the same value parse does',
+      () {
+        final tree = statusMap();
+        final text = jsonEncode(tree);
+
+        expect(
+          ServicesStatus.read(jsonDecode(text)).parsed.encode(),
+          ServicesStatus.parse(text).parsed.encode(),
+        );
+        expect(
+          ServicesStatus.read(tree).parsed.encode(),
+          ServicesStatus.parse(text).parsed.encode(),
+        );
+      },
+    );
+    test(
+      'when ServicesStatus.read is given a refused tree, then it reports the same problems parse does',
+      () {
+        final tree = statusMap(
+          set: {'at': 'yesterday'},
+          setRunning: {'from': 'elsewhere'},
+        );
+        final text = jsonEncode(tree);
+        final parsed = ServicesStatus.parse(text);
+
+        final read = ServicesStatus.read(jsonDecode(text));
+
+        expect(parsed.problems.length, greaterThan(1));
+        expect(read.problems, parsed.problems);
+        expect(read.refusedVersion, isNull);
+      },
+    );
+    test(
+      'when read is given a tree holding a value JSON cannot hold, then it refuses with wrongType and does not throw',
+      () {
+        expectRefused(
+          ServicesStatus.read(statusMap(set: {'at': DateTime.utc(2026)})),
+          'at',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesStatus.read(statusMap(set: {'readsSchemas': <Object?>{1}})),
+          'readsSchemas',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesStatus.read(<int, Object?>{1: 2}),
+          '',
+          ConfigProblemCode.wrongType,
+        );
+      },
+    );
   });
 }

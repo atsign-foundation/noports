@@ -770,7 +770,7 @@ void main() {
       });
     }
     test('when the text is too large, then no version is given', () {
-      expect(versionOf('{"version":5}${' ' * 20000}'), isNull);
+      expect(versionOf('{"version":5}${' ' * 262144}'), isNull);
     });
   });
 
@@ -802,64 +802,148 @@ void main() {
     });
   });
 
-  group('Given the size limit of 16384 bytes', () {
+  group('Given the size limit of 262144 bytes on the text parse is given', () {
     String padded(int bytes) {
       final base = jsonEncode(configMap());
       return base + ' ' * (bytes - utf8.encode(base).length);
     }
 
-    test('when the input is exactly 16384 bytes, then it is accepted', () {
-      final text = padded(16384);
-      expect(utf8.encode(text).length, 16384);
-      expectAccepted(ServicesConfig.parse(text));
-    });
-    test('when the input is 16385 bytes, then it is refused as too large', () {
-      final text = padded(16385);
-      expect(utf8.encode(text).length, 16385);
-      final r = ServicesConfig.parse(text);
-      expectRefused(r, '', ConfigProblemCode.tooLarge);
-      expect(r.problems, hasLength(1));
-    });
     test(
-      'when the input is invalid JSON over the limit, then it is too large',
+      'when a configuration text is 262145 bytes, then parse refuses it as tooLarge alone',
+      () {
+        final text = padded(262145);
+        expect(utf8.encode(text).length, 262145);
+        final r = ServicesConfig.parse(text);
+        expectRefused(r, '', ConfigProblemCode.tooLarge);
+        expect(r.problems, hasLength(1));
+      },
+    );
+    test(
+      'when a configuration text is exactly 262144 bytes, then parse accepts it',
+      () {
+        final text = padded(262144);
+        expect(utf8.encode(text).length, 262144);
+        expectAccepted(ServicesConfig.parse(text));
+      },
+    );
+    test(
+      'when an invalid JSON text is over the limit, then parse refuses it as tooLarge',
       () {
         expectRefused(
-          ServicesConfig.parse('{' * 20000),
+          ServicesConfig.parse('{' * 262145),
           '',
           ConfigProblemCode.tooLarge,
         );
       },
     );
-    test('when the input has few characters but over 16384 bytes, then it is '
-        'refused as too large', () {
-      final text = '{"x":"${'€' * 6000}"}';
-      expect(text.length, lessThan(16384));
+    test('when a text has few characters but over 262144 bytes, then parse '
+        'refuses it as tooLarge', () {
+      final text = '{"x":"${'€' * 90000}"}';
+      expect(text.length, lessThan(262144));
+      expect(utf8.encode(text).length, greaterThan(262144));
       expectRefused(ServicesConfig.parse(text), '', ConfigProblemCode.tooLarge);
     });
+  });
+
+  group('Given a configuration whose every field is at its maximum', () {
     test(
-      'when 64 tunnels with long hosts encode past it, then check refuses',
+      'when it has 64 tunnels with 4-byte Atsigns, then parse, read and check all accept it',
       () {
-        final host = ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.');
+        final atsign = '@${String.fromCharCode(0x1F600) * 55}';
         final config = ServicesConfig(
           schema: 1,
-          version: 1,
+          version: 2147483647,
           sshnpd: true,
           tunnels: [
             for (var i = 0; i < 64; i++)
               TunnelConfig(
-                name: 'tunnel_$i',
+                name: 'tunnel_${i.toString().padLeft(2, '0')}'.padRight(36, 'x'),
                 on: true,
-                to: '@hub',
-                device: 'hub',
-                remoteHost: host,
-                remotePort: 1883,
-                localPort: 20000 + i,
-                relays: const ['@relay'],
+                to: atsign,
+                device: 'd' * 36,
+                remoteHost: ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.'),
+                remotePort: 65535,
+                localPort: 1000 + i,
+                relays: [
+                  for (var r = 0; r < 8; r++)
+                    '@${String.fromCharCode(0x1F600 + r) * 55}',
+                ],
               ),
           ],
         );
-        expect(config.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
-        expect(utf8.encode(config.encode()).length, greaterThan(16384));
+        final text = config.encode();
+        expect(utf8.encode(text).length, greaterThan(16 * 1024));
+        expect(utf8.encode(text).length, lessThanOrEqualTo(262144));
+
+        expect(ServicesConfig.parse(text).parsed, config);
+        expect(ServicesConfig.read(jsonDecode(text)).parsed, config);
+        expect(config.check(), isEmpty);
+      },
+    );
+  });
+
+  group('Given a decoded JSON tree', () {
+    test(
+      'when ServicesConfig.read is given a valid tree, then it returns the same value parse does',
+      () {
+        final tree = configMap(
+          tunnels: [tunnelMap(), tunnelMap(set: {'name': 'other', 'localPort': 2})],
+        );
+        final text = jsonEncode(tree);
+
+        expect(ServicesConfig.read(jsonDecode(text)).parsed,
+            ServicesConfig.parse(text).parsed);
+        expect(ServicesConfig.read(tree).parsed,
+            ServicesConfig.parse(text).parsed);
+      },
+    );
+    test(
+      'when ServicesConfig.read is given a refused tree, then it reports the same problems and version parse does',
+      () {
+        final tree = configMap(
+          set: {'version': 7, 'extra': 1},
+          tunnels: [
+            tunnelMap(set: {'remotePort': 0}),
+            tunnelMap(set: {'localPort': 11883}),
+          ],
+        );
+        final text = jsonEncode(tree);
+        final parsed = ServicesConfig.parse(text);
+
+        final read = ServicesConfig.read(jsonDecode(text));
+
+        expect(parsed.isValid, isFalse);
+        expect(parsed.problems.length, greaterThan(2));
+        expect(read.problems, parsed.problems);
+        expect(parsed.refusedVersion, 7);
+        expect(read.refusedVersion, 7);
+      },
+    );
+    test(
+      'when read is given a tree holding a value JSON cannot hold, then it refuses with wrongType and does not throw',
+      () {
+        expectRefused(
+          ServicesConfig.read(configMap(set: {'version': DateTime.utc(2026)})),
+          'version',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(configMap(set: {'tunnels': <Object?>{1}})),
+          'tunnels',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(
+            configMap(tunnels: [tunnelMap(set: {'relays': DateTime.utc(2026)})]),
+          ),
+          'tunnels[0].relays',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(<int, Object?>{1: 2}),
+          '',
+          ConfigProblemCode.wrongType,
+        );
       },
     );
   });
