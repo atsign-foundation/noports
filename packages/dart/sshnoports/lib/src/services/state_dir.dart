@@ -131,12 +131,13 @@ Future<void> _chmod(String file, String mode) async {
 }
 
 /// Whether this process runs as root, by what [userId] answers, by default
-/// the output of `id -u`; false when it cannot say.
-bool runningAsRoot({String Function() userId = _idU}) {
+/// the output of `id -u`; null when it cannot say.
+bool? runningAsRoot({String Function() userId = _idU}) {
   try {
-    return userId().trim() == '0';
+    final int? id = int.tryParse(userId().trim());
+    return id == null ? null : id == 0;
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
@@ -149,9 +150,17 @@ const String _runAs = 'run it as the user sshnpd runs as (see User= in the'
 /// the run must not go on, or null. It creates the directory's
 /// [storageDir], with mode 0700, when it does not exist.
 ///
-/// It refuses when [root] is true, when the directory does not exist, and
-/// when this user cannot write it.
-Future<String?> prepareStateDir(String directory, {required bool root}) async {
+/// It refuses when [root] is true, when [root] is null because this process
+/// could not tell, when the directory does not exist, and when this user
+/// cannot write it.
+Future<String?> prepareStateDir(
+  String directory, {
+  required bool? root,
+}) async {
+  if (root == null) {
+    return 'atsc services could not tell which user it runs as (id -u gave no'
+        ' answer), so it has changed nothing';
+  }
   if (root) {
     return 'atsc services does not run as root: $_runAs';
   }

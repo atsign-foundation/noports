@@ -41,8 +41,8 @@ final class ServicesHost {
   /// Runs npt with the given arguments.
   final Future<void> Function(List<String> args) npt;
 
-  /// Whether this process runs as root.
-  final bool Function() root;
+  /// Whether this process runs as root, or null when it cannot tell.
+  final bool? Function() root;
 
   /// Creates a host.
   ServicesHost({

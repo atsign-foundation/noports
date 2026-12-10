@@ -598,6 +598,37 @@ void main() {
             reason: dir);
       }
     });
+
+    test('atsc services stops when it cannot tell which user it runs as',
+        () async {
+      final _DiskEndpoint disk = _DiskEndpoint();
+      final String config = disk.write('tunnels.json', version4());
+      disk.records.fetch = ConfigText(version4());
+      bool? idFails() =>
+          runningAsRoot(userId: () => throw ProcessException('id', ['-u']));
+
+      for (final List<String> args in [
+        ['apply'],
+        ['apply', '--file', config],
+        ['tunnel', 'mqtt'],
+      ]) {
+        disk.err.clear();
+
+        expect(await runServices(args, disk.host(root: idFails)), 1,
+            reason: '$args');
+
+        expect('${disk.err}', contains('could not tell which user'),
+            reason: '$args');
+      }
+      expect(disk.systemctl, isEmpty);
+      expect(disk.nptRuns, isEmpty);
+      expect(disk.records.reads, 0);
+      expect(disk.records.written, isEmpty);
+      expect(Directory(disk._state).listSync(), isEmpty);
+
+      expect(await runServices(['apply'], disk.host()), 0,
+          reason: 'the same endpoint runs once it can tell');
+    }, testOn: '!windows');
   });
 
   group('Status', () {
@@ -775,8 +806,9 @@ class _DiskEndpoint {
           if (const {'start', 'stop', 'restart'}.contains(call.first)) call,
       ];
 
-  /// The host for one run of `atsc services`.
-  ServicesHost host() => ServicesHost(
+  /// The host for one run of `atsc services`; [root] says whether it runs as
+  /// root, or null when it cannot tell.
+  ServicesHost host({bool? Function() root = _notRoot}) => ServicesHost(
         settingsPath: path.join(dir.path, 'sshnpd.yaml'),
         stateDir: _state,
         services: SystemctlServiceManager(run: (exe, args) async {
@@ -793,8 +825,10 @@ class _DiskEndpoint {
         }),
         records: (_) => records,
         npt: (args) async => nptRuns.add(args),
-        root: () => false,
+        root: root,
         out: out,
         err: err,
       );
 }
+
+bool? _notRoot() => false;

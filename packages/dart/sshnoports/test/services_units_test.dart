@@ -477,12 +477,26 @@ void main() {
       expect(Directory(dir).existsSync(), isFalse);
     });
 
-    test('root is what id -u says, and not root when it cannot say', () {
+    test('root is what id -u says, and unknown when it cannot say', () {
       expect(runningAsRoot(userId: () => '0\n'), isTrue);
       expect(runningAsRoot(userId: () => '1000\n'), isFalse);
       expect(runningAsRoot(userId: () => throw ProcessException('id', [])),
-          isFalse);
+          isNull);
+      expect(runningAsRoot(userId: () => ''), isNull);
+      expect(runningAsRoot(userId: () => 'uid=0(root)\n'), isNull);
       expect(runningAsRoot(), _root);
+    });
+
+    test('a state directory is refused when the user is unknown', () async {
+      final String dir = path.join(scratch.path, 'state');
+      Directory(dir).createSync();
+
+      expect(
+        await prepareStateDir(dir, root: null),
+        'atsc services could not tell which user it runs as (id -u gave no'
+        ' answer), so it has changed nothing',
+      );
+      expect(Directory(dir).listSync(), isEmpty);
     });
 
     test('root is refused before anything is touched', () async {
