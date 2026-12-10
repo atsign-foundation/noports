@@ -84,7 +84,7 @@ void main() {
         d.logger.logger.level = Level.ALL;
         d.logger.logger.onRecord.listen((r) {
           if (r.message.startsWith('Fetched event logging config')) {
-            fetched.complete();
+            if (!fetched.isCompleted) fetched.complete();
           }
         });
       },

@@ -14,6 +14,34 @@ import 'package:test/test.dart';
 
 import '../sshnp/sshnp_mocks.dart';
 
+/// A daemon whose grants make it [narrow].
+class _NarrowDaemon extends SshnpdImpl {
+  _NarrowDaemon({
+    required super.atClient,
+    required super.username,
+    required super.homeDirectory,
+    required super.device,
+    required super.managerAtsigns,
+    required super.policyManagerAtsign,
+    required super.sshClient,
+    required super.makeDeviceInfoVisible,
+    required super.addSshPublicKeys,
+    required super.localSshdPort,
+    required super.sshPublicKeyPermissions,
+    required super.ephemeralPermissions,
+    required super.sshAlgorithm,
+    required super.deviceGroup,
+    required super.version,
+    required super.permitOpen,
+    required super.strict,
+    required super.clientKeyCheckInterval,
+    required super.requireEnrollmentSignature,
+  });
+
+  @override
+  bool get narrow => true;
+}
+
 void main() {
   setUpAll(() {
     registerFallbackValue(AtKey());
@@ -116,13 +144,14 @@ void main() {
     });
   });
 
-  SshnpdImpl daemon() => SshnpdImpl(
+  SshnpdImpl daemon({bool narrow = false, String policyAtsign = policy}) =>
+      (narrow ? _NarrowDaemon.new : SshnpdImpl.new)(
     atClient: atClient,
     username: 'testuser',
     homeDirectory: Directory.systemTemp.path,
     device: 'testdevice',
     managerAtsigns: ['@manager'],
-    policyManagerAtsign: policy.toAtsign(),
+    policyManagerAtsign: policyAtsign.toAtsign(),
     sshClient: SupportedSshClient.openssh,
     makeDeviceInfoVisible: false,
     addSshPublicKeys: false,
@@ -204,6 +233,7 @@ void main() {
         expect(d.elc?.topic, shared.topic);
         expect(heartbeats, hasLength(1));
         expect(heartbeats.single, isNot(contains('needEventLoggingConfig')));
+        expect(async.nonPeriodicTimerCount, 0, reason: 'no retry is pending');
         async.elapse(const Duration(seconds: 30));
         expect(gets, hasLength(1), reason: 'no retry was needed');
         d.stop();
@@ -345,6 +375,111 @@ void main() {
         expect(heartbeats, isEmpty, reason: 'and before it got to ask');
         expect(async.pendingTimers, isEmpty);
       });
+
+      // Stopped while its heartbeat is in flight.
+      gets.clear();
+      final asking = daemon();
+      when(
+        () => atClient.delete(
+          any(),
+          deleteRequestOptions: any(named: 'deleteRequestOptions'),
+        ),
+      ).thenAnswer((_) async => true);
+      fakeAsync((async) {
+        final sending = Completer<NotificationResult>();
+        when(
+          () => notificationService.notify(
+            any(),
+            waitForFinalDeliveryStatus: any(
+              named: 'waitForFinalDeliveryStatus',
+            ),
+            checkForFinalDeliveryStatus: any(
+              named: 'checkForFinalDeliveryStatus',
+            ),
+            onSuccess: any(named: 'onSuccess'),
+            onError: any(named: 'onError'),
+          ),
+        ).thenAnswer((invocation) {
+          final params =
+              invocation.positionalArguments.first as NotificationParams;
+          return params.atKey.key.endsWith('devices.policy')
+              ? sending.future
+              : Future.value(NotificationResult());
+        });
+        asking.run();
+        async.flushMicrotasks();
+        asking.stop();
+        async.flushMicrotasks();
+        sending.complete(NotificationResult());
+        async.flushMicrotasks();
+
+        expect(async.pendingTimers, isEmpty, reason: 'no retry after stop');
+        async.elapse(DefaultSshnpdArgs.policyHeartbeatFrequency * 2);
+        expect(gets, hasLength(1), reason: 'only the fetch at start');
+      });
+
+      // A config notification delivered after it was stopped.
+      final late = daemon();
+      fakeAsync((async) {
+        late.run();
+        async.flushMicrotasks();
+        late.stop();
+        late.handlePolicyConfigNotification(
+          AtNotification.empty()
+            ..key = '@device:config.testdevice.devices.policy.sshnp$policy'
+            ..value = jsonEncode({'eventLoggingConfig': shared.toJson()}),
+        );
+        async.flushMicrotasks();
+
+        expect(late.elc, isNull, reason: 'a stopped daemon takes no config');
+      });
+    });
+
+    test('The daemon listens only for its own config share from its policy'
+        ' Atsign', () {
+      void listensOnlyFor({
+        required bool narrow,
+        required String policyAtsign,
+      }) {
+        const wideName = 'config.events.logging.sshnp';
+        const narrowName = 'config.events.logging.testdevice.sshnp';
+        final String own = narrow ? narrowName : wideName;
+        final String foreign = narrow ? wideName : narrowName;
+        String key(String name, [String? sharedBy]) =>
+            '@device:$name${sharedBy ?? policyAtsign}';
+        String withX(String text, int at) => text.replaceRange(at, at + 1, 'X');
+
+        final d = daemon(narrow: narrow, policyAtsign: policyAtsign);
+        subscriptions.clear();
+        whileRunning(d, (async, ran) {
+          final String regex = subscriptions
+              .map((s) => s.$1!)
+              .singleWhere((r) => r.contains(':config'));
+          bool matches(String text) => RegExp(regex).hasMatch(text);
+
+          expect(matches(key(own)), isTrue, reason: 'its own: $regex');
+          final String sharedKey = key(own);
+          final List<String> refused = [
+            '${sharedKey}x',
+            '$sharedKey.extra',
+            key(foreign),
+            key(own, '@other'),
+            key(own, '@${policyAtsign.substring(policyAtsign.length - 4)}'),
+            for (var i = 0; i < sharedKey.length; i++)
+              if (sharedKey[i] == '.') withX(sharedKey, i),
+          ];
+          expect(refused, isNotEmpty);
+          for (final refusedKey in refused) {
+            expect(matches(refusedKey), isFalse, reason: '$refusedKey: $regex');
+          }
+          d.stop();
+          async.flushMicrotasks();
+        });
+      }
+
+      listensOnlyFor(narrow: false, policyAtsign: policy);
+      listensOnlyFor(narrow: true, policyAtsign: policy);
+      listensOnlyFor(narrow: false, policyAtsign: '@po|licy');
     });
 
     test('The daemon reads the config only from its policy Atsign\'s'
