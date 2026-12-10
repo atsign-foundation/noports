@@ -305,7 +305,10 @@ static bool start_daemon() {
     if (colon > 0) {
       host = po_items[i].substring(0, colon);
       String port_str = po_items[i].substring(colon + 1);
-      if (port_str == "*") {
+      // "0" is the any-port spelling the setup pages used to recommend, so
+      // devices in the field have it stored. Only the exact text counts:
+      // "00", "-0" or an empty port still fail the strict parse below.
+      if (port_str == "*" || port_str == "0") {
         port = 0;  // explicit port wildcard
       } else {
         // Strict parse, fail closed. String::toInt() stops at the first

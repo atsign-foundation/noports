@@ -407,7 +407,7 @@ static void _handle_setup_get() {
   b += "<p class=hint>Comma-separated list of atSigns allowed to open tunnels.</p>";
   b += "<label>PermitOpen rules <span style='color:#E84040'>*</span>";
   b += "<input id=po placeholder='localhost:22,localhost:2222'></label>";
-  b += "<p class=hint>host:port pairs this device will relay. Use *:0 to allow all.</p>";
+  b += "<p class=hint>host:port pairs this device will relay. Use *:* to allow all.</p>";
   b += "<label>Root server<input id=root placeholder='root.atsign.org' value='";
   b += nvs_load(NVS_KEY_ROOT); b += "'></label>";
   b += "<p class=hint>Leave blank for root.atsign.org. Optional :port (default 64). "
@@ -657,7 +657,7 @@ static void _handle_settings_get() {
   b += "<label>Manager atSign(s)<textarea id=mgrs rows=3>"; b += mgrs; b += "</textarea></label>";
   b += "<p class=hint>One per line or comma-separated. These atSigns can open tunnels.</p>";
   b += "<label>PermitOpen rules<textarea id=po rows=3>"; b += po; b += "</textarea></label>";
-  b += "<p class=hint>host:port per line or comma-separated. Use *:0 to allow all.</p>";
+  b += "<p class=hint>host:port per line or comma-separated. Use *:* to allow all.</p>";
   b += "</div>";
 
   b += "<div id=pol_block class=";
