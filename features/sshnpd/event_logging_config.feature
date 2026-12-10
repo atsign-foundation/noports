@@ -10,9 +10,11 @@ Feature: sshnpd learns its event logging config without waiting at start
   can overlap; each only reads the policy service's record, so the worst case
   is one fetch too many. Nothing fetches or writes the config after stop().
   Replay, forgery, impersonation: a notification only triggers a fetch of the
-  record at the policy Atsign, and its own value is never read, so whoever
-  sends one gains nothing they could not get by asking the daemon's atServer
-  to deliver any notification. Only the policy Atsign's record is fetched.
+  policy Atsign's record, and its own value is never read. The fetch may be
+  answered from the copy the daemon's atServer keeps of that record, which
+  only the policy Atsign can write, since the atServer refuses a notification
+  of a key from anyone but the key's owner. Only the policy Atsign's record is
+  fetched.
   DoS: a notification costs one fetch; only the policy Atsign's namespace is
   subscribed, and it already decides every session. A policy service that
   never shares costs one fetch and one ask in each policy cycle.
@@ -27,7 +29,7 @@ Feature: sshnpd learns its event logging config without waiting at start
     Given a daemon with a policy Atsign and an event logging config its policy service shared before it started
     When the daemon starts
     Then it holds that config from its first fetch
-    And its heartbeat does not ask for the config
+    And its first heartbeat still asks for the config, so that a policy service started since shares it again
 
   Scenario: The daemon fetches the config when its atServer says it has been shared
     Given a running daemon with a policy Atsign and no event logging config
