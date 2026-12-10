@@ -258,6 +258,16 @@ void main() {
       expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
       expect(disk.nptRuns.last, contains('--passPhrase=a new pass phrase'));
       expect(disk.nptRuns.last, isNot(contains('--passPhrase=$_passPhrase')));
+
+      // The same harness sees a restart when a non-passphrase argument moves.
+      disk.systemctl.clear();
+      disk.write(
+        'tunnels.json',
+        configText(version: 5, tunnels: [tunnel('mqtt', localPort: 12345)]),
+      );
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      expect(disk.changes, isNotEmpty);
     }, testOn: '!windows');
   });
 
