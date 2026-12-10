@@ -2009,11 +2009,9 @@ class SshnpdImpl
   }
 
   void _scheduleConfigRetry() {
-    _configRetry?.cancel();
     _configRetry = _stopped
         ? null
         : Timer(_configRetryDelay, () {
-            _configRetry = null;
             if (elc == null) unawaited(_fetchEventLoggingConfig());
           });
   }
@@ -2062,17 +2060,16 @@ class SshnpdImpl
     logger.info('Sending heartbeat to policy service $policyManagerAtsign');
 
     final Map<String, dynamic> heartbeatPayload = Map.of(pingResponse);
-    if (elc == null || !_askedForElc) {
-      heartbeatPayload['needEventLoggingConfig'] = true;
-      _askedForElc = true;
-    }
+    final bool asks = elc == null || !_askedForElc;
+    if (asks) heartbeatPayload['needEventLoggingConfig'] = true;
 
-    await _notify(
+    final bool sent = await _notify(
       answering: null,
       atKey: atKey,
       value: jsonEncode(heartbeatPayload),
       ttln: DefaultSshnpdArgs.policyHeartbeatFrequency,
     );
+    if (asks && sent) _askedForElc = true;
   }
 
   /// The canonical `_apsk` record [requestingAtsign] signed [envelope] with,
