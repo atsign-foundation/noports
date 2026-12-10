@@ -14,10 +14,11 @@ enum enrollment_signature_result {
   ENROLLMENT_SIGNATURE_ABSENT,
   // It verifies against the `_apsk` record it names
   ENROLLMENT_SIGNATURE_VERIFIED,
-  // It is malformed, names a record that isn't the requester's, is made with
-  // an algorithm this daemon can't verify, or doesn't verify
+  // It is malformed, names a record that isn't the requester's, or doesn't
+  // verify
   ENROLLMENT_SIGNATURE_REFUSED,
-  // The record it names couldn't be looked up
+  // It is made with an algorithm other than rsa2048, or the record it names
+  // couldn't be looked up
   ENROLLMENT_SIGNATURE_UNCHECKED,
 };
 
@@ -28,7 +29,7 @@ typedef enum public_lookup_result (*enrollment_signature_lookup_fn)(const char *
 // requester, against the `_apsk` record it names, looked up with lookup. On
 // ENROLLMENT_SIGNATURE_VERIFIED, *signing_key is that record's canonical
 // uri (malloc'd); on ENROLLMENT_SIGNATURE_REFUSED and _UNCHECKED, why says
-// why. ML-DSA signatures are refused, since atchops can't verify them.
+// why.
 enum enrollment_signature_result verify_enrollment_signature(const cJSON *envelope, const char *requester,
                                                              enrollment_signature_lookup_fn lookup, void *ctx,
                                                              char **signing_key, char *why, size_t why_size);

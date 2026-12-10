@@ -22,6 +22,12 @@ add_executable(test_monitor_filter test_monitor_filter.c ${CMAKE_CURRENT_LIST_DI
 target_include_directories(test_monitor_filter PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src)
 add_test(NAME test_monitor_filter COMMAND test_monitor_filter)
 
+# The C daemon's unit tests cover the enrollment signature check for both daemons
+add_test(NAME enrollment_signature_copy_check
+         COMMAND ${CMAKE_CURRENT_LIST_DIR}/enrollment_signature_copy_check.sh
+                 ${CMAKE_CURRENT_LIST_DIR}/../../../../c/sshnpd/src/enrollment_signature.c
+                 ${CMAKE_CURRENT_LIST_DIR}/../src/noports_enrollment_signature.c)
+
 # The atServer evaluates the monitor filter with Dart's RegExp
 option(NOPORTS_REQUIRE_DART "Fail when dart is missing for the monitor filter check" OFF)
 find_program(DART_EXECUTABLE dart)

@@ -19,6 +19,7 @@
 - **BREAKING CHANGE**: removed `getLocallyCachedPK` (use `getRemotePK`) and
   the cached ping and signing key members of `SshnpdChannel` and
   `SrvdChannel`
+- **BREAKING CHANGE**: removed `Srvd.wellFormedRequest`
 - **BREAKING CHANGE** build: at_client 4.3.1 and at_client_cli 1.1, so the
   at_client types in noports_core's API are at_client 4's
 - feat: `PostQuantumOptions` says whether a program works with programs that
@@ -37,6 +38,8 @@
   inline tunnel
 - fix: the daemon decides a policy ask as soon as its answer arrives, and
   when it cannot send the ask it refuses the request, naming the cause
+- fix: srvd logs one warning, saying why, for a notification that is not one
+  of its requests, where it used to log an error and a stack trace
 
 # 6.9.0
 
