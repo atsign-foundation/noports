@@ -82,8 +82,10 @@ final NoPortsVersion _current = NoPortsVersion(
 /// this release, 16 with [narrowDeviceOlderRelease]'s policy service. 27 and
 /// 30 are not run, and say why ([oneAtsignMovesTogether]).
 /// None but 33 runs with the C daemon, which is a wide daemon whatever its
-/// enrollment holds, so never asks or reports under its device's name, and
-/// refuses this release's client, so 33 runs [narrowDeviceOlderRelease]'s.
+/// enrollment holds, so never asks or reports under its device's name. 33
+/// runs [narrowDeviceOlderRelease]'s client: this release's seals its
+/// requests to the post-quantum key published under that device name, which
+/// the C daemon cannot open.
 /// Each runs only when [clientVersions] holds this release; 17, 24 and 29 use
 /// the npp_atserver Atsign as their events receiver.
 List<PolicyTestCase> getNarrowDeviceTestCases({
@@ -175,18 +177,19 @@ bool narrowDeviceCasesRunV6EventsReceiver({
     daemonVersions.contains(_current);
 
 /// The client a narrow-device case runs against a daemon of [daemon]: this
-/// release's, or [narrowDeviceOlderRelease]'s for a daemon it cannot reach.
+/// release's, or [narrowDeviceOlderRelease]'s for the C daemon, which cannot
+/// open what this release's client seals to its device name's post-quantum
+/// key.
 NoPortsVersion _narrowClientFor(NoPortsVersion daemon) =>
-    clientReachesDaemon(_current, daemon) ? _current : narrowDeviceOlderRelease;
+    daemon.language == Language.c ? narrowDeviceOlderRelease : _current;
 
 /// The clients the narrow-device cases need beyond this release's:
-/// [narrowDeviceOlderRelease], when a case runs a daemon this release's
-/// client cannot reach.
+/// [narrowDeviceOlderRelease], when a case runs the C daemon.
 List<NoPortsVersion> narrowDeviceClientVersions(
   List<NoPortsVersion> daemonVersions,
 ) => [
   if (daemonVersions.any(
-    (v) => v.version == 'current' && !clientReachesDaemon(_current, v),
+    (v) => v.version == 'current' && v.language == Language.c,
   ))
     narrowDeviceOlderRelease,
 ];
