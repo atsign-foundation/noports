@@ -9,6 +9,12 @@ import 'package:at_lookup/at_lookup_io.dart';
 import 'package:cryptography/dart.dart' show DartSha256;
 import 'package:uuid/uuid.dart';
 
+/// RSA key pairs shared by every [FakeAtServer] in this test file's isolate,
+/// generated on first request: key generation costs far more than the rest of
+/// a test, and each server takes pairs from index 0 in request order, so one
+/// server never hands the same pair out twice.
+final List<RsaKeyPair> _pooledKeyPairs = [];
+
 /// An atServer for every atSign in a test, on in-memory sockets in this
 /// process, so the clients above it run their real command building, framing,
 /// authentication and monitor code.
@@ -18,6 +24,14 @@ import 'package:uuid/uuid.dart';
 /// failure naming the verb rather than as a silent wrong answer.
 class FakeAtServer {
   final Map<String, FakeAtSign> _atSigns = {};
+  int _pooledKeyPairsTaken = 0;
+
+  RsaKeyPair _nextKeyPair() {
+    if (_pooledKeyPairs.length <= _pooledKeyPairsTaken) {
+      _pooledKeyPairs.add(RsaKeyPair.generate());
+    }
+    return _pooledKeyPairs[_pooledKeyPairsTaken++];
+  }
 
   /// Commands no handler understood, as received.
   final List<String> unhandled = [];
@@ -98,7 +112,8 @@ class FakeAtServer {
 /// One atSign this [FakeAtServer] serves: its key store, enrollments and
 /// notifications.
 class FakeAtSign {
-  FakeAtSign._(this.server, this.atSign, this.port, {this.cramSecret}) {
+  FakeAtSign._(this.server, this.atSign, this.port, {this.cramSecret})
+      : encryptionKeyPair = server._nextKeyPair() {
     if (cramSecret != null) return;
     _store('public:publickey$atSign',
         FakeRecord(encryptionKeyPair.atPublicKey.publicKey, _newMetadata()));
@@ -117,7 +132,7 @@ class FakeAtSign {
   final String atSign;
   final int port;
 
-  final RsaKeyPair encryptionKeyPair = RsaKeyPair.generate();
+  final RsaKeyPair encryptionKeyPair;
   final String selfEncryptionKey = AESKey.generate(32).key;
   final Map<String, FakeRecord> _keyStore = {};
   final Map<String, FakeEnrollment> enrollments = {};
@@ -180,7 +195,7 @@ class FakeAtSign {
   /// The enrollment standing for this atSign's primary keys, made on first
   /// use: a client holding its keys authenticates with no enrollment id.
   late final FakeEnrollment primaryEnrollment = () {
-    final keyPair = RsaKeyPair.generate();
+    final keyPair = server._nextKeyPair();
     return enrollments[EnrollmentConstants.primaryEnrollmentId] =
         FakeEnrollment._(
       this,
@@ -199,7 +214,7 @@ class FakeAtSign {
     required String deviceName,
     required Map<String, String> namespaces,
   }) {
-    final keyPair = RsaKeyPair.generate();
+    final keyPair = server._nextKeyPair();
     final enrollment = FakeEnrollment._(
       this,
       Uuid().v4(),
