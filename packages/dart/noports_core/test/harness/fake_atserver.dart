@@ -9,10 +9,8 @@ import 'package:at_lookup/at_lookup_io.dart';
 import 'package:cryptography/dart.dart' show DartSha256;
 import 'package:uuid/uuid.dart';
 
-/// RSA key pairs shared by every [FakeAtServer] in this test file's isolate,
-/// generated on first request: key generation costs far more than the rest of
-/// a test, and each server takes pairs from index 0 in request order, so one
-/// server never hands the same pair out twice.
+/// RSA key pairs every [FakeAtServer] in this isolate takes from index 0 in
+/// request order: distinct within one server, repeated across servers.
 final List<RsaKeyPair> _pooledKeyPairs = [];
 
 /// An atServer for every atSign in a test, on in-memory sockets in this

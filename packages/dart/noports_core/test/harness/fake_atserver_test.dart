@@ -56,6 +56,20 @@ void main() {
         reason: 'every atSign and enrollment holds a distinct RSA key');
   });
 
+  test('a second server reuses the first server\'s key pairs', () {
+    final first = FakeAtServer()..addAtSign('@alice');
+    final second = FakeAtServer()..addAtSign('@carol');
+
+    expect(
+      identical(
+        second['@carol'].encryptionKeyPair,
+        first['@alice'].encryptionKeyPair,
+      ),
+      isTrue,
+      reason: 'servers take pairs from one pool rather than generating',
+    );
+  });
+
   test('a post-quantum client retrofits itself to an ML-DSA enrollment and'
       ' seeds its namespace', () async {
     final server = FakeAtServer()..addAtSign('@alice');
