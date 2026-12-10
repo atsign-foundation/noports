@@ -158,8 +158,8 @@ Future<String?> prepareStateDir(
   required bool? root,
 }) async {
   if (root == null) {
-    return 'atsc services could not tell which user it runs as (id -u gave no'
-        ' answer), so it has changed nothing';
+    return 'atsc services could not read a numeric user id from id -u, so it'
+        ' has changed nothing';
   }
   if (root) {
     return 'atsc services does not run as root: $_runAs';

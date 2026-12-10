@@ -618,7 +618,7 @@ void main() {
         expect(await runServices(args, disk.host(root: idFails)), 1,
             reason: '$args');
 
-        expect('${disk.err}', contains('could not tell which user'),
+        expect('${disk.err}', contains('could not read a numeric user id'),
             reason: '$args');
       }
       expect(disk.systemctl, isEmpty);
