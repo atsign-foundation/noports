@@ -22,5 +22,15 @@ List<String> nptArgs(TunnelConfig tunnel, DaemonSettings settings) => [
       settings.allowLegacyEncryption
           ? '--allow-legacy-encryption'
           : '--no-allow-legacy-encryption',
-      if (settings.passPhrase != null) '--passPhrase=${settings.passPhrase}',
+      if (settings.passPhrase != null)
+        '$_passPhraseOption${settings.passPhrase}',
+    ];
+
+const String _passPhraseOption = '--passPhrase=';
+
+/// The arguments [args] as `npt@<name>.args` keeps them: without the keys
+/// passphrase, so that a new passphrase alone does not restart a tunnel.
+List<String> recordedNptArgs(List<String> args) => [
+      for (final String arg in args)
+        if (!arg.startsWith(_passPhraseOption)) arg,
     ];

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
@@ -196,6 +197,47 @@ void main() {
 
       expect(endpoint.services.actions, ['start npt@mqtt.service']);
     });
+
+    test(
+        'Nothing the endpoint keeps about a tunnel holds the keys passphrase',
+        () async {
+      final _DiskEndpoint disk = _DiskEndpoint(passPhrase: _passPhrase);
+      final String config = disk.write('tunnels.json', version4());
+      void expectNoneKept() {
+        expect(disk.keptFiles, contains('npt@mqtt.args'));
+        for (final MapEntry<String, String> kept in disk.keptFiles.entries) {
+          expect(kept.value, isNot(contains(_passPhrase)), reason: kept.key);
+        }
+      }
+
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      expectNoneKept();
+
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.nptRuns.single, contains('--passPhrase=$_passPhrase'));
+      expectNoneKept();
+    }, testOn: '!windows');
+
+    test('A new passphrase is used when a tunnel next starts', () async {
+      final _DiskEndpoint disk = _DiskEndpoint(passPhrase: _passPhrase);
+      final String config = disk.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], disk.host()), 0);
+      disk.active = true;
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
+      disk.systemctl.clear();
+      disk.writeSettings('a new pass phrase');
+
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.changes, isEmpty);
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
+      expect(disk.nptRuns.last, contains('--passPhrase=a new pass phrase'));
+      expect(disk.nptRuns.last, isNot(contains('--passPhrase=$_passPhrase')));
+    }, testOn: '!windows');
   });
 
   group('Where the configuration comes from', () {
@@ -649,4 +691,84 @@ void main() {
       ]);
     });
   });
+}
+
+const String _passPhrase = 'a pass phrase';
+
+/// An endpoint on disk, driven through `atsc services` as systemd drives it,
+/// with systemd and the atServer faked.
+class _DiskEndpoint {
+  final Directory dir = Directory.systemTemp.createTempSync('services_disk');
+  final StringBuffer out = StringBuffer();
+  final StringBuffer err = StringBuffer();
+  final FakeRecordStore records = FakeRecordStore();
+
+  /// Each systemctl call, as its arguments.
+  final List<List<String>> systemctl = [];
+
+  /// The arguments of each run of npt.
+  final List<List<String>> nptRuns = [];
+
+  /// What systemctl says every unit is: active, or else inactive.
+  bool active = false;
+
+  _DiskEndpoint({String? passPhrase}) {
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Directory(_state).createSync();
+    writeSettings(passPhrase);
+  }
+
+  String get _state => path.join(dir.path, 'state');
+
+  /// Writes the settings file, with [passPhrase] when given.
+  void writeSettings(String? passPhrase) =>
+      File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
+        'device:\n  name: endpoint_1\n',
+      );
+
+  /// Writes [text] to the file [name] beside the state directory.
+  String write(String name, String text) {
+    final String file = path.join(dir.path, name);
+    File(file).writeAsStringSync(text);
+    return file;
+  }
+
+  /// The text of every file under the state directory, by relative path.
+  Map<String, String> get keptFiles => {
+        for (final FileSystemEntity e
+            in Directory(_state).listSync(recursive: true))
+          if (e is File)
+            path.relative(e.path, from: _state): e.readAsStringSync(),
+      };
+
+  /// The systemctl calls that start, stop or restart a unit.
+  List<List<String>> get changes => [
+        for (final List<String> call in systemctl)
+          if (const {'start', 'stop', 'restart'}.contains(call.first)) call,
+      ];
+
+  /// The host for one run of `atsc services`.
+  ServicesHost host() => ServicesHost(
+        settingsPath: path.join(dir.path, 'sshnpd.yaml'),
+        stateDir: _state,
+        services: SystemctlServiceManager(run: (exe, args) async {
+          systemctl.add(args);
+          return ProcessResult(
+            0,
+            0,
+            args.first == 'show'
+                ? 'ActiveState=${active ? 'active' : 'inactive'}\n'
+                    'NRestarts=0\n'
+                : '',
+            '',
+          );
+        }),
+        records: (_) => records,
+        npt: (args) async => nptRuns.add(args),
+        root: () => false,
+        out: out,
+        err: err,
+      );
 }

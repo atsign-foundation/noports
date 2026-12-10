@@ -9,6 +9,7 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
@@ -259,7 +260,10 @@ final class _Tunnel extends _ServicesCommand {
         settings: readDaemonSettings(host.settingsPath),
         name: tunnel,
       );
-      await state.write(startedFile(tunnel), jsonEncode(args));
+      await state.write(
+        startedFile(tunnel),
+        jsonEncode(recordedNptArgs(args)),
+      );
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
       return 1;

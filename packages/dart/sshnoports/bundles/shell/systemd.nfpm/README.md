@@ -172,6 +172,5 @@ journalctl -u atsc-apply
   `--file` was turned down.
 - Removing the package leaves the polkit rule in
   `/etc/polkit-1/rules.d/50-noports-services.rules` and the state directory,
-  which holds the Atsign's local files and each tunnel's arguments,
-  including the keys passphrase when `sshnpd.yaml` sets one. Delete both by
-  hand when they are no longer wanted.
+  which holds the Atsign's local files and each tunnel's arguments, without
+  the keys passphrase. Delete both by hand when they are no longer wanted.

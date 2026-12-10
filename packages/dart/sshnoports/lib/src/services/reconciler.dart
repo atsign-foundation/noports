@@ -238,7 +238,7 @@ final class Reconciler {
 
     final Map<String, List<String>> wanted = {
       for (final TunnelConfig t in config.tunnels)
-        if (t.on) t.name: nptArgs(t, settings),
+        if (t.on) t.name: recordedNptArgs(nptArgs(t, settings)),
     };
     final Set<String> names = {
       ...await _tunnelsLoaded(),
