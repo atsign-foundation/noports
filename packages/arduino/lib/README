@@ -32,7 +32,7 @@ Add both libraries to your project's `platformio.ini`:
     framework = arduino
     lib_extra_dirs = ../../lib
     lib_deps =
-      atsign/at_client@^1.0.2
+      atsign/at_client@^1.0.3
       NoPorts
     custom_sdkconfig =
       CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y

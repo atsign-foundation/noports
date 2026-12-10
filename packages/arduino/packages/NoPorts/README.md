@@ -167,7 +167,7 @@ build_flags =
 lib_extra_dirs =
   ../../lib                            # Local NoPorts library
 lib_deps =
-  atsign/at_client@^1.0.2              # atSDK for ESP32 (external repo)
+  atsign/at_client@^1.0.3              # atSDK for ESP32 (external repo)
   NoPorts                              # Pulls in NoPorts daemon
 custom_sdkconfig =                     # Rebuilds the framework with TLS 1.3
   CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y

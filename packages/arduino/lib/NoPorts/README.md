@@ -70,7 +70,7 @@ monitor_speed = 115200
 build_flags = -DARDUINO_LOOP_STACK_SIZE=32768
 lib_extra_dirs = ../../lib
 lib_deps =
-  atsign/at_client@^1.0.2
+  atsign/at_client@^1.0.3
   NoPorts
 custom_sdkconfig =
   CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
@@ -80,6 +80,12 @@ custom_sdkconfig =
 Copy the full `platform` and `custom_sdkconfig` lines from
 `packages/NoPorts/platformio.ini`. They give the firmware TLS 1.3, which the
 atServers will require and the stock `espressif32` platform cannot do.
+
+at_client 1.0.3 is the first that can read a session request from a client
+with post-quantum keys. Those requests are about 9 KB, and earlier versions
+dropped any line over 4 KB. It reads lines up to 32 KB by default; a build can
+change that with `-DATSDK_LINEBUF_MAX_SIZE=<bytes>` (see the at_client README,
+"Message size limit").
 
 ---
 
