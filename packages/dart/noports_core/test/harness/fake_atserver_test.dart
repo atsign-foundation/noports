@@ -33,6 +33,43 @@ void main() {
     return client;
   }
 
+  test('a server gives every atSign and enrollment a key pair of its own',
+      () {
+    final server = FakeAtServer()
+      ..addAtSign('@alice')
+      ..addAtSign('@bob');
+    final extra = server['@alice'].enroll(
+      appName: 'test',
+      deviceName: 'second',
+      namespaces: const {'*': 'rw'},
+    );
+    final publicKeys = [
+      for (final atSign in ['@alice', '@bob']) ...[
+        server[atSign].encryptionKeyPair.atPublicKey.publicKey,
+        server[atSign].firstEnrollment.apkamPublicKey,
+        server[atSign].primaryEnrollment.apkamPublicKey,
+      ],
+      extra.apkamPublicKey,
+    ];
+
+    expect(publicKeys.toSet(), hasLength(publicKeys.length),
+        reason: 'every atSign and enrollment holds a distinct RSA key');
+  });
+
+  test('a second server reuses the first server\'s key pairs', () {
+    final first = FakeAtServer()..addAtSign('@alice');
+    final second = FakeAtServer()..addAtSign('@carol');
+
+    expect(
+      identical(
+        second['@carol'].encryptionKeyPair,
+        first['@alice'].encryptionKeyPair,
+      ),
+      isTrue,
+      reason: 'servers take pairs from one pool rather than generating',
+    );
+  });
+
   test('a post-quantum client retrofits itself to an ML-DSA enrollment and'
       ' seeds its namespace', () async {
     final server = FakeAtServer()..addAtSign('@alice');
