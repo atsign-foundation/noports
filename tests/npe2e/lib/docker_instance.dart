@@ -3,12 +3,44 @@ import 'dart:io';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/process_utils.dart';
+import 'package:path/path.dart' as path;
 
 class VolumeMapping {
   final String local;
   final String container;
 
   VolumeMapping({required this.local, required this.container});
+}
+
+/// Where a container's program finds its keyfile.
+const String containerKeysDirectory = '/atsign/.atsign/keys';
+
+/// Mounts a copy of [keys], in a directory of its own beside it, at
+/// [containerKeysDirectory], so a container's program reads and writes its
+/// keyfile at the same name there. Each call makes a new copy.
+///
+/// A v6 program writes its keyfile by renaming a new file over it, which a
+/// single bind-mounted file refuses, and the container runs as a user other
+/// than the one that made the copy.
+VolumeMapping keyfileVolume(File keys) {
+  final Directory mounts = Directory(path.join(keys.parent.path, 'mounts'))
+    ..createSync(recursive: true);
+  final Directory own = mounts.createTempSync('${path.basename(keys.path)}.');
+  final File copy = keys.copySync(path.join(own.path, path.basename(keys.path)));
+  // NOTE the container's user must be able to lock, write and rename here
+  for (final (String mode, String target) in [
+    ('777', own.path),
+    ('666', copy.path),
+  ]) {
+    final ProcessResult chmod = Process.runSync('chmod', [mode, target]);
+    if (chmod.exitCode != 0) {
+      throw Exception('Could not chmod $mode $target: ${chmod.stderr}');
+    }
+  }
+  return VolumeMapping(
+    local: own.absolute.path,
+    container: containerKeysDirectory,
+  );
 }
 
 class PortMapping {

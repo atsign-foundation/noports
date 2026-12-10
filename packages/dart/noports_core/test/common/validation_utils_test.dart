@@ -4,7 +4,125 @@ import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
 
+const List<String> _sectionWords = [
+  '@',
+  'Scenario:',
+  'Scenario Outline:',
+  'Rule:',
+  'Examples:',
+];
+const List<String> _stepWords = ['Given ', 'When ', 'Then ', 'And ', 'But '];
+
+/// The labels in the table of the first step of the scenario whose line
+/// starts "  Scenario: 29 ", each the first cell of a row after the header,
+/// trimmed; null when that step has no table or a row has no closing "|".
+List<String>? scenario29Labels(List<String> lines) {
+  final int start = lines.indexWhere((l) => l.startsWith('  Scenario: 29 '));
+  if (start == -1) return null;
+  final List<String> labels = [];
+  bool step = false;
+  bool inTable = false;
+  bool header = true;
+  for (final String line in lines.skip(start + 1)) {
+    final String t = line.trimLeft();
+    final bool row = t.startsWith('|');
+    final bool stepLine = _stepWords.any(t.startsWith);
+    final bool section = _sectionWords.any(t.startsWith);
+    if (!row && (inTable || section || (step && stepLine))) break;
+    step = step || stepLine;
+    if (row && !header) {
+      final String cells = t.substring(1);
+      if (!cells.contains('|')) return null;
+      labels.add(cells.substring(0, cells.indexOf('|')).trim());
+    }
+    inTable = inTable || row;
+    header = header && !row;
+  }
+  return inTable ? labels : null;
+}
+
 void main() {
+  group('Given the device grants spec', () {
+    test(
+      'when scenario 29\'s first step has a table of labels, then the reader'
+      ' gives its labels in order',
+      () {
+        expect(
+          scenario29Labels([
+            'Feature: f',
+            '  Scenario: 29 A title',
+            '    Given a name that is one of the labels in this table:',
+            '      | label  |',
+            '      | policy |',
+            '      |  __rpcs|',
+            '    And a step',
+            '      | other |',
+            '      | x     |',
+            '',
+            '  @tag',
+            '  Scenario: 30 Next',
+          ]),
+          ['policy', '__rpcs'],
+        );
+      },
+    );
+
+    test(
+      'when scenario 29\'s first step has no table of labels, then the reader'
+      ' refuses the spec',
+      () {
+        expect(
+          scenario29Labels([
+            'Feature: f',
+            '  Scenario: 30 No 29',
+            '      | label |',
+            '      | x     |',
+          ]),
+          isNull,
+        );
+        for (final String stop in [
+          '@tag',
+          'Scenario: 30 Next',
+          'Scenario Outline: Next',
+          'Rule: r',
+          'Examples:',
+          'Given a step',
+          'When a step',
+          'Then a step',
+          'And a step',
+          'But a step',
+        ]) {
+          expect(
+            scenario29Labels([
+              '  Scenario: 29 T',
+              '    Given a step',
+              '    $stop',
+              '      | label |',
+              '      | x     |',
+            ]),
+            isNull,
+            reason: 'a table after "$stop" is not read',
+          );
+        }
+      },
+    );
+
+    test(
+      'when a row of scenario 29\'s table has no closing "|", then the reader'
+      ' refuses the spec',
+      () {
+        expect(
+          scenario29Labels([
+            '  Scenario: 29 T',
+            '      | label |',
+            '      | policy',
+          ]),
+          isNull,
+        );
+      },
+    );
+  });
+
   group('isValidSessionId', () {
     const fixedUuid = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
 
@@ -64,28 +182,16 @@ void main() {
     test(
       'the label list is the one scenario 29 of the device grants spec names',
       () {
-        final List<String> lines = File(
-          '../../../features/device_grants/device_grants.feature',
-        ).readAsLinesSync();
-        final int start = lines.indexWhere(
-          (l) => l.startsWith('  Scenario: 29 '),
+        final List<String>? spec = scenario29Labels(
+          File(
+            '../../../features/device_grants/device_grants.feature',
+          ).readAsLinesSync(),
         );
-        expect(start, isNot(-1), reason: 'the spec has no scenario 29');
-        final int end = lines.indexWhere(
-          (l) => l.startsWith('    And '),
-          start,
-        );
-        expect(end, isNot(-1), reason: 'scenario 29 has no And step');
-        final String given = lines.sublist(start + 1, end).join(' ');
-        expect(given, contains('one of'), reason: 'scenario 29 has no list');
-        final Set<String> spec = RegExp(r'"([^"]+)"')
-            .allMatches(given.substring(given.indexOf('one of')))
-            .map((m) => m.group(1)!)
-            .toSet();
+        expect(spec, isNotNull, reason: 'scenario 29 has no table of labels');
         expect(spec, isNotEmpty, reason: 'scenario 29 names no labels');
         expect(
           reservedDeviceNames,
-          spec,
+          spec!.toSet(),
           reason: 'reservedDeviceNames differs from scenario 29',
         );
       },

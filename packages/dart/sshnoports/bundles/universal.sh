@@ -1178,7 +1178,6 @@ device:
   name: 
 ssh:
   add-publickeys: true
-  ssh-client: openssh
   sshd-port: 22
 runtime:
   verbose: true
@@ -1261,6 +1260,10 @@ customize_systemd_user() {
       sedi "s/^User=1000$/User=$user/" "$override_file"
     fi
   done
+  # The npt@ tunnels, atsc-apply and their polkit rule run as sshnpd's user
+  if [ -x /usr/lib/noports/set-services-user.sh ]; then
+    /usr/lib/noports/set-services-user.sh "$user" || true
+  fi
 }
 
 # /etc/noports/sshnpd.yaml can hold the keys passphrase ("passphrase:"), so

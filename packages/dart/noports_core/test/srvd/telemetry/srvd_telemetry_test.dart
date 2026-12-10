@@ -97,6 +97,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');

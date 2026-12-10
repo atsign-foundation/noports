@@ -1,6 +1,24 @@
 ---
 description: NoPorts daemon `sshnpd` additional configuration
 icon: gear
+layout:
+  width: default
+  title:
+    visible: true
+  description:
+    visible: true
+  tableOfContents:
+    visible: true
+  outline:
+    visible: true
+  pagination:
+    visible: false
+  metadata:
+    visible: true
+  tags:
+    visible: true
+  actions:
+    visible: true
 ---
 
 # Daemon Additional Configuration
@@ -9,7 +27,7 @@ icon: gear
 
 ### -k, --key-file, --keyFile
 
-Specify the `.atKeys` file for the `-a, --atsign` atSign if it's not stored in `~/.atsign/keys`
+Specify the `.atKeys` file for the `-a, --atsign` Atsign if it's not stored in `~/.atsign/keys`
 
 ### -s, --\[no-]sshpublickey
 
@@ -23,7 +41,7 @@ sshnpd adds nothing, and logs a warning, for a value over 8 KiB, a value holding
 
 ### -h, --hide
 
-Hides the device from advertising its information to the manager atSign. Even with this enabled, sshnpd will still respond to ping requests from the manager. (This takes priority over the \[now deprecated] -u / --un-hide flag).
+Hides the device from advertising its information to the manager Atsign. Even with this enabled, sshnpd will still respond to ping requests from the manager. (This takes priority over the \[now deprecated] -u / --un-hide flag).
 
 ### -v, --\[no-]verbose
 
@@ -31,7 +49,7 @@ More logging
 
 ### --ssh-client
 
-What to use for outbound ssh connections.
+Accepted so that existing command lines still start; sshnpd only logs it.
 
 \[openssh (default), dart]
 
@@ -43,7 +61,7 @@ atDirectory domain
 
 ### --device-group
 
-The name of this device's group. When delegated authorization is being used then the group name is sent to the authorizer service as well as the device name, this daemon's atSign, and the client atSign which is requesting a connection
+The name of this device's group. When delegated authorization is being used then the group name is sent to the authorizer service as well as the device name, this daemon's Atsign, and the client Atsign which is requesting a connection
 
 (Defaults to "\_\_none\_\_")
 
@@ -94,11 +112,3 @@ How often, in seconds, to check that the enrollment each client signed its sessi
 ### --\[no-]require-enrollment-signature
 
 Refuse session requests that aren't signed with the client's enrollment key, or whose signature can't be checked because the client's atServer can't be reached. Older clients, and clients whose enrollment holds no signing key, don't sign them.
-
-### --narrow-enrollment
-
-The C daemon only. Set it when the device's enrollment has access only to the device's own namespaces, such as `<device>.sshnp`. The daemon then asks its policy service as `request.<id>.auth_checks.__rpcs.<device>.sshnp` and reports to it as `report.<device>.devices.policy.sshnp`, so its policy service must be on a release that answers checks under a device's name.
-
-Without it the daemon takes its enrollment as wide, with access to all of `sshnp`, and uses the names every device shares: it asks as `request.<id>.auth_checks.__rpcs.sshnp` and reports as `<device>.devices.policy.sshnp`. The atServer refuses those to an enrollment with access only to its device's namespaces, so the daemon refuses every client but its managers.
-
-A device whose name holds a dot, starts with `__`, or is one of `policy`, `__rpcs`, `logging`, `relays`, `session_mutexes`, `profiles`, `cached_pks`, `policy_v2` and `heartbeat` uses the names every device shares with or without this option. The daemon logs at start which names it uses. The Dart daemon reads its enrollment from its atServer instead, and takes no such option.

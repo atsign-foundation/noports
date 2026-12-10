@@ -48,6 +48,7 @@ updates:
     directories:
       - "/packages/dart/sshnoports/"
       - "/packages/dart/noports_core/"
+      - "/packages/dart/noports_services/"
       - "/packages/dart/npt_flutter/"
     schedule:
       interval: "daily"

@@ -1,6 +1,7 @@
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:config/config.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_config.dart';
@@ -18,7 +19,10 @@ class SshnpdParams {
   final bool debug;
   final bool makeDeviceInfoVisible;
   final bool addSshPublicKeys;
-  final SupportedSshClient sshClient;
+
+  /// The `--ssh-client` given on the command line, in the environment or in a
+  /// config file, or null when none was.
+  final SupportedSshClient? sshClient;
   final String rootDomain;
   final int localSshdPort;
   final String sshPublicKeyPermissions;
@@ -31,6 +35,7 @@ class SshnpdParams {
   final bool strict;
   final int clientKeyCheckSecs;
   final bool requireEnrollmentSignature;
+  final PostQuantumOptions postQuantum;
 
   SshnpdParams({
     required this.device,
@@ -58,6 +63,7 @@ class SshnpdParams {
     required this.strict,
     required this.clientKeyCheckSecs,
     required this.requireEnrollmentSignature,
+    required this.postQuantum,
   }) {
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
@@ -77,15 +83,25 @@ class SshnpdParams {
       configBroker: SshnpdConfigBroker(),
     );
 
-    if (c.value(SshnpdOption.version)) {
+    // NOTE: after a parse error every value read throws, so the error is
+    // thrown in its place.
+    bool flag(SshnpdOption<bool> option) {
+      try {
+        return c.value(option);
+      } on StateError {
+        throw ArgumentError(c.errors.first);
+      }
+    }
+
+    if (flag(SshnpdOption.version)) {
       versionCallback?.call();
     }
 
-    if (c.value(SshnpdOption.help)) {
+    if (flag(SshnpdOption.help)) {
       helpCallback?.call();
     }
 
-    if (c.value(SshnpdOption.doctor)) {
+    if (flag(SshnpdOption.doctor)) {
       await doctorCallback?.call();
     }
 
@@ -157,7 +173,11 @@ class SshnpdParams {
       debug: c.value(SshnpdOption.debug),
       makeDeviceInfoVisible: makeDeviceInfoVisible,
       addSshPublicKeys: c.value(SshnpdOption.addSshPublicKey),
-      sshClient: c.value(SshnpdOption.sshClient),
+      sshClient:
+          c.valueSourceType(SshnpdOption.sshClient) ==
+              ValueSourceType.defaultValue
+          ? null
+          : c.value(SshnpdOption.sshClient),
       rootDomain: c.value(SshnpdOption.rootServer),
       localSshdPort: c.value(SshnpdOption.localSshdPort),
       sshPublicKeyPermissions: normalizedPermissions,
@@ -181,6 +201,10 @@ class SshnpdParams {
       clientKeyCheckSecs: c.value(SshnpdOption.clientKeyCheckSecs),
       requireEnrollmentSignature:
           c.value(SshnpdOption.requireEnrollmentSignature),
+      postQuantum: PostQuantumOptions(
+        allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
+        kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
+      ),
     );
   }
 }

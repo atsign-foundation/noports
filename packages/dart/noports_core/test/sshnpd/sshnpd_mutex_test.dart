@@ -104,43 +104,6 @@ void main() {
     );
 
     test(
-      'extractSessionId should extract session ID from legacy sshd notification with session ID',
-      () async {
-        // Arrange
-        final mockNotification = MockAtNotification();
-        final sessionId = 'legacy-session-456';
-        final legacyPayload = '8080 22 testuser example.com $sessionId';
-
-        when(() => mockNotification.value).thenReturn(legacyPayload);
-
-        // Act
-        final result = await sshnpd.extractSessionId(mockNotification, 'sshd');
-
-        // Assert
-        expect(result, equals(sessionId));
-      },
-    );
-
-    test(
-      'extractSessionId should generate session ID for legacy sshd notification without session ID',
-      () async {
-        // Arrange
-        final mockNotification = MockAtNotification();
-        final notificationId = 'notification-123';
-        final legacyPayload = '8080 22 testuser example.com'; // No session ID
-
-        when(() => mockNotification.value).thenReturn(legacyPayload);
-        when(() => mockNotification.id).thenReturn(notificationId);
-
-        // Act
-        final result = await sshnpd.extractSessionId(mockNotification, 'sshd');
-
-        // Assert
-        expect(result, equals('legacy_$notificationId'));
-      },
-    );
-
-    test(
       'extractSessionId should return null for non-session-based notifications',
       () async {
         // Arrange
@@ -195,6 +158,68 @@ void main() {
         }
         verifyNever(() => mockAtClient.put(any(), any(),
             putRequestOptions: any(named: 'putRequestOptions')));
+      });
+    });
+
+    group('Given a wide daemon whose atServer takes both session locks', () {
+      test('when it handles several sessions, then it asks for both locks for'
+          ' each', () async {
+        when(() => remote.executeVerb(any())).thenAnswer((_) async => '-1');
+        final sessionIds = [Uuid().v4(), Uuid().v4(), Uuid().v4()];
+
+        for (final sessionId in sessionIds) {
+          expect(
+            await sshnpd.tryAcquireSessionMutex(
+                nptRequest(sessionId), 'npt_request'),
+            isTrue,
+          );
+        }
+        expect(
+          verify(() => remote.executeVerb(captureAny()))
+              .captured
+              .cast<UpdateVerbBuilder>()
+              .map((l) => l.atKey.toString()),
+          [
+            for (final sessionId in sessionIds) ...[
+              '$sessionId.session_mutexes.testdevice.sshnp@testdevice',
+              '$sessionId.session_mutexes.sshnp@testdevice',
+            ],
+          ],
+        );
+      });
+    });
+
+    group('Given the shared session lock failed for a reason other than'
+        ' authorization', () {
+      test('when the next session arrives, then the daemon asks for the'
+          ' shared lock again', () async {
+        when(() => remote.executeVerb(any())).thenAnswer((invocation) async {
+          final lock = invocation.positionalArguments.first as UpdateVerbBuilder;
+          if (lock.atKey.toString().contains('.session_mutexes.sshnp@')) {
+            throw AtTimeoutException('no answer from the atServer');
+          }
+          return '-1';
+        });
+        final sessionIds = [Uuid().v4(), Uuid().v4()];
+
+        for (final sessionId in sessionIds) {
+          expect(
+            await sshnpd.tryAcquireSessionMutex(
+                nptRequest(sessionId), 'npt_request'),
+            isTrue,
+          );
+        }
+        expect(
+          verify(() => remote.executeVerb(captureAny()))
+              .captured
+              .cast<UpdateVerbBuilder>()
+              .map((l) => l.atKey.toString())
+              .where((k) => !k.contains('.testdevice.')),
+          [
+            for (final sessionId in sessionIds)
+              '$sessionId.session_mutexes.sshnp@testdevice',
+          ],
+        );
       });
     });
 
@@ -278,6 +303,7 @@ void main() {
           () => n.key,
         ).thenReturn('@testdevice:$messageType.testdevice.sshnp@manager');
         when(() => n.value).thenReturn(value);
+        when(() => n.receivedUnder).thenReturn(legacyCryptoProviderId);
         return n;
       }
 
@@ -356,31 +382,6 @@ void main() {
           }
         });
       }
-
-      test('hasValidSessionId refuses a legacy sshd with no value', () {
-        final n = MockAtNotification();
-        when(() => n.value).thenReturn(null);
-        expect(sshnpd.hasValidSessionId(n, 'sshd'), isFalse);
-      });
-
-      test('legacy sshd with a UUID sessionId reaches the mutex', () async {
-        final n = request(
-          'sshd',
-          '8080 22 testuser example.com ${Uuid().v4()}',
-        );
-        expect(await mutexLocks(n), 1);
-      });
-
-      test('legacy sshd without a sessionId reaches the mutex', () async {
-        final n = request('sshd', '8080 22 testuser example.com');
-        expect(await mutexLocks(n), 1);
-      });
-
-      test('legacy sshd with a sessionId which is not a UUID is refused'
-          ' before the mutex', () async {
-        final n = request('sshd', '8080 22 testuser example.com ssh');
-        expect(await mutexLocks(n), 0);
-      });
     });
   });
 }

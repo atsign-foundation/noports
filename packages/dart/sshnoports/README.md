@@ -66,14 +66,14 @@ The daemon machine has to be running sshd even if only listening on localhost on
 --device <iot_device_name> -u -s
 ```
 
-Once that has started up you can run the client code from another machine. The client machine has to be running sshd even if only listening on localhost on an open port.
+Once that has started up you can run the client code from another machine.
 
 ```
 ./sshnp --from <@your_manager_atsign> --to <@your_devices_atsign>  \
---host <atSign of srvd or FQDN/IP of client machine>  --device <iot_device_name> -s <>
+--host <atSign of srvd>  --device <iot_device_name> -s <>
 ```
 
-The --host specifies the atSign of the srvd or the DNS name of the openssh server of the client machine that the remote device can connect to. If everything goes to plan the client
+The --host specifies the atSign of the srvd, the NoPorts relay that both machines connect out to. If everything goes to plan the client
 will complete and tell you how to connect to the remote host for example.
 
 Example command would be:-
@@ -85,8 +85,8 @@ Which would output
 ssh -p 39011 cconstab@localhost -i /home/cconstab/.ssh/id_ed25519
 ```
 
-When you run this you will be connected to the remote machine via a reverse
-ssh tunnel from the remote device. 
+When you run this you will be connected to the remote machine through a
+NoPorts relay, which the remote device connects out to.
 
 If you want to do this in a single command use `$(<command>)` for example, note you can specify a ssh public key so you do not get asked for passwords. Use `ssh-keygen` to generate a new ssh key if you do not have one already to access the remote sshd.
 
@@ -101,7 +101,9 @@ To run your own rendezvous service, simply run the `srvd` script, which runs `at
 ./srvd --atsign <@your_srvd_atsign> --manager <@manager_atsign> --ip <FQDN/IP address sent to clients>  
 ```
 
-If the relay runs with an enrollment rather than its Atsign's primary keys, enroll it for `sshrvd:rw` and `relays.sshnp:rw`. A daemon whose enrollment covers only its own device's namespaces sends each session's logging config to the relay under `relays.sshnp`, and every other daemon under `sshrvd`, so a relay enrolled without `relays.sshnp` logs no events for the sessions of daemons enrolled for their device alone.
+If the relay runs with an enrollment rather than its Atsign's primary keys, enroll it for `sshrvd:rw` and `relays.sshnp:rw`. From v6.0.0 a relay serves `relays.sshnp` as well as `sshrvd`. It learns its enrollment's grants when it starts, from its keys when they record them and otherwise from its atServer, and does not start if it cannot learn them or if they do not include `sshrvd:rw`. A relay enrolled without `relays.sshnp:rw` still starts, serves `sshrvd` alone, and logs which keys its enrollment cannot write.
+
+A daemon whose enrollment covers only its own device's namespaces sends each session's logging config to the relay under `relays.sshnp`, and every other daemon under `sshrvd`, so a relay that does not serve `relays.sshnp` logs no events for the sessions of daemons enrolled for their device alone.
 
 If you can now login using sshnp then you can now turn off sshd from listening on all external interfaces, and instead have ssh listen only on 127.0.0.1.
 

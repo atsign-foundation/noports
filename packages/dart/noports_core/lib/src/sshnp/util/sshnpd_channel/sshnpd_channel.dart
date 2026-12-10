@@ -10,6 +10,7 @@ import 'package:noports_core/src/common/mixins/async_initialization.dart';
 import 'package:noports_core/src/common/mixins/subscription_tracking.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/sshnp.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 
 import '../../../common/features.dart';
@@ -353,9 +354,11 @@ abstract class SshnpdChannel
     }
     AtKey sendOurPublicKeyToSshnpd = AtKey()
       ..key = 'sshpublickey'
+      ..namespace = deviceKeyNamespace(params.device)
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
-      ..metadata = (Metadata()..ttl = 10000);
+      ..metadata = deviceSendMetadata(ttl: 10000);
+    final routing = daemonSendRouting(atClient, device: params.device);
     unawaited(
       notify(
         sendOurPublicKeyToSshnpd,
@@ -363,11 +366,29 @@ abstract class SshnpdChannel
         checkForFinalDeliveryStatus: false,
         waitForFinalDeliveryStatus: false,
         ttln: Duration(minutes: 1),
-      ).onError((e, st) {
-        throw SshnpError('Error sending ssh public key to sshnpd: $e');
-      }),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      ).then(
+        (result) {
+          final String? why = whyNotSent(
+            atClient,
+            result,
+            what: 'the ssh public key',
+            peer: _daemonDescription,
+            device: params.device,
+          );
+          if (why != null) logger.warning(why);
+        },
+        onError: (Object e) {
+          logger.warning('Could not send the ssh public key to sshnpd: $e');
+        },
+      ),
     );
   }
+
+  /// How this channel's daemon is named to the user.
+  String get _daemonDescription =>
+      'Device "${params.device}" on ${params.sshnpdAtSign}';
 
   /// Resolve the remote username to use in the ssh session.
   /// If [params.remoteUsername] is set, it will be used.
@@ -430,7 +451,19 @@ abstract class SshnpdChannel
     try {
       pingResponse = await ping().timeout(timeout);
     } on TimeoutException catch (_) {
-      throw TimeoutException('Daemon feature check timed out');
+      throw TimeoutException(
+        privatesNotHeldAtStart(atClient).contains(DefaultArgs.namespace)
+            ? 'Daemon feature check timed out; the likely cause is the warning'
+                  ' above, that this client\'s keyfile does not hold the private'
+                  ' half of ${atClient.getCurrentAtSign()}\'s key at'
+                  ' "${DefaultArgs.namespace}", which the daemon seals its'
+                  ' answer to'
+            : 'Daemon feature check timed out'
+                  '${switch (unkeyableDeviceReason(params.device)) {
+                    final String reason => '; $reason',
+                    null => '',
+                  }}',
+      );
     }
     _liveAnswers[_daemonDevice] = liveRelayAuthSupport!;
 
@@ -456,6 +489,11 @@ abstract class SshnpdChannel
         )
         .toList();
   }
+
+  /// Completes once the ping [featureCheck] sends has been sent, and fails
+  /// with its [SshnpError] when it could not be; null until a ping is sent.
+  Future<void>? get pingSent => _pingSent;
+  Future<void>? _pingSent;
 
   Future<Map<String, dynamic>> ping() async {
     Completer<Map<String, dynamic>> completer = Completer();
@@ -494,26 +532,48 @@ abstract class SshnpdChannel
         }
       }),
     );
+    final Future<void> sent = _pingSent = _sendPing()..ignore();
+    try {
+      await sent;
+    } catch (_) {
+      unawaited(subscription.cancel());
+      rethrow;
+    }
+
+    return completer.future;
+  }
+
+  /// Sends this channel's daemon a ping, throwing an [SshnpError] saying why
+  /// when it is not sent.
+  Future<void> _sendPing() async {
     var pingKey = AtKey()
-      ..key = "ping.${params.device}"
+      ..key = 'ping'
       ..sharedBy = params.clientAtSign
       ..sharedWith = params.sshnpdAtSign
-      ..namespace = DefaultArgs.namespace
-      ..metadata = (Metadata()
+      ..namespace = deviceKeyNamespace(params.device)
+      ..metadata = (deviceSendMetadata()
         ..isPublic = false
-        ..isEncrypted = true
-        ..namespaceAware = true);
+        ..isEncrypted = true);
 
+    final routing = daemonSendRouting(atClient, device: params.device);
     logger.info('Sending ping to sshnpd');
-    await notify(
+    final NotificationResult sent = await notify(
       pingKey,
       'ping',
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
-
-    return completer.future;
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its ping',
+      peer: _daemonDescription,
+      device: params.device,
+    );
+    if (why != null) throw SshnpError(why);
   }
 
   /// The ping response [value] holds, or null when it is not a JSON object.
@@ -610,65 +670,108 @@ abstract class SshnpdChannel
       );
     });
 
-    // for each key, get the value
-    for (var entryKey in atKeys) {
-      bool shouldContinue = false;
-      var atValue = await atClient
-          .get(
-            entryKey,
-            getRequestOptions: GetRequestOptions()
-              ..bypassCache = true
-              ..useRemoteAtServer = true,
-          )
-          .catchError((_) {
-            // Probably a cached key which should have been deleted
-            shouldContinue = true;
-            return AtValue();
-          });
-
-      if (shouldContinue) {
+    final Atsign reader = params.clientAtSign.toAtsign();
+    for (final AtKey listed in atKeys) {
+      if (!sameAtsign(listed.sharedBy, sharedBy)) {
+        logger.info(
+          'Leaving out "${listed.key}" from the listing: the scan of $sharedBy'
+          ' returned it owned by ${listed.sharedBy}',
+        );
         continue;
       }
-
-      var deviceInfo = jsonDecode(atValue.value) ?? <String, dynamic>{};
-
-      if (deviceInfo['devicename'] == null) {
-        continue;
+      const String prefix = 'device_info.';
+      final String named = listed.key.startsWith(prefix)
+          ? listed.key.substring(prefix.length)
+          : listed.key;
+      final AtKey record = AtKey()
+        ..key = listed.key
+        ..namespace = listed.namespace
+        ..sharedBy = listed.sharedBy
+        ..sharedWith = reader;
+      Map? deviceInfo;
+      String? unreadable;
+      String shown = 'could not be opened';
+      try {
+        final AtValue atValue = await atClient.get(
+          record,
+          getRequestOptions: GetRequestOptions()
+            ..bypassCache = true
+            ..useRemoteAtServer = true,
+        );
+        shown = 'is not valid device info';
+        deviceInfo = jsonDecode(atValue.value) as Map?;
+        if (deviceInfo?['devicename'] is! String) {
+          unreadable = 'it names no device';
+        }
+      } catch (e) {
+        unreadable = '$e';
       }
 
-      String devicename = deviceInfo['devicename'];
-      String fullDeviceName = devicename + sharedBy;
-      deviceList.info[useFullDeviceName ? fullDeviceName : devicename] =
-          deviceInfo;
-
-      var metaData = Metadata()
-        ..isPublic = false
-        ..isEncrypted = true
-        ..namespaceAware = false;
-
-      var pingKey = AtKey()
-        ..key = "ping.$devicename"
-        ..sharedBy = params.clientAtSign
-        ..sharedWith = entryKey.sharedBy
-        ..namespace = DefaultArgs.namespace
-        ..metadata = metaData;
+      final String devicename = unreadable == null
+          ? deviceInfo!['devicename'] as String
+          : named;
+      final String listedAs = useFullDeviceName
+          ? devicename + sharedBy
+          : devicename;
+      if (unreadable != null) {
+        logger.shout(
+          'Could not read the device info of "$named" on ${listed.sharedBy},'
+          ' so it is listed without it: $unreadable',
+        );
+        deviceList.info[listedAs] = {
+          'devicename': devicename,
+          SshnpDeviceList.unreadableField: shown,
+        };
+      } else {
+        deviceList.info[listedAs] = deviceInfo;
+      }
 
       logger.info('Sending ping to sshnpd');
-      unawaited(
-        notify(
-          pingKey,
-          'ping',
-          checkForFinalDeliveryStatus: false,
-          waitForFinalDeliveryStatus: false,
-          ttln: Duration(minutes: 1),
-        ),
-      );
+      unawaited(pingListedDevice(listed.sharedBy!, devicename));
     }
 
     // wait for some duration in case any are being slow
     await Future.delayed(waitDuration);
 
     return deviceList;
+  }
+
+  /// Pings the daemon for [device] on [daemonAtSign], which shares its
+  /// device info, warning when the ping is not sent.
+  @visibleForTesting
+  Future<void> pingListedDevice(String daemonAtSign, String device) async {
+    final String peer = 'Device "$device" on $daemonAtSign';
+    final AtKey pingKey = AtKey()
+      ..key = 'ping'
+      ..sharedBy = params.clientAtSign
+      ..sharedWith = daemonAtSign
+      ..namespace = deviceKeyNamespace(device)
+      ..metadata = (Metadata()
+        ..isPublic = false
+        ..isEncrypted = true
+        ..namespaceAware = false);
+    try {
+      final routing = daemonSendRouting(atClient, device: device);
+      final NotificationResult sent = await notify(
+        pingKey,
+        'ping',
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(minutes: 1),
+        sealToNamespace: routing.sealToNamespace,
+        cryptoProviderId: routing.cryptoProviderId,
+      );
+      final String? why = whyNotSent(
+        atClient,
+        sent,
+        what: 'its ping',
+        peer: peer,
+        device: device,
+      );
+      if (why != null) logger.warning(why);
+    } catch (e) {
+      logger.warning('Could not ping $peer: $e');
+    }
   }
 
   /// A custom implementation of AtClient.getAtKeys which bypasses the cache

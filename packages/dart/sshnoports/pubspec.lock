@@ -59,7 +59,7 @@ packages:
     source: hosted
     version: "2.13.1"
   at_auth:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: at_auth
       sha256: "67b84bb5b8408ddb04bb8931863e9ad35d33942d6d3ec88ab8f59da4ab5da313"
@@ -86,10 +86,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client
-      sha256: "49e2c7a994eea519b0201f58b7b6f57d254e32554a0552a0f0a7ea12031e347e"
+      sha256: "317df3dd261608360f90fda2fe061fe3fb441c9ae28631208d8bf51848892173"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0"
+    version: "4.3.1"
   at_client_cli:
     dependency: "direct main"
     description:
@@ -110,10 +110,10 @@ packages:
     dependency: transitive
     description:
       name: at_lookup
-      sha256: "8522de029890024e726ef1aed76ae5d6502b9d0ee9540d76bd6e79ede2aacb62"
+      sha256: "2ef2a487d2b0efc358234938d6dfffc285b228d4d938936029604c90c4b26ce5"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0"
+    version: "4.3.0"
   at_persistence_secondary_server:
     dependency: transitive
     description:
@@ -593,6 +593,13 @@ packages:
       relative: true
     source: path
     version: "7.0.0"
+  noports_services:
+    dependency: "direct main"
+    description:
+      path: "../noports_services"
+      relative: true
+    source: path
+    version: "0.1.0"
   openssh_ed25519:
     dependency: transitive
     description:

@@ -34,7 +34,8 @@ void main() {
       ..to = '@relay'
       ..from = '@service'
       ..value = '';
-    expect(srvd.wellFormedRequest(n, throwIfFalse: true), true);
+    final fake = srvd as FakeSrvd;
+    expect(fake.whyNotARequest(n, fake.relayKeyOf(n)), isNull);
   });
 
   test('srvd should accept notification in new request_ports format', () {
@@ -45,7 +46,11 @@ void main() {
       ..from = '@alice'
       ..key = '@relay:request_ports.${Srvd.namespace}@alice'
       ..value = '';
-    expect(srvd.wellFormedRequest(notification, throwIfFalse: true), true);
+    final fake = srvd as FakeSrvd;
+    expect(
+      fake.whyNotARequest(notification, fake.relayKeyOf(notification)),
+      isNull,
+    );
   });
 
   test('A session request whose authenticateSocketB is not a bool is refused',

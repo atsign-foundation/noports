@@ -40,6 +40,30 @@ getApkamKeysFile() {
   echo "$keysDir"/"$atSign"."$apkamApp"."$apkamDev".atKeys
 }
 
+# Whether $1, a <type>:<version>, is this checkout's Dart build, the only
+# NoPorts v6 program the tests run
+runsNoPortsV6() {
+  [ "$1" = "d:current" ]
+}
+
+# The enrollment a client or daemon of version $2 reads: $1 ("client" or
+# "daemon") for a v6 build, "${1}_legacy" for a release or a C daemon
+getApkamWhich() {
+  if runsNoPortsV6 "$2"; then
+    echo "$1"
+  else
+    echo "${1}_legacy"
+  fi
+}
+
+# --allow-legacy-encryption for a program of version $1 that runs NoPorts v6,
+# so it reaches peers with no post-quantum key; nothing for a release
+getLegacyEncryptionFlag() {
+  if runsNoPortsV6 "$1"; then
+    echo "--allow-legacy-encryption"
+  fi
+}
+
 getBaseSshnpCommand() {
   if (($# != 1)); then
     logErrorAndExit "getBaseSshnpCommand requires 1 argument (clientBinaryPath)"
@@ -51,7 +75,7 @@ getBaseSshnpCommand() {
   else
     l2=" -t $daemonAtSign -r $srvAtSign -u $remoteUsername"
   fi
-  l3=" --root-domain $atDirectoryHost"
+  l3=" --root-domain $atDirectoryHost $(getLegacyEncryptionFlag "$clientVersion")"
   echo "$l1" "$l2" "$l3"
 }
 
@@ -62,7 +86,7 @@ getBaseNptCommand() {
   clientBinaryPath="$1"
   l1="$clientBinaryPath/npt -f $clientAtSign -d $deviceName"
   l2=" -t $daemonAtSign -r $srvAtSign"
-  l3=" --root-domain $atDirectoryHost"
+  l3=" --root-domain $atDirectoryHost $(getLegacyEncryptionFlag "$clientVersion")"
   if [ -z "$2" ]; then
     echo "$l1" "$l2" "$l3"
   else

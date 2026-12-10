@@ -50,7 +50,7 @@ Future<Sshnp> createSshnp(
       params,
       SshnpPartialParams(
         srvdAtSign: bestRv,
-        relayNamespace: await rvSelector.namespaceFor(bestRv),
+        relayNamespace: rvSelector.namespaceFor(bestRv),
       ),
     );
   }

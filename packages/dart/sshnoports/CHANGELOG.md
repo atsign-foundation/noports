@@ -2,6 +2,51 @@
 
 <!-- pyml disable md034-->
 
+## v6.1.0
+
+* feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
+  and the tunnels the endpoint's configuration on its atServer lists, every
+  5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
+  shows what each was doing at the last run
+
+## v6.0.1
+
+* fix: srvd no longer logs an error and a stack trace for a notification
+  that is not one of its requests; it logs one warning saying why it left
+  the notification alone
+
+## v6.0.0
+
+* BREAKING CHANGE: every Dart program uses post-quantum encryption and
+  authentication by default
+* BREAKING CHANGE: a v6 client cannot yet reach a C or Arduino daemon; use a
+  v5 client for those
+* BREAKING CHANGE: sshnpd no longer answers the reverse ssh requests that
+  `sshnp --legacy-daemon` sent, up to v5.0.x
+* BREAKING CHANGE: sshnpd ignores `--ssh-client`
+* feat: sshnp and npt still reach daemons that have not been upgraded;
+  `--no-allow-legacy-encryption` turns that off
+* feat: daemons, relays and the policy service answer programs that have
+  not been upgraded when started with `--allow-legacy-encryption`
+* feat: `--kems` chooses the post-quantum key types a program uses
+* feat: `at_activate`, `noports activate` and `noports issue-keys` create
+  post-quantum keys
+* feat: `at_activate conveyor` shares an Atsign's post-quantum keys with its
+  other keyfiles
+* feat: the device listing shows a device whose details it cannot read,
+  where it used to leave it out
+* BREAKING CHANGE: srvd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them or
+  when they do not include `sshrvd:rw`
+* BREAKING CHANGE: sshnpd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them
+* BREAKING CHANGE: npt and sshnp run with an enrollment learn that
+  enrollment's grants when they choose a relay, and stop when they cannot
+* feat: sshnpd's start log line names the session locks it takes
+* fix: sshnpd warns in each session when its atServer refuses it a session
+  lock that its enrollment's grants cover
+* fix: sshnpd given an option it does not know names that option in its error
+
 ## v5.20.0
 
 * feat: on Linux and macOS each NoPorts program except srv now runs through a

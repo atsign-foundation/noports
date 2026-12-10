@@ -342,14 +342,14 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
     return false;
   }
   {
-    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name, _config.narrow_enrollment);
+    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name);
     _policy_ns = (char *)malloc((size_t)ns_len + 1);
     if (!_policy_ns) {
       _setError("Out of memory for the policy namespace");
       _state = DAEMON_ERROR;
       return false;
     }
-    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name, _config.narrow_enrollment);
+    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name);
   }
   if (!_config.pkam_private_key_base64 ||
       !_config.encrypt_private_key_base64 ||
@@ -365,7 +365,7 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
   }
   if (_config.policy_atsign && _config.policy_atsign[0] != '\0') {
     char names[256];
-    noports_policy_names_line(names, sizeof(names), _config.device_name, _config.narrow_enrollment);
+    noports_policy_names_line(names, sizeof(names), _config.device_name);
     NOPORTS_LOGI(TAG, "%s", names);
   }
 
@@ -1197,16 +1197,6 @@ bool NoPortsDaemon::_publishDeviceInfo() {
 // Private: Notification handling (from daemon.c)
 // ============================================================================
 
-// Compare two atSigns for equality, tolerating an optional leading '@' on
-// either operand.  Returns false if either is NULL.  Used to authenticate the
-// sender of policy-service RPC responses.
-static bool _atsign_equals(const char *a, const char *b) {
-  if (a == nullptr || b == nullptr) return false;
-  if (*a == '@') a++;
-  if (*b == '@') b++;
-  return strcmp(a, b) == 0;
-}
-
 // Strictly parse a TCP port from a NUL-terminated string. Returns the port in
 // 1..65535, or -1 if the string is not a fully-numeric in-range port. atoi/atol
 // and strtoul-without-end-pointer silently wrap out-of-range values (70000 ->
@@ -1274,7 +1264,7 @@ void NoPortsDaemon::_handleNotification(void *msg) {
       _policy_ns && noports_policy_is_answer_key(message->notification->key, _policy_ns)) {
     // NOTE: only the policy atSign, which the atServer attests as the sender,
     // may answer a policy check.
-    if (!_atsign_equals(message->notification->from, _config.policy_atsign)) {
+    if (!noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response-shaped notification from "
                         "non-policy atSign '%s' (expected '%s')",
                    message->notification->from ? message->notification->from : "null",
@@ -1284,11 +1274,15 @@ void NoPortsDaemon::_handleNotification(void *msg) {
     _handlePolicyResponse(msg);
     return;
   }
-  if (_policy_ns && message->notification->key &&
-      strstr(message->notification->key, ".auth_checks.__rpcs.") != nullptr &&
-      _atsign_equals(message->notification->from, _config.policy_atsign)) {
-    NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
-                 message->notification->key, _policy_ns);
+  if (_policy_ns && noports_policy_is_check_key(message->notification->key) &&
+      noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
+    if (_policy_pending.in_use && noports_policy_names_check(message->notification->key, _policy_pending.req_id)) {
+      NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
+                   message->notification->key, _policy_ns);
+    } else {
+      NOPORTS_LOGD(TAG, "Policy RPC: dropping response %s, which answers no check of this daemon's",
+                   message->notification->key);
+    }
     return;
   }
 
@@ -1791,7 +1785,7 @@ void NoPortsDaemon::_sendPolicyRpcRequest(const char *client_atsign) {
     char reason[96];
     noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, false);
     NOPORTS_LOGE(TAG, "Policy RPC: %s (%d) — cancelling the check for %s", reason, res, client_atsign);
-    if (noports_policy_hint_narrow(_config.device_name, _config.narrow_enrollment)) {
+    if (noports_policy_hint_narrow(_config.device_name)) {
       NOPORTS_LOGW(TAG, "%s", NOPORTS_POLICY_NARROW_HINT);
     }
     _cleanupPolicyPending();
@@ -1814,10 +1808,6 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
 
-  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
-               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
-               message->notification->from ? message->notification->from : "?");
-
   // NOTE an answer counts only from the policy atSign, and for the pending
   // check's request id
   const noports_policy_answer answer =
@@ -1829,15 +1819,19 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
   if (!_policy_pending.in_use) {
-    NOPORTS_LOGW(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
+    NOPORTS_LOGD(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
                  (unsigned long)rpc_resp.req_id);
     return;
   }
   if (answer != NOPORTS_POLICY_ANSWER_PENDING) {
-    NOPORTS_LOGW(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
+    NOPORTS_LOGD(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
                  (unsigned long)_policy_pending.req_id, (unsigned long)rpc_resp.req_id);
     return;
   }
+
+  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
+               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
+               message->notification->from ? message->notification->from : "?");
 
   // ACK = server received the request; reset timeout and wait for the decision.
   if (rpc_resp.resp_type == ATCLIENT_RPC_RESP_ACK) {

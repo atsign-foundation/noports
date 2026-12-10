@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show ownAtsignRecordsStartLine, sendOrSayWhy, unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -16,9 +18,13 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
 
   PolicyServiceWithAtClient({required this.atClient});
 
+  /// Loads this Atsign's groups and follows their changes, having logged
+  /// [ownAtsignRecordsStartLine] at shout, when there is one.
   @override
   Future<void> init() async {
     await super.init();
+    final String? startLine = ownAtsignRecordsStartLine(atClient);
+    if (startLine != null) logger.shout(startLine);
 
     subscribe(regex: r'.*\.groups\.policy\.sshnp@', shouldDecrypt: true).listen(
       (n) => _handleNotification(n, 'group change', (n) {
@@ -129,14 +135,17 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forUpdate(
         AtKey.fromString(
           '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
         ),
         value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
       ),
     );
     groups[group.id!] = group;
@@ -151,14 +160,20 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     AtKey notifKey = AtKey.fromString(
       '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
     );
     logger.info('[INFO] updateUserGroup: Sending notification $notifKey');
-    await atClient.notificationService.notify(
-      NotificationParams.forUpdate(notifKey, value: jsonEncode(group)),
+    await _notifyGroupChange(
+      NotificationParams.forUpdate(
+        notifKey,
+        value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
     );
     groups[group.id!] = group;
   }
@@ -169,12 +184,24 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
       _groupAtKey(id),
       deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forDelete(
         AtKey.fromString('${atClient.getCurrentAtSign()}:${_groupAtKey(id)}'),
       ),
     );
     return groups.remove(id) != null;
+  }
+
+  /// Tells this Atsign's other programs of a group change, as [params] says,
+  /// saying why when it is not sent.
+  Future<void> _notifyGroupChange(NotificationParams params) async {
+    await sendOrSayWhy(
+      logger,
+      atClient,
+      atClient.notificationService.notify(params),
+      what: '${params.atKey}',
+      peer: atClient.getCurrentAtSign()!,
+    );
   }
 }
 

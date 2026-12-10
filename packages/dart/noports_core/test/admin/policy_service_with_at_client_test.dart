@@ -119,6 +119,7 @@ void main() {
       uncaught = [];
       events = [];
       final atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       final notificationService = MockNotificationService();
       when(() => atClient.getCurrentAtSign()).thenReturn(policy);
       when(() => atClient.notificationService)
@@ -374,6 +375,65 @@ void main() {
           reason: 'a warning naming $skipped',
         );
       }
+    });
+  });
+
+  group('Given a policy store whose group-change notifications are refused',
+      () {
+    const policy = '@policy';
+    late PolicyServiceWithAtClient store;
+    late List<LogRecord> said;
+
+    setUp(() {
+      registerFallbackValue(AtKey());
+      registerFallbackValue(
+          NotificationParams.forDelete(AtKey.fromString('$policy:x$policy')));
+      final atClient = MockAtClient();
+      final notificationService = MockNotificationService();
+      when(() => atClient.getCurrentAtSign()).thenReturn(policy);
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
+      when(() => atClient.notificationService).thenReturn(notificationService);
+      when(() => atClient.put(any(), any(),
+              putRequestOptions: any(named: 'putRequestOptions')))
+          .thenAnswer((_) async => true);
+      when(() => atClient.delete(any(),
+              deleteRequestOptions: any(named: 'deleteRequestOptions')))
+          .thenAnswer((_) async => true);
+      when(() => notificationService.notify(any())).thenAnswer((_) async =>
+          NotificationResult()
+            ..atClientException =
+                NamespaceKeyUnavailableException(policy, 'sshnp'));
+      store = PolicyServiceWithAtClient(atClient: atClient);
+      said = [];
+      store.logger.logger.level = Level.ALL;
+      final subscription = store.logger.logger.onRecord.listen(said.add);
+      addTearDown(subscription.cancel);
+    });
+
+    const String why = '$policy has no post-quantum key, so nothing was sent'
+        ' to it; --allow-legacy-encryption sends it with the encryption'
+        ' earlier releases use';
+
+    test('when a group is created, changed and deleted, then each change says'
+        ' at SHOUT that it was not sent, and why', () async {
+      final group = await store
+          .createUserGroup(UserGroup.empty(name: 'admins', description: ''));
+      await store.updateUserGroup(group);
+      await store.deleteUserGroup(group.id!);
+
+      expect(
+        [
+          for (final r in said)
+            if (r.level >= Level.WARNING) (r.level, r.message)
+        ],
+        [
+          for (var i = 0; i < 3; i++)
+            (
+              Level.SHOUT,
+              'Did not send $policy:1.groups.policy.sshnp$policy: $why',
+            ),
+        ],
+      );
     });
   });
 }

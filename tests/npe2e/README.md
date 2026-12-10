@@ -157,6 +157,37 @@ NPE2E_CURRENT_IMAGE_TAG=run-a dart run tests/npe2e/bin/policy_tests.dart ...
 
 Each run also needs its own `--test-run-id` and Atsigns.
 
+## NoPorts v6 beside releases
+
+The packs run this checkout's Dart build, which is NoPorts v6, beside released
+programs and the C daemon:
+
+- Every program of the Dart build gets `--allow-legacy-encryption`, so it
+  reaches peers with no post-quantum key; sshnp and npt do so without it.
+  Releases are never given it.
+- A v6 program rewrites the keyfile it reads, so no keyfile is read by both a
+  v6 program and a release. Each Atsign that both run as gets a second
+  enrollment, `<which>_legacy`, made at the legacy posture, for releases and
+  the C daemon.
+- `at_activate` approves, denies and revokes with
+  `<atSign>.at_activate.atKeys`, a copy of the Atsign's keyfile in the run
+  directory, and `start_srvd.sh` runs the relay on a copy in its directory, so
+  the keyfiles in `~/.atsign/keys` stay legacy for priming.
+- Each container gets its own copy of its keyfile, in a directory of its own
+  mounted at `/atsign/.atsign/keys`, since a v6 program replaces its keyfile
+  by renaming a new one over it.
+- A C daemon verifies RSA-2048 enrollment signatures only. The C daemon built
+  from this checkout opens a v6 client's session without checking its
+  ML-DSA-65 signature, and does not end it when the client's enrollment is
+  revoked; a released C daemon refuses it. So a v6 client is paired with
+  `c:current` but not with a released C daemon, and a released client stands
+  in for it where a C daemon must check the signature (the revocation pack).
+
+`tests/tools/ve/setup_ve.sh` takes `VIRTUALENV_BASE_PORT` (the atDirectory
+moves there and the atServers to the ports after it), and `VE_IMAGE`;
+`start_srvd.sh` takes `VE_SRVD_DIR`. Core's v5.9.4 and v5.11.2 programs cannot
+use an atDirectory with a port, so core needs the VE on port 64.
+
 ## Shared keys on a fresh VE
 
 Before the pack starts any daemon or relay of its own, core and relay create

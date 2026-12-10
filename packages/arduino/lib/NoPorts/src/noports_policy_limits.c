@@ -231,27 +231,11 @@ bool noports_device_has_own_namespace(const char *device_name) {
   return true;
 }
 
-bool noports_policy_names_device(const char *device_name, bool narrow_enrollment) {
-  return narrow_enrollment && noports_device_has_own_namespace(device_name);
-}
-
-int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name) {
   if (device_name == NULL) {
     return -1;
   }
-  if (!noports_policy_names_device(device_name, narrow_enrollment)) {
-    return snprintf(out, out_len, "sshnp");
-  }
-  size_t needed = strlen(device_name) + strlen(".sshnp");
-  if (out != NULL && out_len > 0) {
-    size_t o = 0;
-    for (const char *p = device_name; *p != '\0' && o + 1 < out_len; p++) {
-      out[o++] = (char)tolower((unsigned char)*p);
-    }
-    out[o] = '\0';
-    snprintf(out + o, out_len - o, ".sshnp");
-  }
-  return (int)needed;
+  return snprintf(out, out_len, "sshnp");
 }
 
 bool noports_policy_is_answer_key(const char *key, const char *ns) {
@@ -276,27 +260,23 @@ bool noports_policy_is_answer_key(const char *key, const char *ns) {
          strncasecmp(p + infix_len, ns, ns_len) == 0;
 }
 
-int noports_policy_names_line(char *out, size_t out_len, const char *device_name, bool narrow_enrollment) {
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name) {
   if (device_name == NULL) {
     return -1;
   }
-  char ns[128];
-  noports_policy_ask_namespace(ns, sizeof(ns), device_name, narrow_enrollment);
-  const char *which = noports_policy_names_device(device_name, narrow_enrollment)
-                          ? "narrow, as narrow_enrollment sets"
-                      : noports_device_has_own_namespace(device_name)
-                          ? "taken as wide, as narrow_enrollment is not set"
-                          : "taken as wide, as its device name keeps the names every device shares";
-  return snprintf(out, out_len, "The enrollment is %s: policy checks ask under __rpcs.%s", which, ns);
+  char ns[16];
+  noports_policy_ask_namespace(ns, sizeof(ns), device_name);
+  return snprintf(out, out_len,
+                  "This daemon uses the key names every device shares, whatever its enrollment holds: policy checks "
+                  "ask under __rpcs.%s",
+                  ns);
 }
 
 int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent) {
   return snprintf(out, out_len, sent ? "no answer came under __rpcs.%s" : "could not ask under __rpcs.%s", ns);
 }
 
-bool noports_policy_hint_narrow(const char *device_name, bool narrow_enrollment) {
-  return !narrow_enrollment && noports_device_has_own_namespace(device_name);
-}
+bool noports_policy_hint_narrow(const char *device_name) { return noports_device_has_own_namespace(device_name); }
 
 noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
                                                uint32_t pending_id) {
@@ -307,6 +287,36 @@ noports_policy_answer noports_policy_answer_of(const char *from, const char *pol
     return NOPORTS_POLICY_ANSWER_OTHER_ID;
   }
   return NOPORTS_POLICY_ANSWER_PENDING;
+}
+
+bool noports_policy_is_check_key(const char *key) {
+  static const char infix[] = ".auth_checks.__rpcs.";
+  if (key == NULL) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, infix, sizeof(infix) - 1) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool noports_policy_names_check(const char *key, uint32_t pending_id) {
+  if (key == NULL || pending_id == 0) {
+    return false;
+  }
+  char needle[48];
+  const int n = snprintf(needle, sizeof(needle), ".%lu.auth_checks.__rpcs.", (unsigned long)pending_id);
+  if (n < 0 || (size_t)n >= sizeof(needle)) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, needle, (size_t)n) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool noports_policy_resend_after_decrypt_failure(bool pending, const char *from, const char *policy_atsign) {

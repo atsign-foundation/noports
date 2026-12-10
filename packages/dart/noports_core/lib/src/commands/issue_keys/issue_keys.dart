@@ -21,6 +21,7 @@ import 'package:chalkdart/chalk.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/src/commands/issue_keys/issue_keys_params.dart';
 import 'package:noports_core/src/commands/utils/constants.dart';
+import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 
 /// Handles the issuance of enrollment keys for new device enrollment.
 ///
@@ -43,6 +44,7 @@ class IssueKeys {
 
   EnrollmentService? _enrollmentService;
   AtClient? _atClient;
+  final ApproverClientOpener _openClient;
 
   @protected
   final IssueKeysParams params;
@@ -54,10 +56,12 @@ class IssueKeys {
     this.params, {
     AtClient? atClient,
     EnrollmentService? enrollmentService,
+    ApproverClientOpener openClient = createAtClient,
     int? maxRetries,
     Duration? checkInterval,
   }) : _atClient = atClient,
        _enrollmentService = enrollmentService,
+       _openClient = openClient,
        _maxRetries = maxRetries ?? _defaultMaxRetries,
        _checkInterval =
            checkInterval ?? Duration(seconds: _enrollmentCheckIntervalSeconds);
@@ -119,10 +123,12 @@ class IssueKeys {
   Future<void> _init() async {
     stderr.write(chalk.blue('Connecting...\t'));
 
-    _atClient ??= await createAtClient(
+    _atClient ??= await _openClient(
       atSign: params.atsign,
       atKeysFilePath: params.atKeysFilePath,
       rootDomain: params.rootDomain,
+      passPhrase: params.passPhrase,
+      posture: withKems(defaultEnrollingPosture, params.kems),
       appName: 'atsc.noports',
     );
     stderr.writeln('\n');
@@ -179,7 +185,7 @@ class IssueKeys {
     final decision = EnrollmentRequestDecision.approved(
       enrollmentId: enrollment.enrollmentId!,
       apkamSymmetricKey: AtBytes.fromString(
-        enrollment.encryptedAPKAMSymmetricKey!,
+        enrollment.encryptedAPKAMSymmetricKey ?? '',
       ),
       atSign: atSign,
     );

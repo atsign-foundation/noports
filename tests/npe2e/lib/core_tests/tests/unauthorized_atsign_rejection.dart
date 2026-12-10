@@ -6,6 +6,7 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -99,8 +100,7 @@ Future<CoreTestResult> _runUnauthorizedAtsignRejectionTest({
 
   // Run sshnp as the unauthorized atSign: not in the daemon's manager list, so
   // the request should be silently rejected — no response sent back. No APKAM
-  // keys are enrolled for it, so sshnp falls back to its default
-  // ~/.atsign/keys/<atsign>_key.atKeys lookup.
+  // keys are enrolled for it, so sshnp reads a copy of its own keyfile.
   final List<String> sshnpArgs = [
     '-f',
     context.unauthorizedAtsign,
@@ -120,6 +120,9 @@ Future<CoreTestResult> _runUnauthorizedAtsignRejectionTest({
     'openssh',
     '-s',
     '-x',
+    '-k',
+    context.unauthorizedKeysFile.path,
+    ...legacyEncryptionArgs(clientVersion),
   ];
 
   logFragment.start();

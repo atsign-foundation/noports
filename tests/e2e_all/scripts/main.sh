@@ -27,7 +27,7 @@ function usageAndExit {
   echo "     [-p (Enable test parallelization) ]"
   echo ""
   echo "Notes:"
-  echo "  <atDirectory host> defaults to root.atsign.org"
+  echo "  -r is required: there is no default atDirectory"
   echo "  If test script names are not supplied then all tests in e2e_all/scripts/tests will be executed"
   echo "  For a quick sanity check, use '-t noop' which will run a 'noop' test which does nothing except pass"
   echo "  Daemon / client versions are supplied as multiple <type>:<version> pairs, separated by spaces"
@@ -43,7 +43,7 @@ function usageAndExit {
 # disable ssh-agent for these tests
 export SSH_AUTH_SOCK=""
 
-atDirectoryHost=root.atsign.org
+unset atDirectoryHost
 atDirectoryPort=64
 testsToRun="all"
 
@@ -157,6 +157,11 @@ while getopts r:t:s:c:u:w:pn opt; do
   *) usageAndExit ;;
   esac
 done
+
+if test -z "$atDirectoryHost"; then
+  logErrorAndReport "no atDirectory given: pass -r <atDirectory host>"
+  usageAndExit
+fi
 
 if test "$testsToRun" = "all"; then
   # shellcheck disable=SC2010

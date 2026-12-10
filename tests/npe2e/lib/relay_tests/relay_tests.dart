@@ -8,6 +8,7 @@ import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
 import 'package:npe2e/process_utils.dart';
@@ -24,6 +25,7 @@ import 'package:npe2e/relay_tests/tests/normal_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/normal_to_normal_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_normal_test.dart';
+import 'package:npe2e/relay_tests/tests/sshrvd_only_relay_test.dart';
 import 'package:npe2e/shared_key_priming.dart';
 import 'package:npe2e/test_result.dart';
 import 'package:npe2e/utils.dart';
@@ -154,6 +156,19 @@ Future<void> _relayTests(
   print('\tFlow 3: Pull the production relay by digest');
   print('');
 
+  final int branchRelayIndex = selfRelayVersions.indexWhere(
+    (v) => v.language == Language.dart && v.version == 'current',
+  );
+  if (branchRelayIndex < 0) {
+    throw ArgumentError('self-relay-versions must include d:current');
+  }
+  final ApkamAtsign sshrvdOnlyRelay = (
+    which: sshrvdOnlyRelayApkamWhich,
+    atsign: selfRelayAtsigns[branchRelayIndex * 2],
+  );
+  late final File sshrvdOnlyRelayKeys;
+  late final Map<String, File> legacyApkamKeys;
+
   final Future<List<ClientBinary>> clientBinariesFuture =
       fetchClientBinariesParallel(
         binariesDirectory: binariesDirectory,
@@ -182,14 +197,19 @@ Future<void> _relayTests(
       (which: 'pq_client', atsign: params.pqClientAtsign),
       (which: 'pq_daemon', atsign: params.pqDaemonAtsign),
     ];
+    final List<ApkamAtsign> sharedAtsigns = [
+      (which: 'client', atsign: params.clientAtsign),
+      (which: 'daemon', atsign: params.daemonAtsign),
+    ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: [...apkamAtsigns, ...legacyTwins(sharedAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
@@ -199,8 +219,40 @@ Future<void> _relayTests(
       postures: {
         params.pqClientAtsign: pqActivePosture,
         params.pqDaemonAtsign: pqActivePosture,
+        for (int i = 0; i < selfRelayAtsigns.length; i++)
+          if (!runsNoPortsV6(selfRelayVersions[i ~/ 2]))
+            selfRelayAtsigns[i]: legacyPosture,
+        for (final String atsign in productionRelayAtsigns)
+          atsign: legacyPosture,
       },
     );
+    legacyApkamKeys = await setUpLegacyApkamKeysParallel(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: sharedAtsigns,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+    );
+    revocations.add(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: [sshrvdOnlyRelay],
+      rootDomain: params.rootDomain,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
+    );
+    sshrvdOnlyRelayKeys = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: sshrvdOnlyRelay.atsign,
+      which: sshrvdOnlyRelay.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+      namespaces: sshrvdOnlyRelayNamespaces,
+    );
+    return keys;
   });
 
   final Future<List<DockerImage>> dockerImagesFuture =
@@ -227,6 +279,9 @@ Future<void> _relayTests(
   print('APKAM keys ready:');
   for (final String atsign in apkamKeys.keys) {
     print('    $atsign: ${apkamKeys[atsign]!.path}');
+  }
+  for (final String atsign in legacyApkamKeys.keys) {
+    print('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
   }
   print('');
 
@@ -263,6 +318,7 @@ Future<void> _relayTests(
     baseDirectory: baseDirectory,
     logsDirectory: logsDirectory,
     apkamKeys: apkamKeys,
+    legacyApkamKeys: legacyApkamKeys,
     dockerImages: dockerImages,
     clientAtsign: params.clientAtsign,
     daemonAtsign: params.daemonAtsign,
@@ -400,6 +456,14 @@ Future<void> _relayTests(
             outerRetriesFor(cell, params.maxRetries),
         ],
         testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
+    print('Running "$sshrvdOnlyRelayTitle" in the branch relay\'s place...');
+    testResults.add(
+      await runSshrvdOnlyRelayCase(
+        context: context,
+        environment: environment,
+        keys: sshrvdOnlyRelayKeys,
       ),
     );
   } catch (e) {

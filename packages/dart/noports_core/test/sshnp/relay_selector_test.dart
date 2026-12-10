@@ -2,15 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:at_client/at_client.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/relay_selector.dart';
+import 'package:noports_core/src/sshnp/models/sshnp_result.dart'
+    show SshnpError;
 import 'package:noports_core/srvd.dart';
 import 'package:test/test.dart';
 
+import '../common/own_grants_stub.dart';
 import 'sshnp_mocks.dart';
-
-class MockEnrollmentService extends Mock implements EnrollmentService {}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -60,6 +63,11 @@ void main() {
     late StreamController<AtNotification> streamCtrl;
     late RelaySelector rs;
 
+    /// What the selectors did, in order: `measure` for each latency
+    /// measurement, `notify` for each notification sent, and `grants` for
+    /// each read of the client's enrollment record.
+    late List<String> events;
+
     const clientAtSign = '@client';
     const sshnpdAtSign = '@daemon';
     const device = 'mydevice';
@@ -72,8 +80,25 @@ void main() {
       registerFallbackValue(NotificationParams.forUpdate(AtKey()));
     });
 
+    /// A selector sharing this group's mocks, whose latency measurement
+    /// gives each relay 1 ms and records itself in [events].
+    RelaySelector selector() => RelaySelector(
+          atClient: mockAtClient,
+          clientAtSign: clientAtSign,
+          sshnpdAtSign: sshnpdAtSign,
+          device: device,
+          rootDomain: rootDomain,
+          latencyMeasurer: (ipMap) async {
+            events.add('measure');
+            return {for (final relay in ipMap.keys) relay: 1};
+          },
+        );
+
     setUp(() {
       mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       mockNotificationService = MockNotificationService();
 
       when(() => mockAtClient.getCurrentAtSign()).thenReturn(clientAtSign);
@@ -103,13 +128,8 @@ void main() {
         ),
       ).thenAnswer((_) async => NotificationResult());
 
-      rs = RelaySelector(
-        atClient: mockAtClient,
-        clientAtSign: clientAtSign,
-        sshnpdAtSign: sshnpdAtSign,
-        device: device,
-        rootDomain: rootDomain,
-      );
+      events = [];
+      rs = selector();
     });
 
     tearDown(() => streamCtrl.close());
@@ -183,10 +203,21 @@ void main() {
             onError: any(named: 'onError'),
           ),
         ).thenAnswer((_) async {
+          events.add('notify');
           streamCtrl.add(_discoverResponse(rv, clientAtSign, answer));
           return NotificationResult();
         });
       }
+
+      /// Has [selector] choose among [rv] alone, as [answerDiscoverWith]
+      /// made it answer, waiting for no device latency report.
+      Future<void> choose(RelaySelector selector) async => expect(
+            await selector.selectBestRelay(
+              rvAtSigns: [rv.toAtsign()],
+              deviceLatencyTimeout: Duration.zero,
+            ),
+            rv,
+          );
 
       test('asks the relay for the namespaces it serves', () async {
         answerDiscoverWith({'ipaddr': '1.2.3.4', 'port': null});
@@ -222,9 +253,10 @@ void main() {
           });
 
           final result = await rs.requestRelayIpAddress(rv.toAtsign());
-
           expect(result, {'ipaddr': '1.2.3.4', 'port': null});
-          expect(await rs.namespaceFor(rv), 'relays.sshnp');
+
+          await choose(rs);
+          expect(rs.namespaceFor(rv), 'relays.sshnp');
         },
       );
 
@@ -235,9 +267,9 @@ void main() {
           'namespaces': ['SSHRVD', 'Relays.Sshnp'],
         });
 
-        await rs.requestRelayIpAddress(rv.toAtsign());
+        await choose(rs);
 
-        expect(await rs.namespaceFor(rv), 'relays.sshnp');
+        expect(rs.namespaceFor(rv), 'relays.sshnp');
       });
 
       test('entries a relay lists that are not strings are passed over',
@@ -248,9 +280,9 @@ void main() {
           'namespaces': [1, null, 'relays.sshnp'],
         });
 
-        await rs.requestRelayIpAddress(rv.toAtsign());
+        await choose(rs);
 
-        expect(await rs.namespaceFor(rv), 'relays.sshnp');
+        expect(rs.namespaceFor(rv), 'relays.sshnp');
       });
 
       test('a relay that does not list relays.sshnp is used in sshrvd',
@@ -264,79 +296,81 @@ void main() {
           },
         ]) {
           answerDiscoverWith(answer);
-          await rs.requestRelayIpAddress(rv.toAtsign());
-          expect(await rs.namespaceFor(rv), 'sshrvd', reason: '$answer');
+          await choose(rs);
+          expect(rs.namespaceFor(rv), 'sshrvd', reason: '$answer');
         }
       });
 
       test('a relay this selector never asked is used in sshrvd', () async {
-        expect(await rs.namespaceFor('@rv_other'), 'sshrvd');
+        answerDiscoverWith({
+          'ipaddr': '1.2.3.4',
+          'port': null,
+          'namespaces': ['sshrvd', 'relays.sshnp'],
+        });
+        await choose(rs);
+
+        expect(rs.namespaceFor('@rv_other'), 'sshrvd');
       });
 
-      group("given the caller's own grants", () {
-        late MockEnrollmentService enrollments;
+      test('namespaceFor before selectBestRelay has run is refused', () {
+        expect(
+          () => rs.namespaceFor(rv),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'namespaceFor needs selectBestRelay to have run',
+            ),
+          ),
+        );
+      });
 
+      group(
+          '20 A client choosing among several relays uses relays.sshnp only'
+          ' when the chosen relay lists it', () {
         void listsRelaysSshnp(bool lists) => answerDiscoverWith({
               'ipaddr': '1.2.3.4',
               'port': null,
               'namespaces': ['sshrvd', if (lists) 'relays.sshnp'],
             });
 
-        void enrolledWith(Map<String, dynamic> grants) {
-          when(() => mockAtClient.enrollmentId).thenReturn('e1');
-          when(
-            () => enrollments.fetchEnrollmentRequests(
-              enrollmentListParams: any(named: 'enrollmentListParams'),
-            ),
-          ).thenAnswer(
-            (_) async => [
-              Enrollment()
-                ..enrollmentId = 'e1'
-                ..namespace = grants,
-            ],
-          );
-        }
-
-        void verifyGrantsNeverRead() => verifyNever(
-              () => enrollments.fetchEnrollmentRequests(
-                enrollmentListParams: any(named: 'enrollmentListParams'),
-              ),
-            );
-
-        setUp(() {
-          enrollments = MockEnrollmentService();
-          when(() => mockAtClient.enrollmentService).thenReturn(enrollments);
-        });
+        /// Makes the client an enrollment holding [grants], recording each
+        /// read of its record in [events].
+        void enrolledWith(Map<String, dynamic> grants) =>
+            stubOwnGrantsRead(mockAtClient, () async {
+              events.add('grants');
+              return Enrollment()..namespace = grants;
+            });
 
         test(
             'a caller on its primary keys uses relays.sshnp without reading'
             ' them', () async {
           listsRelaysSshnp(true);
-          await rs.requestRelayIpAddress(rv.toAtsign());
+          await choose(rs);
 
-          expect(await rs.namespaceFor(rv), 'relays.sshnp');
-          verifyGrantsNeverRead();
+          expect(rs.namespaceFor(rv), 'relays.sshnp');
+          verifyNever(() => mockAtClient.getLocalSecondary());
         });
 
         test(
             'grants covering its relay messages in relays.sshnp give'
             ' relays.sshnp', () async {
           listsRelaysSshnp(true);
-          await rs.requestRelayIpAddress(rv.toAtsign());
           for (final grants in [
             {'sshnp': 'rw', 'sshrvd': 'rw'},
             {'*': 'rw'},
             {'relays.sshnp': 'rw', '$device.sshnp': 'rw'},
           ]) {
             enrolledWith(grants);
-            expect(await rs.namespaceFor(rv), 'relays.sshnp',
+            final selecting = selector();
+            await choose(selecting);
+            expect(selecting.namespaceFor(rv), 'relays.sshnp',
                 reason: '$grants');
           }
         });
 
         test('grants not covering them give sshrvd', () async {
           listsRelaysSshnp(true);
-          await rs.requestRelayIpAddress(rv.toAtsign());
           for (final grants in [
             {'$device.sshnp': 'rw', 'sshrvd': 'rw'},
             {'sshnp': 'r', 'sshrvd': 'rw'},
@@ -349,49 +383,122 @@ void main() {
             {'request_ports.relays.sshnp': 'rw', 'relays.sshnp': 'r'},
           ]) {
             enrolledWith(grants);
-            expect(await rs.namespaceFor(rv), 'sshrvd', reason: '$grants');
+            final selecting = selector();
+            await choose(selecting);
+            expect(selecting.namespaceFor(rv), 'sshrvd', reason: '$grants');
           }
         });
 
-        test('grants that cannot be read give sshrvd', () async {
-          listsRelaysSshnp(true);
-          await rs.requestRelayIpAddress(rv.toAtsign());
-          when(() => mockAtClient.enrollmentId).thenReturn('e1');
-          when(
-            () => enrollments.fetchEnrollmentRequests(
-              enrollmentListParams: any(named: 'enrollmentListParams'),
-            ),
-          ).thenAnswer((_) async => throw AtException('enroll:list failed'));
-
-          expect(await rs.namespaceFor(rv), 'sshrvd');
-        });
-
-        test('grants that take too long to read give sshrvd', () async {
-          listsRelaysSshnp(true);
-          await rs.requestRelayIpAddress(rv.toAtsign());
-          when(() => mockAtClient.enrollmentId).thenReturn('e1');
-          when(
-            () => enrollments.fetchEnrollmentRequests(
-              enrollmentListParams: any(named: 'enrollmentListParams'),
-            ),
-          ).thenAnswer((_) => Completer<List<Enrollment>>().future);
-          rs.ownGrantsTimeout = const Duration(milliseconds: 50);
-
-          expect(await rs.namespaceFor(rv), 'sshrvd');
-        });
-
-        test(
-            'a relay that does not list relays.sshnp gives sshrvd without'
-            ' reading them', () async {
+        test('a relay that does not list relays.sshnp gives sshrvd, whatever'
+            ' its grants', () async {
           listsRelaysSshnp(false);
-          await rs.requestRelayIpAddress(rv.toAtsign());
+          enrolledWith({'sshnp': 'rw', 'sshrvd': 'rw'});
+          await choose(rs);
+
+          expect(rs.namespaceFor(rv), 'sshrvd');
+        });
+
+        test('it learns its grants once, before it measures any relay',
+            () async {
+          listsRelaysSshnp(true);
           enrolledWith({'sshnp': 'rw', 'sshrvd': 'rw'});
 
-          expect(await rs.namespaceFor(rv), 'sshrvd');
-          verifyGrantsNeverRead();
+          await choose(rs);
+          for (var i = 0; i < 3; i++) {
+            expect(rs.namespaceFor(rv), 'relays.sshnp');
+          }
+          await choose(rs);
+
+          expect(
+            events.first,
+            'grants',
+            reason: 'the grants are learnt before any relay is asked or'
+                ' measured',
+          );
+          expect(
+            events.where((e) => e == 'grants'),
+            hasLength(1),
+            reason: 'they are learnt once',
+          );
+          expect(events, contains('measure'));
+        });
+
+        test('a selector whose selectBestRelay never runs reads nothing', () {
+          selector();
+          verifyNever(() => mockAtClient.getLocalSecondary());
+          verifyNever(() => mockAtClient.enrollmentId);
+        });
+
+        /// Each way the client's request for its grants fails, with the
+        /// cause it names after "Could not learn this client's grants: ".
+        final failures = <String, (Future<Enrollment?> Function(), String)>{
+          'no answer': (
+            () => Completer<Enrollment?>().future,
+            'its atServer gave no answer in 10 seconds',
+          ),
+          'an error': (
+            () async => throw AtClientException.message('the atServer refused'),
+            'the atServer refused',
+          ),
+          'a record with no namespaces': (
+            () async => Enrollment(),
+            'Cannot read the grants of enrollment e1: its record holds no'
+                ' namespaces',
+          ),
+          'an access that is not text': (
+            () async => Enrollment()..namespace = {'sshrvd': 5},
+            'Cannot read the grants of enrollment e1: its record holds an'
+                ' access that is not text',
+          ),
+        };
+
+        test('grants that cannot be learnt stop it before it measures any'
+            ' relay, and it says why', () {
+          listsRelaysSshnp(true);
+          for (final MapEntry(key: way, value: (read, cause))
+              in failures.entries) {
+            events.clear();
+            fakeAsync((async) {
+              stubOwnGrantsRead(mockAtClient, () {
+                events.add('grants');
+                return read();
+              });
+              final selecting = selector();
+              Object? failure;
+              selecting.selectBestRelay(
+                rvAtSigns: [rv.toAtsign(), '@rv_eu'.toAtsign()],
+              ).then((_) {}, onError: (Object e) {
+                failure = e;
+              });
+              async.flushMicrotasks();
+              if (way == 'no answer') {
+                expect(failure, isNull, reason: 'it waits 10 seconds');
+                async.elapse(const Duration(seconds: 10));
+              }
+
+              expect(
+                failure,
+                isA<SshnpException>().having(
+                  (e) => '$e',
+                  'message',
+                  "Could not learn this client's grants: $cause",
+                ),
+                reason: '$way: it stops, and says why',
+              );
+              expect(
+                events,
+                ['grants'],
+                reason: '$way: no relay is asked or measured',
+              );
+              expect(
+                () => selecting.namespaceFor(rv),
+                throwsStateError,
+                reason: way,
+              );
+            });
+          }
         });
       });
-
       test('throws TimeoutException when RV never responds', () {
         expect(
           () => rs.requestRelayIpAddress(
@@ -549,6 +656,50 @@ void main() {
 
         final result = await rs.fetchDeviceLatencies(rvServers);
         expect(result, expected);
+      });
+
+      test(
+          '14. A strict v6 client stops at once on a v5 daemon and says how'
+          ' to reach it: its relay latency ask', () async {
+        when(
+          () => mockNotificationService.notify(
+            any(),
+            checkForFinalDeliveryStatus: any(
+              named: 'checkForFinalDeliveryStatus',
+            ),
+            waitForFinalDeliveryStatus: any(
+              named: 'waitForFinalDeliveryStatus',
+            ),
+            onSuccess: any(named: 'onSuccess'),
+            onError: any(named: 'onError'),
+          ),
+        ).thenAnswer(
+          (_) async => NotificationResult()
+            ..atClientException = NamespaceKeyUnavailableException(
+              sshnpdAtSign,
+              '$device.sshnp',
+            ),
+        );
+
+        await expectLater(
+          rs
+              .fetchDeviceLatencies(
+                rvServers,
+                timeout: const Duration(minutes: 1),
+              )
+              .timeout(const Duration(seconds: 5)),
+          throwsA(
+            isA<SshnpError>().having(
+              (e) => '$e',
+              'says',
+              startsWith(
+                'Device "$device" on $sshnpdAtSign has no post-quantum key, so'
+                ' nothing was sent to it; ',
+              ),
+            ),
+          ),
+          reason: 'it does not wait for an answer',
+        );
       });
 
       test('throws TimeoutException when device never responds', () {
