@@ -1,6 +1,6 @@
 {
   "name": "NoPorts CrowPanel Advance 7.0 (ESP32-S3) – Factory Reset",
-  "version": "1.0",
+  "version": "1.3.0",
   "builds": [
     {
       "chipFamily": "ESP32-S3",

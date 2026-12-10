@@ -39,7 +39,8 @@ typedef CrowCanvas TFT_eSPI;
 #endif
 #define TFT_HEIGHT 240
 
-// Application version — shown on every boot/status screen and the dashboard
+// Application version — shown on every boot/status screen and the dashboard.
+// NOTE web/manifest-*.json carry it too, for the browser installer to show.
 #define CYD_APP_VERSION "1.3.0"
 
 // XPT2046 Touch pins (standard CYD configuration)
