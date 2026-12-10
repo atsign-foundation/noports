@@ -132,6 +132,10 @@ ClientOpener clientOpener(
           atServiceFactory: ServiceFactoryWithNoOpSyncService(),
         );
 
+/// How long [AtServerRecordStore] waits for the client to open, and for each
+/// record it reads or writes.
+const Duration defaultRecordTimeout = Duration(seconds: 30);
+
 /// A [RecordStore] on the endpoint's atServer, read and written remotely,
 /// with no sync.
 final class AtServerRecordStore implements RecordStore {
@@ -144,7 +148,7 @@ final class AtServerRecordStore implements RecordStore {
   /// gives [opener].
   AtServerRecordStore({
     required String storagePath,
-    Duration timeout = const Duration(seconds: 30),
+    Duration timeout = defaultRecordTimeout,
     ClientOpener? opener,
   })  : _timeout = timeout,
         _opener = opener ?? clientOpener(storagePath);

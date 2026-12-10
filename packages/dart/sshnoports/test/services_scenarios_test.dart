@@ -480,6 +480,26 @@ void main() {
       );
     });
 
+    test(
+        'systemd does not cut short a run that waits as long as it is allowed '
+        'to', () {
+      final String unit = File(
+        path.join('bundles', 'shell', 'systemd.nfpm', 'atsc-apply.service'),
+      ).readAsStringSync();
+      final Duration timeout = Duration(
+        seconds: int.parse(
+          RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
+              .firstMatch(unit)!
+              .group(1)!,
+        ),
+      );
+
+      // NOTE a run opens the client, reads the record and writes the status.
+      final Duration longestRun = defaultLockWait + defaultRecordTimeout * 3;
+
+      expect(timeout, greaterThan(longestRun));
+    });
+
     test('One tunnel that will not start does not stop the others', () async {
       endpoint.services.failing.add('npt@mqtt.service');
       endpoint.records.fetch = ConfigText(configText(
