@@ -154,6 +154,8 @@ class SshnpdImpl
 
   final List<Timer> _timers = [];
 
+  Timer? _configRetry;
+
   /// How often this daemon shares its device info with its managers again.
   /// Only a test changes it.
   @visibleForTesting
@@ -515,6 +517,8 @@ class SshnpdImpl
       timer.cancel();
     }
     _timers.clear();
+    _configRetry?.cancel();
+    _configRetry = null;
     publicLookup.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
@@ -1966,6 +1970,7 @@ class SshnpdImpl
       logger.warning('Ignoring policy config ${n.key}: $e');
       return;
     }
+    if (_stopped) return;
     elc = config;
   }
 
@@ -1978,15 +1983,12 @@ class SshnpdImpl
     if (policyManagerAtsign == null) {
       return;
     }
-    final String namespace = narrow
-        ? DefaultArgs.deviceEventLoggingNamespace(device)
-        : DefaultArgs.eventLoggingNamespace;
     final String regex =
-        ':config\\.${RegExp.escape(namespace)}'
+        ':config\\.${RegExp.escape(_eventLoggingNamespace)}'
         '${RegExp.escape('$policyManagerAtsign')}\$';
     logger.info('Subscribing to $regex');
     _addSubscription(
-      subscribe(regex: regex, shouldDecrypt: true).listen(
+      subscribe(regex: regex, shouldDecrypt: false).listen(
         (_) => unawaited(_fetchEventLoggingConfig()),
         onError: (e) => logger.severe('Notification Failed:$e'),
       ),
@@ -2005,22 +2007,25 @@ class SshnpdImpl
   }
 
   void _scheduleConfigRetry() {
-    late final Timer retry;
-    retry = Timer(_configRetryDelay, () {
-      _timers.remove(retry);
-      if (elc == null) unawaited(_fetchEventLoggingConfig());
-    });
-    _addTimer(retry);
+    _configRetry?.cancel();
+    _configRetry = _stopped
+        ? null
+        : Timer(_configRetryDelay, () {
+            _configRetry = null;
+            if (elc == null) unawaited(_fetchEventLoggingConfig());
+          });
   }
+
+  String get _eventLoggingNamespace => narrow
+      ? DefaultArgs.deviceEventLoggingNamespace(device)
+      : DefaultArgs.eventLoggingNamespace;
 
   Future<void> _fetchEventLoggingConfig() async {
     if (_stopped) return;
     try {
       final AtEventConfig fetched = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
-        namespace: narrow
-            ? DefaultArgs.deviceEventLoggingNamespace(device)
-            : DefaultArgs.eventLoggingNamespace,
+        namespace: _eventLoggingNamespace,
       );
       if (_stopped) return;
       elc = fetched;
