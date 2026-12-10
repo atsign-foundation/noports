@@ -773,6 +773,52 @@ void main() {
       }
     });
 
+    test('waits defaultRecordTimeout to open, to read and to write', () async {
+      Future<List<Duration>> timersStartedBy(
+        Future<Object?> Function() body,
+      ) async {
+        final List<Duration> waits = [];
+        await runZoned(
+          () => body().then<void>((_) {}, onError: (_) {}),
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) {
+              waits.add(duration);
+              return parent.createTimer(zone, Duration.zero, callback);
+            },
+          ),
+        );
+        return waits;
+      }
+
+      final AtServerRecordStore neverOpens = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) => Completer<AtClient>().future,
+      );
+      expect(
+        await timersStartedBy(() => neverOpens.readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'open',
+      );
+
+      get(() => Completer<AtValue>().future);
+      expect(
+        await timersStartedBy(() => store().readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'read',
+      );
+
+      when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) => Completer<bool>().future);
+      expect(
+        await timersStartedBy(() => store().writeStatus(endpoint1, '{}')),
+        [defaultRecordTimeout],
+        reason: 'write',
+      );
+    });
+
     test('any other failure is a read that failed, saying what failed',
         () async {
       openError = UnAuthenticatedException('the atServer refused it');
