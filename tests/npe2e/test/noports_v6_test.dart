@@ -1,9 +1,13 @@
 import 'dart:io';
 
+import 'package:npe2e/core_tests/tests/npt_to_port_22.dart'
+    show nptToPort22CaseName, v6ClientToCDaemonTitle;
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
 import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
+import 'package:npe2e/revocation_tests/revocation_tests.dart'
+    show uncheckableSignatureRefusedTitle;
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
@@ -65,11 +69,65 @@ void main() {
     },
   );
 
-  test('a v6 client reaches every Dart daemon and no C daemon', () {
+  final NoPortsVersion releasedC = NoPortsVersion.fromLanguageVersionString(
+    'c:c1.2.1',
+  );
+
+  test('a v6 client reaches every Dart daemon and the branch C daemon, '
+      'and no other C daemon', () {
     expect(clientReachesDaemon(branch, release), isTrue);
     expect(clientReachesDaemon(branch, branch), isTrue);
-    expect(clientReachesDaemon(branch, branchC), isFalse);
+    expect(clientReachesDaemon(branch, branchC), isTrue);
     expect(clientReachesDaemon(release, branchC), isTrue);
+    expect(clientReachesDaemon(release, releasedC), isTrue);
+    expect(
+      clientReachesDaemon(branch, releasedC),
+      isFalse,
+      reason: 'a released C daemon refuses an ML-DSA-65 signature',
+    );
+    for (final String v in ['c:trunk', 'c:c3015269a']) {
+      expect(
+        clientReachesDaemon(
+          branch,
+          NoPortsVersion.fromLanguageVersionString(v),
+        ),
+        isFalse,
+        reason: '$v is treated as a release',
+      );
+    }
+  });
+
+  test('no C daemon verifies a v6 client\'s enrollment signature', () {
+    expect(daemonVerifiesEnrollmentSignature(branch, release), isTrue);
+    expect(daemonVerifiesEnrollmentSignature(branch, branch), isTrue);
+    expect(daemonVerifiesEnrollmentSignature(release, branchC), isTrue);
+    expect(daemonVerifiesEnrollmentSignature(release, releasedC), isTrue);
+    expect(daemonVerifiesEnrollmentSignature(branch, branchC), isFalse);
+    expect(daemonVerifiesEnrollmentSignature(branch, releasedC), isFalse);
+  });
+
+  test('the packs name their v6-client-to-C-daemon cases by their '
+      'scenarios\' titles, word for word', () {
+    final String feature = File(
+      '../../features/sshnpd/unverifiable_enrollment_signature.feature',
+    ).readAsStringSync();
+    for (final String title in [
+      v6ClientToCDaemonTitle,
+      uncheckableSignatureRefusedTitle,
+    ]) {
+      expect(
+        feature,
+        matches(
+          RegExp('^  Scenario: ${RegExp.escape(title)}\$', multiLine: true),
+        ),
+      );
+    }
+    expect(
+      nptToPort22CaseName(branch, branchC),
+      contains(v6ClientToCDaemonTitle),
+    );
+    expect(nptToPort22CaseName(release, branchC), 'npt_to_port_22');
+    expect(nptToPort22CaseName(branch, branch), 'npt_to_port_22');
   });
 
   test('each container gets a writable copy of its keyfile in a directory '

@@ -1,3 +1,11 @@
+## 1.2.2
+
+- fix: sshnpd accepts session requests from NoPorts v6 clients. It can't
+  verify their ML-DSA-65 enrollment signature, so it treats the request as it
+  does one with no enrollment signature: the session opens, and isn't ended
+  when the client's enrollment is revoked. With
+  `--require-enrollment-signature` it refuses them
+
 ## 1.2.1
 
 - fix: sshnpd stopped answering requests, until restarted, once a reconnect

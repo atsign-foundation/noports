@@ -24,10 +24,22 @@ For each daemon version (`d:current` and `c:current` by default):
    (`--unsigned-client-version`, default `d:v5.17.0`) is refused, and npt
    prints the daemon's reason. A client that signs is accepted: the current
    client for a Dart daemon, and the release named by `--released-version`
-   (default `d:v5.20.0`) for a C daemon, which refuses the ML-DSA-65
-   signatures of the current client.
+   (default `d:v5.20.0`) for a C daemon, which verifies RSA-2048 enrollment
+   signatures only, so cannot check the current client's ML-DSA-65 ones. For
+   the same reason the current client is not used to test revocation with a
+   C daemon: a C daemon run without the option opens the current client's
+   session but does not end it on revocation.
    Each run's npt output goes to its own files, the unsigned run's tagged
    `_unsigned`.
+
+For `c:current` only:
+
+- **The daemon that requires enrollment signatures refuses one it cannot
+  verify.** The current npt, started with default options, is refused by the
+  daemon of test 2, with no session, and both npt and the daemon say
+  `Could not check the enrollment signature: this daemon verifies rsa2048
+  enrollment signatures only`. Released C daemons refuse it for another
+  reason and are not run.
 
 And once:
 
