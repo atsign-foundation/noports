@@ -75,9 +75,6 @@ void main() {
   /// The heartbeats this daemon has sent its policy service, decoded.
   late List<Map<String, dynamic>> heartbeats;
 
-  /// How many more heartbeats fail to send.
-  late int failingHeartbeats;
-
   Future<AtValue> missing() async =>
       throw AtKeyNotFoundException('no event logging config');
 
@@ -90,7 +87,6 @@ void main() {
     notificationService = MockNotificationService();
     subscriptions = [];
     heartbeats = [];
-    failingHeartbeats = 0;
     gets = [];
     answerGet = missing;
     listenerStates = StreamController<NotificationListenerState>.broadcast();
@@ -121,10 +117,6 @@ void main() {
       final params = invocation.positionalArguments.first as NotificationParams;
       if (params.atKey.key.endsWith('devices.policy')) {
         heartbeats.add(jsonDecode(params.value!) as Map<String, dynamic>);
-        if (failingHeartbeats > 0) {
-          failingHeartbeats--;
-          throw Exception('the atServer is unreachable');
-        }
       }
       return NotificationResult();
     });
@@ -240,38 +232,16 @@ void main() {
         expect(gets.single, contains('config.events.logging.sshnp'));
         expect(d.elc?.topic, shared.topic);
         expect(heartbeats, hasLength(1));
-        expect(
-          heartbeats.single['needEventLoggingConfig'],
-          isTrue,
-          reason: 'a policy service started since shares it again',
-        );
         async.elapse(DefaultSshnpdArgs.policyHeartbeatFrequency);
         expect(heartbeats, hasLength(2));
         expect(
-          heartbeats.last,
-          isNot(contains('needEventLoggingConfig')),
-          reason: 'only the first heartbeat of a run asks once it holds one',
+          heartbeats.map((h) => h['needEventLoggingConfig']),
+          everyElement(isTrue),
+          reason: 'a policy service started since shares it again',
         );
         expect(async.nonPeriodicTimerCount, 0, reason: 'no retry is pending');
         async.elapse(const Duration(seconds: 30));
         expect(gets, hasLength(1), reason: 'no retry was needed');
-        d.stop();
-        async.flushMicrotasks();
-      });
-    });
-
-    test('a first heartbeat that is not sent leaves the ask for the next', () {
-      answerGet = () => record(shared);
-      failingHeartbeats = 1;
-      final d = daemon();
-
-      whileRunning(d, (async, ran) {
-        expect(d.elc?.topic, shared.topic);
-        async.elapse(DefaultSshnpdArgs.policyHeartbeatFrequency * 2);
-        expect(
-          heartbeats.map((h) => h['needEventLoggingConfig']),
-          [true, true, null],
-        );
         d.stop();
         async.flushMicrotasks();
       });

@@ -29,7 +29,7 @@ Feature: sshnpd learns its event logging config without waiting at start
     Given a daemon with a policy Atsign and an event logging config its policy service shared before it started
     When the daemon starts
     Then it holds that config from its first fetch
-    And its first heartbeat still asks for the config, so that a policy service started since shares it again
+    And its heartbeats still ask for the config, so that a policy service started since shares it again
 
   Scenario: The daemon fetches the config when its atServer says it has been shared
     Given a running daemon with a policy Atsign and no event logging config

@@ -152,8 +152,6 @@ class SshnpdImpl
 
   bool _loggedElcMiss = false;
 
-  bool _askedForElc = false;
-
   final List<Timer> _timers = [];
 
   Timer? _configRetry;
@@ -2061,16 +2059,14 @@ class SshnpdImpl
     logger.info('Sending heartbeat to policy service $policyManagerAtsign');
 
     final Map<String, dynamic> heartbeatPayload = Map.of(pingResponse);
-    final bool asks = elc == null || !_askedForElc;
-    if (asks) heartbeatPayload['needEventLoggingConfig'] = true;
+    heartbeatPayload['needEventLoggingConfig'] = true;
 
-    final bool sent = await _notify(
+    await _notify(
       answering: null,
       atKey: atKey,
       value: jsonEncode(heartbeatPayload),
       ttln: DefaultSshnpdArgs.policyHeartbeatFrequency,
     );
-    if (sent) _askedForElc = true;
   }
 
   /// The canonical `_apsk` record [requestingAtsign] signed [envelope] with,
