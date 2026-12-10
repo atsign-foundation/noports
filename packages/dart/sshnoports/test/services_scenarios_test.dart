@@ -561,6 +561,12 @@ void main() {
         expect(user('npt@.service.d/override.conf'),
             user('sshnpd.service.d/override.conf'),
             reason: dir);
+        for (final String unit in ['npt@.service', 'atsc-apply.service']) {
+          final String service = bundle(unit).split('[Service]').last;
+          for (final String line in ['NoNewPrivileges=yes', 'PrivateTmp=yes']) {
+            expect(service, contains('\n$line\n'), reason: '$dir $unit');
+          }
+        }
         final String rules = bundle('50-noports-services.rules');
         expect(rules, contains('unit === "sshnpd.service"'), reason: dir);
         expect(rules, contains(r'/^npt@[a-z0-9_][a-z0-9_-]{1,35}\.service$/'),
