@@ -221,6 +221,27 @@ void main() {
       expectNoneKept();
     }, testOn: '!windows');
 
+    test('npt is given a passphrase only when the settings file sets one',
+        () async {
+      final _DiskEndpoint withOne = _DiskEndpoint(passPhrase: _passPhrase);
+      final String withConfig = withOne.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', withConfig], withOne.host()),
+          0);
+      expect(await runServices(['tunnel', 'mqtt'], withOne.host()), 0);
+
+      final _DiskEndpoint without = _DiskEndpoint();
+      final String config = without.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], without.host()), 0);
+      expect(await runServices(['tunnel', 'mqtt'], without.host()), 0);
+
+      expect(withOne.nptRuns.single.last, '--passPhrase=$_passPhrase');
+      expect(withOne.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          hasLength(1));
+      expect(without.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          isEmpty);
+      expect(without.nptRuns.single, isNotEmpty);
+    }, testOn: '!windows');
+
     test('A new passphrase is used when a tunnel next starts', () async {
       final _DiskEndpoint disk = _DiskEndpoint(passPhrase: _passPhrase);
       final String config = disk.write('tunnels.json', version4());

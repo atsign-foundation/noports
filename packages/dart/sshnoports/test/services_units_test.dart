@@ -68,7 +68,7 @@ void main() {
       );
     });
 
-    test('passes a passphrase only when the settings file sets one', () {
+    test('follows the endpoint settings and never carries a passphrase', () {
       const DaemonSettings withPassPhrase = DaemonSettings(
         atsign: '@endpoint_1',
         device: 'endpoint_1',
@@ -84,13 +84,7 @@ void main() {
         '--root-server=vip.ve.atsign.zone',
         '--kems=ml-kem-1024',
         '--allow-legacy-encryption',
-        '--passPhrase=a pass phrase',
       ]);
-      expect(
-        nptArgs(_tunnel(), endpoint1)
-            .where((a) => a.startsWith('--passPhrase')),
-        isEmpty,
-      );
     });
   });
 

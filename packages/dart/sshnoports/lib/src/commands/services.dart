@@ -9,7 +9,6 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
-import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
@@ -254,16 +253,16 @@ final class _Tunnel extends _ServicesCommand {
     }
     final StateDir state = FileStateDir(host.stateDir);
     final List<String> args;
+    final String? passPhrase;
     try {
+      final DaemonSettings settings = readDaemonSettings(host.settingsPath);
+      passPhrase = settings.passPhrase;
       args = tunnelNptArgs(
         appliedText: await state.read(appliedFile),
-        settings: readDaemonSettings(host.settingsPath),
+        settings: settings,
         name: tunnel,
       );
-      await state.write(
-        startedFile(tunnel),
-        jsonEncode(recordedNptArgs(args)),
-      );
+      await state.write(startedFile(tunnel), jsonEncode(args));
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
       return 1;
@@ -277,7 +276,10 @@ final class _Tunnel extends _ServicesCommand {
       host.err.writeln('$name failed: $e');
       return 1;
     }
-    await host.npt(args);
+    await host.npt([
+      ...args,
+      if (passPhrase != null) '--passPhrase=$passPhrase',
+    ]);
     return 0;
   }
 }
