@@ -9,6 +9,12 @@
   5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
   shows what each was doing at the last run
 
+## v6.0.1
+
+* fix: srvd no longer logs an error and a stack trace for a notification
+  that is not one of its requests; it logs one warning saying why it left
+  the notification alone
+
 ## v6.0.0
 
 * BREAKING CHANGE: every Dart program uses post-quantum encryption and

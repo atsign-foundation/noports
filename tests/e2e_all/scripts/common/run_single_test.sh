@@ -32,8 +32,8 @@ exitStatus=1
 maxAttempts=5
 attempts=0
 
-if [ "$clientVersion" = "d:current" ] && [[ "$daemonVersion" == c:* ]]; then
-  logInfo "    N/A  because a v6 client signs with ML-DSA-65, which a C daemon refuses" | tee -a "$singleTestOutputLog"
+if [ "$clientVersion" = "d:current" ] && [[ "$daemonVersion" == c:* ]] && [ "$daemonVersion" != "c:current" ]; then
+  logInfo "    N/A  because a v6 client signs with ML-DSA-65, which a released C daemon refuses" | tee -a "$singleTestOutputLog"
   exitStatus=50
 fi
 

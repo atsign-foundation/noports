@@ -77,7 +77,7 @@ Future<void> _coreTests(
         print(
           'Not run: client ${clientVersion.language.name}:${clientVersion.version} to '
           'daemon ${daemonVersion.language.name}:${daemonVersion.version}, since a v6 '
-          'client signs with ML-DSA-65, which a C daemon refuses',
+          'client signs with ML-DSA-65, which a released C daemon refuses',
         );
       }
     }
