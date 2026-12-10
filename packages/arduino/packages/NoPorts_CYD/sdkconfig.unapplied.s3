@@ -2,7 +2,7 @@
 #
 # NOT APPLIED by any build: only the custom_sdkconfig lines in platformio.ini
 # reach the framework's sdkconfig, so the firmware runs with the prebuilt
-# values (16 TCP PCBs, TCP_WND/SND_BUF 5760, TCP_MSL 60 s) and the relay's
+# values (16 TCP PCBs, TCP_WND 5760, TCP_SND_BUF 5744, TCP_MSL 60 s) and the relay's
 # socket budget and buffer sizes in noports_relay.cpp are set for those. Kept
 # as the list of settings to move into custom_sdkconfig once the relay is
 # re-tuned for them.
