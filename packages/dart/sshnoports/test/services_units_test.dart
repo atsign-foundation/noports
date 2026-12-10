@@ -1449,6 +1449,18 @@ void main() {
     });
   });
 
+  test(
+      'when the saved configuration is read back, then it goes through '
+      'ServicesConfig.read', () {
+    final String deep = '[' * 8000 + ']' * 8000;
+
+    expect(SavedConfig.decode('{"from":"file","config":$deep}'), isNull);
+    final SavedConfig? saved =
+        SavedConfig.decode('{"from":"file","config":${version4()}}');
+    expect(saved?.config.version, 4);
+    expect(saved?.config.tunnels.single.name, 'mqtt');
+  });
+
   test('a saved configuration from a source it does not know is not read', () {
     expect(
       SavedConfig.decode(
