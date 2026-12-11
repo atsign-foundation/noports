@@ -132,6 +132,32 @@ void main() {
       expect(result, equals(0));
     });
 
+    test('the client it opens names atsc.noports as its app', () async {
+      params = ActivateParams(
+        atsign: testAtsign,
+        type: ActivateType.cram,
+        cramSecret: testCramSecret,
+        rootDomain: 'root.test.com',
+      );
+      activate = Activate(flows, params);
+      when(() => flows.activate(any(),
+          cramSecret: any(named: 'cramSecret'),
+          keys: any(named: 'keys'),
+          preference: any(named: 'preference'),
+          storage: any(named: 'storage'))).thenAnswer((_) async => client);
+
+      await activate.cramAuthenticate();
+
+      final AtClientPreference preference = verify(() => flows.activate(any(),
+              cramSecret: any(named: 'cramSecret'),
+              keys: any(named: 'keys'),
+              preference: captureAny(named: 'preference'),
+              storage: any(named: 'storage')))
+          .captured
+          .single as AtClientPreference;
+      expect(preference.atClientParticulars.appName, 'atsc.noports');
+    });
+
     test('case: onboarding failure', () async {
       params = ActivateParams(
         atsign: testAtsign,
@@ -179,8 +205,6 @@ void main() {
 
     void stubResume(PendingEnrollment? found) =>
         when(() => flows.resumeEnrollment(any(),
-                app: any(named: 'app'),
-                device: any(named: 'device'),
                 keys: any(named: 'keys'),
                 preference: any(named: 'preference')))
             .thenAnswer((_) async => found);
@@ -213,6 +237,31 @@ void main() {
 
       expect(result, equals(0));
       verify(() => client.stop()).called(1);
+    });
+
+    test('the enrollment it submits and the client it opens name atsc.noports',
+        () async {
+      stubResume(null);
+      whenSubmitted().thenAnswer((_) async => pending);
+      whenDecided(pending).thenAnswer((_) async => client);
+
+      await Activate(flows, enrollParams()).enroll();
+
+      final AtClientPreference submitted = verify(() => flows.enroll(any(),
+              otp: testOtp,
+              app: any(named: 'app'),
+              device: testDeviceName,
+              namespaces: any(named: 'namespaces'),
+              keys: any(named: 'keys'),
+              preference: captureAny(named: 'preference')))
+          .captured
+          .single as AtClientPreference;
+      final AtClientPreference opened = verify(() =>
+              pending.client(captureAny(), storage: any(named: 'storage')))
+          .captured
+          .single as AtClientPreference;
+      expect(submitted.atClientParticulars.appName, 'atsc.noports');
+      expect(opened.atClientParticulars.appName, 'atsc.noports');
     });
 
     test(

@@ -13,3 +13,6 @@ const List<String> subcommands = [
   'sshnp',
   'sshnpd',
 ];
+
+/// Every subcommand of atsc that is not installed under a name of its own.
+const List<String> atscOnlySubcommands = ['services'];

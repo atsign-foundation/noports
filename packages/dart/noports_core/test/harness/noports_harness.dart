@@ -9,6 +9,8 @@ import 'package:noports_core/srvd.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/srv.dart' show Srv;
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:test/test.dart';
 
 import 'fake_atserver.dart';
@@ -47,20 +49,89 @@ class NoPortsHarness {
       await harness._tearDown();
       AtSignLogger.defaultLoggingHandler = loggingHandler;
       home.deleteSync(recursive: true);
+      expect(
+        harness.refused,
+        isEmpty,
+        reason: 'a daemon reached for what its test did not allow',
+      );
     });
     return harness;
   }
 
+  /// What a daemon this harness started was stopped from reaching: an ssh
+  /// session its test did not allow, or a connection anywhere but a loopback
+  /// port other than 22.
+  final List<String> refused = [];
+
+  /// Runs [body] where a daemon's connections reach only loopback ports
+  /// other than 22, noting in [refused] each it is stopped from making.
+  Future<void> _onLoopbackOnly(Future<void> Function() body) {
+    final Zone outside = Zone.current;
+
+    /// Null when a daemon may connect to [host]:[port], else why not.
+    SocketException? refusal(dynamic host, int port) {
+      // NOTE: a unix socket never leaves the machine, which is all this
+      // zone polices, so it counts as loopback.
+      if (host is InternetAddress && host.type == InternetAddressType.unix) {
+        return null;
+      }
+      final bool loopback = host is InternetAddress
+          ? host.isLoopback
+          : host == 'localhost' ||
+              (InternetAddress.tryParse('$host')?.isLoopback ?? false);
+      if (loopback && port != 22) return null;
+      refused.add('a connection to $host:$port');
+      return SocketException('a harness daemon connects to $host:$port only'
+          ' when its test allows it');
+    }
+
+    return IOOverrides.runZoned(
+      body,
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        final SocketException? why = refusal(host, port);
+        if (why != null) return Future.error(why);
+        return outside.run(
+          () => Socket.connect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+            timeout: timeout,
+          ),
+        );
+      },
+      socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+        final SocketException? why = refusal(host, port);
+        if (why != null) return Future.error(why);
+        return outside.run(
+          () => Socket.startConnect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+          ),
+        );
+      },
+    );
+  }
+
   final List<AtClient> _clients = [];
   final List<FakeHttpSurface> _surfaces = [];
-  SshnpdImpl? daemon;
+  final List<SshnpdImpl> _daemons = [];
   SrvdImpl? relay;
+
+  /// The last daemon started.
+  SshnpdImpl? get daemon => _daemons.lastOrNull;
 
   /// The public records the relay has asked for over HTTP.
   late final FakeHttpSurface relayHttp;
 
-  /// The public records the daemon has asked for over HTTP.
-  late final FakeHttpSurface daemonHttp;
+  /// A loopback port that accepts connections and closes them, standing in
+  /// for the relay's own listener when its latency is measured.
+  ServerSocket? relayListener;
+
+  /// The public records the last daemon started has asked for over HTTP.
+  late FakeHttpSurface daemonHttp;
 
   /// A [DirectPublicLookup] for [atClient] that finds every atSign on
   /// [surface], with each lookup giving up after [timeout].
@@ -77,27 +148,34 @@ class NoPortsHarness {
       );
 
   /// A client for [atSign], authenticated as [enrollment] (by default its
-  /// first), under [posture].
+  /// first) from [keys] when given, under [posture], or with the preference
+  /// [postQuantum] makes when given.
   Future<AtClient> openClient(
     String atSign, {
     required String namespace,
     FakeEnrollment? enrollment,
+    WrittenAtKeysIo? keys,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
+    PostQuantumOptions? postQuantum,
   }) async {
     final fake = server[atSign];
     final client = await Atsign(atSign).open(
-      keys: InMemoryAtKeysIo.holding(
-        atSign,
-        (enrollment ?? fake.firstEnrollment).keys,
-      ),
-      preference: AtClientPreference(
-        posture: posture,
-        dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
-      )
+      keys: keys ??
+          InMemoryAtKeysIo.holding(
+            atSign,
+            (enrollment ?? fake.firstEnrollment).keys,
+          ),
+      preference: (postQuantum?.preference() ??
+          AtClientPreference(
+            posture: posture,
+            dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
+          ))
         ..namespace = namespace
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..notificationReplay = const NotificationReplay.connect()
+        ..atClientParticulars = (AtClientParticulars()
+          ..appName = 'noports_harness'),
       storage: InMemoryAtClientStorage(atSign: atSign),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,
@@ -107,13 +185,17 @@ class NoPortsHarness {
     return client;
   }
 
-  /// Starts srvd on [atSign] as [enrollment] (by default its first),
-  /// re-checking live sessions' signing keys every
-  /// [signingKeyCheckInterval], and looking public records up over HTTP on
-  /// [relayHttp], each lookup giving up after [lookupTimeout].
+  /// Starts srvd on [atSign] as [enrollment] (by default its first), with
+  /// the preference [postQuantum] makes when given, re-checking live
+  /// sessions' client data signing keys every [signingKeyCheckInterval],
+  /// and looking public records up over HTTP on
+  /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
+  /// answer names [relayListener]'s port, so clients and daemons can measure
+  /// it.
   Future<SrvdImpl> startRelay({
     String atSign = relayAtSign,
     FakeEnrollment? enrollment,
+    PostQuantumOptions? postQuantum,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     Duration signingKeyCheckInterval = defaultSigningKeyCheckInterval,
@@ -123,11 +205,17 @@ class NoPortsHarness {
       atSign,
       namespace: Srvd.namespace,
       enrollment: enrollment,
+      postQuantum: postQuantum,
       posture: posture,
       dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
     );
     relayHttp = await server.serveHttp();
     _surfaces.add(relayHttp);
+    final listener = relayListener = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    listener.listen((socket) => socket.destroy());
     final relay = this.relay = SrvdImpl(
       atClient: atClient,
       atSign: atSign.toAtsign(),
@@ -141,13 +229,14 @@ class NoPortsHarness {
       localBindPort443: 443,
       signingKeyCheckInterval: signingKeyCheckInterval,
       publicLookup: lookupOn(relayHttp, atClient, timeout: lookupTimeout),
-    );
+    )..discoverPort = listener.port;
     await relay.init();
     await relay.run();
     return relay;
   }
 
-  /// Starts sshnpd on [atSign] as [enrollment] (by default its first),
+  /// Starts sshnpd on [atSign] as [enrollment] (by default its first) or
+  /// from [keys], with the preference [postQuantum] makes when given,
   /// managed by [managerAtsigns] (with
   /// [policyAtSign] as its policy service, when given) and permitted to open
   /// [permitOpen], sharing its device info with its managers when
@@ -160,13 +249,21 @@ class NoPortsHarness {
   /// [inline] false it runs each session's srv as a process, as it does
   /// unless `SRV_INLINE` is set. It looks public records up over HTTP on
   /// [daemonHttp]. With [addSshPublicKeys] it adds the ssh public keys its
-  /// clients send, with [sshPublicKeyPermissions].
+  /// clients send, with [sshPublicKeyPermissions]. It runs as [device].
+  /// [configure] is handed the daemon before it reads its grants. It starts
+  /// an ssh session only with [startsSsh], and connects only to loopback
+  /// ports other than 22; [refused] notes what it was stopped from, and the
+  /// test fails when that is anything, except an ssh session refused as
+  /// [refusesSsh] says its test expects.
   Future<SshnpdImpl> startDaemon({
     required List<String> permitOpen,
     String atSign = daemonAtSign,
+    String device = NoPortsHarness.device,
     List<String> managerAtsigns = const [clientAtSign],
     String? policyAtSign,
     FakeEnrollment? enrollment,
+    WrittenAtKeysIo? keys,
+    PostQuantumOptions? postQuantum,
     bool makeDeviceInfoVisible = false,
     bool advertisesEscr = true,
     bool strict = false,
@@ -179,24 +276,36 @@ class NoPortsHarness {
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     bool addSshPublicKeys = false,
     String sshPublicKeyPermissions = '',
+    void Function(SshnpdImpl daemon)? configure,
+    bool startsSsh = false,
+    bool refusesSsh = false,
+    SupportedSshClient? sshClient,
   }) async {
+    if (!inline && Srv.localBinaryPathOverride == null) {
+      throw StateError(
+        'a harness daemon runs srv as a process only in place of a stand-in'
+        ' set with Srv.localBinaryPathOverride',
+      );
+    }
     final atClient = await openClient(
       atSign,
       namespace: DefaultArgs.namespace,
       enrollment: enrollment,
+      keys: keys,
+      postQuantum: postQuantum,
       posture: posture,
       dataSigningKeyAlgorithms: dataSigningKeyAlgorithms,
     );
     daemonHttp = await server.serveHttp();
     _surfaces.add(daemonHttp);
-    final daemon = this.daemon = SshnpdImpl(
+    final daemon = SshnpdImpl(
       atClient: atClient,
       username: 'harness',
       homeDirectory: home.path,
       device: device,
       managerAtsigns: managerAtsigns,
       policyManagerAtsign: policyAtSign?.toAtsign(),
-      sshClient: SupportedSshClient.openssh,
+      sshClient: sshClient,
       makeDeviceInfoVisible: makeDeviceInfoVisible,
       addSshPublicKeys: addSshPublicKeys,
       localSshdPort: 22,
@@ -213,17 +322,31 @@ class NoPortsHarness {
       inline: inline,
       publicLookup: lookupOn(daemonHttp, atClient),
     );
+    _daemons.add(daemon);
     (daemon.pingResponse['supportedFeatures'] as Map)[
         DaemonFeature.supportsRamEscr.name] = advertisesEscr;
     if (!advertisesEscr) daemon.pingResponse.remove('publicSigningKeyUri');
-    await daemon.init();
-    await daemon.run();
+    if (!startsSsh) {
+      daemon.beforeSshSession = (session) {
+        if (!refusesSsh) refused.add(session);
+        throw StateError('a harness daemon starts no $session unless its'
+            ' test allows it');
+      };
+    }
+    configure?.call(daemon);
+    await _onLoopbackOnly(() async {
+      await daemon.init();
+      await daemon.run();
+    });
     return daemon;
   }
 
   Future<void> _tearDown() async {
-    await daemon?.stop();
+    for (final daemon in _daemons.reversed) {
+      await daemon.stop();
+    }
     await relay?.stop();
+    await relayListener?.close();
     for (final surface in _surfaces) {
       await surface.close();
     }

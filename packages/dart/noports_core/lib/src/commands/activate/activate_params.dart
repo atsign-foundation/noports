@@ -1,7 +1,10 @@
 import 'package:args/args.dart';
+import 'package:at_client/at_client.dart' show PqPosture;
 import 'package:at_commons/atsign.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/utils/constants.dart';
+import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 
 enum ActivateType {
   cram,
@@ -29,6 +32,18 @@ class ActivateParams {
   String? atKeysFilePath;
   final String rootDomain;
 
+  /// The posture the activation or enrollment runs at.
+  final PqPosture posture;
+
+  /// The KEMs the new keys are minted for and sealed to, preferred first.
+  final List<String> kems;
+
+  /// The postures `--posture` may name.
+  static const Map<String, PqPosture> postureNames = {
+    'pqActive': PqPosture.pqActive,
+    'legacy': PqPosture.legacy,
+  };
+
   // Logging
   bool verbose = false;
   bool debug = false;
@@ -44,6 +59,8 @@ class ActivateParams {
     this.deviceName,
     this.atKeysFilePath,
     required this.rootDomain,
+    this.posture = defaultEnrollingPosture,
+    this.kems = PostQuantumOptions.defaultKems,
     this.verbose = false,
     this.debug = false,
   });
@@ -81,6 +98,8 @@ class ActivateParams {
       deviceName: _parseDeviceName(activationString),
       atKeysFilePath: keyfile,
       rootDomain: results['root-server'],
+      posture: postureNames[results['posture']]!,
+      kems: kemsIn(results),
       verbose: results['verbose'],
       debug: results['debug'],
     );
@@ -103,6 +122,17 @@ class ActivateParams {
       defaultsTo: 'root.atsign.org',
       help: 'atDirectory (aka root) server domain (e.g., root.atsign.org)',
     );
+
+    p.addOption(
+      'posture',
+      allowed: postureNames.keys,
+      defaultsTo: 'pqActive',
+      help:
+          'The post-quantum posture to enroll at. legacy writes a keyfile'
+          ' with an RSA key, for a C or Arduino daemon or an earlier release',
+    );
+
+    addKemsOption(p);
 
     p.addFlag(
       'help',

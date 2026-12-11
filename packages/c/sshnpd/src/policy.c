@@ -1,4 +1,5 @@
 #include "sshnpd/policy.h"
+#include "sshnpd/daemon.h"
 #include "sshnpd/policy_limits.h"
 #include "sshnpd/sshnpd.h"
 #include <atclient/atkey.h>
@@ -6,9 +7,11 @@
 #include <atclient/notify.h>
 #include <atlogger/atlogger.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -158,41 +161,103 @@ bool policy_is_policy_service_message(const atclient_atnotification *notificatio
   return strstr(notification->key, POLICY_RPC_INFIX) != NULL || strstr(notification->key, ".devices.policy.") != NULL;
 }
 
-// Whether this notification is a response to our rpc request. The Dart AtRpc
-// server sends response keys of the form
-// '@daemon:<type>.<reqId>.auth_checks.__rpcs.sshnp@policy' - match on the
-// rpcs infix and the reqId, and critically on the sender: only the
-// configured policy atsign may answer auth checks (the key pattern alone
-// binds the response to nothing).
-static bool is_policy_response(const atclient_atnotification *notification, const sshnpd_params *params,
-                               int64_t req_id) {
-  if (!atsign_equals(notification->from, params->policy)) {
+static int create_shared_key(atclient_atkey *key, const sshnpd_params *params, const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  int len = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  if (len < 0) {
+    return 1;
+  }
+  char *keyname = malloc((size_t)len + 1);
+  if (keyname == NULL) {
+    return 1;
+  }
+  va_start(args, format);
+  vsnprintf(keyname, (size_t)len + 1, format, args);
+  va_end(args);
+
+  atclient_atkey_init(key);
+  int ret = atclient_atkey_create_shared_key(key, keyname, params->atsign, params->policy, SSHNP_NS);
+  free(keyname);
+  if (ret != 0) {
+    atclient_atkey_free(key);
+    return ret;
+  }
+  atclient_atkey_metadata_set_is_public(&key->metadata, false);
+  atclient_atkey_metadata_set_is_encrypted(&key->metadata, true);
+  return 0;
+}
+
+// Whether key, from the policy atsign, answers req_id under the namespace the
+// check asked in: '<ack|nack|success|error>.<req_id>.auth_checks.__rpcs.sshnp@<policy>'
+static bool is_policy_response(const char *from, const char *key, const sshnpd_params *params, int64_t req_id) {
+  const char *at = strrchr(key, '@');
+  if (!atsign_equals(from, params->policy) || at == NULL) {
     return false;
   }
-  if (strstr(notification->key, POLICY_RPC_INFIX) == NULL) {
+  char tail[64];
+  const int len = snprintf(tail, sizeof(tail), ".%lld" POLICY_RPC_INFIX "." SSHNP_NS, (long long)req_id);
+  if (len < 0 || (size_t)len >= sizeof(tail) || at - key < len || strncasecmp(at - len, tail, (size_t)len) != 0) {
     return false;
   }
-  char req_id_str[32];
-  snprintf(req_id_str, sizeof(req_id_str), ".%lld.", (long long)req_id);
-  return strstr(notification->key, req_id_str) != NULL;
+  static const char *const types[] = {"ack", "nack", "success", "error"};
+  const char *colon = strchr(key, ':');
+  const char *type = colon != NULL && colon < at - len ? colon + 1 : key;
+  const size_t type_len = (size_t)(at - len - type);
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    if (strlen(types[i]) == type_len && strncasecmp(type, types[i], type_len) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether key holds '.<req_id>.auth_checks.__rpcs.', compared folded
+static bool names_check(const char *key, int64_t req_id) {
+  if (key == NULL) {
+    return false;
+  }
+  char this_check[48];
+  const int n = snprintf(this_check, sizeof(this_check), ".%lld" POLICY_RPC_INFIX ".", (long long)req_id);
+  if (n < 0 || (size_t)n >= sizeof(this_check)) {
+    return false;
+  }
+  for (const char *p = key; *p != '\0'; p++) {
+    if (strncasecmp(p, this_check, (size_t)n) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void policy_log_key_names(const sshnpd_params *params) {
+  if (params->policy == NULL) {
+    return;
+  }
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
+               "This daemon uses the key names every device shares, whatever its enrollment holds: policy checks ask "
+               "under __rpcs.%s and reports go as %s.devices.policy.%s\n",
+               SSHNP_NS, params->device, SSHNP_NS);
+}
+
+int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id) {
+  return create_shared_key(key, params, "request.%lld" POLICY_RPC_INFIX, (long long)req_id);
+}
+
+int policy_report_atkey(atclient_atkey *key, const sshnpd_params *params) {
+  return create_shared_key(key, params, "%s.devices.policy", params->device);
 }
 
 static int send_auth_check_request(atclient *worker, const sshnpd_params *params, const char *client_atsign,
                                    int64_t req_id) {
   int ret = 1;
 
-  char keyname[96];
-  snprintf(keyname, sizeof(keyname), "request.%lld" POLICY_RPC_INFIX, (long long)req_id);
-
   atclient_atkey key;
-  atclient_atkey_init(&key);
-  if (atclient_atkey_create_shared_key(&key, keyname, params->atsign, params->policy, SSHNP_NS) != 0) {
+  if (policy_ask_atkey(&key, params, req_id) != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to create rpc request atkey\n");
-    atclient_atkey_free(&key);
     return 1;
   }
-  atclient_atkey_metadata_set_is_public(&key.metadata, false);
-  atclient_atkey_metadata_set_is_encrypted(&key.metadata, true);
 
   // NPAAuthCheckRequest
   cJSON *payload = cJSON_CreateObject();
@@ -243,70 +308,139 @@ exit:
   return ret;
 }
 
-int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
-                      sshnpd_policy_decision *decision) {
+int policy_run_check(const policy_check_io *io, const sshnpd_params *params, const char *client_atsign,
+                     sshnpd_policy_decision *decision) {
   memset(decision, 0, sizeof(*decision));
 
-  int64_t req_id = 0;
-  {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    req_id = (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
-  }
-
-  if (send_auth_check_request(worker, params, client_atsign, req_id) != 0) {
+  const int64_t req_id = io->new_req_id();
+  if (io->send(io->ctx, req_id) != 0) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                 "Could not ask policy service %s about %s under __rpcs.%s - denying %s\n", params->policy,
+                 client_atsign, SSHNP_NS, client_atsign);
+    if (!sshnpd_device_uses_shared_names(params->device)) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "This daemon uses only the key names every device shares. A device whose enrollment has access "
+                   "only to its own namespaces needs the Dart daemon.\n");
+    }
     return 1; // fail closed
   }
-  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Sent auth check for %s to policy service %s (reqId %lld)\n",
-               client_atsign, params->policy, (long long)req_id);
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
+               "Sent auth check for %s to policy service %s under __rpcs.%s (reqId %lld)\n", client_atsign,
+               params->policy, SSHNP_NS, (long long)req_id);
 
-  const int64_t started = policy_now_millis();
+  const int64_t started = io->now_ms();
   int64_t last_progress = started;
-  while (policy_now_millis() < policy_wait_deadline(started, last_progress)) {
-    atclient_monitor_message message;
-    atclient_monitor_message_init(&message);
-    int read_res = atclient_monitor_read(monitor, worker, &message, NULL);
-    if (read_res != 0) {
-      atclient_monitor_message_free(&message);
+  for (;;) {
+    const int64_t now = io->now_ms();
+    const int64_t deadline = policy_wait_deadline(started, last_progress);
+    if (now >= deadline) {
+      break;
+    }
+    int64_t wait = deadline - now < POLICY_READ_MIN_MS ? POLICY_READ_MIN_MS : deadline - now;
+    if (wait > MONITOR_READ_TIMEOUT_MS) {
+      wait = MONITOR_READ_TIMEOUT_MS;
+    }
+    const char *from = NULL;
+    const char *key = NULL;
+    const char *value = NULL;
+    if (io->read(io->ctx, wait, &from, &key, &value) != 0) {
       continue; // let the deadline decide; the main loop repairs the monitor
     }
-
-    if (message.type == ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION &&
-        atclient_atnotification_is_key_initialized(message.notification) &&
-        atclient_atnotification_is_from_initialized(message.notification) &&
-        atclient_atnotification_is_decrypted_value_initialized(message.notification)) {
-      if (is_policy_response(message.notification, params, req_id)) {
-        char resp_type[16] = "";
-        if (policy_parse_response_value(message.notification->decrypted_value, req_id, decision, resp_type,
-                                        sizeof(resp_type)) == 0) {
-          if (strcmp(resp_type, "ack") == 0) {
-            // Request received and being worked on - restart the clock
-            last_progress = policy_now_millis();
-            atclient_monitor_message_free(&message);
-            continue;
-          }
-          atclient_monitor_message_free(&message);
-          return 0; // definite decision (success / nack / error)
-        }
-      } else if (atsign_equals(message.notification->from, params->policy)) {
-        // Config pushes and stale rpc responses from the policy service are
-        // routine while a check is in flight - not worth a warning
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG,
-                     "Ignoring policy service message %s while waiting for the auth check response\n",
-                     message.notification->key);
-      } else {
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
-                     "Dropping notification %s received while waiting for the policy service\n",
-                     message.notification->key);
+    char resp_type[16] = "";
+    if (is_policy_response(from, key, params, req_id) &&
+        policy_parse_response_value(value, req_id, decision, resp_type, sizeof(resp_type)) == 0) {
+      if (strcmp(resp_type, "ack") == 0) {
+        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
+                     "Policy service %s acknowledged the auth check for %s (reqId %lld)\n", params->policy,
+                     client_atsign, (long long)req_id);
+        last_progress = io->now_ms();
+        continue;
       }
+      return 0; // definite decision (success / nack / error)
     }
-    atclient_monitor_message_free(&message);
+    if (atsign_equals(from, params->policy) && names_check(key, req_id)) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "Dropping policy service message %s: it does not answer reqId %lld under __rpcs.%s\n", key,
+                   (long long)req_id, SSHNP_NS);
+    } else if (atsign_equals(from, params->policy)) {
+      // Config pushes and stale rpc responses from the policy service are
+      // routine while a check is in flight - not worth a warning
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG,
+                   "Ignoring policy service message %s while waiting for the auth check response\n", key);
+    } else {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "Dropping notification %s received while waiting for the policy service\n", key);
+    }
   }
 
-  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Timed out waiting for policy service %s - denying %s\n",
-               params->policy, client_atsign);
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+               "No answer came from policy service %s under __rpcs.%s - denying %s\n", params->policy, SSHNP_NS,
+               client_atsign);
   policy_decision_free(decision);
   return 0;
+}
+
+typedef struct {
+  atclient *worker;
+  atclient *monitor;
+  const sshnpd_params *params;
+  const char *client_atsign;
+  atclient_monitor_message message;
+} monitor_check_io;
+
+static int monitor_send(void *ctx, int64_t req_id) {
+  monitor_check_io *io = ctx;
+  return send_auth_check_request(io->worker, io->params, io->client_atsign, req_id);
+}
+
+bool policy_monitor_notification(const atclient_monitor_message *message, const char **from, const char **key,
+                                 const char **value) {
+  if (message->type != ATCLIENT_MONITOR_MESSAGE_TYPE_NOTIFICATION) {
+    return false;
+  }
+  atclient_atnotification *notification = message->notification;
+  if (!atclient_atnotification_is_key_initialized(notification) ||
+      !atclient_atnotification_is_from_initialized(notification) ||
+      !atclient_atnotification_is_decrypted_value_initialized(notification)) {
+    return false;
+  }
+  *from = notification->from;
+  *key = notification->key;
+  *value = notification->decrypted_value;
+  return true;
+}
+
+static int monitor_read(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value) {
+  monitor_check_io *io = ctx;
+  atclient_monitor_message_free(&io->message);
+  atclient_monitor_message_init(&io->message);
+  atclient_monitor_set_read_timeout(io->monitor, (int)timeout_ms);
+  const int read = atclient_monitor_read(io->monitor, io->worker, &io->message, NULL);
+  atclient_monitor_set_read_timeout(io->monitor, MONITOR_READ_TIMEOUT_MS);
+  if (read != 0) {
+    return 1; // let the deadline decide; the main loop repairs the monitor
+  }
+  return policy_monitor_notification(&io->message, from, key, value) ? 0 : 1;
+}
+
+static int64_t new_req_id(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
+                      int64_t (*now_ms)(void), sshnpd_policy_decision *decision) {
+  monitor_check_io ctx = {.worker = worker, .monitor = monitor, .params = params, .client_atsign = client_atsign};
+  atclient_monitor_message_init(&ctx.message);
+  policy_check_io io = {.send = monitor_send,
+                        .read = monitor_read,
+                        .now_ms = now_ms,
+                        .new_req_id = new_req_id,
+                        .ctx = &ctx};
+  int ret = policy_run_check(&io, params, client_atsign, decision);
+  atclient_monitor_message_free(&ctx.message);
+  return ret;
 }
 
 void policy_send_heartbeat(atclient *worker, const sshnpd_params *params, const char *ping_response) {
@@ -321,17 +455,10 @@ void policy_send_heartbeat(atclient *worker, const sshnpd_params *params, const 
   }
   last_sent = now;
 
-  char keyname[128];
-  snprintf(keyname, sizeof(keyname), "%s.devices.policy", params->device);
-
   atclient_atkey key;
-  atclient_atkey_init(&key);
-  if (atclient_atkey_create_shared_key(&key, keyname, params->atsign, params->policy, SSHNP_NS) != 0) {
-    atclient_atkey_free(&key);
+  if (policy_report_atkey(&key, params) != 0) {
     return;
   }
-  atclient_atkey_metadata_set_is_public(&key.metadata, false);
-  atclient_atkey_metadata_set_is_encrypted(&key.metadata, true);
 
   atclient_notify_params notify_params;
   atclient_notify_params_init(&notify_params);

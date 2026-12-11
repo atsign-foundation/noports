@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:npe2e/build_resolution.dart'
+    show imageDigestPattern, productionRelayRepository;
 import 'package:npe2e/process_utils.dart';
 import 'package:path/path.dart' as path;
 import 'package:npe2e/language.dart';
@@ -7,6 +9,7 @@ enum DockerImageType {
   release, // "v5.9.4", "v5.11.3", "c0.0.1"
   branch, // "trunk", *commithash*
   current, // represents the current code on the machine (latest)
+  production, // the srvd image atsigncompany/srvd:latest names, by digest
 }
 
 class DockerImage {
@@ -47,6 +50,19 @@ class DockerImage {
     );
   }
 
+  /// The srvd image `atsigncompany/srvd:latest` names, by its [digest].
+  /// It holds srvd only and is never built here.
+  factory DockerImage.production({required final String digest}) {
+    if (!imageDigestPattern.hasMatch(digest)) {
+      throw ArgumentError.value(digest, 'digest', 'is not an image digest');
+    }
+    return DockerImage._(
+      language: Language.dart,
+      imageType: DockerImageType.production,
+      tag: digest,
+    );
+  }
+
   factory DockerImage.branch({
     required final Language language,
     required final String branch, // branch name like "trunk" or a commit hash
@@ -57,6 +73,12 @@ class DockerImage {
       tag: branch,
     );
   }
+
+  /// The `release` build argument for a release image: the tag as written,
+  /// except a C release, whose Dockerfile takes the number without its `c`.
+  String get releaseBuildArg => language == Language.c && tag.startsWith('c')
+      ? tag.substring(1)
+      : tag;
 
   Future<bool> existsOnMachine() async {
     const String executable = 'docker';
@@ -80,53 +102,66 @@ class DockerImage {
     return dockerProcess;
   }
 
-  Future<Process> build({
-    final bool forceOverwriteCache = false,
-    final bool quiet = false,
-  }) async {
-    // sudo docker build \
-    //  -f $dockerfile \
-    //  -t $tag \
-    //  --quiet \
-    //  ?--no-cache \
-    //  ?--build-arg release=v5.9.4 \
-    // --target runtime \
-    // .
-    final String dockerfile = path.join(
-      _getDockerfilesPath(),
-      'Dockerfile.${language.name}.${imageType.name}',
-    );
-    final File file = File(dockerfile);
-    if (!(await file.exists())) {
+  Future<Process> build({final bool forceOverwriteCache = false}) async {
+    if (!(await File(dockerfile).exists())) {
       throw Exception('Dockerfile does not exist: $dockerfile');
     }
-    final String executable = 'docker';
-    final List<String> args = [
-      'build',
-      '-f',
-      dockerfile,
-      '-t',
-      fullImageName,
-      '--target',
-      'runtime',
-    ];
-    if (forceOverwriteCache) {
-      args.add('--no-cache');
-    }
-    if (quiet) {
-      args.add('--quiet');
-    }
-    if (imageType == DockerImageType.release) {
-      args.add('--build-arg');
-      args.add('release=$tag');
-    }
-    args.add('.'); // context is this directory
-    return startCommand(executable, args);
+    return startCommand(
+      'docker',
+      buildArgs(forceOverwriteCache: forceOverwriteCache),
+    );
   }
+
+  /// The Dockerfile this image is built from.
+  String get dockerfile => path.join(
+    _getDockerfilesPath(),
+    'Dockerfile.${language.name}.${imageType.name}',
+  );
+
+  /// The `docker build` arguments for this image, with this directory as the
+  /// build context.
+  List<String> buildArgs({final bool forceOverwriteCache = false}) => [
+    'build',
+    '-f',
+    dockerfile,
+    '-t',
+    fullImageName,
+    '--target',
+    'runtime',
+    if (forceOverwriteCache) '--no-cache',
+    '--progress=plain',
+    if (imageType == DockerImageType.release) ...[
+      '--build-arg',
+      'release=$releaseBuildArg',
+    ],
+    '.',
+  ];
 }
 
 String _getDockerfilesPath() {
   return 'tests/npe2e/tools/dockerfiles';
+}
+
+/// The environment variable naming the Docker tag that `current` images are
+/// built and run under.
+const String currentImageTagVariable = 'NPE2E_CURRENT_IMAGE_TAG';
+
+final RegExp _dockerTag = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$');
+
+/// The Docker tag for `current` images: [currentImageTagVariable] from
+/// [environment], or `current` when it is unset or empty.
+String currentImageTag([final Map<String, String>? environment]) {
+  final String? value =
+      (environment ?? Platform.environment)[currentImageTagVariable];
+  if (value == null || value.isEmpty) return 'current';
+  if (!_dockerTag.hasMatch(value)) {
+    throw ArgumentError.value(
+      value,
+      currentImageTagVariable,
+      'is not a valid Docker tag',
+    );
+  }
+  return value;
 }
 
 String _getFullImageName({
@@ -134,5 +169,11 @@ String _getFullImageName({
   required final DockerImageType imageType,
   required final String tag,
 }) {
-  return 'atsigncompany/noports_npe2e_${language.name}:$tag';
+  if (imageType == DockerImageType.production) {
+    return '$productionRelayRepository@$tag';
+  }
+  final String imageTag = imageType == DockerImageType.current
+      ? currentImageTag()
+      : tag;
+  return 'atsigncompany/noports_npe2e_${language.name}:$imageTag';
 }

@@ -20,6 +20,11 @@ void printDeviceList(Iterable<String> devices, Map<String, dynamic> info) {
     return;
   }
   for (var device in devices) {
+    final Object? unreadable = info[device]?[SshnpDeviceList.unreadableField];
+    if (unreadable != null) {
+      stderr.writeln('  $device - device info not readable: $unreadable');
+      continue;
+    }
     stderr.writeln('  $device - v${info[device]?['version']}'
         ' (core v${info[device]?['corePackageVersion']})');
 

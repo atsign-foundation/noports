@@ -12,8 +12,12 @@ const String _description =
     'NoPorts relay daemon: the rendezvous service via which NoPorts clients'
     ' and daemons exchange end-to-end encrypted traffic.';
 
-/// Runs srvd with the command-line arguments [args].
-Future<void> main(List<String> args) async {
+/// Runs srvd with the command-line arguments [args]; tests may pass
+/// [atClientGenerator] to supply the atClient it would otherwise create.
+Future<void> main(
+  List<String> args, {
+  FutureOr<AtClient> Function(SrvdParams)? atClientGenerator,
+}) async {
   AtSignLogger.root_level = 'SHOUT';
   AtSignLogger.defaultLoggingHandler = StdErrLoggingHandler();
   Srvd? srvd;
@@ -94,7 +98,7 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  void exitProgram({int exitCode = 0}) {
+  Never exitProgram({int exitCode = 0}) {
     deleteStorage();
     exit(exitCode);
   }
@@ -111,24 +115,27 @@ Future<void> main(List<String> args) async {
   try {
     srvd = await createSrvd(
       args,
-      (SrvdParams p) => createAtClientCli(
-        storagePath: storageDir.path,
-        atsign: p.atSign,
-        atKeysFilePath: p.atKeysFilePath,
-        passPhrase: p.passPhrase,
-        namespace: Srvd.namespace,
-        rootDomain: p.rootDomain,
-        atServiceFactory: ServiceFactoryWithNoOpSyncService(),
-      ),
+      atClientGenerator ??
+          (SrvdParams p) => createAtClientCli(
+                storagePath: storageDir.path,
+                atsign: p.atSign,
+                atKeysFilePath: p.atKeysFilePath,
+                passPhrase: p.passPhrase,
+                namespace: Srvd.namespace,
+                appName: 'atsc.srvd',
+                postQuantum: p.postQuantum,
+                rootDomain: p.rootDomain,
+                atServiceFactory: ServiceFactoryWithNoOpSyncService(),
+              ),
     );
   } on ArgumentError catch (_) {
-    exit(1);
+    exitProgram(exitCode: 1);
   } on AtException catch (e) {
     stderr.writeln('Error: ${e.message}');
-    exit(1);
+    exitProgram(exitCode: 1);
   } catch (e, s) {
     stderr.writeln('Error: $e\n$s');
-    exit(1);
+    exitProgram(exitCode: 1);
   }
 
   final relay = srvd;
@@ -137,10 +144,12 @@ Future<void> main(List<String> args) async {
     await relay.init();
     await relay.run();
   }, (Object error, StackTrace stackTrace) async {
-    stderr.writeln('Error: ${error.toString()}');
-    stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    if (error is! StartRefusedException) {
+      stderr.writeln('Error: ${error.toString()}');
+      stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    }
     await stderr.flush().timeout(Duration(milliseconds: 100));
-    exit(1);
+    exitProgram(exitCode: 1);
   });
 }
 

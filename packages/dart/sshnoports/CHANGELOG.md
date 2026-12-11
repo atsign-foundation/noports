@@ -2,6 +2,51 @@
 
 <!-- pyml disable md034-->
 
+## v6.1.0
+
+* feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
+  and the tunnels the endpoint's configuration on its atServer lists, every
+  5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
+  shows what each was doing at the last run
+
+## v6.0.1
+
+* fix: srvd no longer logs an error and a stack trace for a notification
+  that is not one of its requests; it logs one warning saying why it left
+  the notification alone
+
+## v6.0.0
+
+* BREAKING CHANGE: every Dart program uses post-quantum encryption and
+  authentication by default
+* BREAKING CHANGE: a v6 client cannot yet reach a C or Arduino daemon; use a
+  v5 client for those
+* BREAKING CHANGE: sshnpd no longer answers the reverse ssh requests that
+  `sshnp --legacy-daemon` sent, up to v5.0.x
+* BREAKING CHANGE: sshnpd ignores `--ssh-client`
+* feat: sshnp and npt still reach daemons that have not been upgraded;
+  `--no-allow-legacy-encryption` turns that off
+* feat: daemons, relays and the policy service answer programs that have
+  not been upgraded when started with `--allow-legacy-encryption`
+* feat: `--kems` chooses the post-quantum key types a program uses
+* feat: `at_activate`, `noports activate` and `noports issue-keys` create
+  post-quantum keys
+* feat: `at_activate conveyor` shares an Atsign's post-quantum keys with its
+  other keyfiles
+* feat: the device listing shows a device whose details it cannot read,
+  where it used to leave it out
+* BREAKING CHANGE: srvd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them or
+  when they do not include `sshrvd:rw`
+* BREAKING CHANGE: sshnpd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them
+* BREAKING CHANGE: npt and sshnp run with an enrollment learn that
+  enrollment's grants when they choose a relay, and stop when they cannot
+* feat: sshnpd's start log line names the session locks it takes
+* fix: sshnpd warns in each session when its atServer refuses it a session
+  lock that its enrollment's grants cover
+* fix: sshnpd given an option it does not know names that option in its error
+
 ## v5.20.0
 
 * feat: on Linux and macOS each NoPorts program except srv now runs through a
@@ -14,6 +59,22 @@
 * BREAKING CHANGE: on Windows a NoPorts program's .exe must stay in the folder
   with atsc.exe and srv.exe, and a firewall or application-control rule that
   names an old `.exe` must name `atsc.exe`
+* fix: install.sh run as root installs the programs system-wide only, into
+  /usr/local/bin or a `-b` directory that only root can change, and puts
+  nothing in the sudo user's ~/.local/bin or ~/.profile
+* fix: install.sh run with sudo sets up the user's ~/.ssh/authorized_keys as
+  that user, for sshnpd only, and `-u` names another user
+* BREAKING CHANGE: install.sh run as root refuses a `-b` directory that an
+  account other than root can change
+* BREAKING CHANGE: install.sh refuses a headless or tmux job under sudo from
+  another user, and universal.sh refuses a headless or tmux device install
+  as root: run them as the user who will run the daemon
+* fix: re-installing a headless job stops the running one, and a job script
+  runs the programs from the directory they were installed into
+* fix: install.sh checks each command and option before it installs
+  anything, and refuses an option with no value or with no command after it
+* fix: universal.sh unpacks into a new directory made with mktemp, and exits
+  on an unsupported platform or option value
 
 ## v5.19.0
 

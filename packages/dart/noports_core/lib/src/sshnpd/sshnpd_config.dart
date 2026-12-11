@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:config/config.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:yaml/yaml.dart';
 
@@ -239,7 +240,9 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       configKey: '/ssh/ssh-client',
       mandatory: false,
       defaultsTo: DefaultSshnpdArgs.sshClient,
-      helpText: 'What to use for outbound ssh connections.',
+      helpText:
+          'Accepted so that existing command lines still start; sshnpd'
+          ' only logs it.',
       group: sshGroup,
     ),
   ),
@@ -351,6 +354,27 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
           ' whose enrollment holds no signing key, don\'t sign them.',
       hide: false,
       defaultsTo: false,
+      group: runtimeGroup,
+    ),
+  ),
+
+  allowLegacyEncryption(
+    FlagOption(
+      argName: PostQuantumOptions.allowLegacyEncryptionOption,
+      configKey: '/runtime/allow-legacy-encryption',
+      helpText: PostQuantumOptions.allowLegacyEncryptionHelp,
+      defaultsTo: false,
+      group: runtimeGroup,
+    ),
+  ),
+
+  kems(
+    StringOption(
+      argName: PostQuantumOptions.kemsOption,
+      configKey: '/runtime/kems',
+      mandatory: false,
+      defaultsTo: PostQuantumOptions.defaultKemsValue,
+      helpText: PostQuantumOptions.kemsHelp,
       group: runtimeGroup,
     ),
   ),

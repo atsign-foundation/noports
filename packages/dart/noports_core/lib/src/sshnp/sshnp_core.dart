@@ -8,6 +8,11 @@ import 'package:noports_core/src/common/mixins/async_completion.dart';
 import 'package:noports_core/src/common/mixins/async_initialization.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show daemonSendRouting, deviceSendMetadata, whyNotSent;
+import 'package:noports_core/src/common/enrollment_signature.dart'
+    show signAndWrapRequest;
+import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
 import 'package:noports_core/src/sshnp/util/sshnp_ssh_key_handler/sshnp_ssh_key_handler.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/sshnpd_channel.dart';
@@ -67,6 +72,65 @@ abstract class SshnpCore
   @protected
   SshnpdChannel get sshnpdChannel;
 
+  /// Signs this session's ssh_request, naming the relay and the port it
+  /// assigned the daemon, and sends it to the daemon.
+  @visibleForTesting
+  @protected
+  Future<void> sendSshRequestToSshnpd() async {
+    final sessionRequest = SshnpSessionRequest(
+      direct: true,
+      sessionId: sessionId,
+      host: srvdChannel.rvdHost,
+      port: srvdChannel.daemonPort,
+      authenticateToRvd: params.authenticateDeviceToRvd,
+      relayAuthMode: srvdChannel.daemonRelayAuthMode(
+        daemonSupportsEscr: sshnpdChannel.daemonSupportsRelayAuthEscr,
+      ),
+      relayAuthAesKey: srvdChannel.relayAuthAesKey,
+      clientNonce: srvdChannel.clientNonce,
+      rvdNonce: srvdChannel.rvdNonce,
+      encryptRvdTraffic: params.encryptRvdTraffic,
+      clientEphemeralPK: params.sessionKP.atPublicKey.publicKey,
+      clientEphemeralPKType: params.sessionKPType.name,
+      twinKeys: sshnpdChannel.twinKeys,
+      relayAtsign: srvdChannel.supportsEventLogging
+          ? params.srvdAtSign.toAtsign()
+          : null,
+    );
+    final notifyPayload = await signAndWrapRequest(
+      atClient,
+      this,
+      sessionRequest.toJson(),
+    );
+    logger.info(
+      'Sending ssh_request for session $sessionId to ${params.sshnpdAtSign}',
+    );
+
+    final routing = daemonSendRouting(atClient, device: params.device);
+    final NotificationResult sent = await notify(
+      AtKey()
+        ..key = 'ssh_request'
+        ..namespace = namespace
+        ..sharedBy = params.clientAtSign
+        ..sharedWith = params.sshnpdAtSign
+        ..metadata = deviceSendMetadata(ttl: 10000),
+      notifyPayload,
+      checkForFinalDeliveryStatus: false,
+      waitForFinalDeliveryStatus: false,
+      ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
+    );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+      device: params.device,
+    );
+    if (why != null) throw SshnpError(why);
+  }
+
   final StreamController<String> _progressStreamController =
       StreamController<String>.broadcast();
 
@@ -94,12 +158,6 @@ abstract class SshnpCore
       namespace = '${params.device}.${DefaultArgs.namespace}',
       localPort = params.localPort {
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 
   @override
@@ -164,6 +222,8 @@ abstract class SshnpCore
     if (known == null) {
       sendProgress('Waiting for daemon feature check response');
       await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
     }
     srvdChannel.daemonRelayAuthSupport =
         known ?? sshnpdChannel.liveRelayAuthSupport;

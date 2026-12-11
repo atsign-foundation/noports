@@ -22,9 +22,24 @@ For each daemon version (`d:current` and `c:current` by default):
 2. **An unsigned request is refused under `--require-enrollment-signature`.**
    A released client that doesn't sign its requests
    (`--unsigned-client-version`, default `d:v5.17.0`) is refused, and npt
-   prints the daemon's reason. The current client, which signs, is accepted.
+   prints the daemon's reason. A client that signs is accepted: the current
+   client for a Dart daemon, and the release named by `--released-version`
+   (default `d:v5.20.0`) for a C daemon, which verifies RSA-2048 enrollment
+   signatures only, so cannot check the current client's ML-DSA-65 ones. For
+   the same reason the current client is not used to test revocation with a
+   C daemon: a C daemon run without the option opens the current client's
+   session but does not end it on revocation.
    Each run's npt output goes to its own files, the unsigned run's tagged
    `_unsigned`.
+
+For `c:current` only:
+
+- **The daemon that requires enrollment signatures refuses one it cannot
+  verify.** The current npt, started with default options, is refused by the
+  daemon of test 2, with no session, and both npt and the daemon say
+  `Could not check the enrollment signature: this daemon verifies rsa2048
+  enrollment signatures only`. Released C daemons refuse it for another
+  reason and are not run.
 
 And once:
 
@@ -42,6 +57,32 @@ beside a listener on every IPv4 address, which macOS allows and Linux
 refuses (a platform that refuses it skips that case and says why), and
 beside one on `::1` alone, which both allow. It cannot tell connecting to
 `localhost` from connecting to 127.0.0.1, since Dart tries 127.0.0.1 first.
+
+And, between NoPorts v6 and the release named by `--released-version`, before
+any enrollment is revoked:
+
+- **11.** A v6 npt started with `--no-allow-legacy-encryption` opens a
+  session to a v6 daemon started without `--allow-legacy-encryption`.
+- **33.** A v6 npt started by default opens a session to a released daemon
+  started with `--require-enrollment-signature`, and says the daemon
+  `has not been upgraded to NoPorts v6`.
+- **12b.** A v6 npt opens a session by default on a keyfile enrolled at the
+  legacy posture, which that first run replaces, then again on the replaced
+  keyfile, to a released daemon started with `--require-enrollment-signature`,
+  saying the daemon `has not been upgraded to NoPorts v6`.
+- **34.** A released npt opens a session to a v6 daemon with the flag.
+- **35.** A v6 npt started with `--no-allow-legacy-encryption` stops within
+  15 seconds on a released daemon, and says that the device
+  `has no post-quantum key` and that
+  `leaving out --no-allow-legacy-encryption allows the session`.
+
+Every v6 program gets `--allow-legacy-encryption` except where a test says
+otherwise; sshnp and npt allow legacy encryption without it. Releases and the
+C daemon read enrollments made at the legacy posture, and v6 programs their
+own. Before it enrols anything, the pack runs `at_activate conveyor` on a
+copy of the client Atsign's keyfile until the run ends, so the Atsign's
+post-quantum keys belong to an enrollment the run never revokes, and each
+enrollment is sent their private halves when it asks.
 
 ## Running locally
 

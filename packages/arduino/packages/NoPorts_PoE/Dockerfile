@@ -17,7 +17,7 @@
 # Stage 1: build firmware
 # ---------------------------------------------------------------------------
 # Using Python 3.14 as espressif32@55.3.312 specifies Python 3.10 - 3.14
-FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS builder
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
@@ -95,7 +95,7 @@ RUN BOOT=$(find /root/.platformio/packages -name "boot_app0.bin" | head -1) && \
 # ---------------------------------------------------------------------------
 # Stage 2: minimal nginx web server
 # ---------------------------------------------------------------------------
-FROM nginx:stable-alpine@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
 RUN rm /etc/nginx/conf.d/default.conf
 COPY packages/NoPorts_PoE/web/nginx.conf /etc/nginx/conf.d/noports.conf

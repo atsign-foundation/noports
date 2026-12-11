@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define LOGGER_TAG "sshnpd - params"
 #define default_permitopen "localhost:22,localhost:3389"
@@ -59,6 +60,24 @@ static int append_sshpublickey_permissions(struct argparse *self, const struct a
     part = comma != NULL ? comma + 1 : NULL;
   }
   return 0;
+}
+
+const char *const sshnpd_reserved_device_names[] = {
+    "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
+};
+const size_t sshnpd_reserved_device_names_len =
+    sizeof(sshnpd_reserved_device_names) / sizeof(sshnpd_reserved_device_names[0]);
+
+bool sshnpd_device_uses_shared_names(const char *device) {
+  if (strchr(device, '.') != NULL || strncmp(device, "__", 2) == 0) {
+    return true;
+  }
+  for (size_t i = 0; i < sshnpd_reserved_device_names_len; i++) {
+    if (strcasecmp(device, sshnpd_reserved_device_names[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
@@ -135,12 +154,13 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       OPT_INTEGER(0, "client-key-check-secs", &params->client_key_check_secs,
                   "How often (seconds) to check that the enrollment each client signed its session request with is "
                   "still valid. A session is ended once that enrollment is revoked, superseded, deleted or expires. "
-                  "Only signed requests are checked (see --require-enrollment-signature), and only while this daemon "
-                  "runs. 0 turns the check off. (defaults to 10)"),
+                  "Only requests with an rsa2048 signature are checked (see --require-enrollment-signature), and only "
+                  "while this daemon runs. 0 turns the check off. (defaults to 10)"),
       OPT_BOOLEAN(0, "require-enrollment-signature", &params->require_enrollment_signature,
                   "Refuse session requests that aren't signed with the client's enrollment key, or whose signature "
-                  "can't be checked because the client's atServer can't be reached. Older clients, and clients whose "
-                  "enrollment holds no signing key, don't sign them."),
+                  "can't be checked: the client's atServer can't be reached, or the signature isn't rsa2048, the only "
+                  "kind this daemon verifies. NoPorts v6 clients sign with ML-DSA-65, so this refuses them. Older "
+                  "clients, and clients whose enrollment holds no signing key, don't sign them."),
 
       // Doesn't do anything more, added in case old config would cause a parsing issue
       OPT_BOOLEAN('u', "un-hide", NULL, NULL),

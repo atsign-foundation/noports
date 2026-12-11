@@ -107,6 +107,8 @@ jobs:
     name: npe2e (core_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_core_tests
 
     steps:
       - name: Checkout
@@ -142,7 +144,6 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_core_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Start srvd relay
@@ -194,19 +195,52 @@ jobs:
 
   npe2e_policy_tests:
     if: ${{ github.event.pull_request.head.repo.fork == false }}
-    name: npe2e (policy_tests, ${{ matrix.daemon }} daemon)
+    name: npe2e (policy_tests, ${{ matrix.released_client && 'released client, ' || '' }}${{ matrix.daemon_versions }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_policy_tests
     strategy:
       fail-fast: false
       matrix:
         include:
-          - daemon: dart
-            daemon_versions: "d:current"
-          - daemon: c
-            daemon_versions: "c:current"
+          - daemon_versions: "d:v5.18.2"
+            shard: d-v5.18.2
+          - daemon_versions: "d:v5.20.0"
+            shard: d-v5.20.0
+          - daemon_versions: "d:current"
+            shard: d-current
+          - daemon_versions: "c:c1.2.1"
+            shard: released-client-c-c1.2.1
+            released_client: true
+          - daemon_versions: "c:current"
+            shard: c-current
+          - daemon_versions: "d:current"
+            shard: released-client-d-current
+            released_client: true
+          - daemon_versions: "c:current"
+            shard: released-client-c-current
+            released_client: true
 
     steps:
+      - name: Resolve the highest released v client
+        id: released
+        if: ${{ matrix.released_client }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: atsign-foundation/noports
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | last | .tag_name // ""')
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no full v release among the newest 100 releases of $REPO"
+            exit 1
+          fi
+          echo "client_versions=d:$tag" >> "$GITHUB_OUTPUT"
+          echo "Released client: $tag" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -215,10 +249,6 @@ jobs:
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-
-      - name: Install expect
-        run: |
-          sudo apt-get install -y expect
 
       - name: Add VE host entry
         run: |
@@ -240,7 +270,6 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_policy_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Start srvd relay
@@ -248,6 +277,8 @@ jobs:
           tests/tools/ve/start_srvd.sh "@relay1" "vip.ve.atsign.zone"
 
       - name: Run npe2e policy_tests
+        env:
+          CLIENT_VERSIONS: ${{ steps.released.outputs.client_versions || 'd:current' }}
         run: |
           dart run tests/npe2e/bin/policy_tests.dart \
             --client-atsign "@denise" \
@@ -260,6 +291,7 @@ jobs:
             --test-run-id "$TEST_RUN_ID" \
             --test-timeout-seconds 480 \
             --daemon-versions "${{ matrix.daemon_versions }}" \
+            --client-versions "$CLIENT_VERSIONS" \
             --batch-size 2
 
       - name: Stop srvd relay
@@ -289,7 +321,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npe2e_policy_tests_${{ matrix.daemon }}_daemon_artifacts
+          name: npe2e_policy_tests_${{ matrix.shard }}_artifacts
           path: npe2e_policy_tests_artifacts.zip
           if-no-files-found: warn
 
@@ -298,6 +330,8 @@ jobs:
     name: npe2e (revocation_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_revocation_tests
 
     steps:
       - name: Checkout
@@ -329,7 +363,6 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_revocation_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Run npe2e revocation_tests
@@ -371,6 +404,8 @@ jobs:
     name: npe2e (relay_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_relay_tests
 
     steps:
       - name: Checkout
@@ -382,9 +417,18 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
 
-      - name: Install expect
+      - name: dart pub get (tests/npe2e)
+        working-directory: tests/npe2e
         run: |
-          sudo apt-get install -y expect
+          dart pub get
+
+      - name: Resolve the builds under test
+        id: resolve
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          dart run tests/npe2e/bin/resolve_builds.dart
 
       - name: Add VE host entry
         run: |
@@ -394,11 +438,6 @@ jobs:
         run: |
           tests/tools/ve/setup_ve.sh
 
-      - name: dart pub get (tests/npe2e)
-        working-directory: tests/npe2e
-        run: |
-          dart pub get
-
       - name: dart pub get (packages/dart/sshnoports)
         working-directory: packages/dart/sshnoports
         run: |
@@ -406,7 +445,6 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_relay_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Start srvd relay
@@ -418,13 +456,18 @@ jobs:
           dart run tests/npe2e/bin/relay_tests.dart \
             --client-atsign "@chris" \
             --daemon-atsign "@gareth" \
-            --prod-relay "@relay1" \
+            --bootstrap-relay "@relay1" \
             --self-relay-atsigns "@gary,@relay2,@policy2,@cloudvm1,@colin,@barbara" \
+            --production-relay-atsigns "@curtly,@denise" \
+            --production-relay-digest "${{ steps.resolve.outputs.production_relay_digest }}" \
+            --released-version "${{ steps.resolve.outputs.released_version }}" \
+            --pq-client-atsign "@don" \
+            --pq-daemon-atsign "@jeremy" \
             --root-domain "vip.ve.atsign.zone" \
             --base-directory "$LOGS_DIR" \
             --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
             --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --self-relay-versions "d:v5.10.0,d:v5.14.13,d:current" \
+            --self-relay-versions "d:v5.10.0,d:v5.20.0,d:current" \
             --test-run-id "$TEST_RUN_ID" \
             --batch-size 3
 

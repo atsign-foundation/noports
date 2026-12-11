@@ -12,9 +12,13 @@ import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/process_utils.dart';
+import 'package:npe2e/relay_tests/isolation.dart'
+    show isProductionAtDirectory, productionAtDirectory;
 import 'package:npe2e/revocation_tests/revocation_tests_params.dart';
+import 'package:npe2e/revocation_tests/stops_at_once.dart';
 import 'package:npe2e/revocation_tests/tunnel_check.dart';
 import 'package:npe2e/transcript.dart';
 import 'package:npe2e/utils.dart';
@@ -26,13 +30,29 @@ const String revocationTestsApkamApp = 'npe2e_revocation';
 /// signing key behind it has been withdrawn
 const String _withdrawnLogPhrase = 'has been withdrawn to r.__e';
 
+/// The title of the scenario in
+/// `features/sshnpd/unverifiable_enrollment_signature.feature` that the pack
+/// proves with a C daemon that cannot check a v6 client's signature, word for
+/// word.
+const String uncheckableSignatureRefusedTitle =
+    'The daemon that requires enrollment signatures refuses one it cannot '
+    'verify';
+
+/// What such a daemon says, to the client and in its log, when it refuses a
+/// request whose signature it cannot verify.
+const String uncheckableSignaturePhrase =
+    'Could not check the enrollment signature: this daemon verifies rsa2048 '
+    'enrollment signatures only';
+
 /// How often the daemons and srvd under test check signing keys, in seconds
 const int _keyCheckSecs = 3;
+
 
 /// Runs the revocation tests: for each daemon version, a session ends once
 /// its client's enrollment is revoked while a session of another enrollment
 /// carries on, and an unsigned request is refused under
-/// --require-enrollment-signature; and srvd ends an ESCR session once its
+/// --require-enrollment-signature, as is a v6 client's by a C daemon that
+/// cannot check its signature; and srvd ends an ESCR session once its
 /// client's enrollment is revoked. Revokes the run's enrollments and stops
 /// what it started, however it ends. Returns whether every test passed.
 Future<bool> revocationTests(RevocationTestsParams params) async {
@@ -50,8 +70,10 @@ Future<bool> revocationTests(RevocationTestsParams params) async {
 class _Started {
   final List<DockerInstance> containers = [];
   Process? srvd;
+  Conveyor? conveyor;
 
   Future<void> stopAll() async {
+    await conveyor?.stop();
     srvd?.kill();
     await srvd?.exitCode.timeout(const Duration(seconds: 10), onTimeout: () {
       srvd?.kill(ProcessSignal.sigkill);
@@ -90,8 +112,10 @@ class _Context {
     required this.testRunId,
     required this.transcript,
     required this.logsDirectory,
+    required this.apkamKeysDirectory,
     required this.npt,
     required this.unsignedNpt,
+    required this.releasedNpt,
     required this.atActivate,
     required this.srvdLog,
   });
@@ -100,8 +124,10 @@ class _Context {
   final String testRunId;
   final Transcript transcript;
   final Directory logsDirectory;
+  final Directory apkamKeysDirectory;
   final ClientBinary npt;
   final ClientBinary unsignedNpt;
+  final ClientBinary releasedNpt;
   final ClientBinary atActivate;
   final File srvdLog;
 }
@@ -111,6 +137,11 @@ Future<bool> _revocationTests(
   ApkamRevocations revocations,
   _Started started,
 ) async {
+  if (isProductionAtDirectory(params.rootDomain)) {
+    throw ArgumentError(
+      'root-domain must not be the production atDirectory $productionAtDirectory',
+    );
+  }
   final String testRunId =
       params.testRunId ?? await getShortenedGitCommitHash();
   final Directory baseDirectory = Directory(
@@ -156,6 +187,12 @@ Future<bool> _revocationTests(
   );
   final NoPortsVersion unsignedVersion =
       NoPortsVersion.fromLanguageVersionString(params.unsignedClientVersion);
+  final NoPortsVersion releasedVersion =
+      NoPortsVersion.fromLanguageVersionString(params.releasedVersion);
+  NoPortsVersion signedClientFor(NoPortsVersion daemon) =>
+      daemonVerifiesEnrollmentSignature(current, daemon)
+      ? current
+      : releasedVersion;
 
   transcript.section('Setting up');
   final Future<List<ClientBinary>> binariesFuture = fetchClientBinariesParallel(
@@ -167,11 +204,15 @@ Future<bool> _revocationTests(
       (current, ClientBinaryType.srvd),
       (unsignedVersion, ClientBinaryType.npt),
       (unsignedVersion, ClientBinaryType.srv),
+      (releasedVersion, ClientBinaryType.npt),
+      (releasedVersion, ClientBinaryType.srv),
     ],
     binariesDirectory: binariesDirectory,
   );
   final Future<List<DockerImage>> imagesFuture =
-      ensureDockerDaemonsBuiltParallel(daemonVersions: daemonVersions);
+      ensureDockerDaemonsBuiltParallel(
+        daemonVersions: {...daemonVersions, current, releasedVersion}.toList(),
+      );
   final List<ClientBinary> binaries = await binariesFuture;
   ClientBinary binary(NoPortsVersion v, ClientBinaryType t) => binaries
       .firstWhere((b) => b.binaryType == t && b.noPortsVersion == v);
@@ -179,13 +220,18 @@ Future<bool> _revocationTests(
 
   // NOTE: one enrollment at a time, since several are of one atSign and each
   // is approved with that atSign's keys
-  Future<File> enroll(String which, String atsign) async {
+  Future<File> enroll(
+    String which,
+    String atsign, {
+    required NoPortsVersion reader,
+  }) async {
     revocations.add(
       atActivateClientBinary: atActivate,
       atsigns: [(which: which, atsign: atsign)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: revocationTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
     transcript.info('Enrolling $which for $atsign');
     return setUpApkamKeyForAtsign(
@@ -196,38 +242,69 @@ Future<bool> _revocationTests(
       apkamKeysDirectory: apkamKeysDirectory,
       testRunId: testRunId,
       apkamApp: revocationTestsApkamApp,
+      posture: runsNoPortsV6(reader) ? null : legacyPosture,
     );
   }
 
-  final File daemonKeys = await enroll('daemon', params.daemonAtsign);
+  started.conveyor = await startConveyor(
+    atActivateClientBinary: atActivate,
+    atsign: params.clientAtsign,
+    rootDomain: params.rootDomain,
+    apkamKeysDirectory: apkamKeysDirectory,
+  );
+  final File daemonKeys = await enroll(
+    'daemon',
+    params.daemonAtsign,
+    reader: current,
+  );
+  final File legacyDaemonKeys = await enroll(
+    'daemon_legacy',
+    params.daemonAtsign,
+    reader: releasedVersion,
+  );
   final Map<String, _Enrollment> enrollments = {};
-  Future<_Enrollment> clientEnrollment(String which) async =>
-      enrollments[which] = _Enrollment(
-        which,
-        await enroll(which, params.clientAtsign),
-      );
+  Future<_Enrollment> clientEnrollment(
+    String which,
+    NoPortsVersion reader,
+  ) async => enrollments[which] = _Enrollment(
+    which,
+    await enroll(which, params.clientAtsign, reader: reader),
+  );
   for (final NoPortsVersion v in daemonVersions) {
     final String l = _short(v);
-    await clientEnrollment('rv_$l');
-    await clientEnrollment('kp_$l');
-    await clientEnrollment('sg_$l');
+    await clientEnrollment('rv_$l', signedClientFor(v));
+    await clientEnrollment('kp_$l', signedClientFor(v));
+    await clientEnrollment('sg_$l', signedClientFor(v));
+    await clientEnrollment('us_$l', unsignedVersion);
   }
-  await clientEnrollment('rv_relay');
-  await clientEnrollment('kp_relay');
+  await clientEnrollment('rv_relay', current);
+  await clientEnrollment('kp_relay', current);
+  await clientEnrollment('v6', current);
+  await clientEnrollment('v5', releasedVersion);
+  await clientEnrollment('rf', releasedVersion);
 
   final List<DockerImage> images = await imagesFuture;
   final List<String> addHostArgs = hostGatewayAddHostArgs();
   Future<_Daemon> startDaemon(
     NoPortsVersion version,
     String suffix,
-    String flags,
-  ) async {
+    String flags, {
+    bool allowLegacyEncryption = true,
+  }) async {
     final DockerImage image = images.firstWhere(
       (i) => i.language == version.language && i.tag == version.version,
     );
     final String deviceName = '${testRunId}_${suffix}_${_short(version)}';
+    final File keys = keyfileFor(
+      version,
+      v6: daemonKeys,
+      legacy: legacyDaemonKeys,
+    );
     final String keysInContainer =
-        '/atsign/.atsign/keys/${path.basename(daemonKeys.path)}';
+        '$containerKeysDirectory/${path.basename(keys.path)}';
+    final List<String> legacyEncryption = allowLegacyEncryption
+        ? legacyEncryptionArgs(version)
+        : const [];
     final DockerInstance container = await runDockerInstance(
       dockerImage: image,
       testRunId: testRunId,
@@ -239,14 +316,9 @@ Future<bool> _revocationTests(
         'sudo service ssh start && /usr/local/bin/sshnpd'
             ' -a ${params.daemonAtsign} -m ${params.clientAtsign}'
             ' -k $keysInContainer --root-domain ${params.rootDomain}'
-            ' -d $deviceName -v $flags',
+            ' -d $deviceName -v $flags ${legacyEncryption.join(' ')}',
       ],
-      volumeMappings: [
-        VolumeMapping(
-          local: daemonKeys.absolute.path,
-          container: keysInContainer,
-        ),
-      ],
+      volumeMappings: [keyfileVolume(keys)],
       additionalDockerArgs: addHostArgs,
     );
     started.containers.add(container);
@@ -268,8 +340,20 @@ Future<bool> _revocationTests(
     );
   }
   daemons['rc'] = await startDaemon(current, 'rc', '--client-key-check-secs 0');
+  daemons['v5'] = await startDaemon(
+    releasedVersion,
+    'v5',
+    '--require-enrollment-signature',
+  );
+  daemons['v6'] = await startDaemon(current, 'v6', '');
+  daemons['nf'] = await startDaemon(
+    current,
+    'nf',
+    '',
+    allowLegacyEncryption: false,
+  );
   for (final _Daemon d in daemons.values) {
-    if (!await _waitForLog(() => d.log, 'monitor started', 60)) {
+    if (!await _waitForLog(() => d.log, daemonReadyLine(d.version), 60)) {
       transcript.error('Daemon ${d.deviceName} did not start:\n${d.log}');
       return false;
     }
@@ -278,12 +362,23 @@ Future<bool> _revocationTests(
   final File srvdLog = File(path.join(logsDirectory.path, 'srvd.log'));
   final IOSink srvdSink = srvdLog.openWrite();
   final ClientBinary srvdBinary = binary(current, ClientBinaryType.srvd);
+  // NOTE: srvd rewrites the keyfile it reads, so it reads a copy of the relay
+  // atSign's own
+  final File srvdKeys = File(
+    path.join(
+      getHomeDirectory()!,
+      '.atsign',
+      'keys',
+      '${params.relayAtsign}_key.atKeys',
+    ),
+  ).copySync(
+    path.join(apkamKeysDirectory.path, '${params.relayAtsign}.srvd.atKeys'),
+  );
   final List<String> srvdArgs = [
     '-a',
     params.relayAtsign,
     '-k',
-    path.join(getHomeDirectory()!, '.atsign', 'keys',
-        '${params.relayAtsign}_key.atKeys'),
+    srvdKeys.path,
     '--root-domain',
     params.rootDomain,
     '--ip',
@@ -291,6 +386,7 @@ Future<bool> _revocationTests(
     '--signing-key-check-secs',
     '$_keyCheckSecs',
     '-v',
+    ...legacyEncryptionArgs(current),
   ];
   transcript.command(srvdBinary.file.path, srvdArgs);
   final Process srvd = await Process.start(srvdBinary.file.path, srvdArgs);
@@ -311,21 +407,101 @@ Future<bool> _revocationTests(
     testRunId: testRunId,
     transcript: transcript,
     logsDirectory: logsDirectory,
+    apkamKeysDirectory: apkamKeysDirectory,
     npt: binary(current, ClientBinaryType.npt),
     unsignedNpt: binary(unsignedVersion, ClientBinaryType.npt),
+    releasedNpt: binary(releasedVersion, ClientBinaryType.npt),
     atActivate: atActivate,
     srvdLog: srvdLog,
   );
+  ClientBinary nptFor(NoPortsVersion v) =>
+      runsNoPortsV6(v) ? context.npt : context.releasedNpt;
 
   final List<(String, bool)> results = [];
+  results.add((
+    '11. A v6 client seals its session traffic to a v6 daemon\'s device key'
+        ' (npt, wide daemon), the client strict and the daemon without the'
+        ' flag',
+    await _sessionCarriesData(
+      context,
+      tag: 's11',
+      npt: context.npt,
+      nptArgs: const [strictClientOption],
+      deviceName: daemons['nf']!.deviceName,
+      keys: enrollments['v6']!.keysFile,
+    ),
+  ));
+
+  results.add((
+    '33. A v6 npt opens a session by default to a'
+        ' ${releasedVersion.version} daemon that requires enrollment'
+        ' signatures',
+    await _sessionCarriesData(
+      context,
+      tag: 's33',
+      npt: context.npt,
+      nptArgs: const [],
+      deviceName: daemons['v5']!.deviceName,
+      keys: enrollments['v6']!.keysFile,
+      says: wentLegacyWords,
+    ),
+  ));
+  results.add((
+    '12b. A v6 client whose keyfile a v6 program has already replaced still'
+        ' reaches a v5 daemon: npt, ${releasedVersion.version} daemon started'
+        ' with --require-enrollment-signature',
+    await _sessionCarriesData(
+          context,
+          tag: 's12b_replace',
+          npt: context.npt,
+          nptArgs: const [],
+          deviceName: daemons['v5']!.deviceName,
+          keys: enrollments['rf']!.keysFile,
+        ) &&
+        await _sessionCarriesData(
+          context,
+          tag: 's12b',
+          npt: context.npt,
+          nptArgs: const [],
+          deviceName: daemons['v5']!.deviceName,
+          keys: enrollments['rf']!.keysFile,
+          says: wentLegacyWords,
+        ),
+  ));
+  results.add((
+    '34. A ${releasedVersion.version} npt opens a session to a v6 daemon'
+        ' with the flag',
+    await _sessionCarriesData(
+      context,
+      tag: 's34',
+      npt: context.releasedNpt,
+      nptArgs: const [],
+      deviceName: daemons['v6']!.deviceName,
+      keys: enrollments['v5']!.keysFile,
+    ),
+  ));
+  results.add((
+    '35. A strict v6 npt tells the user how to reach a'
+        ' ${releasedVersion.version} daemon',
+    await _stopsAtOnceSayingHow(
+      context,
+      tag: 's35',
+      deviceName: daemons['v5']!.deviceName,
+      keys: enrollments['v6']!.keysFile,
+    ),
+  ));
   for (final NoPortsVersion v in daemonVersions) {
     final String l = _short(v);
     final _Daemon daemon = daemons['dc_$l']!;
+    final NoPortsVersion client = signedClientFor(v);
     results.add((
-      'daemon ${v.language.name}:${v.version} ends a revoked client\'s session',
+      'daemon ${v.language.name}:${v.version} ends a revoked client\'s session'
+          ' (client ${client.language.name}:${client.version})',
       await _sessionEndsOnRevocation(
         context,
         tag: 'dc_$l',
+        npt: nptFor(client),
+        nptArgs: legacyEncryptionArgs(client),
         deviceName: daemon.deviceName,
         revoked: enrollments['rv_$l']!,
         kept: enrollments['kp_$l']!,
@@ -336,12 +512,33 @@ Future<bool> _revocationTests(
     ));
     results.add((
       'daemon ${v.language.name}:${v.version} refuses an unsigned request'
-          ' under --require-enrollment-signature',
+          ' under --require-enrollment-signature'
+          ' (signed client ${client.language.name}:${client.version})',
       await _unsignedRefused(
         context,
         tag: 'rq_$l',
+        signedNpt: nptFor(client),
+        signedNptArgs: legacyEncryptionArgs(client),
         deviceName: daemons['rq_$l']!.deviceName,
         signed: enrollments['sg_$l']!,
+        unsigned: enrollments['us_$l']!,
+      ),
+    ));
+  }
+  for (final NoPortsVersion v in daemonVersions) {
+    if (daemonVerifiesEnrollmentSignature(current, v) ||
+        !clientReachesDaemon(current, v)) {
+      continue;
+    }
+    final _Daemon daemon = daemons['rq_${_short(v)}']!;
+    results.add((
+      '$uncheckableSignatureRefusedTitle: v6 npt, daemon'
+          ' ${v.language.name}:${v.version}',
+      await _uncheckableSignatureRefused(
+        context,
+        tag: 'uc_${_short(v)}',
+        daemon: daemon,
+        keys: enrollments['v6']!.keysFile,
       ),
     ));
   }
@@ -350,6 +547,8 @@ Future<bool> _revocationTests(
     await _sessionEndsOnRevocation(
       context,
       tag: 'rc',
+      npt: context.npt,
+      nptArgs: legacyEncryptionArgs(current),
       deviceName: daemons['rc']!.deviceName,
       revoked: enrollments['rv_relay']!,
       kept: enrollments['kp_relay']!,
@@ -358,7 +557,6 @@ Future<bool> _revocationTests(
       endedBy: 'srvd',
     ),
   ));
-
   transcript.section('Results');
   for (final (String name, bool passed) in results) {
     passed ? transcript.ok('PASS $name') : transcript.error('FAIL $name');
@@ -394,6 +592,7 @@ List<String> nptTunnelArgs(
   String deviceName,
   File keys, {
   String? relayAuthMode,
+  List<String> extraArgs = const [],
 }) {
   return [
     '-f',
@@ -415,26 +614,30 @@ List<String> nptTunnelArgs(
     '-x',
     ...nptLocalHostArgs,
     if (relayAuthMode != null) ...['--relay-auth-mode', relayAuthMode],
+    ...extraArgs,
   ];
 }
 
 /// Opens a tunnel to [deviceName]'s sshd with the client keys in [keys],
-/// returning the local port it listens on, or null when npt fails, and what
-/// npt printed
-Future<({int? port, String output})> _openTunnel(
+/// returning the local port it listens on, or null when npt fails, what npt
+/// printed, and how long it ran
+Future<({int? port, String output, Duration elapsed})> _openTunnel(
   _Context context,
   String tag,
   ClientBinary npt,
   String deviceName,
   File keys, {
   String? relayAuthMode,
+  List<String> extraArgs = const [],
 }) async {
   final List<String> args = nptTunnelArgs(
     context.params,
     deviceName,
     keys,
     relayAuthMode: relayAuthMode,
+    extraArgs: extraArgs,
   );
+  final Stopwatch ran = Stopwatch()..start();
   context.transcript.withTag(tag).command(npt.file.path, args);
   final ProcessOutputCapture capture = await startCommandWithCapture(
     npt.file.path,
@@ -452,14 +655,18 @@ Future<({int? port, String output})> _openTunnel(
       return -1;
     },
   );
+  ran.stop();
   final String output = '${capture.stdout}\n${capture.stderr}';
   if (exitCode != 0) {
-    context.transcript.withTag(tag).warn('npt exited $exitCode:\n$output');
-    return (port: null, output: output);
+    context.transcript.withTag(tag).warn(
+      'npt exited $exitCode after ${ran.elapsed.inMilliseconds} ms:\n$output',
+    );
+    return (port: null, output: output, elapsed: ran.elapsed);
   }
   return (
     port: int.tryParse(capture.stdout.trim().split('\n').last.trim()),
     output: output,
+    elapsed: ran.elapsed,
   );
 }
 
@@ -508,6 +715,8 @@ class _HeldConnection {
 Future<bool> _sessionEndsOnRevocation(
   _Context context, {
   required String tag,
+  required ClientBinary npt,
+  required List<String> nptArgs,
   required String deviceName,
   required _Enrollment revoked,
   required _Enrollment kept,
@@ -518,12 +727,12 @@ Future<bool> _sessionEndsOnRevocation(
   final Transcript t = context.transcript.withTag(tag);
   t.section('$endedBy ends the session of a revoked enrollment ($deviceName)');
   final int? revokedPort = (await _openTunnel(
-          context, tag, context.npt, deviceName, revoked.keysFile,
-          relayAuthMode: relayAuthMode))
+          context, tag, npt, deviceName, revoked.keysFile,
+          relayAuthMode: relayAuthMode, extraArgs: nptArgs))
       .port;
   final int? keptPort = (await _openTunnel(
-          context, tag, context.npt, deviceName, kept.keysFile,
-          relayAuthMode: relayAuthMode))
+          context, tag, npt, deviceName, kept.keysFile,
+          relayAuthMode: relayAuthMode, extraArgs: nptArgs))
       .port;
   if (revokedPort == null || keptPort == null) {
     t.error('Could not open both tunnels');
@@ -555,6 +764,11 @@ Future<bool> _sessionEndsOnRevocation(
       revocationTestsApkamApp,
       '--drx',
       getApkamDeviceName(which: revoked.which, testRunId: context.testRunId),
+      '-k',
+      atActivateKeysFile(
+        apkamKeysDirectory: context.apkamKeysDirectory,
+        atsign: context.params.clientAtsign,
+      ).path,
     ];
     t.command(context.atActivate.file.path, revokeArgs);
     final ProcessResult revoke = await runCommand(
@@ -612,18 +826,22 @@ Future<bool> _sessionEndsOnRevocation(
 
 /// Checks that [deviceName], a daemon run with
 /// --require-enrollment-signature, refuses a request from a released client
-/// that doesn't sign it, and accepts one from the current client
+/// that doesn't sign it, with the keys in [unsigned], and accepts one from
+/// [signedNpt] with the keys in [signed]
 Future<bool> _unsignedRefused(
   _Context context, {
   required String tag,
+  required ClientBinary signedNpt,
+  required List<String> signedNptArgs,
   required String deviceName,
   required _Enrollment signed,
+  required _Enrollment unsigned,
 }) async {
   final Transcript t = context.transcript.withTag(tag);
   t.section('$deviceName requires an enrollment signature');
-  final (port: int? unsignedPort, output: String unsignedOutput) =
+  final (port: int? unsignedPort, output: String unsignedOutput, elapsed: _) =
       await _openTunnel(context, '${tag}_unsigned', context.unsignedNpt,
-          deviceName, signed.keysFile);
+          deviceName, unsigned.keysFile);
   final bool refused = unsignedPort == null &&
       unsignedOutput.contains('requires session requests signed');
   if (refused) {
@@ -633,7 +851,8 @@ Future<bool> _unsignedRefused(
         ' (local port $unsignedPort):\n$unsignedOutput');
   }
   final int? signedPort = (await _openTunnel(
-          context, tag, context.npt, deviceName, signed.keysFile))
+          context, tag, signedNpt, deviceName, signed.keysFile,
+          extraArgs: signedNptArgs))
       .port;
   final bool accepted =
       signedPort != null && await bannerReadable(signedPort);
@@ -643,4 +862,108 @@ Future<bool> _unsignedRefused(
     t.error('The signed request was not accepted');
   }
   return refused && accepted;
+}
+
+/// Checks that [daemon], a daemon run with --require-enrollment-signature
+/// that cannot check a v6 client's enrollment signature, refuses the v6 npt
+/// with the keys in [keys], opens no session, and says why to npt and in its
+/// log
+Future<bool> _uncheckableSignatureRefused(
+  _Context context, {
+  required String tag,
+  required _Daemon daemon,
+  required File keys,
+}) async {
+  final Transcript t = context.transcript.withTag(tag);
+  t.section('v6 npt on ${daemon.deviceName}');
+  final (:int? port, :String output, elapsed: _) = await _openTunnel(
+    context,
+    tag,
+    context.npt,
+    daemon.deviceName,
+    keys,
+  );
+  final bool refused =
+      port == null && output.contains(uncheckableSignaturePhrase);
+  final bool logged =
+      await _waitForLog(() => daemon.log, uncheckableSignaturePhrase, 10);
+  if (refused && logged) {
+    t.ok('The request was refused, and npt and the daemon said why');
+  } else {
+    t.error('Expected no session and "$uncheckableSignaturePhrase" from npt'
+        ' and the daemon (local port $port, in the daemon log: $logged):'
+        '\n$output');
+  }
+  return refused && logged;
+}
+
+/// Checks that [npt], given [nptArgs] and the keys in [keys], opens a tunnel
+/// to [deviceName] that reaches its sshd, saying [says] when given
+Future<bool> _sessionCarriesData(
+  _Context context, {
+  required String tag,
+  required ClientBinary npt,
+  required List<String> nptArgs,
+  required String deviceName,
+  required File keys,
+  String? says,
+}) async {
+  final Transcript t = context.transcript.withTag(tag);
+  t.section('${path.basename(npt.file.parent.path)} npt opens a session to'
+      ' $deviceName');
+  final (:int? port, :String output, elapsed: _) = await _openTunnel(
+    context,
+    tag,
+    npt,
+    deviceName,
+    keys,
+    extraArgs: nptArgs,
+  );
+  if (port == null) {
+    t.error('npt opened no tunnel');
+    return false;
+  }
+  if (says != null && !output.replaceAll(RegExp(r'\s+'), ' ').contains(says)) {
+    t.error('npt did not say "$says":\n$output');
+    return false;
+  }
+  if (!await bannerReadable(port)) {
+    t.error('The tunnel on port $port did not reach sshd');
+    return false;
+  }
+  t.ok('The tunnel on port $port reached sshd');
+  return true;
+}
+
+/// Checks that the v6 npt, started strict, stops within [stopsAtOnceWithin]
+/// on [deviceName], a daemon with no post-quantum key, saying that it has
+/// none and that leaving out [strictClientOption] allows the session
+Future<bool> _stopsAtOnceSayingHow(
+  _Context context, {
+  required String tag,
+  required String deviceName,
+  required File keys,
+}) async {
+  final Transcript t = context.transcript.withTag(tag);
+  t.section('strict v6 npt on $deviceName');
+  final (:int? port, :String output, :Duration elapsed) = await _openTunnel(
+    context,
+    tag,
+    context.npt,
+    deviceName,
+    keys,
+    extraArgs: const [strictClientOption],
+  );
+  final List<String> problems = stopsAtOnceProblems(
+    port: port,
+    output: output,
+    elapsed: elapsed,
+  );
+  if (problems.isNotEmpty) {
+    t.error('${problems.join('; ')}:\n$output');
+    return false;
+  }
+  t.ok('npt stopped after ${elapsed.inMilliseconds} ms and said how to reach'
+      ' the daemon');
+  return true;
 }

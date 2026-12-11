@@ -69,10 +69,7 @@ Future<List<(String, DockerInstance)>> startPolicyDockerDaemonsParallel({
               '-v -s -u',
         ],
         volumeMappings: [
-          VolumeMapping(
-            local: daemonApkamKeysFile.absolute.path,
-            container: daemonAtsignContainerKeyFilePath,
-          ),
+          keyfileVolume(daemonApkamKeysFile),
         ],
       ).then((dockerInstance) => (deviceName, dockerInstance)),
     );

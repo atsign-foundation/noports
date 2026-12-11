@@ -1,6 +1,8 @@
 // Given a daemon in policy mode, with policy service @policy and authorised
-// client @alice: its decision cache, sender cooldown, policy-wait cap and
-// reaction to a notification it can't decrypt
+// client @alice: its decision cache, sender cooldown, policy-wait cap, the
+// names its checks ask under, the answers it takes, and its reaction to a
+// notification it can't decrypt
+#include "device_grants_spec.h"
 #include "noports/noports_policy_limits.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -121,6 +123,82 @@ static void test_wait_cap(void) {
         "seconds after first asking");
 }
 
+#define S29 "29 A daemon whose device name enrolling refuses never names a key or a lock for its device"
+#define S33 "33 A narrow device whose daemon is a wide daemon is refused by its atServer"
+#define S43 "43 A daemon logs no warning for the policy service's answer to another daemon's check"
+
+static bool ask_namespace_is(const char *device, const char *expected) {
+  char ns[64];
+  int n = noports_policy_ask_namespace(ns, sizeof(ns), device);
+  bool ok = n == (int)strlen(expected) && strcmp(ns, expected) == 0;
+  if (!ok) {
+    printf("  %s asks under [%s], expected [%s]\n", device, ns, expected);
+  }
+  return ok;
+}
+
+static bool text_is(const char *text, const char *expected) {
+  bool ok = strcmp(text, expected) == 0;
+  if (!ok) {
+    printf("  text is [%s], expected [%s]\n", text, expected);
+  }
+  return ok;
+}
+
+static void test_refused_device_names(void) {
+  const char *refused[] = {"policy",     "__rpcs",    "logging",   "relays", "session_mutexes", "profiles",
+                           "cached_pks", "policy_v2", "heartbeat", "Relays", "POLICY",          "HeartBeat",
+                           "a.b",        "pump.",     ".pump",     "__e",    "__",              "__Pump"};
+  bool shared = true;
+  for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+    shared = shared && !noports_device_has_own_namespace(refused[i]) && ask_namespace_is(refused[i], "sshnp");
+  }
+  const char *own[] = {"pump", "valve", "Pump", "relayss", "policy2", "my_policy", "_e", "e__", "heartbeats"};
+  bool named = true;
+  for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+    if (!noports_device_has_own_namespace(own[i])) {
+      printf("  %s may not name its own namespace\n", own[i]);
+      named = false;
+    }
+  }
+  char line[256];
+  noports_policy_names_line(line, sizeof(line), "relays");
+  check(shared && named &&
+            text_is(line, "This daemon uses the key names every device shares, whatever its enrollment holds: "
+                          "policy checks ask under __rpcs.sshnp"),
+        S29);
+}
+
+static void test_wide_ask_refused(void) {
+  char unsent[96];
+  noports_policy_refusal_reason(unsent, sizeof(unsent), "sshnp", false);
+  char unanswered[96];
+  noports_policy_refusal_reason(unanswered, sizeof(unanswered), "sshnp", true);
+  check(ask_namespace_is("pump", "sshnp") && text_is(unsent, "could not ask under __rpcs.sshnp") &&
+            text_is(unanswered, "no answer came under __rpcs.sshnp") && noports_policy_hint_narrow("pump") &&
+            text_is(NOPORTS_POLICY_NARROW_HINT, "This daemon uses only the key names every device shares. A device "
+                                                "whose enrollment has access only to its own namespaces needs the "
+                                                "Dart daemon."),
+        S33);
+  check(!noports_policy_hint_narrow("relays") && !noports_policy_hint_narrow("POLICY") &&
+            !noports_policy_hint_narrow("a.b"),
+        "when its device's name keeps the names every device shares, then a refused ask's log does not point to the "
+        "Dart daemon");
+}
+
+static void test_answers_to_its_own_id(void) {
+  bool decides = noports_policy_answer_of("@policy", "@policy", 7, 7) == NOPORTS_POLICY_ANSWER_PENDING &&
+                 noports_policy_answer_of("@Policy", "@policy", 7, 7) == NOPORTS_POLICY_ANSWER_PENDING;
+  bool others = noports_policy_answer_of("@other", "@policy", 7, 7) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+                noports_policy_answer_of(NULL, "@policy", 7, 7) == NOPORTS_POLICY_ANSWER_NOT_POLICY &&
+                noports_policy_answer_of("@policy", "@policy", 6, 7) == NOPORTS_POLICY_ANSWER_OTHER_ID &&
+                noports_policy_answer_of("@policy", "@policy", 8, 7) == NOPORTS_POLICY_ANSWER_OTHER_ID;
+  bool repeat_ignored = noports_policy_answer_of("@policy", "@policy", 7, 0) == NOPORTS_POLICY_ANSWER_OTHER_ID &&
+                        noports_policy_answer_of("@policy", "@policy", 0, 0) == NOPORTS_POLICY_ANSWER_OTHER_ID;
+  check(decides && others && repeat_ignored,
+        "when a check waits, then only the policy Atsign's answer to the check's own request id decides it");
+}
+
 static void test_oldest_dropped_when_full(void) {
   noports_policy_cache cache;
   noports_policy_cache_init(&cache, 2);
@@ -204,6 +282,90 @@ static void test_reconnect_backoff(void) {
         "long the atServer has been unreachable");
 }
 
+// Whether a daemon asking under ns takes each of own and none of others
+static bool answered_only_under(const char *ns, const char *const *own, size_t own_len, const char *const *others,
+                                size_t others_len) {
+  bool ok = true;
+  for (size_t i = 0; i < own_len; i++) {
+    if (!noports_policy_is_answer_key(own[i], ns)) {
+      printf("  %s: not taken: %s\n", ns, own[i]);
+      ok = false;
+    }
+  }
+  for (size_t i = 0; i < others_len; i++) {
+    if (noports_policy_is_answer_key(others[i], ns)) {
+      printf("  %s: taken: %s\n", ns, others[i]);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+static void test_answers_under_its_own_namespace(void) {
+  const char *own[] = {"@d:nack.7.auth_checks.__rpcs.sshnp@p", "@d:success.7.auth_checks.__rpcs.sshnp@p",
+                       "@d:ACK.7.AUTH_CHECKS.__RPCS.sshnp@p"};
+  const char *others[] = {"@d:nack.7.auth_checks.__rpcs.valve.sshnp@p",
+                          "@d:nack.7.auth_checks.__rpcs.sshnp.pump.sshnp@p",
+                          "@d:nack.7.auth_checkz.__rpcs.sshnp@p",
+                          "@d:nack.7.auth_checks.__rpcs.sshnq@p",
+                          "@d:success.7.auth_checks.__rpcs@p",
+                          "@d:success.auth_checks.__rpcs.sshnp@p",
+                          "@d:success..auth_checks.__rpcs.sshnp@p",
+                          "@d:7.auth_checks.__rpcs.sshnp@p",
+                          "@d:request.7.auth_checks.__rpcs.sshnp@p",
+                          "success.7.auth_checks.__rpcs.sshnp"};
+  char ns[64];
+  noports_policy_ask_namespace(ns, sizeof(ns), "Valve");
+  bool answered = answered_only_under(ns, own, sizeof(own) / sizeof(own[0]), others, sizeof(others) / sizeof(others[0]));
+  bool no_input = !noports_policy_is_answer_key(NULL, ns) && !noports_policy_is_answer_key(own[0], NULL) &&
+                  noports_policy_ask_namespace(NULL, 0, NULL) == -1;
+  check(answered && no_input, "when the policy Atsign answers a check under a namespace other than the one it "
+                              "asked in, then the answer decides nothing");
+}
+
+static void test_check_keys_match_folded(void) {
+  check(noports_policy_is_check_key("@d:success.123.auth_checks.__rpcs.sshnp@p") &&
+            noports_policy_is_check_key("@d:NACK.123.AUTH_CHECKS.__RPCS.valve.sshnp@p") &&
+            !noports_policy_is_check_key("@d:success.123.auth_checkz.__rpcs.sshnp@p") &&
+            !noports_policy_is_check_key("@d:ping.pump.sshnp@c") && !noports_policy_is_check_key(NULL),
+        "when a key holds the policy check infix in any letter case, then it is shaped like a check's key");
+}
+
+static void test_names_the_pending_check(void) {
+  check(noports_policy_names_check("@d:success.123.auth_checks.__rpcs.sshnp@p", 123) &&
+            noports_policy_names_check("@d:success.123.auth_checks.__rpcs.valve.sshnp@p", 123) &&
+            noports_policy_names_check("@d:NACK.123.AUTH_CHECKS.__RPCS.pump.sshnp@p", 123),
+        "when an answer names the pending check's id, then it matches under any namespace");
+  check(!noports_policy_names_check("@d:success.1234.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.0123.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.12.auth_checks.__rpcs.sshnp@p", 123) &&
+            !noports_policy_names_check("@d:success.123.auth_checkz.__rpcs.sshnp@p", 123),
+        "when an answer names another id, then it does not match");
+  check(!noports_policy_names_check("@d:success.0.auth_checks.__rpcs.sshnp@p", 0) &&
+            !noports_policy_names_check(NULL, 123),
+        "when no check is pending, then nothing matches");
+  const char *siblings[] = {"@d:success.77.auth_checks.__rpcs.sshnp@policy",
+                            "@d:ack.77.auth_checks.__rpcs.valve.sshnp@policy"};
+  bool debug_only = true;
+  for (size_t i = 0; i < sizeof(siblings) / sizeof(siblings[0]); i++) {
+    debug_only = debug_only && noports_policy_answer_of("@policy", "@policy", 77, 5) != NOPORTS_POLICY_ANSWER_PENDING &&
+                 !noports_policy_names_check(siblings[i], 5) && !noports_policy_names_check(siblings[i], 0);
+  }
+  check(debug_only, S43);
+}
+
+static void test_reserved_names_match_the_spec(void) {
+  bool all = spec_reserved_names_are(noports_reserved_device_names, noports_reserved_device_names_len);
+  for (size_t i = 0; i < noports_reserved_device_names_len; i++) {
+    if (noports_device_has_own_namespace(noports_reserved_device_names[i])) {
+      printf("  %s has a namespace of its own\n", noports_reserved_device_names[i]);
+      all = false;
+    }
+  }
+  check(all, "the labels scenario 29 of the device grants spec lists are the ones that keep the names every device "
+             "shares");
+}
+
 int main(void) {
   test_reuse_within_ttl();
   test_denial_reused();
@@ -211,6 +373,13 @@ int main(void) {
   test_cooldown();
   test_cooldown_forgets_least_recent();
   test_wait_cap();
+  test_refused_device_names();
+  test_reserved_names_match_the_spec();
+  test_wide_ask_refused();
+  test_answers_to_its_own_id();
+  test_answers_under_its_own_namespace();
+  test_check_keys_match_folded();
+  test_names_the_pending_check();
   test_oldest_dropped_when_full();
   test_size_zero();
   test_size_cap();

@@ -1,9 +1,12 @@
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:at_utils/at_utils.dart';
 import 'package:noports_core/utils.dart';
+import 'package:sshnoports/src/version.dart';
 
-/// Opens [atsign] from its keyfile, waits for it to come online, and makes it
-/// the manager's current client.
+/// Opens [atsign] from its keyfile, naming [appName] as its app and running
+/// with [postQuantum], waits for it to come online, and makes it the manager's
+/// current client. Programs that share the keyfile retrofit it one at a
+/// time.
 ///
 /// Throws [UnAuthenticatedException] carrying the atServer's reason when it
 /// refuses the atSign, whether on this device's first open or on a later
@@ -18,17 +21,18 @@ Future<AtClient> createAtClientCli({
   required AtServiceFactory atServiceFactory,
   required String storagePath,
   required String namespace,
+  required String appName,
+  required PostQuantumOptions postQuantum,
   String rootDomain = DefaultArgs.rootDomain,
   Duration onlineBudget = const Duration(seconds: 15),
 }) async {
   atsign = AtUtils.fixAtSign(atsign);
-  final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
-
-  final AtClientPreference preference = AtClientPreference()
-    ..namespace = namespace
-    ..fetchOfflineNotifications = false
-    ..rootDomain = parsedRootDomain.rootDomain
-    ..rootPort = parsedRootDomain.rootPort;
+  final AtClientPreference preference = cliPreference(
+    namespace: namespace,
+    rootDomain: rootDomain,
+    appName: appName,
+    postQuantum: postQuantum,
+  );
 
   // NOTE open refuses while a client for the atSign is live in this process
   for (final live in AtClientImpl.liveClientsFor(atsign)) {
@@ -38,8 +42,11 @@ Future<AtClient> createAtClientCli({
   final AtClient client;
   try {
     client = await Atsign(atsign).open(
-      keys:
-          FileAtKeysIo(filePath: (_) => atKeysFilePath, passPhrase: passPhrase),
+      keys: CliKeys.fileFor(
+        atsign,
+        path: atKeysFilePath,
+        passPhrase: passPhrase,
+      ),
       preference: preference,
       storage: HiveAtClientStorage(
         atSign: atsign,
@@ -47,7 +54,7 @@ Future<AtClient> createAtClientCli({
         closedByClient: true,
       ),
       serviceFactory: atServiceFactory,
-      lookUps: lookUpsFor(preference.rootDomain),
+      lookUps: secureSocketLookUps(),
       secondaryAddressFinder: CacheableSecondaryAddressFinder(
         preference.rootDomain,
         preference.rootPort,
@@ -66,6 +73,30 @@ Future<AtClient> createAtClientCli({
   AtClientManager.getInstance().use(client);
   return client;
 }
+
+/// The preference a program's client opens with: [postQuantum]'s,
+/// [namespace], the atDirectory at [rootDomain], no notifications replayed
+/// from before it connects, and [cliParticulars] for [appName].
+AtClientPreference cliPreference({
+  required String namespace,
+  required String rootDomain,
+  required String appName,
+  required PostQuantumOptions postQuantum,
+}) {
+  final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
+  return postQuantum.preference()
+    ..namespace = namespace
+    ..notificationReplay = const NotificationReplay.connect()
+    ..rootDomain = parsedRootDomain.rootDomain
+    ..rootPort = parsedRootDomain.rootPort
+    ..atClientParticulars = cliParticulars(appName);
+}
+
+/// What a program's client tells its atServer about itself: [appName], at
+/// this release's version.
+AtClientParticulars cliParticulars(String appName) => AtClientParticulars()
+  ..appName = appName
+  ..appVersion = packageVersion;
 
 /// Waits up to [onlineBudget] for [client] to come online, retrying every
 /// three seconds. Stops the client and throws [UnAuthenticatedException]

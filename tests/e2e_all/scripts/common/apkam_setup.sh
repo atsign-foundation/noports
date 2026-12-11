@@ -20,12 +20,16 @@ fi
 cd "$testRuntimeDir" || exit 1
 
 enroll() {
-  if (($# != 2)); then
+  if (($# < 2 || $# > 3)); then
     # shellcheck disable=SC2016
-    logErrorAndExit 'enroll() requires 3 arguments. enroll $atSign <client|daemon>'
+    logErrorAndExit 'enroll() requires 2 or 3 arguments. enroll $atSign <which> [posture]'
   fi
   atSign=$1
   which=$2
+  postureArgs=()
+  if (($# == 3)); then
+    postureArgs=(--posture "$3")
+  fi
   authBinary="$(getDartCompilationOutputDir)/at_activate"
 
   mkdir -p "$(getApkamKeysDir)"
@@ -53,6 +57,7 @@ enroll() {
     --device "$apkamDev" \
     --namespaces "sshnp:rw,sshrvd:rw" \
     --keys "$keysFileName" \
+    "${postureArgs[@]}" \
     --passcode "$otp" 1>/dev/null 2>/dev/null &
 
   # sleep 5 seconds
@@ -61,7 +66,7 @@ enroll() {
 
   # approve the enrollment
   logInfo "Approving enrollment request for $atSign with apkamAppName $apkamApp and apkamDeviceName $apkamDev"
-  $authBinary approve -a "$atSign" -r "$atDirectoryHost" --drx "$apkamDev" || return $?
+  $authBinary approve -a "$atSign" -r "$atDirectoryHost" --drx "$apkamDev" "${postureArgs[@]}" || return $?
 
   # wait for the enroll process to complete
   logInfo "Waiting for enrollment to complete"
@@ -88,10 +93,24 @@ logInfo
 logInfo "Doing APKAM enrollment for $daemonAtSign daemon"
 enroll "$daemonAtSign" daemon || exit 1
 
+# NOTE: releases and C daemons read a keyfile enrolled at the legacy posture,
+# and no keyfile is read by both them and a v6 program
+logInfo
+logInfo "Doing legacy APKAM enrollment for $clientAtSign client"
+enroll "$clientAtSign" client_legacy legacy || exit 1
+
+logInfo
+logInfo "Doing legacy APKAM enrollment for $daemonAtSign daemon"
+enroll "$daemonAtSign" daemon_legacy legacy || exit 1
+
 logInfo
 atKeysDir="$testRuntimeDir/keys"
 logInfo "Copying all contents in "$(getApkamKeysDir)" to $atKeysDir"
 cp $(getApkamKeysDir)/* "$atKeysDir" || exit 1
+# NOTE: a v6 daemon writes its keyfile by renaming a new one over it, as the
+# container's user, so that user must be able to write the directory
+chmod 777 "$atKeysDir" || exit 1
+chmod 666 "$atKeysDir"/*.atKeys || exit 1
 
 logInfo
 logInfo "apkam_setup.sh complete"

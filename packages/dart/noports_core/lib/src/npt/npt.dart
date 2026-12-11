@@ -9,6 +9,7 @@ import 'package:noports_core/src/common/enrollment_signature.dart'
     show signAndWrapRequest;
 import 'package:noports_core/src/sshnp/util/srvd_channel/srvd_exec_channel.dart';
 import 'package:noports_core/sshnp.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:socket_connector/socket_connector.dart';
 import 'package:uuid/uuid.dart';
@@ -127,12 +128,6 @@ abstract class NptBase implements Npt {
       namespace = '${params.device}.${DefaultArgs.namespace}' {
     AtSignLogger.defaultLoggingHandler = _slh;
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 }
 
@@ -251,6 +246,8 @@ class _NptImpl extends NptBase
     if (known == null) {
       sendProgress('Waiting for daemon feature check response');
       await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
     }
     _srvdChannel.daemonRelayAuthSupport =
         known ?? sshnpdChannel.liveRelayAuthSupport;
@@ -371,18 +368,29 @@ class _NptImpl extends NptBase
       'Sending npt_request for session $sessionId to ${params.sshnpdAtSign}',
     );
 
-    await notify(
+    final routing = daemonSendRouting(atClient, device: params.device);
+    final NotificationResult sent = await notify(
       AtKey()
         ..key = 'npt_request'
         ..namespace = namespace
         ..sharedBy = params.clientAtSign
         ..sharedWith = params.sshnpdAtSign
-        ..metadata = (Metadata()..ttl = 10000),
+        ..metadata = deviceSendMetadata(ttl: 10000),
       notifyPayload,
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+      device: params.device,
+    );
+    if (why != null) throw SshnpError(why);
 
     /// Wait for a response from sshnpd
     sendProgress('Waiting for response from the device daemon');

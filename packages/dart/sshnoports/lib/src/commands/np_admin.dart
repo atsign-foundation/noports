@@ -8,6 +8,7 @@ import 'package:noports_core/admin.dart';
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/admin/expose_apis.dart' as expose;
 import 'package:sshnoports/src/admin/web_app.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/print_version.dart';
 
 const String _description =
@@ -35,10 +36,12 @@ Future<void> main(List<String> args) async {
       defaultsTo: '3000');
 
   parser.addFlag('version', negatable: false, help: 'Print version');
+  PostQuantumOptions.addTo(parser);
 
   final ArgResults parsedArgs;
   final String bindIp;
   final int bindPort;
+  final PostQuantumOptions postQuantum;
   try {
     parsedArgs = parser.parse(args);
 
@@ -55,6 +58,7 @@ Future<void> main(List<String> args) async {
 
     bindIp = parsedArgs[bindIpArgName];
     bindPort = int.parse(parsedArgs[bindPortArgName]);
+    postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
   } on ArgumentError catch (e) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
@@ -84,7 +88,12 @@ Future<void> main(List<String> args) async {
 
   final CLIBase cli;
   try {
-    cli = await CLIBase.fromCommandLineArgs(args, parser: parser);
+    cli = await CLIBase.fromCommandLineArgs(
+      args,
+      parser: parser,
+      preference: postQuantum.preference()
+        ..atClientParticulars = cliParticulars('atsc.np_admin'),
+    );
   } on ArgumentError catch (e) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
@@ -95,11 +104,25 @@ Future<void> main(List<String> args) async {
         formatCliHelp(description: _description, optionsUsage: parser.usage));
     stderr.writeln(e.message);
     exit(1);
+  } on AtKeysUnusableException {
+    // NOTE CLIBase.fromCommandLineArgs has already said why on stderr
+    exit(1);
   } catch (err) {
     stderr.write(
         formatCliHelp(description: _description, optionsUsage: parser.usage));
     stderr.writeln(err);
     stderr.writeln(err.runtimeType);
+    exit(1);
+  }
+
+  try {
+    await completePostQuantumStartUp(
+      cli.atClient,
+      program: 'policy admin',
+      publishes: const [],
+    );
+  } catch (err) {
+    if (err is! StartRefusedException) stderr.writeln(err);
     exit(1);
   }
 

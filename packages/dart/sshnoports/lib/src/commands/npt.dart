@@ -11,7 +11,9 @@ import 'package:duration/duration.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/srvd.dart' show Srvd;
 import 'package:noports_core/utils.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/extended_arg_parser.dart';
 // local packages
 import 'package:sshnoports/src/print_version.dart';
@@ -23,6 +25,17 @@ const String _description =
 /// Where, in the home directory, --local-socket puts a socket given by name
 /// alone. Kept short as socket paths are limited to about 100 bytes.
 const String localSocketDirName = '.noports/links';
+
+/// Initialises [cliBase] and answers its client. Only a test replaces it.
+Future<AtClient> Function(CLIBase cliBase) openNptClient = (cliBase) async {
+  await cliBase.init();
+  return cliBase.atClient;
+};
+
+/// The name of a per-session storage directory: the time in milliseconds
+/// and this process's id, so that two npt processes started in the same
+/// millisecond never share one.
+String perSessionStorageId() => '${DateTime.now().millisecondsSinceEpoch}_$pid';
 
 /// Runs npt with the command-line arguments [args].
 Future<void> main(List<String> args) async {
@@ -336,6 +349,8 @@ Future<void> main(List<String> args) async {
         defaultsTo: false,
       );
 
+      PostQuantumOptions.addTo(parser, client: true);
+
       // Parse Args
       ArgResults parsedArgs = parser.parse(args);
 
@@ -352,9 +367,11 @@ Future<void> main(List<String> args) async {
 
       verbose = parsedArgs['verbose'];
       debug = parsedArgs['debug'];
+      final postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
       String clientAtSign = parsedArgs['from'];
       String daemonAtSign = parsedArgs['to'];
       String srvdAtSign = parsedArgs['srvd'] ?? '';
+      String relayNamespace = Srvd.namespace;
 
       try {
         clientAtSign = AtUtils.fixAtSign(clientAtSign);
@@ -446,7 +463,7 @@ Future<void> main(List<String> args) async {
       // We will point storage to temp directory and let OS clean up
       late String uniqueID;
       if (perSessionStorage) {
-        uniqueID = DateTime.now().millisecondsSinceEpoch.toString();
+        uniqueID = perSessionStorageId();
       } else {
         uniqueID = 'single';
       }
@@ -485,14 +502,21 @@ Future<void> main(List<String> args) async {
           storageDir: storageDir?.path,
           verbose: parsedArgs['verbose'],
           syncDisabled: true,
-          passPhrase: parsedArgs['passPhrase']);
+          passPhrase: parsedArgs['passPhrase'],
+          preference: postQuantum.preference()
+            ..atClientParticulars = cliParticulars('atsc.npt'));
+      if (!verbose) AtSignLogger.root_level = 'SHOUT';
 
       if (debug) {
         AtSignLogger.root_level = 'finest';
         cliBase.logger.logger.level = Level.FINEST;
       }
 
-      await cliBase.init();
+      await completePostQuantumStartUp(
+        await openNptClient(cliBase),
+        program: 'client',
+        publishes: clientPostQuantumNamespaces,
+      );
 
       String timeoutArg = parsedArgs['timeout'];
       if (timeoutArg == '0') {
@@ -599,6 +623,7 @@ Future<void> main(List<String> args) async {
           rootDomain: rootDomain,
         );
         srvdAtSign = await rs.selectBestRelay(rvAtSigns: rvAtSigns);
+        relayNamespace = rs.namespaceFor(srvdAtSign);
       }
 
       NptParams params = NptParams(
@@ -620,6 +645,7 @@ Future<void> main(List<String> args) async {
         // Prescriptive only when the user actually passed the flag (this parser
         // has a defaultsTo, so the value alone can't tell explicit from default).
         relayAuthModeExplicit: parsedArgs.wasParsed('relay-auth-mode'),
+        relayNamespace: relayNamespace,
         timeout: parseDuration(timeoutArg),
         controlChannelHeartbeat: parseDuration(parsedArgs['heartbeat']),
         localHost: resolvedLocalHost,
@@ -704,11 +730,16 @@ Future<void> main(List<String> args) async {
     } on FormatException catch (error) {
       printUsage(error: error);
       exitProgram(exitCode: 1);
+    } on StartRefusedException {
+      exitProgram(exitCode: 1);
     } on SshnpException catch (error, stackTrace) {
       stderr.writeln('\nError : $error');
       if (verbose) {
         stderr.writeln('\nStack Trace: $stackTrace');
       }
+      exitProgram(exitCode: 1);
+    } on AtKeysUnusableException {
+      // NOTE CLIBase.init has already said why on stderr
       exitProgram(exitCode: 1);
     } catch (error, stackTrace) {
       stderr.writeln('\nError : $error');

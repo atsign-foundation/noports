@@ -1,0 +1,163 @@
+# noports_services
+
+The two JSON records that a NoPorts endpoint and its management service
+exchange, and the one set of rules that checks them. It is pure Dart: no file,
+network or Atsign client access.
+
+- `ServicesConfig`: the configuration an endpoint should run: the daemon on or
+  off, and a list of tunnels.
+- `ServicesStatus`: what the endpoint reports back: the configuration schemas
+  it reads, the configuration version in force with the state of the daemon
+  and each tunnel, and a configuration that was turned down.
+
+Both read from JSON text with `parse`, which on the Dart VM and in native
+builds never throws on bad input (it is not tested compiled to JavaScript) and
+returns `Parsed` holding the value or `Refused` holding a list of
+`ConfigProblem`s; read it by matching on the two. Each problem has a stable
+`code`, the `path` of the field (for example `tunnels[0].remotePort`) and a
+message a person can act on. A caller that already holds a decoded JSON value
+reads it with `read`, which gives the same problems and the same `version` as
+`parse` for the same tree, with no size limit; the value must be shaped as
+`jsonDecode` returns it, and in a field that is read, anything but null, a
+bool, a number, a `String`, a `List` or a `Map` keyed by `String`, such as a
+`DateTime`, is refused. A configuration built from a form checks with
+`check()`, which gives the same answers as reading the map `toJson()`
+returns. Any configuration `check()` accepts encodes within the
+limit `parse` applies. Publishers store what `encode()` returns. The 256 KiB
+limit is judged on the text `parse` is given, whitespace included, and on
+nothing else.
+
+A refused configuration still reports its `version` when one could be read, so
+a status can say which version was turned down.
+
+A JSON key given twice takes its last value; a reader in another language must
+do the same.
+
+A configuration is refused whole for an unknown field, a wrong type, a missing
+field or a schema it does not read. A status ignores unknown fields and refuses
+the rest. The text `parse` is given is at most 256 KiB.
+
+## How the records change
+
+The rules inside a schema never change: a record that one release accepts
+under a schema, every release that reads that schema accepts.
+
+A new configuration field comes only with a new configuration schema. An
+endpoint refuses a configuration in a schema it does not read, and keeps
+running the one it has; its status lists in `readsSchemas` the configuration
+schemas it reads, so a publisher can tell which endpoints can take a schema
+before it publishes one.
+
+A status may gain fields within status schema 1, and a reader ignores fields
+it does not know. A new value of an existing status field, such as a new
+`state`, is not a new field: a reader refuses the whole status when a field
+holds a value it does not know.
+
+## What the checker promises
+
+No accepted `name`, `device`, `remoteHost`, `to` or relay starts with `-` or
+holds a space, a comma or a line break, so each can be passed as one
+`--option=value` argument. `to` and relays are judged by `toAtsign()`, which also
+refuses control characters, Unicode spaces and line separators, and some
+punctuation, but accepts other characters, among them quotes, `%`, `\`,
+invisible and bidirectional-control characters (U+200B, U+FEFF, U+202E, C1
+controls) and an unpaired surrogate. A caller must pass each value as its own
+argument, never through a shell or a unit file. An unknown key shown in a
+problem is cut to 64 characters and JSON-escaped.
+
+## Configuration
+
+```dart
+import 'package:noports_services/noports_services.dart';
+
+const text = '''
+{"schema": 1, "version": 5, "sshnpd": true,
+ "tunnels": [{"name": "mqtt", "on": true, "to": "@hub", "device": "hub",
+              "remoteHost": "localhost", "remotePort": 1883,
+              "localPort": 11883, "relays": ["@relay"]}]}
+''';
+
+void main() {
+  switch (ServicesConfig.parse(text)) {
+    case Parsed(:final value):
+      print('version ${value.version}, ${value.tunnels.length} tunnel(s)');
+    case Refused(:final problems):
+      for (final p in problems) {
+        print(p); // for example: tunnels[0].remotePort: remotePort must be ...
+      }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `schema` | integer; `1` is the only one read |
+| `version` | integer, 1 to 2147483647 |
+| `sshnpd` | boolean |
+| `tunnels` | up to 64; names unique; `localPort`s unique |
+| `name`, `device` | 2 to 36 characters of `a-z`, `0-9`, `_`, `-`, not starting with `-` |
+| `on` | boolean |
+| `to`, `relays[]` | an Atsign in canonical form, starting with `@` |
+| `remoteHost` | an IPv4 or IPv6 address, or a DNS name; a label may hold `_` and `-` inside it, never at either end; no trailing dot |
+| `remotePort`, `localPort` | integer, 1 to 65535 |
+| `relays` | 1 to 8 Atsigns, no duplicates |
+
+## Status
+
+```dart
+import 'package:noports_services/noports_services.dart';
+
+void main() {
+  final status = ServicesStatus(
+    at: DateTime.now(),
+    readsSchemas: supportedSchemas.toList()..sort(),
+    running: RunningConfig(
+      version: 5,
+      from: ConfigSource.atserver,
+      sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
+      tunnels: const [
+        TunnelStatus(
+          name: 'mqtt',
+          state: ServiceState.failing,
+          restarts: 12,
+          lastExit: LastExit(how: ExitHow.exited, status: 1),
+        ),
+      ],
+    ),
+  );
+  print(status.encode());
+}
+```
+
+It prints one line like this, shown here wrapped:
+
+```json
+{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
+ "running":{"version":5,"from":"atserver",
+  "sshnpd":{"state":"running","restarts":0,"lastExit":null},
+  "tunnels":[{"name":"mqtt","state":"failing","restarts":12,
+   "lastExit":{"how":"exited","status":1}}]},
+ "turnedDown":null}
+```
+
+`running` is null whenever no configuration is in force on the endpoint:
+before one has been accepted, or when the endpoint has lost its saved copy
+and cannot get a usable one from the atServer. While it is null the status
+holds no daemon state and no tunnels, though tunnels started under an earlier
+configuration may still be loaded on the endpoint; the next run that has a
+configuration stops any it does not list.
+
+| Field | Rule |
+|---|---|
+| `schema` | integer; `1` is the only one read |
+| `at` | a UTC time such as `2026-12-09T12:00:00Z` |
+| `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
+| `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
+| `turnedDown` | null, or `version` (null when none could be read) and `reason` |
+| `state` | `running`, `starting`, `failing` or `off` |
+| `restarts` | integer, 0 to 2147483647 |
+| `lastExit` | null, or `how` (`exited`, `killed` or `dumped`) and `status`, 0 to 255 |
+| `tunnels` | up to 64; names listed once each |
+
+A `reason` for a turned-down configuration is at most 500 characters: building
+a `TurnedDown` cuts a longer one, and parsing refuses it.

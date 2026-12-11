@@ -83,9 +83,8 @@ ssh:
   # This feature is for consumers and not recommended to be enabled in an enterprise setting
   add-publickeys: false
 
-  # ssh-client can be set to `openssh` to use an external (openssh compatible) ssh binary on path (recommended)
-  # if you don't have an external ssh binary, then `dart` may be used to use the builtin ssh client.
-  ssh-client: openssh
+  # sshnpd accepts ssh-client so that existing config files still load, and does not use it.
+  # ssh-client: openssh
 
   # The port which sshnpd should expect to find the sshd bound to (on the internal interface)
   sshd-port: 22

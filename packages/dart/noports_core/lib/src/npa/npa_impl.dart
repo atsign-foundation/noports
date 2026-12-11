@@ -7,7 +7,9 @@ import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
 import 'package:logging/logging.dart';
+import 'package:meta/meta.dart';
 import 'package:noports_core/npa.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 
@@ -33,7 +35,30 @@ class NPAImpl
 
   AtEventConfig? elc;
 
-  final Set<String> _sharedElcWith = {};
+  final Set<Atsign> _sharedElcWith = {};
+
+  /// How long a device's events config this service shares lasts, on the
+  /// daemon's atServer as on this one, unless shared again.
+  static const Duration eventsConfigTtl = Duration(hours: 24);
+
+  /// How old this service's last share of a device's events config must be
+  /// before a report shares it again.
+  static const Duration eventsConfigReshareAfter = Duration(hours: 12);
+
+  /// The most devices of one Atsign this service shares a per-device events
+  /// config with, per run of the service.
+  final int deviceConfigsPerAtsign;
+
+  /// When this service last shared each device's events config, by Atsign
+  /// and device.
+  final Map<Atsign, Map<String, DateTime>> _sharedDeviceElcAt = {};
+
+  /// The time now, for deciding whether a share is old enough to share
+  /// again.
+  final DateTime Function() _now;
+
+  /// The Atsigns whose device limit has been logged.
+  final Set<Atsign> _deviceLimitLogged = {};
 
   @override
   final NPARequestHandler handler;
@@ -44,7 +69,9 @@ class NPAImpl
     required this.homeDirectory,
     required this.handler,
     required this.eventLoggingAtsign,
-  }) {
+    @visibleForTesting this.deviceConfigsPerAtsign = 1000,
+    @visibleForTesting DateTime Function() now = DateTime.now,
+  }) : _now = now {
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
   }
@@ -118,27 +145,119 @@ class NPAImpl
 
     subscribe(regex: r'.*\.devices\.policy\.sshnp', shouldDecrypt: true).listen(
       (AtNotification n) async {
-        if (n.value == null) return;
+        if (n.value == null || elc == null) return;
+        final Atsign from = n.from.toAtsign();
+        if (!handler.hasRulesFor(from)) return;
 
-        if (elc != null &&
-            !_sharedElcWith.contains(n.from) &&
-            handler.hasRulesFor(n.from.toAtsign())) {
+        if (_sharedElcWith.add(from)) {
           try {
-            logger.info('Sharing event logging config with ${n.from}');
+            logger.info('Sharing event logging config with $from');
             await shareEventLoggingConfigWithAtsigns(
               config: elc!,
-              atSigns: [n.from.toAtsign()],
+              atSigns: [from],
               namespace: DefaultArgs.eventLoggingNamespace,
             );
-            _sharedElcWith.add(n.from);
           } catch (e) {
+            _sharedElcWith.remove(from);
             logger.warning(
-              'Failed to share event logging config with ${n.from}: $e',
+              'Failed to share event logging config with $from: $e',
             );
           }
         }
+
+        final ({String device, bool asks})? report = _deviceReport(n);
+        if (report != null) {
+          await _shareDeviceEventsConfig(from, report.device, report.asks);
+        }
       },
     );
+  }
+
+  static final RegExp _deviceReportName = RegExp(
+    '^report\\.($sshnpDeviceNameRegex)\\.devices\\.policy'
+    '\\.${DefaultArgs.namespace}\$',
+  );
+
+  /// The device a heartbeat [n] names, and whether it asks for an events
+  /// config, when it is a device-named report,
+  /// `report.<device>.devices.policy.sshnp`, holding JSON; null otherwise.
+  ({String device, bool asks})? _deviceReport(AtNotification n) {
+    var name = n.key.toLowerCase();
+    name = name.substring(name.indexOf(':') + 1);
+    final int at = name.lastIndexOf('@');
+    if (at >= 0) name = name.substring(0, at);
+    final match = _deviceReportName.firstMatch(name);
+    if (match == null) return null;
+    try {
+      final Object? heartbeat = jsonDecode(n.value!);
+      if (heartbeat is! Map) return null;
+      return (
+        device: match.group(1)!,
+        asks: heartbeat['needEventLoggingConfig'] == true,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Whether a config last shared at [sharedAt], or never, is due to be
+  /// shared again.
+  bool _dueForShare(DateTime? sharedAt) =>
+      sharedAt == null ||
+      _now().difference(sharedAt) > eventsConfigReshareAfter;
+
+  /// Puts [device]'s time in [times] back to [before], or removes it when
+  /// there was none.
+  static void _restore(
+    Map<String, DateTime> times,
+    String device,
+    DateTime? before,
+  ) {
+    if (before == null) {
+      times.remove(device);
+    } else {
+      times[device] = before;
+    }
+  }
+
+  /// Shares the events config with [atSign] for [device] alone: when the
+  /// report [asks] for one and this run has not shared it, or when this
+  /// run's last share is older than [eventsConfigReshareAfter]; and only
+  /// while [atSign] has fewer than [deviceConfigsPerAtsign] devices shared.
+  Future<void> _shareDeviceEventsConfig(
+    Atsign atSign,
+    String device,
+    bool asks,
+  ) async {
+    final shared = _sharedDeviceElcAt.putIfAbsent(atSign, () => {});
+    final DateTime? sharedAt = shared[device];
+    if (sharedAt == null ? !asks : !_dueForShare(sharedAt)) return;
+    if (sharedAt == null && shared.length >= deviceConfigsPerAtsign) {
+      if (_deviceLimitLogged.add(atSign)) {
+        logger.shout(
+          'Not sharing an events config for device $device with $atSign:'
+          ' it has one for $deviceConfigsPerAtsign devices, the most shared'
+          ' with one Atsign',
+        );
+      }
+      return;
+    }
+    shared[device] = _now();
+    try {
+      logger.info('Sharing the events config for device $device with $atSign');
+      await shareEventLoggingConfigWithAtsigns(
+        config: elc!,
+        atSigns: [atSign],
+        namespace: DefaultArgs.deviceEventLoggingNamespace(device),
+        ttl: eventsConfigTtl,
+      );
+    } catch (e) {
+      _restore(shared, device, sharedAt);
+      logger.warning(
+        'Failed to share the events config for device $device'
+        ' with $atSign: $e',
+      );
+    }
   }
 
   @override
@@ -164,34 +283,44 @@ class NPAImpl
 
   late final AtRpc _policyInfoRpcServer;
 
+  /// The answering half for auth checks a daemon names for its device,
+  /// one label beneath [DefaultArgs.namespace].
+  late final AtRpc _deviceAuthCheckServer;
+
   void _startPolicyInfoRpcServer() {
-    _policyInfoRpcServer = AtRpc(
-      atClient: atClient,
-      baseNameSpace: DefaultArgs.namespace,
-      domainNameSpace: 'auth_checks',
-      callbacks: PolicyInfoRpcRequestHandler(
-        policyAtsign: policyAtsign,
-        namespace: DefaultArgs.namespace,
-        handler: handler,
-        atClient: atClient,
-        onEvent: sendEvent,
-      ),
-      allowList: _DaemonsWithRules(handler),
-      allowAll: false,
-      isClient: false,
-      isServer: true,
-      enableRequestMutex: true,
-    );
+    _policyInfoRpcServer = _authCheckServer(serveAskersBeneath: false);
+    _deviceAuthCheckServer = _authCheckServer(serveAskersBeneath: true);
 
     _policyInfoRpcServer.start();
+    _deviceAuthCheckServer.start();
 
     logger.info(
       'Listening for requests at'
       ' ${_policyInfoRpcServer.domainNameSpace}'
       '.${_policyInfoRpcServer.rpcsNameSpace}'
-      '.${_policyInfoRpcServer.baseNameSpace}',
+      '.${_policyInfoRpcServer.baseNameSpace}'
+      ' and one device label beneath it',
     );
   }
+
+  AtRpc _authCheckServer({required bool serveAskersBeneath}) => AtRpc(
+        atClient: atClient,
+        baseNameSpace: DefaultArgs.namespace,
+        domainNameSpace: 'auth_checks',
+        callbacks: PolicyInfoRpcRequestHandler(
+          policyAtsign: policyAtsign,
+          namespace: DefaultArgs.namespace,
+          handler: handler,
+          atClient: atClient,
+          onEvent: sendEvent,
+        ),
+        allowList: _DaemonsWithRules(handler),
+        allowAll: false,
+        isClient: false,
+        isServer: true,
+        enableRequestMutex: true,
+        serveAskersBeneath: serveAskersBeneath,
+      );
 }
 
 class PolicyInfoRpcRequestHandler
@@ -240,6 +369,11 @@ class PolicyInfoRpcRequestHandler
     );
     final Atsign sender = fromAtSign.toAtsign();
     final bool aboutItself = sender == authCheckRequest.daemonAtsign.toAtsign();
+    final String? arrivedUnder = request.arrivedUnder?.toLowerCase();
+    final bool aboutItsDevice = arrivedUnder == null ||
+        arrivedUnder ==
+            '${authCheckRequest.daemonDeviceName}.$namespace'.toLowerCase();
+    final bool refused = !aboutItself || !aboutItsDevice;
     NPAAuthCheckResponse answer;
     String? failure;
     if (!aboutItself) {
@@ -250,6 +384,16 @@ class PolicyInfoRpcRequestHandler
       answer = NPAAuthCheckResponse(
         authorized: false,
         message: 'A daemon may ask only about itself',
+        permitOpen: [],
+      );
+    } else if (!aboutItsDevice) {
+      logger.warning(
+        'Refusing a check from $fromAtSign under ${jsonEncode(arrivedUnder)}'
+        ' about device ${jsonEncode(authCheckRequest.daemonDeviceName)}',
+      );
+      answer = NPAAuthCheckResponse(
+        authorized: false,
+        message: 'A device may ask only about itself',
         permitOpen: [],
       );
     } else {
@@ -273,12 +417,13 @@ class PolicyInfoRpcRequestHandler
 
     await _sendEvent(() {
       final String? error = failure;
-      if (!aboutItself) {
+      if (refused) {
         return PolicyEvent.requestRefused(
           policyAtsign: policyAtsign,
           fromAtsign: sender,
           request: authCheckRequest,
           response: answer,
+          arrivedUnder: arrivedUnder,
         );
       } else if (error != null) {
         return PolicyEvent.policyCheckFailed(
@@ -314,16 +459,23 @@ class PolicyInfoRpcRequestHandler
         ..isPublic = false
         ..isEncrypted = true
         ..namespaceAware = true);
-    await notify(
-      logKey,
-      jsonEncode({
-        'daemon': fromAtSign,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'payload': {'request': request, 'response': rpcResponse},
-      }),
-      checkForFinalDeliveryStatus: false,
-      waitForFinalDeliveryStatus: false,
-      ttln: Duration(hours: 1),
+    await sendOrSayWhy(
+      logger,
+      atClient,
+      notify(
+        logKey,
+        jsonEncode({
+          'daemon': fromAtSign,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+          'payload': {'request': request, 'response': rpcResponse},
+        }),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+        ttln: Duration(hours: 1),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
+      what: '$logKey',
+      peer: policyAtsign,
     );
     return rpcResponse;
   }

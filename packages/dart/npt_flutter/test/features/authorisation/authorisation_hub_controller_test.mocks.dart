@@ -412,9 +412,16 @@ class MockAtClient extends _i1.Mock implements _i14.AtClient {
           as _i13.Future<_i7.AtValue>);
 
   @override
-  _i13.Future<_i7.Metadata?> getMeta(_i7.AtKey? key) =>
+  _i13.Future<_i7.Metadata?> getMeta(
+    _i7.AtKey? key, {
+    _i19.GetRequestOptions? getRequestOptions,
+  }) =>
       (super.noSuchMethod(
-            Invocation.method(#getMeta, [key]),
+            Invocation.method(
+              #getMeta,
+              [key],
+              {#getRequestOptions: getRequestOptions},
+            ),
             returnValue: _i13.Future<_i7.Metadata?>.value(),
             returnValueForMissingStub: _i13.Future<_i7.Metadata?>.value(),
           )
@@ -584,6 +591,7 @@ class MockAtClient extends _i1.Mock implements _i14.AtClient {
     _i8.EventSource? eventSource = _i8.EventSource.both,
     T Function(Map<String, dynamic>)? fromJson,
     String? typeTag,
+    String? writeTypeTag,
     bool? cleanupOrphansOnCreation = false,
   }) =>
       (super.noSuchMethod(
@@ -594,6 +602,7 @@ class MockAtClient extends _i1.Mock implements _i14.AtClient {
                 #eventSource: eventSource,
                 #fromJson: fromJson,
                 #typeTag: typeTag,
+                #writeTypeTag: writeTypeTag,
                 #cleanupOrphansOnCreation: cleanupOrphansOnCreation,
               },
             ),
@@ -607,6 +616,7 @@ class MockAtClient extends _i1.Mock implements _i14.AtClient {
                     #eventSource: eventSource,
                     #fromJson: fromJson,
                     #typeTag: typeTag,
+                    #writeTypeTag: writeTypeTag,
                     #cleanupOrphansOnCreation: cleanupOrphansOnCreation,
                   },
                 ),
@@ -622,6 +632,7 @@ class MockAtClient extends _i1.Mock implements _i14.AtClient {
                     #eventSource: eventSource,
                     #fromJson: fromJson,
                     #typeTag: typeTag,
+                    #writeTypeTag: writeTypeTag,
                     #cleanupOrphansOnCreation: cleanupOrphansOnCreation,
                   },
                 ),

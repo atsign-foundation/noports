@@ -1,16 +1,36 @@
 import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:at_client_cli/src/commands/auth_cli.dart'
+    show awaitStartupTail;
 import 'package:meta/meta.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/activate/activate_params.dart';
+import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:path/path.dart' as path;
 
 /// The lifecycle verbs [Activate] runs, as one object a test can stand in
 /// for: the verbs themselves are extension methods on `Atsign`, which no
 /// mock can intercept.
 class ActivateFlows {
-  const ActivateFlows();
+  /// Flows over [lookUps] and the atDirectory [atDirectory] finds from a
+  /// preference; by default secure sockets and the atDirectory the
+  /// preference names.
+  const ActivateFlows({this.lookUps, this.atDirectory});
+
+  final AtLookUpFactory? lookUps;
+
+  final SecondaryAddressFinder Function(AtClientPreference preference)?
+  atDirectory;
+
+  AtLookUpFactory get _lookUps => lookUps ?? secureSocketLookUps();
+
+  SecondaryAddressFinder _atDirectory(AtClientPreference preference) =>
+      atDirectory?.call(preference) ??
+      CacheableSecondaryAddressFinder(
+        preference.rootDomain,
+        preference.rootPort,
+      );
 
   Future<AtClient> activate(
     Atsign atsign, {
@@ -24,27 +44,21 @@ class ActivateFlows {
           keys: keys,
           preference: preference,
           storage: storage,
-          lookUps: secureSocketLookUps(),
-          secondaryAddressFinder: CacheableSecondaryAddressFinder(
-              preference.rootDomain, preference.rootPort));
+          lookUps: _lookUps,
+          secondaryAddressFinder: _atDirectory(preference));
 
-  /// The enrollment submitted earlier from [keys] for [app] on [device] and
-  /// not yet decided, or null when there is none.
+  /// The enrollment submitted earlier from [keys] and not yet decided,
+  /// whatever app and device it was filed under, or null when there is none.
   Future<PendingEnrollment?> resumeEnrollment(
     Atsign atsign, {
-    required String app,
-    required String device,
     required WrittenAtKeysIo keys,
     required AtClientPreference preference,
   }) =>
       atsign.resumeEnrollment(
-          app: app,
-          device: device,
           keys: keys,
           preference: preference,
-          lookUps: secureSocketLookUps(),
-          secondaryAddressFinder: CacheableSecondaryAddressFinder(
-              preference.rootDomain, preference.rootPort));
+          lookUps: _lookUps,
+          secondaryAddressFinder: _atDirectory(preference));
 
   /// Submits the enrollment, filing its keys in [keys] as pending; the
   /// request's `client` waits for the decision. A store that refuses a new
@@ -65,9 +79,8 @@ class ActivateFlows {
           namespaces: namespaces,
           keys: keys,
           preference: preference,
-          lookUps: secureSocketLookUps(),
-          secondaryAddressFinder: CacheableSecondaryAddressFinder(
-              preference.rootDomain, preference.rootPort));
+          lookUps: _lookUps,
+          secondaryAddressFinder: _atDirectory(preference));
 }
 
 class Activate {
@@ -78,7 +91,12 @@ class Activate {
   final logger = AtSignLogger('Activate', loggingHandler: CLILoggingHandler())
     ..level = 'info';
 
-  Activate(this._flows, this._params);
+  /// An activation running [_flows] with [_params]; [storage], for a test,
+  /// replaces the store its client keeps.
+  Activate(this._flows, this._params, {AtClientStorage Function()? storage})
+    : _storageOverride = storage;
+
+  final AtClientStorage Function()? _storageOverride;
 
   factory Activate.fromArgs(List<String> args) {
     if (args.isEmpty) {
@@ -117,21 +135,25 @@ class Activate {
           path.join(getHomeDirectory(throwIfNull: true)!, '.atsign', 'keys',
               '${_params.atsign}_key.atKeys'));
 
-  AtClientPreference _preference() => AtClientPreference()
+  AtClientPreference _preference() =>
+      AtClientPreference(posture: withKems(_params.posture, _params.kems))
     ..rootDomain = _params.rootDomain
-    ..namespace = _params.appName;
+    ..namespace = _params.appName
+    ..atClientParticulars = (AtClientParticulars()..appName = 'atsc.noports');
 
-  /// The atSign's store under `~/.atsign/at_onboarding_cli/storage`, which
-  /// the client closes when it stops.
-  AtClientStorage _storage() => HiveAtClientStorage(
+  /// The store a test supplied, else the atSign's store under
+  /// `~/.atsign/at_onboarding_cli/storage`, which the client closes when it
+  /// stops.
+  AtClientStorage _storage() => _storageOverride?.call() ?? HiveAtClientStorage(
       atSign: _params.atsign,
       storagePath: path.join(getHomeDirectory(throwIfNull: true)!, '.atsign',
           'at_onboarding_cli', 'storage', _params.atsign, 'hive'),
       closedByClient: true);
 
   /// Activates a newly registered atSign with its CRAM secret, writing its
-  /// keys to the keyfile. The client the activation opens is stopped at
-  /// once: this command wants the keys, not a session.
+  /// keys to the keyfile. The client the activation opens is stopped once
+  /// its post-quantum start-up has finished, waiting at most 30 seconds:
+  /// this command wants the keys, not a session.
   ///
   /// Returns: 0 if activation succeeds, 1 in case of failure
   /// Throws: [ArgumentError] if cram credentials are missing
@@ -149,6 +171,7 @@ class Activate {
           keys: _keys(),
           preference: preference,
           storage: _storage());
+      await awaitStartupTail(client);
       await client.stop();
     } catch (e) {
       logger.shout('Activation Failed: $e');
@@ -159,10 +182,12 @@ class Activate {
   }
 
   /// Enrolls a new device using APKAM enrollment, writing its keys to the
-  /// keyfile once the atSign's owner approves. An enrollment an earlier run
-  /// submitted from the same keyfile for this app and device is waited on
-  /// again rather than repeated. The client the approval opens is stopped at
-  /// once.
+  /// keyfile once the atSign's owner approves. A pending enrollment an
+  /// earlier run submitted from the same keyfile is waited on again rather
+  /// than repeated, whatever app and device it was filed under. The client
+  /// the approval opens is stopped once its post-quantum start-up, which
+  /// files the keys the approval conveyed into the keyfile, has finished,
+  /// waiting at most 30 seconds.
   ///
   /// Requires [_params.otp] and [_params.device] to be set.
   /// Optionally uses [_params.atKeysFilePath] if provided.
@@ -176,10 +201,7 @@ class Activate {
     }
     final preference = _preference();
     var pending = await _flows.resumeEnrollment(_params.atsign,
-        app: _params.appName,
-        device: _params.deviceName!,
-        keys: _keys(),
-        preference: preference);
+        keys: _keys(), preference: preference);
     if (pending != null) {
       logger.info('Resuming enrollment ${pending.enrollmentId}, submitted '
           'earlier from this keyfile');
@@ -204,6 +226,7 @@ class Activate {
     logger.info('Waiting for approval of enrollment ${pending.enrollmentId}');
     try {
       final client = await pending.client(preference, storage: _storage());
+      await awaitStartupTail(client);
       await client.stop();
     } on AtEnrollmentException catch (e) {
       logger.shout('Enrollment not approved: ${e.message}');

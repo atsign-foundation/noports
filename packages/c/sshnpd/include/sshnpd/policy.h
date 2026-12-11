@@ -2,6 +2,7 @@
 #define SSHNPD_POLICY_H
 
 #include <atclient/atclient.h>
+#include <atclient/atkey.h>
 #include <atclient/monitor.h>
 #include <sshnpd/params.h>
 #include <stdbool.h>
@@ -16,27 +17,87 @@ typedef struct {
 
 /**
  * @brief Ask the policy service (params->policy) whether client_atsign may
- * connect, and wait for its decision.
- *
- * Sends an NPAAuthCheckRequest rpc notification and reads the monitor until
- * the matching response arrives or 10 seconds pass without progress (an ack
- * from the policy service resets the clock). Fails closed: on timeout, nack,
- * error, send failure or malformed response the decision is unauthorized.
+ * connect, and wait for its decision, as policy_run_check does, notifying
+ * with worker, reading monitor and telling the time with now_ms. Each read
+ * sets monitor's wait, then sets it back to MONITOR_READ_TIMEOUT_MS.
  *
  * Notifications which arrive while waiting and are not the rpc response are
  * logged and dropped, matching the single in-flight check of the other
  * NoPorts daemons.
  *
- * @param worker the authenticated worker atclient (used to notify)
- * @param monitor the monitor atclient (used to read the response)
- * @param params daemon params; params->policy must be non-NULL
- * @param client_atsign the atsign asking to connect
  * @param decision receives the decision; call policy_decision_free after use
  * @return int 0 if a definite decision was reached (including deny),
- * non-zero on internal error (decision is deny in every case)
+ * non-zero when the ask could not be sent (decision is deny in every case)
  */
 int policy_auth_check(atclient *worker, atclient *monitor, const sshnpd_params *params, const char *client_atsign,
-                      sshnpd_policy_decision *decision);
+                      int64_t (*now_ms)(void), sshnpd_policy_decision *decision);
+
+/**
+ * @brief How policy_run_check asks the policy service, reads its answers and
+ * tells the time.
+ */
+typedef struct {
+  // Sends the NPAAuthCheckRequest req_id under the key the check asks as; 0 when sent
+  int (*send)(void *ctx, int64_t req_id);
+  // Waits at most timeout_ms for a notification; 0 when one came, its sender,
+  // key and decrypted value staying valid until the next read
+  int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
+  int64_t (*now_ms)(void);
+  int64_t (*new_req_id)(void);
+  void *ctx;
+} policy_check_io;
+
+/**
+ * @brief Point from, key and value at message's notification when it is one
+ * with all three, for as long as message lives.
+ *
+ * @return true when message is such a notification
+ */
+bool policy_monitor_notification(const atclient_monitor_message *message, const char **from, const char **key,
+                                 const char **value);
+
+/**
+ * @brief Ask the policy service whether client_atsign may connect, and wait
+ * for its decision.
+ *
+ * Asks once, as policy_ask_atkey names it. The first success, nack or error
+ * from the policy service for the ask's request id decides; an ack restarts
+ * the wait. Fails closed: with no decision POLICY_WAIT_MS after the last
+ * progress, or POLICY_WAIT_CAP_MS after the ask, the decision is
+ * unauthorized. Each read waits the time left, at least POLICY_READ_MIN_MS
+ * and at most MONITOR_READ_TIMEOUT_MS, so a check can end up to
+ * POLICY_READ_MIN_MS after its limit.
+ *
+ * @return int 0 once decided or given up, non-zero when the ask could not be
+ * sent
+ */
+int policy_run_check(const policy_check_io *io, const sshnpd_params *params, const char *client_atsign,
+                     sshnpd_policy_decision *decision);
+
+/**
+ * @brief Log which names the daemon's policy asks and report use: the names
+ * every device shares, whatever its enrollment holds. No-op when no policy
+ * service is configured.
+ */
+void policy_log_key_names(const sshnpd_params *params);
+
+/**
+ * @brief Fill key, for the caller to free, with the key the daemon's policy
+ * check asks as: 'request.<req_id>.auth_checks.__rpcs.sshnp', the name every
+ * device shares.
+ *
+ * @return int 0 on success
+ */
+int policy_ask_atkey(atclient_atkey *key, const sshnpd_params *params, int64_t req_id);
+
+/**
+ * @brief Fill key, for the caller to free, with the key the daemon reports to
+ * the policy service as: '<device>.devices.policy.sshnp', the name every
+ * device shares.
+ *
+ * @return int 0 on success
+ */
+int policy_report_atkey(atclient_atkey *key, const sshnpd_params *params);
 
 /**
  * @brief Parse the json value of an rpc response notification into a
@@ -78,7 +139,8 @@ void policy_decision_free(sshnpd_policy_decision *decision);
 
 /**
  * @brief Send the ping response payload to the policy service as a device
- * heartbeat ('<device>.devices.policy'), at most once every 5 minutes.
+ * heartbeat, keyed as policy_report_atkey names it, at most once every 5
+ * minutes.
  * No-op when no policy service is configured.
  */
 void policy_send_heartbeat(atclient *worker, const sshnpd_params *params, const char *ping_response);

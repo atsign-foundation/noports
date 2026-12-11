@@ -2,27 +2,47 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:npe2e/apkam_setup.dart';
+import 'package:npe2e/build_resolution.dart';
 import 'package:npe2e/client_binary.dart';
 import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
+import 'package:npe2e/process_utils.dart';
+import 'package:npe2e/relay_tests/isolation.dart';
+import 'package:npe2e/relay_tests/pq_keys.dart';
+import 'package:npe2e/relay_tests/production_relay_cells.dart';
+import 'package:npe2e/relay_tests/relay_scenarios.dart';
+import 'package:npe2e/relay_tests/relay_test_flow_shared.dart';
 import 'package:npe2e/relay_tests/relay_tests_context.dart';
 import 'package:npe2e/relay_tests/relay_tests_params.dart';
 import 'package:npe2e/relay_tests/relay_tests_test_result.dart';
-import 'package:npe2e/relay_tests/relay_test_flow_shared.dart';
-import 'package:npe2e/relay_tests/tests/normal_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/escr_to_normal_test.dart';
+import 'package:npe2e/relay_tests/tests/normal_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/normal_to_normal_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_443_test.dart';
 import 'package:npe2e/relay_tests/tests/port_443_to_normal_test.dart';
+import 'package:npe2e/relay_tests/tests/sshrvd_only_relay_test.dart';
 import 'package:npe2e/shared_key_priming.dart';
 import 'package:npe2e/test_result.dart';
 import 'package:npe2e/utils.dart';
 
 const String relayTestsApkamApp = 'npe2e_relay';
+
+/// The posture scenario 10's atSigns are enrolled with.
+const String pqActivePosture = 'pqActive';
+
+/// The branch relay matrix's cases, in the order they run.
+const List<NptRelayCase> branchRelayMatrixCases = [
+  normalToNormalRelayCase,
+  escrToNormalRelayCase,
+  port443ToNormalRelayCase,
+  port443To443RelayCase,
+  normalTo443RelayCase,
+];
 
 /// Runs the relay tests, revoking the run's APKAM enrollments however it ends.
 Future<void> relayTests(RelayTestsParams params) async {
@@ -40,6 +60,11 @@ Future<void> _relayTests(
 ) async {
   final Stopwatch overallStopwatch = Stopwatch()..start();
 
+  if (isProductionAtDirectory(params.rootDomain)) {
+    throw ArgumentError(
+      'root-domain must not be the production atDirectory $productionAtDirectory',
+    );
+  }
   final List<NoPortsVersion> clientVersions = _parseVersions(
     params.clientVersions,
   );
@@ -49,6 +74,27 @@ Future<void> _relayTests(
   final List<NoPortsVersion> selfRelayVersions = _parseVersions(
     params.selfRelayVersions,
   );
+  if (!releaseTagPattern.hasMatch(params.releasedVersion)) {
+    throw ArgumentError(
+      'released-version must be a `v` release, not ${params.releasedVersion}',
+    );
+  }
+  final NoPortsVersion releasedVersion = NoPortsVersion(
+    language: Language.dart,
+    version: params.releasedVersion,
+  );
+  final DockerImage productionRelayImage = DockerImage.production(
+    digest: params.productionRelayDigest,
+  );
+  final List<String> productionRelayAtsigns = _parseAtsigns(
+    params.productionRelayAtsigns,
+  );
+  if (productionRelayAtsigns.length != 2) {
+    throw ArgumentError(
+      'production-relay-atsigns must name two atSigns, one for the normal '
+      'relay and one for the 443 relay',
+    );
+  }
   List<String> selfRelayAtsigns = _parseAtsigns(params.selfRelayAtsigns);
   final int requiredSelfRelayAtsigns = selfRelayVersions.length * 2;
   if (selfRelayAtsigns.length < requiredSelfRelayAtsigns) {
@@ -65,12 +111,24 @@ Future<void> _relayTests(
     print('');
     selfRelayAtsigns = selfRelayAtsigns.take(requiredSelfRelayAtsigns).toList();
   }
-  if (selfRelayAtsigns.toSet().length != selfRelayAtsigns.length) {
-    throw ArgumentError('self-relay-atsigns must be distinct');
+  final List<String> everyAtsign = [
+    params.clientAtsign,
+    params.daemonAtsign,
+    params.bootstrapRelayAtsign,
+    ...selfRelayAtsigns,
+    ...productionRelayAtsigns,
+    params.pqClientAtsign,
+    params.pqDaemonAtsign,
+  ];
+  if ({for (final a in everyAtsign) a.toLowerCase()}.length !=
+      everyAtsign.length) {
+    throw ArgumentError('every atSign the relay tests are given must differ');
   }
-  if (selfRelayAtsigns.contains(params.prodRelayAtsign)) {
-    throw ArgumentError('prod-relay and self-relay-atsigns must be distinct');
-  }
+
+  print('Builds under test:');
+  print('    production relay: ${productionRelayImage.fullImageName}');
+  print('    released client and daemon: ${releasedVersion.version}');
+  print('');
 
   final String testRunId =
       params.testRunId ?? await getShortenedGitCommitHash();
@@ -95,7 +153,21 @@ Future<void> _relayTests(
   print('Running relay setup flows asynchronously...');
   print('\tFlow 1: Fetch at_activate --> APKAM setup');
   print('\tFlow 2: Pull/build client, daemon, and relay Docker images');
+  print('\tFlow 3: Pull the production relay by digest');
   print('');
+
+  final int branchRelayIndex = selfRelayVersions.indexWhere(
+    (v) => v.language == Language.dart && v.version == 'current',
+  );
+  if (branchRelayIndex < 0) {
+    throw ArgumentError('self-relay-versions must include d:current');
+  }
+  final ApkamAtsign sshrvdOnlyRelay = (
+    which: sshrvdOnlyRelayApkamWhich,
+    atsign: selfRelayAtsigns[branchRelayIndex * 2],
+  );
+  late final File sshrvdOnlyRelayKeys;
+  late final Map<String, File> legacyApkamKeys;
 
   final Future<List<ClientBinary>> clientBinariesFuture =
       fetchClientBinariesParallel(
@@ -120,22 +192,67 @@ Future<void> _relayTests(
       (which: 'daemon', atsign: params.daemonAtsign),
       for (int i = 0; i < selfRelayAtsigns.length; i++)
         (which: 'self_relay_$i', atsign: selfRelayAtsigns[i]),
+      for (int i = 0; i < productionRelayAtsigns.length; i++)
+        (which: 'production_relay_$i', atsign: productionRelayAtsigns[i]),
+      (which: 'pq_client', atsign: params.pqClientAtsign),
+      (which: 'pq_daemon', atsign: params.pqDaemonAtsign),
+    ];
+    final List<ApkamAtsign> sharedAtsigns = [
+      (which: 'client', atsign: params.clientAtsign),
+      (which: 'daemon', atsign: params.daemonAtsign),
     ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: [...apkamAtsigns, ...legacyTwins(sharedAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
       apkamKeysDirectory: apkamKeysDirectory,
       testRunId: testRunId,
       apkamApp: relayTestsApkamApp,
+      postures: {
+        params.pqClientAtsign: pqActivePosture,
+        params.pqDaemonAtsign: pqActivePosture,
+        for (int i = 0; i < selfRelayAtsigns.length; i++)
+          if (!runsNoPortsV6(selfRelayVersions[i ~/ 2]))
+            selfRelayAtsigns[i]: legacyPosture,
+        for (final String atsign in productionRelayAtsigns)
+          atsign: legacyPosture,
+      },
     );
+    legacyApkamKeys = await setUpLegacyApkamKeysParallel(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: sharedAtsigns,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+    );
+    revocations.add(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: [sshrvdOnlyRelay],
+      rootDomain: params.rootDomain,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
+    );
+    sshrvdOnlyRelayKeys = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: sshrvdOnlyRelay.atsign,
+      which: sshrvdOnlyRelay.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: relayTestsApkamApp,
+      namespaces: sshrvdOnlyRelayNamespaces,
+    );
+    return keys;
   });
 
   final Future<List<DockerImage>> dockerImagesFuture =
@@ -143,6 +260,8 @@ Future<void> _relayTests(
         versions: [
           ...clientVersions,
           NoPortsVersion(language: Language.dart, version: 'current'),
+          NoPortsVersion(language: Language.c, version: 'current'),
+          releasedVersion,
           ...daemonVersions,
           ...selfRelayVersions,
         ],
@@ -152,6 +271,7 @@ Future<void> _relayTests(
     clientBinariesFuture,
     apkamKeysFuture,
     dockerImagesFuture,
+    pullProductionRelayImage(productionRelayImage),
   ]);
   final Map<String, File> apkamKeys = setupResults[1] as Map<String, File>;
   final List<DockerImage> dockerImages = setupResults[2] as List<DockerImage>;
@@ -160,22 +280,34 @@ Future<void> _relayTests(
   for (final String atsign in apkamKeys.keys) {
     print('    $atsign: ${apkamKeys[atsign]!.path}');
   }
+  for (final String atsign in legacyApkamKeys.keys) {
+    print('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
+  }
   print('');
 
-  print('Docker images ready (${dockerImages.length}):');
-  for (final DockerImage dockerImage in dockerImages) {
-    print('    ${dockerImage.fullImageName}');
+  print('Builds (Docker images, ${dockerImages.length + 1}):');
+  for (final DockerImage dockerImage in [
+    ...dockerImages,
+    productionRelayImage,
+  ]) {
+    print(
+      '    ${_imageBuildName(dockerImage, releasedVersion)}: '
+      '${dockerImage.fullImageName} ${await _imageId(dockerImage)}',
+    );
   }
   print('');
 
   if (params.primeSharedKeys) {
+    // NOTE the pqActive pair is left out: one daemon runs on its atSign, and
+    // a pqActive sharer cannot seal to the priming namespace.
     await primeSharedKeys(
-      atsigns: [
-        params.clientAtsign,
-        params.daemonAtsign,
-        params.prodRelayAtsign,
-        ...selfRelayAtsigns,
-      ],
+      atsigns: everyAtsign
+          .where(
+            (atsign) =>
+                atsign != params.pqClientAtsign &&
+                atsign != params.pqDaemonAtsign,
+          )
+          .toList(),
       rootDomain: params.rootDomain,
       storageDirectory: Directory('${baseDirectory.path}/atClientStorage'),
     );
@@ -186,129 +318,167 @@ Future<void> _relayTests(
     baseDirectory: baseDirectory,
     logsDirectory: logsDirectory,
     apkamKeys: apkamKeys,
+    legacyApkamKeys: legacyApkamKeys,
     dockerImages: dockerImages,
     clientAtsign: params.clientAtsign,
     daemonAtsign: params.daemonAtsign,
-    prodRelayAtsign: params.prodRelayAtsign,
+    bootstrapRelayAtsign: params.bootstrapRelayAtsign,
     selfRelayAtsigns: selfRelayAtsigns,
     rootDomain: params.rootDomain,
+    productionRelayAtsigns: productionRelayAtsigns,
+    productionRelayImage: productionRelayImage,
+    releasedVersion: releasedVersion,
+    pqClientAtsign: params.pqClientAtsign,
+    pqDaemonAtsign: params.pqDaemonAtsign,
   );
 
   NptRelayEnvironment? environment;
+  Object? stoppedBy;
   final List<RelayTestResult> testResults = [];
   final Stopwatch testExecutionStopwatch = Stopwatch()..start();
   try {
-    print('Starting relay daemon and self-relay Docker instances...');
+    print('Starting relay daemon and relay Docker instances...');
     environment = await startNptRelayEnvironment(
       context: context,
       daemonVersions: daemonVersions,
       selfRelayVersions: selfRelayVersions,
     );
     print('');
-    final Map<String, RelayDaemonTarget> daemonTargetsByContainer = {
-      for (final RelayDaemonTarget daemonTarget in environment.daemonTargets)
-        daemonTarget.daemonInstance.containerName: daemonTarget,
-    };
-    print('Started ${daemonTargetsByContainer.length} relay daemon(s):');
-    for (final RelayDaemonTarget daemonTarget
-        in daemonTargetsByContainer.values) {
+    print('Started ${environment.allDaemonTargets.length} relay daemon(s):');
+    for (final RelayDaemonTarget daemonTarget in environment.allDaemonTargets) {
       print(
-        '    Daemon (-d ${daemonTarget.deviceName}): ${daemonTarget.daemonInstance.containerName}',
+        '    Daemon ${daemonTarget.daemonAtsign} (-d ${daemonTarget.deviceName}): '
+        '${daemonTarget.daemonInstance.containerName}',
       );
     }
     print('');
-    print('Prepared ${environment.relayPairs.length * 2} self relay(s):');
-    for (final RelayVersionPair relayPair in environment.relayPairs) {
-      final String relayVersion =
-          '${relayPair.relayVersion.language.name[0]}:${relayPair.relayVersion.version}';
-      print(
-        '    normal: self:$relayVersion '
-        '${relayPair.normalRelay.relayAtsign} (${relayPair.normalRelay.relayAlias})',
-      );
-      print(
-        '    443: self:$relayVersion '
-        '${relayPair.relay443.relayAtsign} (${relayPair.relay443.relayAlias})',
-      );
+    print('Started ${(environment.relayPairs.length + 1) * 2} relay(s):');
+    for (final RelayVersionPair relayPair in [
+      ...environment.relayPairs,
+      environment.productionRelay,
+    ]) {
+      for (final RelayInstanceCase relay in [
+        relayPair.normalRelay,
+        relayPair.relay443,
+      ]) {
+        print(
+          '    ${relay.optionName}: ${relay.build} '
+          '${relay.relayAtsign} (${relay.relayAlias})',
+        );
+      }
     }
     print('');
     setUpStopwatch.stop();
     print('Set up completed in ${formatDuration(setUpStopwatch.elapsed)}');
     print('');
 
-    final int sshKeySetupTestCount = environment.daemonTargets
-        .map((target) => target.deviceName)
-        .toSet()
-        .length;
-    print('Running $sshKeySetupTestCount relay SSH key setup test(s)...');
-    final List<Future<RelayTestResult> Function()> setupFactories =
-        runRelay001MinusSFlagSetup(context: context, environment: environment);
+    final Map<String, String> failedSetups = {};
+    final setups = runRelay001MinusSFlagSetup(
+      context: context,
+      environment: environment,
+    );
+    print('Running ${setups.length} relay SSH key setup test(s)...');
     final List<RelayTestResult> setupResults = await _runFuturesWithConcurrency(
-      setupFactories,
+      [
+        for (final setup in setups)
+          () async {
+            final RelayTestResult result = await setup.run();
+            final String daemon =
+                setup.daemonTarget.daemonInstance.containerName;
+            if (result.status == TestStatus.failed) {
+              failedSetups[daemon] =
+                  'the sshnp -s setup for its daemon ($daemon) failed';
+            } else {
+              failedSetups.remove(daemon);
+            }
+            return result;
+          },
+      ],
       batchSize: params.batchSize,
       maxRetries: params.maxRetries,
       testTimeout: Duration(seconds: params.testTimeoutSeconds),
     );
     testResults.addAll(setupResults);
-    final int failedSetupTests = setupResults
-        .where((result) => result.status == TestStatus.failed)
-        .length;
-    if (failedSetupTests == 0) {
-      print('');
+    print('');
+    final String? pqKeysFailure = await _pqActiveKeysFailure(context);
+    print(
+      pqKeysFailure == null
+          ? 'Each pqActive keyfile holds an ML-DSA-65 client data signing '
+                'key its published signing-key record offers'
+          : 'The pqActive keys do not hold what scenario 10 needs: '
+                '$pqKeysFailure',
+    );
+    final ({List<RelayCell> together, List<RelayCell> alone}) schedule =
+        scheduleRelayCells(
+          blockCellsOfFailedSetups([
+            for (final NptRelayCase relayCase in branchRelayMatrixCases)
+              ...branchRelayMatrixCells(
+                context: context,
+                environment: environment,
+                clientVersions: clientVersions,
+                relayCase: relayCase,
+              ),
+            ...productionRelayCells(
+              context: context,
+              environment: environment,
+              pqKeysFailure: pqKeysFailure,
+            ),
+          ], failedSetups),
+        );
+    final List<Future<RelayTestResult> Function()> testFactories =
+        runRelayCells(
+          context: context,
+          environment: environment,
+          cells: [...schedule.together, ...schedule.alone],
+        );
 
-      final List<Future<RelayTestResult> Function()> testFactories = [
-        ...runNormalToNormalTests(
-          context: context,
-          environment: environment,
-          clientVersions: clientVersions,
-        ),
-        ...runEscrToNormalTests(
-          context: context,
-          environment: environment,
-          clientVersions: clientVersions,
-        ),
-        ...runPort443ToNormalTests(
-          context: context,
-          environment: environment,
-          clientVersions: clientVersions,
-        ),
-        ...runPort443To443Tests(
-          context: context,
-          environment: environment,
-          clientVersions: clientVersions,
-        ),
-        ...runNormalTo443Tests(
-          context: context,
-          environment: environment,
-          clientVersions: clientVersions,
-        ),
-      ];
-
-      print('Running ${testFactories.length} relay test(s)...');
-      testResults.addAll(
-        await _runFuturesWithConcurrency(
-          testFactories,
-          batchSize: params.batchSize,
-          maxRetries: params.maxRetries,
-          testTimeout: Duration(seconds: params.testTimeoutSeconds),
-        ),
-      );
-    } else {
-      print(
-        'Skipping relay npt tests because $failedSetupTests SSH key setup test(s) failed.',
-      );
-    }
+    print('Running ${testFactories.length} relay test(s)...');
+    testResults.addAll(
+      await _runFuturesWithConcurrency(
+        testFactories.sublist(0, schedule.together.length),
+        batchSize: params.batchSize,
+        maxRetries: params.maxRetries,
+        retries: [
+          for (final RelayCell cell in schedule.together)
+            outerRetriesFor(cell, params.maxRetries),
+        ],
+        testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
+    print('Running ${schedule.alone.length} refusal test(s), one at a time...');
+    testResults.addAll(
+      await _runFuturesWithConcurrency(
+        testFactories.sublist(schedule.together.length),
+        batchSize: 1,
+        maxRetries: params.maxRetries,
+        retries: [
+          for (final RelayCell cell in schedule.alone)
+            outerRetriesFor(cell, params.maxRetries),
+        ],
+        testTimeout: Duration(seconds: params.testTimeoutSeconds),
+      ),
+    );
+    print('Running "$sshrvdOnlyRelayTitle" in the branch relay\'s place...');
+    testResults.add(
+      await runSshrvdOnlyRelayCase(
+        context: context,
+        environment: environment,
+        keys: sshrvdOnlyRelayKeys,
+      ),
+    );
+  } catch (e) {
+    stoppedBy = e;
+    print('Relay tests stopped: $e');
   } finally {
     await stopNptRelayEnvironment(environment);
   }
+  testResults.add(_isolationResult(context));
   testExecutionStopwatch.stop();
 
   print('');
   print('\tResults:');
   for (final RelayTestResult testResult in testResults) {
-    printTestResult(
-      testResult: testResult,
-      extra: generateRelayExtraString(testResult),
-    );
+    printTestResult(testResult: testResult, extra: testResult.extra);
   }
 
   final int totalTests = testResults.length;
@@ -333,7 +503,9 @@ Future<void> _relayTests(
       (tr) => tr.status == TestStatus.failed,
     )) {
       print(
-        '    ${testResult.testName} ${generateRelayExtraString(testResult)} - Exit code: ${testResult.exitCode}',
+        '    ${testResult.testName} ${testResult.extra} - Exit code: '
+        '${testResult.exitCode}'
+        '${testResult.failure == null ? '' : ' - ${testResult.failure}'}',
       );
     }
   }
@@ -346,24 +518,86 @@ Future<void> _relayTests(
   );
   print('    Overall time: ${formatDuration(overallStopwatch.elapsed)}');
 
+  if (stoppedBy != null) {
+    throw Exception('relay tests stopped: $stoppedBy');
+  }
   if (failedTests > 0) {
     throw Exception('$failedTests relay test(s) failed');
   }
 }
 
-String generateRelayExtraString(RelayTestResult result) {
-  final String relay = result.relayVersion == null
-      ? 'prod'
-      : '${result.relayVersion!.language.name[0]}:${result.relayVersion!.version}';
-  final String clientMode = result.clientOnly443
-      ? '${result.relayAuthMode},443'
-      : result.relayAuthMode;
-  final String relayMode = result.relayOnly443 ? '443' : 'normal';
-  final String expectation = result.expectedSuccess ? 'success' : 'failure';
-  return '(client: ${result.clientVersion.language.name[0]}:${result.clientVersion.version}, '
-      'daemon: ${result.daemonVersion.language.name[0]}:${result.daemonVersion.version}, '
-      'relay: ${result.relayKind}:$relay, case: ${result.caseName}, '
-      'clientMode: $clientMode, relayMode: $relayMode, expect: $expectation)';
+/// Why the pqActive client's or daemon's keys do not hold an ML-DSA-65
+/// client data signing key their published record offers, or null.
+Future<String?> _pqActiveKeysFailure(RelayTestsContext context) async {
+  final List<String> failures = [
+    for (final String atSign in [
+      context.pqClientAtsign,
+      context.pqDaemonAtsign,
+    ])
+      ?await pqActiveKeysFailure(
+        atSign: atSign,
+        keysFile: context.apkamKeys[atSign]!,
+        rootDomain: context.rootDomain,
+      ),
+  ];
+  return failures.isEmpty ? null : failures.join('; ');
+}
+
+/// Scenario 15's result: every container the pack started was given the
+/// run's atDirectory and atSigns only, and both production relay instances
+/// were started with this run's atDirectory, relay atSign and keyfile.
+RelayTestResult _isolationResult(RelayTestsContext context) {
+  final List<String> problems = [
+    for (final StartedContainer started in context.startedContainers)
+      for (final String violation in started.violations)
+        '${started.containerName}: $violation',
+    for (final String atSign in context.productionRelayAtsigns)
+      if (!context.startedContainers.any(
+        (started) =>
+            started.violations.isEmpty &&
+            productionRelayViolations(
+              started.command,
+              rootDomain: context.rootDomain,
+              relayAtsign: atSign,
+              keyfileName: context.apkamKeys[atSign]!.uri.pathSegments.last,
+            ).isEmpty,
+      ))
+        'no production relay was started as $atSign',
+  ];
+  return RelayTestResult(
+    testName: productionRelayIsolationTitle,
+    clientBuild: '${context.startedContainers.length} containers',
+    daemonBuild: '-',
+    relayBuild: 'production ${context.productionRelayImage.fullImageName}',
+    caseName: 'isolation',
+    clientMode: '-',
+    relayMode: '-',
+    expectedSuccess: true,
+    status: problems.isEmpty ? TestStatus.passed : TestStatus.failed,
+    exitCode: problems.isEmpty ? 0 : 1,
+    failure: problems.isEmpty ? null : problems.join('; '),
+  );
+}
+
+String _imageBuildName(DockerImage image, NoPortsVersion releasedVersion) {
+  if (image.imageType == DockerImageType.production) return 'production relay';
+  return buildName(
+    NoPortsVersion(language: image.language, version: image.tag),
+    releasedVersion,
+  );
+}
+
+Future<String> _imageId(DockerImage image) async {
+  final ProcessResult result = await runCommand('docker', [
+    'image',
+    'inspect',
+    '--format',
+    '{{.Id}}',
+    image.fullImageName,
+  ], printCommand: false);
+  return result.exitCode == 0
+      ? result.stdout.toString().trim()
+      : '(no image id: ${result.stderr.toString().trim()})';
 }
 
 List<NoPortsVersion> _parseVersions(String versions) {
@@ -386,6 +620,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
   required int batchSize,
   required int maxRetries,
   required Duration testTimeout,
+  List<int>? retries,
 }) async {
   if (testFactories.isEmpty) {
     return [];
@@ -399,6 +634,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
   Future<RelayTestResult> runWithRetry(
     Future<RelayTestResult> Function() factory,
     int attempt,
+    int maxRetries,
   ) async {
     RelayTestResult result;
     try {
@@ -408,7 +644,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
         print(
           '  ↺ Test timed out after ${testTimeout.inSeconds}s (attempt ${attempt + 1}/$maxRetries), retrying...',
         );
-        return runWithRetry(factory, attempt + 1);
+        return runWithRetry(factory, attempt + 1, maxRetries);
       }
       rethrow;
     }
@@ -416,7 +652,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
       print(
         '  ↺ Test failed (attempt ${attempt + 1}/$maxRetries), retrying...',
       );
-      return runWithRetry(factory, attempt + 1);
+      return runWithRetry(factory, attempt + 1, maxRetries);
     }
     return result;
   }
@@ -429,7 +665,11 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
       final int testIndex = nextIndex;
       final Future<RelayTestResult> Function() factory =
           testFactories[nextIndex];
-      final Future<RelayTestResult> testFuture = runWithRetry(factory, 0);
+      final Future<RelayTestResult> testFuture = runWithRetry(
+        factory,
+        0,
+        retries?[testIndex] ?? maxRetries,
+      );
       active.add((testFuture, testIndex));
       nextIndex++;
     }
@@ -456,7 +696,7 @@ Future<List<RelayTestResult>> _runFuturesWithConcurrency(
 
     final String status = testResult.status == TestStatus.passed ? '✓' : '✗';
     print(
-      '$status ($completedCount/${testFactories.length}) ${testResult.testName} ${generateRelayExtraString(testResult)}',
+      '$status ($completedCount/${testFactories.length}) ${testResult.testName} ${testResult.extra}',
     );
 
     await startNextTest();

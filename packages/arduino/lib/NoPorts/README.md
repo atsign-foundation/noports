@@ -274,6 +274,7 @@ heap for a TLS handshake while the monitor still looked connected).
 C sshnpd (Linux)                      Arduino NoPorts (ESP32)
 ─────────────────                      ──────────────────────
 main.c (main function)           -->   NoPortsDaemon::begin()
+main.c (monitor filter)          -->   noports_monitor_filter.c
 daemon.c (main_loop)             -->   NoPortsDaemon::loop()
 handle_ping.c                    -->   NoPortsDaemon::_handlePing()
 handle_npt_request.c             -->   NoPortsDaemon::_handleNptRequest()
@@ -360,6 +361,11 @@ cmake -S test -B build/host-tests
 cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 ```
+
+The monitor filter is also checked with Dart's RegExp, the engine the
+atServer uses, so that check needs `dart` on the PATH. Without it, configure
+warns and leaves the check out; `-DNOPORTS_REQUIRE_DART=ON`, which CI sets,
+makes configure fail instead.
 
 ## Troubleshooting
 

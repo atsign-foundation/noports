@@ -137,6 +137,86 @@ bool noports_policy_cooldown_allows(noports_policy_cooldown *cooldown, const cha
  */
 bool noports_policy_wait_over(int64_t started_ms, int64_t progress_ms, int64_t now_ms);
 
+// The labels other keys use, which a device's name may not be
+extern const char *const noports_reserved_device_names[];
+extern const size_t noports_reserved_device_names_len;
+
+/**
+ * @brief Whether device_name may name its own namespace, "<device>.sshnp":
+ * false when, lower-cased, it holds a '.', starts with "__", or is one of
+ * noports_reserved_device_names.
+ */
+bool noports_device_has_own_namespace(const char *device_name);
+
+/**
+ * @brief Write the namespace a daemon for device_name asks its policy checks
+ * under to out, snprintf-style: "sshnp", the name every device shares.
+ *
+ * @return int the length needed without its NUL, or -1 when device_name is
+ * NULL
+ */
+int noports_policy_ask_namespace(char *out, size_t out_len, const char *device_name);
+
+/**
+ * @brief Whether key answers a policy check asked under "__rpcs.<ns>": a
+ * "<ack|nack|success|error>.<req_id>.auth_checks.__rpcs.<ns>@<atsign>" key,
+ * compared folded.
+ */
+bool noports_policy_is_answer_key(const char *key, const char *ns);
+
+/**
+ * @brief Write the line a daemon logs at start, saying which key names it
+ * uses and where its policy checks ask, to out, snprintf-style.
+ *
+ * @return int the length needed without its NUL, or -1 when device_name is
+ * NULL
+ */
+int noports_policy_names_line(char *out, size_t out_len, const char *device_name);
+
+/**
+ * @brief Write why a policy check refused its client to out, snprintf-style:
+ * no answer came under "__rpcs.<ns>" when sent, else it could not ask there.
+ */
+int noports_policy_refusal_reason(char *out, size_t out_len, const char *ns, bool sent);
+
+// Logged when an ask that a narrow enrollment could not write is not sent
+#define NOPORTS_POLICY_NARROW_HINT                                                                                    \
+  "This daemon uses only the key names every device shares. A device whose enrollment has access only to its own "  \
+  "namespaces needs the Dart daemon."
+
+/**
+ * @brief Whether a daemon whose ask could not be sent logs
+ * NOPORTS_POLICY_NARROW_HINT: only when its device's name may name its own
+ * namespace.
+ */
+bool noports_policy_hint_narrow(const char *device_name);
+
+typedef enum {
+  NOPORTS_POLICY_ANSWER_NOT_POLICY = 0,
+  NOPORTS_POLICY_ANSWER_OTHER_ID = 1,
+  NOPORTS_POLICY_ANSWER_PENDING = 2,
+} noports_policy_answer;
+
+/**
+ * @brief Whether an answer from `from` naming req_id answers the pending
+ * check, whose request id is pending_id, 0 when none is pending.
+ */
+noports_policy_answer noports_policy_answer_of(const char *from, const char *policy_atsign, uint32_t req_id,
+                                               uint32_t pending_id);
+
+/**
+ * @brief Whether key is shaped like a policy check's key under any namespace:
+ * it holds ".auth_checks.__rpcs.", compared folded.
+ */
+bool noports_policy_is_check_key(const char *key);
+
+/**
+ * @brief Whether key names the pending check, whose request id is pending_id,
+ * under any namespace: it holds ".<pending_id>.auth_checks.__rpcs.", compared
+ * folded. False when pending_id is 0, as when no check is pending.
+ */
+bool noports_policy_names_check(const char *key, uint32_t pending_id);
+
 /**
  * @brief Whether a notification from `from` that couldn't be decrypted should
  * have the pending policy check sent again: only when one is pending and

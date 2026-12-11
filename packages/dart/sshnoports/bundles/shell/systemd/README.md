@@ -92,3 +92,17 @@ To view the realtime logs, use journalctl:
 ```sh
 journalctl -u srvd -f
 ```
+
+## atsc services apply and the npt@ tunnels
+
+`atsc services apply` reads an endpoint's configuration from its own atServer
+and starts and stops `sshnpd` and the tunnels it lists, each as an
+`npt@<name>` unit. This managed mode is installed by the deb and rpm
+packages only, for now, from the unit files in `../systemd.nfpm`; `install.sh`
+does not install them.
+
+Managed mode reads the endpoint's identity (its Atsign, device name and
+keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
+folder does not use: it takes them from its `override.conf`. Each endpoint
+must have an Atsign of its own: devices that share an Atsign could write one
+another's configuration.

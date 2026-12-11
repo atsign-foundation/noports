@@ -12,16 +12,18 @@ void main() {
     String atSign, {
     PqPosture posture = PqPosture.legacy,
     SigningAlgoType? authenticationKeyAlgorithm,
+    FakeEnrollment? enrollment,
   }) async {
     final client = await Atsign(atSign).open(
-      keys: InMemoryAtKeysIo.holding(atSign, server[atSign].firstEnrollment.keys),
+      keys: InMemoryAtKeysIo.holding(
+          atSign, (enrollment ?? server[atSign].firstEnrollment).keys),
       preference: AtClientPreference(
         posture: posture,
         authenticationKeyAlgorithm: authenticationKeyAlgorithm,
       )
         ..namespace = 'test'
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..notificationReplay = const NotificationReplay.connect(),
       storage: InMemoryAtClientStorage(atSign: atSign),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,
@@ -30,6 +32,43 @@ void main() {
     addTearDown(client.stop);
     return client;
   }
+
+  test('a server gives every atSign and enrollment a key pair of its own',
+      () {
+    final server = FakeAtServer()
+      ..addAtSign('@alice')
+      ..addAtSign('@bob');
+    final extra = server['@alice'].enroll(
+      appName: 'test',
+      deviceName: 'second',
+      namespaces: const {'*': 'rw'},
+    );
+    final publicKeys = [
+      for (final atSign in ['@alice', '@bob']) ...[
+        server[atSign].encryptionKeyPair.atPublicKey.publicKey,
+        server[atSign].firstEnrollment.apkamPublicKey,
+        server[atSign].primaryEnrollment.apkamPublicKey,
+      ],
+      extra.apkamPublicKey,
+    ];
+
+    expect(publicKeys.toSet(), hasLength(publicKeys.length),
+        reason: 'every atSign and enrollment holds a distinct RSA key');
+  });
+
+  test('a second server reuses the first server\'s key pairs', () {
+    final first = FakeAtServer()..addAtSign('@alice');
+    final second = FakeAtServer()..addAtSign('@carol');
+
+    expect(
+      identical(
+        second['@carol'].encryptionKeyPair,
+        first['@alice'].encryptionKeyPair,
+      ),
+      isTrue,
+      reason: 'servers take pairs from one pool rather than generating',
+    );
+  });
 
   test('a post-quantum client retrofits itself to an ML-DSA enrollment and'
       ' seeds its namespace', () async {
@@ -64,6 +103,37 @@ void main() {
         reason: 'the client reads the stored links back from the _apsk'
             ' record');
     expect(server.unhandled, isEmpty);
+  });
+
+  test('a grant on the last label of a key decides before a longer grant',
+      () async {
+    final server = FakeAtServer()..addAtSign('@alice');
+    final alice = server['@alice'];
+    Future<String?> writeAs(String device, Map<String, String> grants) async {
+      final client = await open(server, '@alice',
+          enrollment: alice.enroll(
+              appName: 'grants', deviceName: device, namespaces: grants));
+      try {
+        return await client.getRemoteSecondary()!.executeCommand(
+            'update:x.request_ports.relays.sshnp@alice value\n',
+            auth: true);
+      } finally {
+        await client.stop();
+      }
+    }
+
+    await expectLater(
+      writeAs('a', {'relays.sshnp': 'rw', 'sshnp': 'r'}),
+      throwsA(isA<AtException>()),
+    );
+    expect(
+      await writeAs('b', {'sshnp': 'rw', 'relays.sshnp': 'r'}),
+      matches(RegExp(r'^data:')),
+    );
+    expect(
+      await writeAs('c', {'relays.sshnp': 'w'}),
+      matches(RegExp(r'^data:')),
+    );
   });
 
   test('an update with :nc stores the record and records no commit',
@@ -150,7 +220,7 @@ void main() {
       preference: AtClientPreference()
         ..namespace = 'sshnp'
         ..rootDomain = 'fake.atserver.test'
-        ..fetchOfflineNotifications = false,
+        ..notificationReplay = const NotificationReplay.connect(),
       storage: InMemoryAtClientStorage(atSign: '@alice'),
       lookUps: server.lookUps,
       secondaryAddressFinder: server.addressFinder,

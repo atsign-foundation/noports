@@ -97,6 +97,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
@@ -218,7 +219,13 @@ void main() {
     expect(idAndNamespace, 'logs.at_telemetry');
     final records = const AtTelemetryLogsCodec().decode(body).single.records;
     expect(records.first.eventName, N.lifecycleStarted);
-    expect(records, hasLength(1));
+    expect(
+        records
+            .map((r) => r.eventName)
+            .where((name) => name != N.lifecycleHeartbeat),
+        [N.lifecycleStarted],
+        reason: 'the first heartbeat falls anywhere in its interval, so it may'
+            ' join this batch; no other record may');
   });
 
   test('Records go to the collector as batched notifications', () async {

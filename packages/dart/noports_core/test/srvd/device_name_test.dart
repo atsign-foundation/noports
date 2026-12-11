@@ -49,6 +49,7 @@ void main() {
 
   setUp(() async {
     final atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     final notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(

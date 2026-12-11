@@ -225,16 +225,19 @@ void main() {
   late AtClient alice;
   late StreamController<String> replies;
 
-  /// A daemon, with [require], [inline] and [check] set as asked, and
-  /// alice's client listening for its replies.
+  /// A daemon, with [require], [inline], [check], [permitOpen] and
+  /// [startsSsh] set as asked, and alice's client listening for its replies.
   Future<void> start({
     bool require = false,
     bool inline = true,
     Duration check = checkEvery,
+    List<String> permitOpen = const ['127.0.0.1:22', 'localhost:22'],
+    bool startsSsh = false,
   }) async {
     harness = NoPortsHarness.create();
     await harness.startDaemon(
-      permitOpen: ['127.0.0.1:22', 'localhost:22'],
+      permitOpen: permitOpen,
+      startsSsh: startsSsh,
       requireEnrollmentSignature: require,
       inline: inline,
       clientKeyCheckInterval: check,
@@ -254,13 +257,14 @@ void main() {
     addTearDown(subscription.cancel);
   }
 
-  /// An npt request for a fresh session to 127.0.0.1:22.
-  Map<String, dynamic> payload(String sessionId) => NptSessionRequest(
+  /// An npt request for a fresh session to 127.0.0.1:[port].
+  Map<String, dynamic> payload(String sessionId, {int port = 22}) =>
+      NptSessionRequest(
         sessionId: sessionId,
         rvdHost: '127.0.0.1',
         rvdPort: 1,
         requestedHost: '127.0.0.1',
-        requestedPort: 22,
+        requestedPort: port,
         authenticateToRvd: false,
         relayAuthMode: RelayAuthMode.payload,
         relayAuthAesKey: null,
@@ -320,6 +324,12 @@ void main() {
       ).toJson();
 
   const startFailed = 'Failed to start up the daemon side';
+
+  /// A port no request in these tests is answered on, and a permit list
+  /// naming only it, so a request the daemon should refuse cannot reach an
+  /// ssh port.
+  const closedPort = 9;
+  const closed = ['127.0.0.1:$closedPort'];
 
   group('requests', () {
     test('a request changed after its enrollment signature is refused, even'
@@ -404,18 +414,181 @@ void main() {
       );
     });
 
-    test('a daemon that requires an enrollment signature refuses a legacy'
-        ' request, which has none', () async {
-      await start(require: true);
+    test('a daemon permitting no port 22 refuses a well-formed request for'
+        ' port 22 and starts no ssh session', () async {
+      await start(permitOpen: closed);
+      final sessionId = Uuid().v4();
+      expect(
+        await replyTo(
+          sessionId,
+          await signAndWrapRequest(alice, _Signer(alice), payload(sessionId)),
+        ),
+        contains('denied based on daemon --permit-open'),
+      );
+      expect(harness.refused, isEmpty, reason: 'it reached for nothing');
+    });
+
+    test('The daemon ignores the original reverse ssh request', () async {
+      await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final reverse = Uuid().v4();
+      for (final (type, value) in [
+        ('privatekey', 'a-private-key'),
+        ('sshd', '2222 22 alice 127.0.0.1 $reverse'),
+      ]) {
+        await alice.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = type
+              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+              ..sharedBy = alice.getCurrentAtSign()
+              ..sharedWith = NoPortsHarness.daemonAtSign
+              ..metadata = (Metadata()..ttl = 10000),
+            value: value,
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+      }
+      final direct = Uuid().v4();
+
+      expect(
+        await replyTo(
+          direct,
+          await signAndWrapRequest(alice, _Signer(alice), sshPayload(direct)),
+          type: 'ssh_request',
+        ),
+        contains('Daemon does not permit connections'),
+        reason: 'the daemon has read past the reverse ssh request',
+      );
+      Iterable<String> ignored() =>
+          said.where((m) => m.contains('which names no request this daemon'));
+      await eventually('both requests reach the daemon',
+          () => ignored().length >= 2);
+      expect(
+        ignored(),
+        unorderedEquals(
+          [startsWith('Ignoring privatekey'), startsWith('Ignoring sshd')],
+        ),
+        reason: 'it reads neither as a request, so starts no session',
+      );
+      expect(heard, hasLength(1), reason: 'it sends no reply');
+    });
+
+    test('The daemon serves no ssh_request that is not for a direct session',
+        () async {
+      await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final notDirect = Uuid().v4();
+      await alice.notificationService.notify(
+        NotificationParams.forUpdate(
+          AtKey()
+            ..key = 'ssh_request'
+            ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+            ..sharedBy = alice.getCurrentAtSign()
+            ..sharedWith = NoPortsHarness.daemonAtSign
+            ..metadata = (Metadata()..ttl = 10000),
+          value: await signAndWrapRequest(alice, _Signer(alice), {
+            ...sshPayload(notDirect),
+            'direct': false,
+          }),
+        ),
+        checkForFinalDeliveryStatus: false,
+        waitForFinalDeliveryStatus: false,
+      );
+      final direct = Uuid().v4();
+
+      expect(
+        await replyTo(
+          direct,
+          await signAndWrapRequest(alice, _Signer(alice), sshPayload(direct)),
+          type: 'ssh_request',
+        ),
+        contains('Daemon does not permit connections'),
+        reason: 'it reads a direct request and decides on it',
+      );
+      expect(
+        heard.where((r) => r.contains('$notDirect.')),
+        isEmpty,
+        reason: 'it answers no request that is not for a direct session',
+      );
+      expect(
+        said.where(
+          (m) =>
+              m.startsWith('Failed to read the ssh_request') &&
+              m.contains('Only direct mode is supported by this device'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('refuses a request whose relay Atsign is not an Atsign, and serves'
+        ' the next', () async {
+      await start(permitOpen: closed);
+      final List<String> heard = [];
+      final listening = replies.stream.listen(heard.add);
+      addTearDown(listening.cancel);
+      final List<String> said = [];
+      final logged = harness.daemon!.logger.logger.onRecord.listen(
+        (r) => said.add(r.message),
+      );
+      addTearDown(logged.cancel);
+      final List<String> refused = [];
+      for (final relayAtsign in ['@a b', '@a:b']) {
+        final sessionId = Uuid().v4();
+        refused.add(sessionId);
+        await alice.notificationService.notify(
+          NotificationParams.forUpdate(
+            AtKey()
+              ..key = 'npt_request'
+              ..namespace = '${NoPortsHarness.device}.${DefaultArgs.namespace}'
+              ..sharedBy = alice.getCurrentAtSign()
+              ..sharedWith = NoPortsHarness.daemonAtSign
+              ..metadata = (Metadata()..ttl = 10000),
+            value: await signAndWrapRequest(alice, _Signer(alice), {
+              ...payload(sessionId, port: closedPort),
+              'relayAtsign': relayAtsign,
+            }),
+          ),
+          checkForFinalDeliveryStatus: false,
+          waitForFinalDeliveryStatus: false,
+        );
+      }
       final sessionId = Uuid().v4();
 
       expect(
         await replyTo(
           sessionId,
-          '1 1 harness 127.0.0.1 $sessionId',
-          type: 'sshd',
+          await signAndWrapRequest(
+            alice,
+            _Signer(alice),
+            payload(sessionId, port: closedPort),
+          ),
         ),
-        contains('requires session requests signed'),
+        contains(startFailed),
+      );
+      expect(
+        heard.where((r) => refused.any((id) => r.contains('$id.'))),
+        isEmpty,
+        reason: 'it answers neither',
+      );
+      expect(
+        said.where((m) => m.startsWith('Failed to read the npt_request')),
+        hasLength(2),
       );
     });
 
@@ -627,7 +800,7 @@ void main() {
 
     test("the daemon ends a direct ssh session's srv process once the client's"
         ' enrollment is revoked', () async {
-      await start(inline: false);
+      await start(inline: false, startsSsh: true);
       final sessionId = Uuid().v4();
       final reply = await replyTo(
         sessionId,
@@ -647,11 +820,17 @@ void main() {
       await start(inline: false);
       final sessionId = Uuid().v4();
       final pid = await session(sessionId);
-      await harness.daemon!.atClient.delete(
-        AtKey.fromString('$sessionId.session_mutexes.${DefaultArgs.namespace}'
-            '${NoPortsHarness.daemonAtSign}'),
-        deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
-      );
+      for (final lock in [
+        '$sessionId.session_mutexes.${NoPortsHarness.device}'
+            '.${DefaultArgs.namespace}',
+        '$sessionId.session_mutexes.${DefaultArgs.namespace}',
+      ]) {
+        await harness.daemon!.atClient.delete(
+          AtKey.fromString('$lock${NoPortsHarness.daemonAtSign}'),
+          deleteRequestOptions: DeleteRequestOptions()
+            ..useRemoteAtServer = true,
+        );
+      }
 
       expect(
         await replyTo(

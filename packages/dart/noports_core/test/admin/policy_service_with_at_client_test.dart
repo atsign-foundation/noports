@@ -67,10 +67,11 @@ void main() {
           value: value,
         );
 
-    AtNotification heartbeat(String? value, {String from = '@daemon'}) =>
+    AtNotification heartbeat(String? value,
+            {String from = '@daemon', String key = 'dev1.devices.policy.sshnp'}) =>
         AtNotification(
           'heartbeat',
-          '$policy:dev1.devices.policy.sshnp$from',
+          '$policy:$key$from',
           from,
           policy,
           3,
@@ -118,6 +119,7 @@ void main() {
       uncaught = [];
       events = [];
       final atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       final notificationService = MockNotificationService();
       when(() => atClient.getCurrentAtSign()).thenReturn(policy);
       when(() => atClient.notificationService)
@@ -238,6 +240,40 @@ void main() {
       expect(events.single['daemon'], '@daemon');
       expect(uncaught, isEmpty);
     });
+
+    test("25 np_admin names a heartbeat's device from its key", () async {
+      String names(String device) =>
+          jsonEncode({'devicename': device, 'deviceGroupName': ''});
+      const report = 'report.pump.devices.policy.sshnp';
+
+      await deliver(heartbeat(names('Pump'), key: report));
+      await deliver(heartbeat(names('valve'), key: report));
+      await deliver(heartbeat(names('valve'), key: 'Pump.devices.policy.sshnp'));
+      await deliver(
+        heartbeat(names('pump'), key: 'report.valve.devices.policy.sshnp'),
+      );
+
+      expect(
+        events.map((e) => e['deviceName']),
+        ['pump', 'pump', 'pump', 'valve'],
+      );
+      expect(uncaught, isEmpty);
+    });
+
+    test(
+        "when a heartbeat's key names no device, then its daemon event names"
+        ' none, whatever its payload says', () async {
+      await deliver(
+        heartbeat(
+          jsonEncode({'devicename': 'valve', 'deviceGroupName': ''}),
+          key: '.devices.policy.sshnp',
+        ),
+      );
+
+      expect(events, hasLength(1), reason: 'the subscription took the key');
+      expect(events.single['deviceName'], isNull);
+      expect(uncaught, isEmpty);
+    });
   });
 
   group("Given the policy atSign's atServer holds a `cached:`, `public:` or"
@@ -339,6 +375,65 @@ void main() {
           reason: 'a warning naming $skipped',
         );
       }
+    });
+  });
+
+  group('Given a policy store whose group-change notifications are refused',
+      () {
+    const policy = '@policy';
+    late PolicyServiceWithAtClient store;
+    late List<LogRecord> said;
+
+    setUp(() {
+      registerFallbackValue(AtKey());
+      registerFallbackValue(
+          NotificationParams.forDelete(AtKey.fromString('$policy:x$policy')));
+      final atClient = MockAtClient();
+      final notificationService = MockNotificationService();
+      when(() => atClient.getCurrentAtSign()).thenReturn(policy);
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
+      when(() => atClient.notificationService).thenReturn(notificationService);
+      when(() => atClient.put(any(), any(),
+              putRequestOptions: any(named: 'putRequestOptions')))
+          .thenAnswer((_) async => true);
+      when(() => atClient.delete(any(),
+              deleteRequestOptions: any(named: 'deleteRequestOptions')))
+          .thenAnswer((_) async => true);
+      when(() => notificationService.notify(any())).thenAnswer((_) async =>
+          NotificationResult()
+            ..atClientException =
+                NamespaceKeyUnavailableException(policy, 'sshnp'));
+      store = PolicyServiceWithAtClient(atClient: atClient);
+      said = [];
+      store.logger.logger.level = Level.ALL;
+      final subscription = store.logger.logger.onRecord.listen(said.add);
+      addTearDown(subscription.cancel);
+    });
+
+    const String why = '$policy has no post-quantum key, so nothing was sent'
+        ' to it; --allow-legacy-encryption sends it with the encryption'
+        ' earlier releases use';
+
+    test('when a group is created, changed and deleted, then each change says'
+        ' at SHOUT that it was not sent, and why', () async {
+      final group = await store
+          .createUserGroup(UserGroup.empty(name: 'admins', description: ''));
+      await store.updateUserGroup(group);
+      await store.deleteUserGroup(group.id!);
+
+      expect(
+        [
+          for (final r in said)
+            if (r.level >= Level.WARNING) (r.level, r.message)
+        ],
+        [
+          for (var i = 0; i < 3; i++)
+            (
+              Level.SHOUT,
+              'Did not send $policy:1.groups.policy.sshnp$policy: $why',
+            ),
+        ],
+      );
     });
   });
 }

@@ -8,7 +8,6 @@ import 'package:noports_core/npt.dart';
 import 'package:noports_core/src/common/features.dart';
 import 'package:noports_core/src/common/session_crypto.dart' show rsaSignString;
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
-import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:test/test.dart';
 
@@ -117,6 +116,10 @@ class ClientWorld {
   /// Every notification the client sent, oldest first.
   final List<NotificationParams> sent = [];
 
+  /// What refuses a notification the client sends, as at_client puts it in
+  /// the notification's result, when it gives one.
+  AtClientException? Function(NotificationParams params)? refuse;
+
   final List<void Function()> _onChange = [];
   final Map<(String, String), int> _pingsAnswered = {};
   final Set<String> _relayAnswered = {};
@@ -129,9 +132,15 @@ class ClientWorld {
 
   void _sent(NotificationParams params) {
     sent.add(params);
-    log.add('sent ${params.atKey.key}');
+    log.add('sent ${_nameOf(params)}');
     _changed();
   }
+
+  /// The name [params]' key is sent under, its namespace included.
+  static String _nameOf(NotificationParams params) =>
+      params.atKey.namespace == null
+      ? params.atKey.key
+      : '${params.atKey.key}.${params.atKey.namespace}';
 
   /// What [probe] finds, once something the client sends or reads makes it
   /// find something, or null after [within].
@@ -163,15 +172,15 @@ class ClientWorld {
   /// The pings [client] has sent its daemon device, as any client would.
   List<NotificationParams> _pingsBy(ClientDriver client) => [
     for (final p in sent)
-      if (p.atKey.key == 'ping.${client.device}' &&
+      if (_nameOf(p) == 'ping.${client.device}.sshnp' &&
           p.atKey.sharedWith == client.daemon.toAtsign())
         p,
   ];
 
-  /// Every notification sent whose key holds [part].
+  /// Every notification sent whose name holds [part].
   List<NotificationParams> sentTo(String part) => [
     for (final p in sent)
-      if (p.atKey.key.contains(part)) p,
+      if (_nameOf(p).contains(part)) p,
   ];
 
   /// The first notification [client] sent whose key holds [part], or null
@@ -293,7 +302,8 @@ class ClientWorld {
       'relay response',
       AtNotification(
         'relay-${log.length}',
-        '$clientAtSign:${client.sessionId}.${Srvd.namespace}$relayAtSign',
+        '$clientAtSign:${client.sessionId}.${client.relayNamespace}'
+            '$relayAtSign',
         relayAtSign,
         clientAtSign,
         DateTime.now().millisecondsSinceEpoch,
@@ -412,6 +422,12 @@ class _FakeNotifications implements NotificationService {
     Function(NotificationResult)? onSentToSecondary,
   }) async {
     world._sent(notificationParams);
+    final AtClientException? refused = world.refuse?.call(notificationParams);
+    if (refused != null) {
+      return NotificationResult()
+        ..notificationID = 'n'
+        ..atClientException = refused;
+    }
     return NotificationResult()
       ..notificationID = 'n'
       ..notificationStatusEnum = NotificationStatusEnum.delivered;
@@ -534,6 +550,9 @@ abstract class ClientDriver {
 
   String get device;
 
+  /// The relay namespace the client requests ports in.
+  String get relayNamespace;
+
   /// The key part of the session request the client sends the daemon.
   String get daemonRequestKey;
 
@@ -545,7 +564,8 @@ abstract class ClientDriver {
 }
 
 /// How a test makes a client: its relay auth mode when set explicitly, the
-/// 443 path, its ping timeout, and the daemon and device it asks for.
+/// 443 path, its ping timeout, the daemon and device it asks for, and the
+/// relay namespace it requests ports in.
 typedef ClientFactory =
     ClientDriver Function(
       ClientWorld world, {
@@ -556,6 +576,7 @@ typedef ClientFactory =
       String device,
       bool authenticateDeviceToRvd,
       bool encryptRvdTraffic,
+      String relayNamespace,
     });
 
 class _NptDriver implements ClientDriver {
@@ -579,6 +600,9 @@ class _NptDriver implements ClientDriver {
 
   @override
   String get device => npt.params.device;
+
+  @override
+  String get relayNamespace => npt.params.relayNamespace;
 
   @override
   String get daemonRequestKey => 'npt_request';
@@ -620,6 +644,9 @@ class _SshnpDriver implements ClientDriver {
   String get device => sshnp.params.device;
 
   @override
+  String get relayNamespace => sshnp.params.relayNamespace;
+
+  @override
   String get daemonRequestKey => 'ssh_request';
 
   @override
@@ -642,6 +669,7 @@ ClientDriver _npt(
   String device = deviceName,
   bool authenticateDeviceToRvd = true,
   bool encryptRvdTraffic = true,
+  String relayNamespace = 'sshrvd',
 }) => _NptDriver(
   Npt.create(
     params: NptParams(
@@ -660,6 +688,7 @@ ClientDriver _npt(
       daemonPingTimeout: daemonPingTimeout,
       authenticateDeviceToRvd: authenticateDeviceToRvd,
       encryptRvdTraffic: encryptRvdTraffic,
+      relayNamespace: relayNamespace,
     ),
     atClient: world.atClient,
   ),
@@ -674,6 +703,7 @@ ClientDriver _sshnp(
   String device = deviceName,
   bool authenticateDeviceToRvd = true,
   bool encryptRvdTraffic = true,
+  String relayNamespace = 'sshrvd',
 }) => _SshnpDriver(
   SshnpDartPureImpl(
     atClient: world.atClient,
@@ -690,6 +720,7 @@ ClientDriver _sshnp(
       daemonPingTimeout: daemonPingTimeout,
       authenticateDeviceToRvd: authenticateDeviceToRvd,
       encryptRvdTraffic: encryptRvdTraffic,
+      relayNamespace: relayNamespace,
     ),
     identityKeyPair: null,
     logStream: null,

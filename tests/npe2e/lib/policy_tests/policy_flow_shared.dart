@@ -8,6 +8,7 @@ import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_tests_context.dart';
 import 'package:npe2e/policy_tests/policy_tests_logging.dart';
@@ -433,7 +434,7 @@ Future<AtClient> createPolicyAtClient({
   final AtRootDomain parsedRootDomain = AtRootDomain.parse(rootDomain);
   final AtClientPreference preference = AtClientPreference()
     ..namespace = 'sshnp'
-    ..fetchOfflineNotifications = false
+    ..notificationReplay = const NotificationReplay.connect()
     ..rootDomain = parsedRootDomain.rootDomain
     ..rootPort = parsedRootDomain.rootPort;
 
@@ -449,7 +450,7 @@ Future<AtClient> createPolicyAtClient({
       storagePath: storageDirectory.path,
       closedByClient: true,
     ),
-    lookUps: lookUpsFor(preference.rootDomain),
+    lookUps: secureSocketLookUps(),
     secondaryAddressFinder: CacheableSecondaryAddressFinder(
       preference.rootDomain,
       preference.rootPort,
@@ -735,6 +736,24 @@ String getPolicyFlowDeviceName({
       '_${daemonVersion.language.name[0]}$daemonVersionPart';
 }
 
+/// The APKAM `which` of the daemon Atsign's narrow enrollment.
+const String narrowDaemonApkamWhich = 'daemon_narrow';
+
+/// The `which` of the daemon Atsign's read-only enrollment.
+const String readOnlyDaemonApkamWhich = 'daemon_readonly';
+
+/// The device the run's narrow daemon runs as.
+String getNarrowDeviceName(String testRunId) =>
+    '${_deviceNamePart(testRunId, maxLength: 8)}_narrow';
+
+/// The namespaces a narrow enrollment for [device] holds.
+String narrowDeviceNamespaces(String device) =>
+    '$device.sshnp:rw,$device.devices.policy.sshnp:rw,'
+    '$device.sessions.relays.sshnp:rw';
+
+/// The namespaces an enrollment that may only read [device]'s keys holds.
+String readOnlyDeviceNamespaces(String device) => '$device.sshnp:r';
+
 String _deviceNamePart(String value, {int maxLength = 6}) {
   final cleaned = value == 'current'
       ? 'c'
@@ -745,6 +764,7 @@ String _deviceNamePart(String value, {int maxLength = 6}) {
   return cleaned.substring(0, maxLength).toLowerCase();
 }
 
+/// Starts a daemon on [daemonVersion] for [deviceName].
 Future<DockerInstance> startPolicyFlowDaemon({
   required PolicyTestsContext context,
   required Transcript transcript,
@@ -752,8 +772,10 @@ Future<DockerInstance> startPolicyFlowDaemon({
   required NoPortsVersion policyVersion,
   required NoPortsVersion clientVersion,
   required String policyLabel,
-  required String policyManagerAtsign,
+  required String? policyManagerAtsign,
   required String deviceName,
+  File? apkamKeysFile,
+  String? managerAtsigns,
 }) async {
   final DockerImage dockerImage = context.dockerImages.firstWhere(
     (image) =>
@@ -763,19 +785,22 @@ Future<DockerInstance> startPolicyFlowDaemon({
       'Docker image for language ${daemonVersion.language.name} and version ${daemonVersion.version} not found in dockerImages list',
     ),
   );
-  final File daemonApkamKeysFile = context.apkamKeys[context.daemonAtsign]!;
+  final File daemonApkamKeysFile =
+      apkamKeysFile ?? context.keysFor(context.daemonAtsign, daemonVersion);
   final String daemonAtsignContainerKeyFilePath =
       '/atsign/.atsign/keys/${path.basename(daemonApkamKeysFile.path)}';
 
   final String sshnpdCommand =
       '/usr/local/bin/sshnpd '
       '-a ${context.daemonAtsign} '
-      '-p $policyManagerAtsign '
+      '${policyManagerAtsign == null ? '' : '-p $policyManagerAtsign '}'
+      '${managerAtsigns == null ? '' : '-m $managerAtsigns '}'
       '-k $daemonAtsignContainerKeyFilePath '
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '
       '--permit-open "$policySshPermitOpen" '
-      '-v -s -u';
+      '-v -s -u'
+      '${legacyEncryptionArgs(daemonVersion).map((a) => ' $a').join()}';
 
   transcript.info('starting daemon from image ${dockerImage.fullImageName}');
   transcript.command('sshnpd', [sshnpdCommand]);
@@ -793,10 +818,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
     printCommand: false,
     additionalDockerArgs: hostGatewayAddHostArgs(),
     volumeMappings: [
-      VolumeMapping(
-        local: daemonApkamKeysFile.absolute.path,
-        container: daemonAtsignContainerKeyFilePath,
-      ),
+      keyfileVolume(daemonApkamKeysFile),
     ],
   );
   transcript.info('daemon container: ${daemon.containerName}');
@@ -1105,8 +1127,9 @@ List<String> _buildNptArgs({
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
     args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.add(context.keysFor(context.clientAtsign, clientVersion).path);
   }
+  args.addAll(legacyEncryptionArgs(clientVersion));
   return args;
 }
 

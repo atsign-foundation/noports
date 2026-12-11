@@ -114,10 +114,17 @@ Future<void> main(List<String> args) async {
       rootDomain: nppParams.rootDomain,
       atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       namespace: nppParams.baseNamespace,
+      appName: 'atsc.npp',
+      postQuantum: nppParams.postQuantum,
       storagePath: nppParams.storagePath,
     );
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'policy service',
+      publishes: policyServicePostQuantumNamespaces,
+    );
   } catch (err) {
-    stderr.writeln(err);
+    if (err is! StartRefusedException) stderr.writeln(err);
     exit(1);
   }
 

@@ -12,6 +12,7 @@ import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/utils.dart';
 
 // local packages
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliParticulars;
 import 'package:sshnoports/src/print_version.dart';
 
 const String _description =
@@ -31,6 +32,7 @@ Future<void> main(List<String> args) async {
       abbr: 'A',
       help: 'Comma-separated list of atSigns with whom to share logging config',
       mandatory: true);
+  PostQuantumOptions.addTo(parser);
 
   void printUsage({Object? error}) {
     stderr.write(
@@ -67,6 +69,7 @@ Future<void> main(List<String> args) async {
 
       verboseLogging = parsedArgs['verbose'];
       debugLogging = parsedArgs['debug'];
+      final postQuantum = PostQuantumOptions.fromArgResults(parsedArgs);
 
       if (debugLogging) {
         AtSignLogger.root_level = 'FINEST';
@@ -90,7 +93,17 @@ Future<void> main(List<String> args) async {
           .split(',')
           .map((s) => s.toAtsign())
           .toList();
-      CLIBase cliBase = await CLIBase.fromCommandLineArgs(args, parser: parser);
+      CLIBase cliBase = await CLIBase.fromCommandLineArgs(
+        args,
+        parser: parser,
+        preference: postQuantum.preference()
+          ..atClientParticulars = cliParticulars('atsc.npevents'),
+      );
+      await completePostQuantumStartUp(
+        cliBase.atClient,
+        program: 'events receiver',
+        publishes: const [],
+      );
 
       AtEventListenerService svc =
           AtEventListenerService(atClient: cliBase.atClient);
@@ -114,11 +127,16 @@ Future<void> main(List<String> args) async {
     } on FormatException catch (error) {
       printUsage(error: error);
       exitProgram(exitCode: 1);
+    } on StartRefusedException {
+      exitProgram(exitCode: 1);
     } on SshnpException catch (error, stackTrace) {
       stderr.writeln('\nError : $error');
       if (verboseLogging) {
         stderr.writeln('\nStack Trace: $stackTrace');
       }
+      exitProgram(exitCode: 1);
+    } on AtKeysUnusableException {
+      // NOTE CLIBase.init has already said why on stderr
       exitProgram(exitCode: 1);
     } catch (error, stackTrace) {
       stderr.writeln('\nError : $error');

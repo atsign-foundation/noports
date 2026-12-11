@@ -5,6 +5,7 @@ import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 
 // e.g. 'v5.9.4' --> '594', 'c0.0.1' --> '001', 'current' --> 'c'
@@ -67,7 +68,9 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
   required final Directory
   daemonLogsDirectory, // the directory where we're going to pull full life daemon logs
   required final File
-  daemonApkamKeysFile, // atKeys file of daemon to put into the container
+  daemonApkamKeysFile, // atKeys file of a v6 daemon to put into the container
+  required final File
+  legacyDaemonApkamKeysFile, // atKeys file of a released or C daemon
 }) async {
   final List<(String, DockerInstance)> dockerInstances = [];
   final List<String> addHostArgs = hostGatewayAddHostArgs();
@@ -84,13 +87,17 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
         'Docker image for language ${daemonVersion.language.name} and version ${daemonVersion.version} not found in allDockerImages list',
       ),
     );
+    final File keysFile = keyfileFor(
+      daemonVersion,
+      v6: daemonApkamKeysFile,
+      legacy: legacyDaemonApkamKeysFile,
+    );
     final String daemonAtsignContainerKeyFilePath =
         '/atsign/.atsign/keys/'
-        '${path.basename(daemonApkamKeysFile.path)}';
-    final VolumeMapping volumeMapping = VolumeMapping(
-      local: daemonApkamKeysFile.absolute.path,
-      container: daemonAtsignContainerKeyFilePath,
-    );
+        '${path.basename(keysFile.path)}';
+    final String legacyEncryption = legacyEncryptionArgs(
+      daemonVersion,
+    ).map((a) => ' $a').join();
 
     // 1. start up first docker instance (without -s -u flag)
     final DockerInstance dockerInstance1 = await runDockerInstance(
@@ -107,11 +114,11 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
             '-k ${daemonAtsignContainerKeyFilePath} '
             '--root-domain ${rootDomain} '
             '-d ${getDeviceNameNoFlags(testRunId: testRunId, noPortsVersion: daemonVersion)} '
-            '-v ',
+            '-v$legacyEncryption',
       ],
       quiet: false,
       removeWhenStopped: true,
-      volumeMappings: [volumeMapping],
+      volumeMappings: [keyfileVolume(keysFile)],
       additionalDockerArgs: addHostArgs,
     );
     final String deviceNameNoFlags = getDeviceNameNoFlags(
@@ -137,11 +144,11 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
             '-k ${daemonAtsignContainerKeyFilePath} '
             '--root-domain ${rootDomain} '
             '-d ${deviceNameWithFlags} '
-            '-v -s -u',
+            '-v -s -u$legacyEncryption',
       ],
       quiet: false,
       removeWhenStopped: true,
-      volumeMappings: [volumeMapping],
+      volumeMappings: [keyfileVolume(keysFile)],
       additionalDockerArgs: addHostArgs,
     );
     dockerInstances.add((deviceNameWithFlags, dockerInstance2));
@@ -150,9 +157,14 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
   await Future.delayed(Duration(milliseconds: 100));
 
   // now wait for all monitors to complete by polling log files
-  const String monitorMessage = 'monitor started';
-  const int monitorTimeoutSeconds = 30; // TODO make this a params flag
+  const int monitorTimeoutSeconds = 60; // TODO make this a params flag
   for (final (String _, DockerInstance dockerInstance) in dockerInstances) {
+    final String monitorMessage = daemonReadyLine(
+      NoPortsVersion(
+        language: dockerInstance.dockerImage.language,
+        version: dockerInstance.dockerImage.tag,
+      ),
+    );
     final File? stdoutLogFile = dockerInstance.stdoutLogFile;
     if (stdoutLogFile == null || !(await stdoutLogFile.exists())) {
       throw Exception(

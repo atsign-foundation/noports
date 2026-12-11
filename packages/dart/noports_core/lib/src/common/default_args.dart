@@ -62,6 +62,11 @@ class DefaultArgs {
 
   /// namespace for event logging
   static const String eventLoggingNamespace = 'events.logging.sshnp';
+
+  /// The namespace of the events config shared for [device] alone, beneath
+  /// [namespace] so that the device's own grant covers it.
+  static String deviceEventLoggingNamespace(String device) =>
+      'events.logging.$device.$namespace';
 }
 
 class DefaultSshnpArgs {
