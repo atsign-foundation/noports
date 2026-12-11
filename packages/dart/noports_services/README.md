@@ -18,10 +18,11 @@ returns `Parsed` holding the value or `Refused` holding a list of
 message a person can act on. A caller that already holds a decoded JSON value
 reads it with `read`, which gives the same problems and the same `version` as
 `parse` for the same tree, with no size limit; the value must be shaped as
-`jsonDecode` returns it, and a value of a type `jsonDecode` cannot produce,
-such as a `DateTime`, in a field that is read is refused. A configuration built from a
-form checks with `check()`, which gives the same answers as reading the map
-`toJson()` returns. Any configuration `check()` accepts encodes within the
+`jsonDecode` returns it, and in a field that is read, anything but null, a
+bool, a number, a `String`, a `List` or a `Map` keyed by `String`, such as a
+`DateTime`, is refused. A configuration built from a form checks with
+`check()`, which gives the same answers as reading the map `toJson()`
+returns. Any configuration `check()` accepts encodes within the
 limit `parse` applies. Publishers store what `encode()` returns. The 256 KiB
 limit is judged on the text `parse` is given, whitespace included, and on
 nothing else.
