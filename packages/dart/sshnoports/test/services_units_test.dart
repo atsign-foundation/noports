@@ -1452,9 +1452,11 @@ void main() {
   test(
       'when the saved configuration is read back, then it goes through '
       'ServicesConfig.read', () {
-    final String deep = '[' * 8000 + ']' * 8000;
+    final String hugeVersion =
+        version4().replaceFirst('"version":4', '"version":1e400');
+    expect(hugeVersion, contains('1e400'));
 
-    expect(SavedConfig.decode('{"from":"file","config":$deep}'), isNull);
+    expect(SavedConfig.decode('{"from":"file","config":$hugeVersion}'), isNull);
     final SavedConfig? saved =
         SavedConfig.decode('{"from":"file","config":${version4()}}');
     expect(saved?.config.version, 4);
