@@ -13,7 +13,7 @@ dependencies:
   at_client_cli: ^1.0.0
   at_client: ^4.0.0
   args: 2.7.0
-  socket_connector: 2.7.0
+  socket_connector: 2.8.0
   # Pinned: dartssh2 added SSHSocket.flush in the 2.22.2 minor release (a semver
   # slip that breaks `implements SSHSocket`), so pin it here rather than let this
   # app float to a surprise-breaking release.
@@ -30,11 +30,6 @@ dependencies:
 
 dependency_overrides:
   pointycastle: ^4.0.0
-  # NOTE: the half-close fix, socket_connector issue 47, ahead of its release
-  socket_connector:
-    git:
-      url: https://github.com/atsign-foundation/socket_connector.git
-      ref: 872b1412e24cfd37d74ee3c4fe254eac39436321
   alfred:
     git:
       ref: cc-directory-4-windows

@@ -25,7 +25,7 @@ dependencies:
   openssh_ed25519: ^1.1.0
   path: ^1.9.0
   posix: ^6.0.1
-  socket_connector: ^2.7.0
+  socket_connector: ^2.8.0
   uuid: ^4.0.0
   mutex: ^3.1.0
   json_annotation: ^4.9.0
@@ -37,11 +37,6 @@ dependencies:
 
 dependency_overrides:
   pointycastle: ^4.0.0
-  # NOTE: the half-close fix, socket_connector issue 47, ahead of its release
-  socket_connector:
-    git:
-      url: https://github.com/atsign-foundation/socket_connector.git
-      ref: 872b1412e24cfd37d74ee3c4fe254eac39436321
 
 dev_dependencies:
   # NOTE build_runner 2.16.1 does not compile against analyzer 14.5.0
