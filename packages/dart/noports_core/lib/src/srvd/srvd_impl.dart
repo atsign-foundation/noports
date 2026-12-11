@@ -409,14 +409,33 @@ class SrvdImpl
     required String version,
   }) {
     final AtSignLogger telemetryLogger = AtSignLogger(' srvd telemetry ');
+    var refusalLogged = false;
     final exporter = AtTelemetryNotificationExporter(
       notify: (String idAndNamespace, String value) async {
-        await atClient.notificationService.send(
-          to: collector.toAtsign(),
-          idAndNamespace: idAndNamespace,
-          body: value,
-          shouldEncrypt: true,
-        );
+        try {
+          await atClient.notificationService.send(
+            to: collector.toAtsign(),
+            idAndNamespace: idAndNamespace,
+            body: value,
+            shouldEncrypt: true,
+          );
+          refusalLogged = false;
+        } catch (e) {
+          final String? refusal = postQuantumRefusal(
+            atClient,
+            e,
+            peer: 'The telemetry collector ${collector.toAtsign()}',
+          );
+          if (refusal != null && !refusalLogged) {
+            refusalLogged = true;
+            telemetryLogger.shout(
+              '$refusal. This relay\'s telemetry batches, sealed to'
+              ' "${AtTelemetryNotificationExporter.namespace}", are not sent'
+              ' and, past the backlog limit, the oldest are dropped',
+            );
+          }
+          rethrow;
+        }
       },
       enrollmentId: () => atClient.enrollmentId,
       flushInterval: const Duration(seconds: 1),
