@@ -68,7 +68,7 @@ void main() {
       );
     });
 
-    test('passes a passphrase only when the settings file sets one', () {
+    test('follows the endpoint settings and never carries a passphrase', () {
       const DaemonSettings withPassPhrase = DaemonSettings(
         atsign: '@endpoint_1',
         device: 'endpoint_1',
@@ -84,13 +84,7 @@ void main() {
         '--root-server=vip.ve.atsign.zone',
         '--kems=ml-kem-1024',
         '--allow-legacy-encryption',
-        '--passPhrase=a pass phrase',
       ]);
-      expect(
-        nptArgs(_tunnel(), endpoint1)
-            .where((a) => a.startsWith('--passPhrase')),
-        isEmpty,
-      );
     });
   });
 
@@ -477,12 +471,26 @@ void main() {
       expect(Directory(dir).existsSync(), isFalse);
     });
 
-    test('root is what id -u says, and not root when it cannot say', () {
+    test('root is what id -u says, and unknown when it cannot say', () {
       expect(runningAsRoot(userId: () => '0\n'), isTrue);
       expect(runningAsRoot(userId: () => '1000\n'), isFalse);
       expect(runningAsRoot(userId: () => throw ProcessException('id', [])),
-          isFalse);
+          isNull);
+      expect(runningAsRoot(userId: () => ''), isNull);
+      expect(runningAsRoot(userId: () => 'uid=0(root)\n'), isNull);
       expect(runningAsRoot(), _root);
+    });
+
+    test('a state directory is refused when the user is unknown', () async {
+      final String dir = path.join(scratch.path, 'state');
+      Directory(dir).createSync();
+
+      expect(
+        await prepareStateDir(dir, root: null),
+        'atsc services could not read a numeric user id from id -u, so it has'
+        ' changed nothing',
+      );
+      expect(Directory(dir).listSync(), isEmpty);
     });
 
     test('root is refused before anything is touched', () async {
@@ -757,6 +765,52 @@ void main() {
         expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
             reason: '$error');
       }
+    });
+
+    test('waits defaultRecordTimeout to open, to read and to write', () async {
+      Future<List<Duration>> timersStartedBy(
+        Future<Object?> Function() body,
+      ) async {
+        final List<Duration> waits = [];
+        await runZoned(
+          () => body().then<void>((_) {}, onError: (_) {}),
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) {
+              waits.add(duration);
+              return parent.createTimer(zone, Duration.zero, callback);
+            },
+          ),
+        );
+        return waits;
+      }
+
+      final AtServerRecordStore neverOpens = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) => Completer<AtClient>().future,
+      );
+      expect(
+        await timersStartedBy(() => neverOpens.readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'open',
+      );
+
+      get(() => Completer<AtValue>().future);
+      expect(
+        await timersStartedBy(() => store().readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'read',
+      );
+
+      when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) => Completer<bool>().future);
+      expect(
+        await timersStartedBy(() => store().writeStatus(endpoint1, '{}')),
+        [defaultRecordTimeout],
+        reason: 'write',
+      );
     });
 
     test('any other failure is a read that failed, saying what failed',
@@ -1490,6 +1544,29 @@ void main() {
     expect(refused.exitCode, 1);
     expect(Directory(path.join(scratch.path, 'other')).existsSync(), isFalse);
   }, testOn: '!windows');
+
+  group('atsc services, on disk', () {
+    test('npt is given a passphrase only when the settings file sets one',
+        () async {
+      final DiskEndpoint withOne = DiskEndpoint(passPhrase: testPassPhrase);
+      final String withConfig = withOne.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', withConfig], withOne.host()),
+          0);
+      expect(await runServices(['tunnel', 'mqtt'], withOne.host()), 0);
+
+      final DiskEndpoint without = DiskEndpoint();
+      final String config = without.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], without.host()), 0);
+      expect(await runServices(['tunnel', 'mqtt'], without.host()), 0);
+
+      expect(withOne.nptRuns.single.last, '--passPhrase=$testPassPhrase');
+      expect(withOne.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          hasLength(1));
+      expect(without.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          isEmpty);
+      expect(without.nptRuns.single, isNotEmpty);
+    }, testOn: '!windows');
+  });
 }
 
 class _MockAtClient extends Mock implements AtClient {}
