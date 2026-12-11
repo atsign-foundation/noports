@@ -8,6 +8,7 @@ import 'package:noports_core/src/srvd/isolates/shared_single_port_isolate.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
 import 'package:noports_core/src/srvd/srvd_params.dart';
 import 'package:noports_core/src/srvd/srvd_session_params.dart';
+import 'package:socket_connector/socket_connector.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -23,6 +24,13 @@ void main() {
     test('defaults to the 2 minutes the client and daemon wait', () async {
       expect(SrvdParams.maxHalfCloseTimeoutSecs, 120);
       expect((await parse()).halfCloseTimeoutSecs, 120);
+    });
+
+    test('waits no longer than socket_connector allows', () {
+      // A socket_connector that lowered its cap would otherwise turn every
+      // tunnel construction into a runtime ArgumentError.
+      expect(tunnelHalfCloseTimeout,
+          lessThanOrEqualTo(SocketConnector.maxHalfCloseTimeout));
     });
 
     test('accepts 0 to 120', () async {
