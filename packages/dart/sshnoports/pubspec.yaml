@@ -34,7 +34,7 @@ dependency_overrides:
   socket_connector:
     git:
       url: https://github.com/atsign-foundation/socket_connector.git
-      ref: 0292ea1bccabfac4cc34a1453fa84f765c601ad5
+      ref: 872b1412e24cfd37d74ee3c4fe254eac39436321
   alfred:
     git:
       ref: cc-directory-4-windows
