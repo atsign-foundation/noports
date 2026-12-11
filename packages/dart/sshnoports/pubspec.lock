@@ -593,6 +593,13 @@ packages:
       relative: true
     source: path
     version: "7.0.0"
+  noports_services:
+    dependency: "direct main"
+    description:
+      path: "../noports_services"
+      relative: true
+    source: path
+    version: "0.1.0"
   openssh_ed25519:
     dependency: transitive
     description:

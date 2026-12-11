@@ -1,5 +1,4 @@
 import 'package:npe2e/language.dart';
-import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/relay_tests/relay_scenarios.dart';
 import 'package:npe2e/relay_tests/relay_test_flow_shared.dart';
@@ -62,13 +61,7 @@ List<RelayCell> productionRelayCells({
     ])
       RelayCell(
         title: productionRelayCTitle(relayCase.mode!),
-        // NOTE: a v6 client signs with ML-DSA-65, which a C daemon refuses
-        clientVersion: clientReachesDaemon(
-              branch,
-              environment.branchCDaemon.daemonVersion,
-            )
-            ? branch
-            : context.releasedVersion,
+        clientVersion: branch,
         daemonTarget: environment.branchCDaemon,
         relay: production.normalRelay,
         relayCase: relayCase,

@@ -750,6 +750,14 @@ void main() {
             harness,
             narrowFor(NoPortsHarness.device),
           )..keysRecordGrants = true;
+          int heartbeats() => sent(harness, to: policy)
+              .where(
+                (k) => k.contains(
+                  'report.${NoPortsHarness.device}.devices.policy',
+                ),
+              )
+              .length;
+          final int heartbeatsBefore = heartbeats();
           final sshnpd = await harness.startDaemon(
             permitOpen: ['*:*'],
             managerAtsigns: policed ? const [] : const [client],
@@ -764,6 +772,14 @@ void main() {
                 ' whatever its atServer would answer',
           );
           expect(grantsRequests(harness, recording), 0, reason: fails);
+          if (policed) {
+            await until(() => heartbeats() > heartbeatsBefore);
+            expect(
+              heartbeats(),
+              greaterThan(heartbeatsBefore),
+              reason: '$fails: its first heartbeat reached the policy service',
+            );
+          }
           await sshnpd.stop();
         }
       },

@@ -7,6 +7,11 @@
   as the Dart daemon does. The monitor connection is now made and started
   just before the main loop, so it isn't left idle while the worker
   connects (#3113)
+- fix: sshnpd accepts session requests from NoPorts v6 clients. It can't
+  verify their ML-DSA-65 enrollment signature, so it treats the request as it
+  does one with no enrollment signature: the session opens, and isn't ended
+  when the client's enrollment is revoked. With
+  `--require-enrollment-signature` it refuses them
 
 ## 1.2.1
 

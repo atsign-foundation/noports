@@ -154,6 +154,8 @@ class SshnpdImpl
 
   final List<Timer> _timers = [];
 
+  Timer? _configRetry;
+
   /// How often this daemon shares its device info with its managers again.
   /// Only a test changes it.
   @visibleForTesting
@@ -495,8 +497,9 @@ class SshnpdImpl
     }
 
     await subscribeToPolicyUpdates();
+    await _subscribeToEventLoggingConfigShares();
 
-    await _policyCycle();
+    if (policyManagerAtsign != null) unawaited(_startPolicyCycles());
     _addTimer(
       Timer.periodic(
         DefaultSshnpdArgs.policyHeartbeatFrequency,
@@ -514,6 +517,8 @@ class SshnpdImpl
       timer.cancel();
     }
     _timers.clear();
+    _configRetry?.cancel();
+    _configRetry = null;
     publicLookup.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
@@ -1965,28 +1970,64 @@ class SshnpdImpl
       logger.warning('Ignoring policy config ${n.key}: $e');
       return;
     }
+    if (_stopped) return;
     elc = config;
   }
 
   static const _configRetryDelay = Duration(seconds: 5);
 
-  Future<void> _policyCycle() async {
-    if (policyManagerAtsign == null) return;
-    await _sendHeartbeatToPolicy();
-    if (elc != null) return;
-
-    await Future.delayed(_configRetryDelay);
-    await _fetchEventLoggingConfig();
+  /// When using a policy service, subscribe to its sharing this daemon's
+  /// event logging config, and fetch the config each time it does. The
+  /// notification's value is never read.
+  Future<void> _subscribeToEventLoggingConfigShares() async {
+    if (policyManagerAtsign == null) {
+      return;
+    }
+    final String regex =
+        ':config\\.${RegExp.escape(_eventLoggingNamespace)}'
+        '${RegExp.escape('$policyManagerAtsign')}\$';
+    logger.info('Subscribing to $regex');
+    _addSubscription(
+      subscribe(regex: regex, shouldDecrypt: false).listen(
+        (_) => unawaited(_fetchEventLoggingConfig()),
+        onError: (e) => logger.severe('Notification Failed:$e'),
+      ),
+    );
   }
 
+  Future<void> _startPolicyCycles() async {
+    await _fetchEventLoggingConfig();
+    await _policyCycle();
+  }
+
+  Future<void> _policyCycle() async {
+    if (policyManagerAtsign == null || _stopped) return;
+    await _sendHeartbeatToPolicy();
+    if (elc == null) _scheduleConfigRetry();
+  }
+
+  void _scheduleConfigRetry() {
+    _configRetry?.cancel();
+    _configRetry = _stopped
+        ? null
+        : Timer(_configRetryDelay, () {
+            if (elc == null) unawaited(_fetchEventLoggingConfig());
+          });
+  }
+
+  String get _eventLoggingNamespace => narrow
+      ? DefaultArgs.deviceEventLoggingNamespace(device)
+      : DefaultArgs.eventLoggingNamespace;
+
   Future<void> _fetchEventLoggingConfig() async {
+    if (_stopped) return;
     try {
-      elc = await getEventLoggingConfig(
+      final AtEventConfig fetched = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
-        namespace: narrow
-            ? DefaultArgs.deviceEventLoggingNamespace(device)
-            : DefaultArgs.eventLoggingNamespace,
+        namespace: _eventLoggingNamespace,
       );
+      if (_stopped) return;
+      elc = fetched;
       _loggedElcMiss = false;
       logger.info('Fetched event logging config: $elc');
     } on AtKeyNotFoundException {
@@ -2018,9 +2059,7 @@ class SshnpdImpl
     logger.info('Sending heartbeat to policy service $policyManagerAtsign');
 
     final Map<String, dynamic> heartbeatPayload = Map.of(pingResponse);
-    if (elc == null) {
-      heartbeatPayload['needEventLoggingConfig'] = true;
-    }
+    heartbeatPayload['needEventLoggingConfig'] = true;
 
     await _notify(
       answering: null,
