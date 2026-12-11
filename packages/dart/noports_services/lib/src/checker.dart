@@ -137,7 +137,11 @@ final class Checker {
   /// that cannot tell `1.0` from `1` accepts both.
   int? integer(Object? v, String path, {int? min, int? max}) {
     final label = _label(path);
-    if (v is double && !v.isFinite) {
+    if (v is double && v.isNaN) {
+      add(ConfigProblemCode.outOfRange, path, '$label must be an integer');
+      return null;
+    }
+    if (v is double && v.isInfinite) {
       add(ConfigProblemCode.outOfRange, path, '$label is too large');
       return null;
     }

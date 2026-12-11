@@ -908,7 +908,7 @@ void main() {
       ]);
     });
     test(
-      'when it lists a 256 KiB list of non-objects as tunnels, then it reports one wrongCount problem',
+      'when it lists 130000 non-objects, about 260000 bytes of text, as tunnels, then it reports one wrongCount problem',
       () {
         final tree = statusMap(
           setRunning: {'tunnels': List<Object?>.filled(130000, 0)},
@@ -917,6 +917,21 @@ void main() {
         expect(text.length, greaterThan(256000));
         for (final r in [ServicesStatus.read(tree), ServicesStatus.parse(text)]) {
           expectRefused(r, 'running.tunnels', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
+      },
+    );
+    test(
+      'when it lists 130000 non-objects, about 260000 bytes of text, as readsSchemas, then it reports one wrongCount problem',
+      () {
+        final tree = statusMap(
+          set: {'readsSchemas': List<Object?>.filled(130000, 0)},
+        );
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        expect(text.length, lessThan(maxRecordBytes));
+        for (final r in [ServicesStatus.read(tree), ServicesStatus.parse(text)]) {
+          expectRefused(r, 'readsSchemas', ConfigProblemCode.wrongCount);
           expect(r.problems, hasLength(1));
         }
       },

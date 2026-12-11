@@ -210,9 +210,10 @@ final class ServicesStatus {
   /// Reads a status from an already decoded JSON value, or returns every
   /// problem found, as [parse] does for the same tree. [tree] must be shaped
   /// as `jsonDecode` returns it: a `String` or a `Map` not keyed by `String`
-  /// is refused. There is no size limit, and a value `jsonDecode` cannot
-  /// produce, such as a `DateTime`, in a field that is read is refused; an
-  /// unknown field is ignored whatever it holds. It never throws on bad input.
+  /// is refused. There is no size limit, and a value of a type `jsonDecode`
+  /// cannot produce, such as a `DateTime`, in a field that is read is refused;
+  /// an unknown field is ignored whatever it holds. It never throws on bad
+  /// input.
   static ParseResult<ServicesStatus> read(Object? tree) =>
       _result(Checker(), tree);
 
@@ -318,6 +319,7 @@ List<int>? _readSchemas(Checker c, Object? v, String path) {
       'readsSchemas must hold 1 to $maxReadsSchemas schemas, '
       'found ${list.length}',
     );
+    if (list.length > maxReadsSchemas) return null;
   }
   final schemas = <int>[];
   for (var i = 0; i < list.length; i++) {

@@ -1265,6 +1265,14 @@ void main() {
         contains('\nTurned down: tunnels.json: '),
       );
     });
+
+    test(
+        'a status that is not JSON is shown as one that could not be read',
+        () {
+      final String shown = describeServices(statusText: 'not json');
+
+      expect(shown, contains('Status: the last one could not be read'));
+    });
   });
 
   group('atsc services', () {

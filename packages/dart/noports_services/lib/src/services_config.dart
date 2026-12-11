@@ -141,9 +141,9 @@ final class ServicesConfig {
   /// Reads a configuration from an already decoded JSON value, or returns
   /// every problem found, as [parse] does for the same tree. [tree] must be
   /// shaped as `jsonDecode` returns it: a `String` or a `Map` not keyed by
-  /// `String` is refused. There is no size limit, and a value `jsonDecode`
-  /// cannot produce, such as a `DateTime`, in a field the schema defines is
-  /// refused. It never throws on bad input.
+  /// `String` is refused. There is no size limit, and a value of a type
+  /// `jsonDecode` cannot produce, such as a `DateTime`, in a field the schema
+  /// defines is refused. It never throws on bad input.
   static ParseResult<ServicesConfig> read(Object? tree) =>
       _result(Checker(), tree);
 
@@ -307,6 +307,7 @@ List<String>? _readRelays(Checker c, Object? v, String path) {
       path,
       'relays must hold 1 to $maxRelays Atsigns, found ${list.length}',
     );
+    if (list.length > maxRelays) return null;
   }
   final seen = <String>{};
   final relays = <String>[];

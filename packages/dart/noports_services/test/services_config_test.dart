@@ -951,34 +951,46 @@ void main() {
     );
 
     test(
-      'when read is given a tree whose JSON text would be over 262144 bytes, then it accepts it and parse refuses the text',
+      'when read is given a refused tree whose compact JSON text is over 262144 bytes, then it reports wrongCount and parse refuses the text as tooLarge',
       () {
-        final tree = longestConfig().toJson();
-        final text = JsonEncoder.withIndent(' ' * 16).convert(tree);
+        final tree = configMap(tunnels: List<Object?>.filled(140000, 0));
+        final text = jsonEncode(tree);
         expect(utf8.encode(text).length, greaterThan(maxRecordBytes));
 
-        expect(
-          ServicesConfig.read(jsonDecode(text)).parsed,
-          longestConfig(),
-        );
+        final r = ServicesConfig.read(tree);
+        expectRefused(r, 'tunnels', ConfigProblemCode.wrongCount);
+        expect(r.problems, hasLength(1));
         expectRefused(ServicesConfig.parse(text), '', ConfigProblemCode.tooLarge);
       },
     );
     test('when read is given NaN as the version, then it refuses it as outOfRange', () {
-      expectRefused(
-        ServicesConfig.read(configMap(set: {'version': double.nan})),
-        'version',
-        ConfigProblemCode.outOfRange,
-      );
+      final r = ServicesConfig.read(configMap(set: {'version': double.nan}));
+      expectRefused(r, 'version', ConfigProblemCode.outOfRange);
+      expect(r.problems.single.message, 'version must be an integer');
     });
     test(
-      'when read is given a 256 KiB list of non-objects as tunnels, then it reports one wrongCount problem',
+      'when read is given 130000 non-objects, about 260000 bytes of text, as tunnels, then it reports one wrongCount problem',
       () {
         final tree = configMap(tunnels: List<Object?>.filled(130000, 0));
         final text = jsonEncode(tree);
         expect(text.length, greaterThan(256000));
         for (final r in [ServicesConfig.read(tree), ServicesConfig.parse(text)]) {
           expectRefused(r, 'tunnels', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
+      },
+    );
+    test(
+      'when read is given 130000 non-objects, about 260000 bytes of text, as relays, then it reports one wrongCount problem',
+      () {
+        final tree = configMap(
+          tunnels: [tunnelMap(set: {'relays': List<Object?>.filled(130000, 0)})],
+        );
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        expect(text.length, lessThan(maxRecordBytes));
+        for (final r in [ServicesConfig.read(tree), ServicesConfig.parse(text)]) {
+          expectRefused(r, 'tunnels[0].relays', ConfigProblemCode.wrongCount);
           expect(r.problems, hasLength(1));
         }
       },
