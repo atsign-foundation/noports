@@ -81,12 +81,15 @@ void main() {
         const Duration(milliseconds: 300),
       );
       await harness.startRelay();
-      await harness.startDaemon(permitOpen: ['localhost:${server.port}']);
+      // NOTE: '127.0.0.1', not 'localhost': the test dials loopbackIPv4, and
+      // 'localhost' may bind or connect ::1 first, depending on resolver
+      // order (seen on GitHub's runners), refusing the connection.
+      await harness.startDaemon(permitOpen: ['127.0.0.1:${server.port}']);
       final npt = await nptTo(
         harness,
-        remoteHost: 'localhost',
+        remoteHost: '127.0.0.1',
         remotePort: server.port,
-        localHost: 'localhost',
+        localHost: '127.0.0.1',
       );
       final localPort = await npt.run();
 
