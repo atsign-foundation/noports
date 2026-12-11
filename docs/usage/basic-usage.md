@@ -45,6 +45,26 @@ The NoPorts Tunnel, or npt for short, provides an end to end encrypted TCP Tunne
 npt -f @alice_client -t @alice_device -d my_server -r @rv_am -p 3389 -l 33389
 ```
 
+### Unix Sockets (experimental, Linux and macOS)
+
+A tunnel's ends can be unix sockets instead of TCP ports. The two ends are independent, so unix→unix, TCP→unix and unix→TCP all work.
+
+| Option | Value | Description |
+| --- | --- | --- |
+| `--local-socket` | path | Listen on a unix socket instead of a local TCP port. A name without `/` goes under `~/.noports/links/`; an absolute path is used as given. The socket is created owner-only (`0600`). Replaces `-l`. |
+| `--remote-socket` | absolute path | The unix socket the daemon connects to, instead of `-h` and `-p`. The daemon resolves symlinks, so the permitted path is the real one (on macOS `/var` and `/tmp` resolve under `/private`). |
+
+The daemon must be started with `--unix-sockets`, and its `--permit-open` list (or the policy a client is granted) must name the socket's exact resolved path as `unix:<path>`. No wildcard matches a unix socket.
+
+```bash
+# daemon
+sshnpd ... --unix-sockets --permit-open "unix:/var/run/postgresql/.s.PGSQL.5432"
+
+# client: postgres on the device, reached through ~/.noports/links/pg.sock
+npt -f @alice_client -t @alice_device -d my_server -r @rv_am \
+    --remote-socket /var/run/postgresql/.s.PGSQL.5432 --local-socket pg.sock
+```
+
 ### Use Cases
 
 {% content-ref url="../use-cases/rdp.md" %}
