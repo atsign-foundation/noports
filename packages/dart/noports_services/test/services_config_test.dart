@@ -492,6 +492,10 @@ void main() {
       'a b',
       'a;b',
       'a,b',
+      '010.0.0.1',
+      '::ffff:010.0.0.1',
+      '${'0' * 250}1.0.0.1',
+      '::ffff:${'0' * 250}1.2.3.4',
     ]) {
       test('when it is ${jsonEncode(bad)}, then it is refused', () {
         expectRefused(
