@@ -475,7 +475,8 @@ Feature: NoPorts programs use post-quantum encryption
     Given @c publishes a key at "sshnp" whose private half this program's keyfile does not hold
     When the program starts
     Then it warns, naming the key, that it cannot open what peers seal there
-      until a program on a keyfile of @c that holds the key has run
+      until a program on a keyfile of @c that holds the key shares it, and to
+      start one and then restart
     And the warning names the upgrade guide
     And it starts
 
