@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
@@ -196,6 +197,59 @@ void main() {
 
       expect(endpoint.services.actions, ['start npt@mqtt.service']);
     });
+
+    test(
+        'Nothing the endpoint keeps about a tunnel holds the keys passphrase',
+        () async {
+      final DiskEndpoint disk = DiskEndpoint(passPhrase: testPassPhrase);
+      final String config = disk.write('tunnels.json', version4());
+      void expectNoneKept() {
+        expect(disk.keptFiles, contains('npt@mqtt.args'));
+        for (final MapEntry<String, String> kept in disk.keptFiles.entries) {
+          expect(kept.value, isNot(contains(testPassPhrase)), reason: kept.key);
+        }
+      }
+
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      expectNoneKept();
+
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.nptRuns.single, contains('--passPhrase=$testPassPhrase'));
+      expectNoneKept();
+    }, testOn: '!windows');
+
+    test('A new passphrase is used when a tunnel next starts', () async {
+      final DiskEndpoint disk = DiskEndpoint(passPhrase: testPassPhrase);
+      final String config = disk.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], disk.host()), 0);
+      disk.active = true;
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
+      disk.systemctl.clear();
+      disk.writeSettings('a new pass phrase');
+
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.changes, isEmpty);
+      expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
+      expect(disk.nptRuns.last, contains('--passPhrase=a new pass phrase'));
+      expect(disk.nptRuns.last, isNot(contains('--passPhrase=$testPassPhrase')));
+
+      // The same harness sees a restart when a non-passphrase argument moves.
+      disk.systemctl.clear();
+      disk.write(
+        'tunnels.json',
+        configText(version: 5, tunnels: [tunnel('mqtt', localPort: 12345)]),
+      );
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      expect(disk.changes, [
+        ['restart', 'npt@mqtt.service'],
+      ]);
+    }, testOn: '!windows');
   });
 
   group('Where the configuration comes from', () {
@@ -438,6 +492,27 @@ void main() {
       );
     });
 
+    test(
+        'systemd does not stop a run while it waits for the lock or the '
+        'atServer', () {
+      final String unit = File(
+        path.join('bundles', 'shell', 'systemd.nfpm', 'atsc-apply.service'),
+      ).readAsStringSync();
+      final Duration timeout = Duration(
+        seconds: int.parse(
+          RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
+              .firstMatch(unit)!
+              .group(1)!,
+        ),
+      );
+
+      // NOTE the atServer is asked three times: open, read and write.
+      final Duration lockAndAtServerWaits =
+          defaultLockWait + defaultRecordTimeout * 3;
+
+      expect(timeout, greaterThan(lockAndAtServerWaits));
+    });
+
     test('One tunnel that will not start does not stop the others', () async {
       endpoint.services.failing.add('npt@mqtt.service');
       endpoint.records.fetch = ConfigText(configText(
@@ -519,6 +594,12 @@ void main() {
         expect(user('npt@.service.d/override.conf'),
             user('sshnpd.service.d/override.conf'),
             reason: dir);
+        for (final String unit in ['npt@.service', 'atsc-apply.service']) {
+          final String service = bundle(unit).split('[Service]').last;
+          for (final String line in ['NoNewPrivileges=yes', 'PrivateTmp=yes']) {
+            expect(service, contains('\n$line\n'), reason: '$dir $unit');
+          }
+        }
         final String rules = bundle('50-noports-services.rules');
         expect(rules, contains('unit === "sshnpd.service"'), reason: dir);
         expect(rules, contains(r'/^npt@[a-z0-9_][a-z0-9_-]{1,35}\.service$/'),
@@ -530,6 +611,37 @@ void main() {
             reason: dir);
       }
     });
+
+    test('atsc services stops when it cannot tell which user it runs as',
+        () async {
+      final DiskEndpoint disk = DiskEndpoint();
+      final String config = disk.write('tunnels.json', version4());
+      disk.records.fetch = ConfigText(version4());
+      bool? idFails() =>
+          runningAsRoot(userId: () => throw ProcessException('id', ['-u']));
+
+      for (final List<String> args in [
+        ['apply'],
+        ['apply', '--file', config],
+        ['tunnel', 'mqtt'],
+      ]) {
+        disk.err.clear();
+
+        expect(await runServices(args, disk.host(root: idFails)), 1,
+            reason: '$args');
+
+        expect('${disk.err}', contains('could not read a numeric user id'),
+            reason: '$args');
+      }
+      expect(disk.systemctl, isEmpty);
+      expect(disk.nptRuns, isEmpty);
+      expect(disk.records.reads, 0);
+      expect(disk.records.written, isEmpty);
+      expect(Directory(disk.state).listSync(), isEmpty);
+
+      expect(await runServices(['apply'], disk.host()), 0,
+          reason: 'the same endpoint runs once it can tell');
+    }, testOn: '!windows');
   });
 
   group('Status', () {

@@ -140,8 +140,12 @@ It prints one line like this, shown here wrapped:
  "turnedDown":null}
 ```
 
-`running` is null until a configuration has been accepted; while it is null
-the status holds no daemon state and no tunnels.
+`running` is null whenever no configuration is in force on the endpoint:
+before one has been accepted, or when the endpoint has lost its saved copy
+and cannot get a usable one from the atServer. While it is null the status
+holds no daemon state and no tunnels, though tunnels started under an earlier
+configuration may still be loaded on the endpoint; the next run that has a
+configuration stops any it does not list.
 
 | Field | Rule |
 |---|---|

@@ -87,6 +87,20 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then "mqtt" runs as the configuration says again
 
+  Scenario: Nothing the endpoint keeps about a tunnel holds the keys passphrase
+    Given the settings file sets a passphrase for the endpoint's keys
+    And the configuration lists the tunnel "mqtt", switched on
+    When atsc services apply runs
+    Then "mqtt" runs, unlocking the keys with the passphrase
+    And no file the endpoint keeps about "mqtt" holds the passphrase
+
+  Scenario: A new passphrase is used when a tunnel next starts
+    Given the tunnel "mqtt" is running
+    And the passphrase in the settings file has changed, and nothing else has
+    When atsc services apply runs
+    Then "mqtt" is not restarted
+    And when "mqtt" next starts, it uses the new passphrase
+
   # Where the configuration comes from
 
   Scenario: A new configuration is picked up at the next run
@@ -168,6 +182,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     When it is started a second time
     Then the second run stops without changing anything, and says why
 
+  Scenario: systemd does not stop a run while it waits for the lock or the atServer
+    Given atsc services apply waits its full minute for another run
+    And each of its three requests to @endpoint_1's atServer takes its full 30 seconds
+    When it runs on its timer
+    Then systemd does not stop the run during those waits
+
   Scenario: One tunnel that will not start does not stop the others
     Given the configuration lists the tunnels "mqtt" and "database"
     And "mqtt" cannot be started
@@ -179,6 +199,11 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs by itself, on its timer
     Then it runs as the same user as the daemon
     And it can start and stop the daemon and the tunnels, and no other service on the endpoint
+
+  Scenario: atsc services stops when it cannot tell which user it runs as
+    Given the endpoint cannot tell atsc services which user it runs as
+    When atsc services apply runs, or a tunnel starts
+    Then it stops without changing anything, and says it could not tell which user it runs as
 
   # Status
 
