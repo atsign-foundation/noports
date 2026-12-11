@@ -277,10 +277,13 @@ final class Reconciler {
           ? state.restarts - baseline
           : state.restarts;
       // NOTE systemd clears the last exit once a restarted process runs.
-      final LastExit? lastExit = state.lastExit ?? seen[unit]?.lastExit;
+      final LastExit? exit = state.lastExit;
+      final LastExit? lastExit = exit ?? seen[unit]?.lastExit;
       nextSeen[unit] = {
         'restarts': state.restarts,
-        'lastExit': state.lastExit?.toJson(),
+        'lastExit': exit == null
+            ? null
+            : {'how': exit.how.name, 'status': exit.status},
       };
       final _Action? action = actions[unit];
       final ServiceState reported;

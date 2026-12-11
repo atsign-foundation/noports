@@ -179,6 +179,26 @@ void main() {
           '"npt@mqtt.service":{"restarts":1,"lastExit":null}}');
     });
 
+    test('when a tunnel last exited, then restarts.json holds its how and status',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
+        ..restarts = 3
+        ..execMainCode = 2
+        ..execMainStatus = 9;
+
+      await endpoint.apply();
+
+      expect(
+          endpoint.state.files[restartsFile],
+          '{"sshnpd.service":{"restarts":0,"lastExit":null},'
+          '"npt@mqtt.service":{"restarts":3,'
+          '"lastExit":{"how":"killed","status":9}}}');
+    });
+
     test('a status the atServer does not take leaves the run working',
         () async {
       final Endpoint endpoint = Endpoint();
@@ -605,7 +625,8 @@ void main() {
       ]);
       expect(state.activeState, 'activating');
       expect(state.restarts, 7);
-      expect(state.lastExit?.toJson(), {'how': 'killed', 'status': 15});
+      expect(state.lastExit?.how, ExitHow.killed);
+      expect(state.lastExit?.status, 15);
     });
 
     test('clearing the failed state of a unit no longer loaded is done',
@@ -1298,6 +1319,14 @@ void main() {
         contains('\nTurned down: tunnels.json: '),
       );
     });
+
+    test(
+        'a status that is not JSON is shown as one that could not be read',
+        () {
+      final String shown = describeServices(statusText: 'not json');
+
+      expect(shown, contains('Status: the last one could not be read'));
+    });
   });
 
   group('atsc services', () {
@@ -1480,6 +1509,20 @@ void main() {
       expect('$err', contains('could not be read'));
       expect(calls, isEmpty);
     });
+  });
+
+  test(
+      'when the saved configuration is read back, then it goes through '
+      'ServicesConfig.read', () {
+    final String hugeVersion =
+        version4().replaceFirst('"version":4', '"version":1e400');
+    expect(hugeVersion, contains('1e400'));
+
+    expect(SavedConfig.decode('{"from":"file","config":$hugeVersion}'), isNull);
+    final SavedConfig? saved =
+        SavedConfig.decode('{"from":"file","config":${version4()}}');
+    expect(saved?.config.version, 4);
+    expect(saved?.config.tunnels.single.name, 'mqtt');
   });
 
   test('a saved configuration from a source it does not know is not read', () {

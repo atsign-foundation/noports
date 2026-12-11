@@ -96,6 +96,12 @@ extension ParseResultReading<T> on ParseResult<T> {
 
   /// Whether the record parsed.
   bool get isValid => this is Parsed<T>;
+
+  /// The version a refused configuration reported; null otherwise.
+  int? get refusedVersion => switch (this) {
+    Refused(:final version) => version,
+    Parsed() => null,
+  };
 }
 
 /// Expects [result] to be refused with a problem of [code] on [path].

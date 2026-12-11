@@ -128,13 +128,27 @@ final class ServicesConfig {
   }) : tunnels = List.unmodifiable(tunnels);
 
   /// Reads a configuration from JSON text, or returns every problem found.
-  /// It never throws on bad input. The size limit applies to the bytes of
-  /// [json] as given, whitespace included. A JSON key given twice takes its
-  /// last value.
+  /// It never throws on bad input. The size limit of [maxRecordBytes] applies
+  /// to the bytes of [json] as given, whitespace included. A JSON key given
+  /// twice takes its last value.
   static ParseResult<ServicesConfig> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);
     if (checker.problems.isNotEmpty) return Refused(checker.problems);
+    return _result(checker, tree);
+  }
+
+  /// Reads a configuration from an already decoded JSON value, or returns
+  /// every problem found, as [parse] does for the same tree. [tree] must be
+  /// shaped as `jsonDecode` returns it: a `String` or a `Map` not keyed by
+  /// `String` is refused. There is no size limit. In a field the schema
+  /// defines, anything but null, a bool, a number, a `String`, a `List` or a
+  /// `Map` keyed by `String`, such as a `DateTime`, is refused. It never
+  /// throws on bad input.
+  static ParseResult<ServicesConfig> read(Object? tree) =>
+      _result(Checker(), tree);
+
+  static ParseResult<ServicesConfig> _result(Checker checker, Object? tree) {
     final config = _readConfig(checker, tree);
     if (config == null) {
       return Refused(checker.problems, version: _readableVersion(tree));
@@ -143,19 +157,15 @@ final class ServicesConfig {
   }
 
   /// Every problem with this value; empty when it is valid. It answers as
-  /// [parse] does for the text [encode] returns.
+  /// [read] does for the map [toJson] returns.
   List<ConfigProblem> check() {
     final checker = Checker();
-    if (isTooLarge(encode())) {
-      checker.tooLarge();
-    } else {
-      _readConfig(checker, toJson());
-    }
+    _readConfig(checker, toJson());
     return checker.problems;
   }
 
-  /// The compact canonical JSON text of this configuration: the text to publish, and
-  /// the text the size limit is judged on.
+  /// The compact canonical JSON text of this configuration: the text to
+  /// publish.
   String encode() => jsonEncode(toJson());
 
   /// The configuration as a JSON map in canonical key order.
@@ -221,6 +231,7 @@ List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
       path,
       'at most $maxTunnels tunnels are allowed, found ${list.length}',
     );
+    return null;
   }
   final names = <String>{};
   final localPorts = <int>{};
@@ -297,6 +308,7 @@ List<String>? _readRelays(Checker c, Object? v, String path) {
       path,
       'relays must hold 1 to $maxRelays Atsigns, found ${list.length}',
     );
+    if (list.length > maxRelays) return null;
   }
   final seen = <String>{};
   final relays = <String>[];
