@@ -1544,6 +1544,29 @@ void main() {
     expect(refused.exitCode, 1);
     expect(Directory(path.join(scratch.path, 'other')).existsSync(), isFalse);
   }, testOn: '!windows');
+
+  group('atsc services, on disk', () {
+    test('npt is given a passphrase only when the settings file sets one',
+        () async {
+      final DiskEndpoint withOne = DiskEndpoint(passPhrase: testPassPhrase);
+      final String withConfig = withOne.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', withConfig], withOne.host()),
+          0);
+      expect(await runServices(['tunnel', 'mqtt'], withOne.host()), 0);
+
+      final DiskEndpoint without = DiskEndpoint();
+      final String config = without.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], without.host()), 0);
+      expect(await runServices(['tunnel', 'mqtt'], without.host()), 0);
+
+      expect(withOne.nptRuns.single.last, '--passPhrase=$testPassPhrase');
+      expect(withOne.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          hasLength(1));
+      expect(without.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          isEmpty);
+      expect(without.nptRuns.single, isNotEmpty);
+    }, testOn: '!windows');
+  });
 }
 
 class _MockAtClient extends Mock implements AtClient {}

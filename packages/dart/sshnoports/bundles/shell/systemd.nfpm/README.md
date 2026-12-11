@@ -158,7 +158,7 @@ journalctl -u atsc-apply
 - Nothing runs by itself until the timer is enabled: the install does not
   enable it, the operator does, with the command above.
 - A new keys passphrase in `sshnpd`'s configuration takes effect when a
-  tunnel next starts, and does not restart a running one. Run
+  tunnel next starts, and does not by itself restart a running one. Run
   `sudo systemctl restart 'npt@*.service'` to apply it now.
 - Deleting the configuration record from the atServer stops nothing: the
   last configuration applied stays in force.

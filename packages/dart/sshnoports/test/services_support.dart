@@ -1,12 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:noports_services/noports_services.dart';
+import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
+import 'package:test/test.dart';
 
 /// The endpoint of the scenarios, as its settings file describes it.
 const DaemonSettings endpoint1 = DaemonSettings(
@@ -312,3 +316,88 @@ class Endpoint {
   Map<String, Object?> get applied =>
       jsonDecode(state.files[appliedFile]!) as Map<String, Object?>;
 }
+
+/// The passphrase the settings file of a [DiskEndpoint] is given.
+const String testPassPhrase = 'a pass phrase';
+
+/// An endpoint on disk, driven through `atsc services` as systemd drives it,
+/// with systemd and the atServer faked.
+class DiskEndpoint {
+  final Directory dir = Directory.systemTemp.createTempSync('services_disk');
+  final StringBuffer out = StringBuffer();
+  final StringBuffer err = StringBuffer();
+  final FakeRecordStore records = FakeRecordStore();
+
+  /// Each systemctl call, as its arguments.
+  final List<List<String>> systemctl = [];
+
+  /// The arguments of each run of npt.
+  final List<List<String>> nptRuns = [];
+
+  /// What systemctl says every unit is: active, or else inactive.
+  bool active = false;
+
+  DiskEndpoint({String? passPhrase}) {
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Directory(state).createSync();
+    writeSettings(passPhrase);
+  }
+
+  String get state => path.join(dir.path, 'state');
+
+  /// Writes the settings file, with [passPhrase] when given.
+  void writeSettings(String? passPhrase) =>
+      File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
+        'device:\n  name: endpoint_1\n',
+      );
+
+  /// Writes [text] to the file [name] beside the state directory.
+  String write(String name, String text) {
+    final String file = path.join(dir.path, name);
+    File(file).writeAsStringSync(text);
+    return file;
+  }
+
+  /// The text of every file under the state directory, by relative path.
+  Map<String, String> get keptFiles => {
+        for (final FileSystemEntity e
+            in Directory(state).listSync(recursive: true))
+          if (e is File)
+            path.relative(e.path, from: state): e.readAsStringSync(),
+      };
+
+  /// The systemctl calls that start, stop or restart a unit.
+  List<List<String>> get changes => [
+        for (final List<String> call in systemctl)
+          if (const {'start', 'stop', 'restart'}.contains(call.first)) call,
+      ];
+
+  /// The host for one run of `atsc services`; [root] says whether it runs as
+  /// root, or null when it cannot tell.
+  ServicesHost host({bool? Function() root = notRoot}) => ServicesHost(
+        settingsPath: path.join(dir.path, 'sshnpd.yaml'),
+        stateDir: state,
+        services: SystemctlServiceManager(run: (exe, args) async {
+          systemctl.add(args);
+          return ProcessResult(
+            0,
+            0,
+            args.first == 'show'
+                ? 'ActiveState=${active ? 'active' : 'inactive'}\n'
+                    'NRestarts=0\n'
+                : '',
+            '',
+          );
+        }),
+        records: (_) => records,
+        npt: (args) async => nptRuns.add(args),
+        root: root,
+        out: out,
+        err: err,
+      );
+}
+
+/// A root check that says the process is not root.
+bool? notRoot() => false;
