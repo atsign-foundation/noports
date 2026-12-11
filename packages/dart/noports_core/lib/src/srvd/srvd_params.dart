@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
+import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srvd/build_env.dart';
 import 'package:noports_core/src/srvd/loop_lag.dart';
 
@@ -58,6 +59,16 @@ class SrvdParams {
   static final int maxReportLoopLagSecs =
       LoopLagProbe.maxReportEvery.inSeconds;
 
+  /// How long (seconds) a relayed connection stays open with nothing relayed
+  /// once one end has finished sending; 0 closes it as soon as either end
+  /// finishes. At most [maxHalfCloseTimeoutSecs].
+  final int halfCloseTimeoutSecs;
+
+  /// The longest [halfCloseTimeoutSecs], and its default: the client and
+  /// daemon wait no longer than this, so a longer wait here would gain
+  /// nothing.
+  static final int maxHalfCloseTimeoutSecs = tunnelHalfCloseTimeout.inSeconds;
+
   // Non param variables
   static final ArgParser parser = _createArgParser();
 
@@ -80,8 +91,11 @@ class SrvdParams {
     this.telemetryCollectorAtsign,
     this.reportLoopLagSecs = 0,
     int? reportedSigningKeyCheckSecs,
-  }) : reportedSigningKeyCheckSecs = reportedSigningKeyCheckSecs ??
-            defaultReportedSigningKeyCheckInterval.inSeconds;
+    int? halfCloseTimeoutSecs,
+  })  : reportedSigningKeyCheckSecs = reportedSigningKeyCheckSecs ??
+            defaultReportedSigningKeyCheckInterval.inSeconds,
+        halfCloseTimeoutSecs =
+            halfCloseTimeoutSecs ?? tunnelHalfCloseTimeout.inSeconds;
 
   static Future<SrvdParams> fromArgs(List<String> args) async {
     // Arg check
@@ -132,6 +146,14 @@ class SrvdParams {
           int.parse(r['report-loop-lag-secs']),
         ),
         maxReportLoopLagSecs,
+      ),
+      halfCloseTimeoutSecs: _atMost(
+        'half-close-timeout-secs',
+        _nonNegative(
+          'half-close-timeout-secs',
+          int.parse(r['half-close-timeout-secs']),
+        ),
+        maxHalfCloseTimeoutSecs,
       ),
     );
   }
@@ -300,6 +322,17 @@ class SrvdParams {
           ' 0 logs none, and at most $maxReportLoopLagSecs.',
     );
     PostQuantumOptions.addTo(parser);
+    parser.addOption(
+      'half-close-timeout-secs',
+      mandatory: false,
+      defaultsTo: '${tunnelHalfCloseTimeout.inSeconds}',
+      help:
+          'How long (seconds) a relayed connection stays open with nothing'
+          ' relayed once one end has finished sending, so that the other end'
+          ' can still send its answer. 0 closes a connection as soon as'
+          ' either end finishes. At most $maxHalfCloseTimeoutSecs, which is'
+          ' also how long the client and daemon wait.',
+    );
     parser.addFlag(
       'help',
       defaultsTo: false,
