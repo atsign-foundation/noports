@@ -15,6 +15,28 @@ ParseResult<ServicesConfig> parseRoot({
   List<String> remove = const [],
 }) => ServicesConfig.parse(jsonEncode(configMap(set: set, remove: remove)));
 
+ServicesConfig longestConfig() {
+  String atsign(int i) => '@${String.fromCharCode(0xD800 + i) * 55}';
+  return ServicesConfig(
+    schema: 1,
+    version: maxVersion,
+    sshnpd: false,
+    tunnels: [
+      for (var i = 0; i < maxTunnels; i++)
+        TunnelConfig(
+          name: 'tunnel_${i.toString().padLeft(2, '0')}'.padRight(36, 'x'),
+          on: false,
+          to: atsign(0),
+          device: 'd' * 36,
+          remoteHost: ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.'),
+          remotePort: 65535,
+          localPort: 10000 + i,
+          relays: [for (var r = 0; r < maxRelays; r++) atsign(r)],
+        ),
+    ],
+  );
+}
+
 void main() {
   group('Given a valid configuration', () {
     const wire =
@@ -847,33 +869,14 @@ void main() {
 
   group('Given a configuration whose every field is at its maximum', () {
     test(
-      'when it has 64 tunnels with 4-byte Atsigns, then parse, read and check all accept it',
+      'when it has 64 tunnels whose every field encodes at its longest, then parse, read and check all accept it',
       () {
-        final atsign = '@${String.fromCharCode(0x1F600) * 55}';
-        final config = ServicesConfig(
-          schema: 1,
-          version: 2147483647,
-          sshnpd: true,
-          tunnels: [
-            for (var i = 0; i < 64; i++)
-              TunnelConfig(
-                name: 'tunnel_${i.toString().padLeft(2, '0')}'.padRight(36, 'x'),
-                on: true,
-                to: atsign,
-                device: 'd' * 36,
-                remoteHost: ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.'),
-                remotePort: 65535,
-                localPort: 1000 + i,
-                relays: [
-                  for (var r = 0; r < 8; r++)
-                    '@${String.fromCharCode(0x1F600 + r) * 55}',
-                ],
-              ),
-          ],
-        );
+        final config = longestConfig();
         final text = config.encode();
-        expect(utf8.encode(text).length, greaterThan(16 * 1024));
-        expect(utf8.encode(text).length, lessThanOrEqualTo(262144));
+        final bytes = utf8.encode(text).length;
+        printOnFailure('encoded length: $bytes');
+        expect(bytes, greaterThan(219000));
+        expect(bytes, lessThanOrEqualTo(maxRecordBytes));
 
         expect(ServicesConfig.parse(text).parsed, config);
         expect(ServicesConfig.read(jsonDecode(text)).parsed, config);
@@ -944,6 +947,40 @@ void main() {
           '',
           ConfigProblemCode.wrongType,
         );
+      },
+    );
+
+    test(
+      'when read is given a tree whose JSON text would be over 262144 bytes, then it accepts it and parse refuses the text',
+      () {
+        final tree = longestConfig().toJson();
+        final text = JsonEncoder.withIndent(' ' * 16).convert(tree);
+        expect(utf8.encode(text).length, greaterThan(maxRecordBytes));
+
+        expect(
+          ServicesConfig.read(jsonDecode(text)).parsed,
+          longestConfig(),
+        );
+        expectRefused(ServicesConfig.parse(text), '', ConfigProblemCode.tooLarge);
+      },
+    );
+    test('when read is given NaN as the version, then it refuses it as outOfRange', () {
+      expectRefused(
+        ServicesConfig.read(configMap(set: {'version': double.nan})),
+        'version',
+        ConfigProblemCode.outOfRange,
+      );
+    });
+    test(
+      'when read is given a 256 KiB list of non-objects as tunnels, then it reports one wrongCount problem',
+      () {
+        final tree = configMap(tunnels: List<Object?>.filled(130000, 0));
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        for (final r in [ServicesConfig.read(tree), ServicesConfig.parse(text)]) {
+          expectRefused(r, 'tunnels', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
       },
     );
   });

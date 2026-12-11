@@ -139,12 +139,13 @@ final class ServicesConfig {
   }
 
   /// Reads a configuration from an already decoded JSON value, or returns
-  /// every problem found, as [parse] does for the same tree. There is no size
-  /// limit, and a value JSON cannot hold, such as a `DateTime`, in a field the
-  /// schema defines is refused as the wrong type. It never throws on bad
-  /// input.
-  static ParseResult<ServicesConfig> read(Object? json) =>
-      _result(Checker(), json);
+  /// every problem found, as [parse] does for the same tree. [tree] must be
+  /// shaped as `jsonDecode` returns it: a `String` or a `Map` not keyed by
+  /// `String` is refused. There is no size limit, and a value `jsonDecode`
+  /// cannot produce, such as a `DateTime`, in a field the schema defines is
+  /// refused. It never throws on bad input.
+  static ParseResult<ServicesConfig> read(Object? tree) =>
+      _result(Checker(), tree);
 
   static ParseResult<ServicesConfig> _result(Checker checker, Object? tree) {
     final config = _readConfig(checker, tree);
@@ -229,6 +230,7 @@ List<TunnelConfig>? _readTunnels(Checker c, Object? v, String path) {
       path,
       'at most $maxTunnels tunnels are allowed, found ${list.length}',
     );
+    return null;
   }
   final names = <String>{};
   final localPorts = <int>{};

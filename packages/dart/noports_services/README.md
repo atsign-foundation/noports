@@ -13,16 +13,18 @@ network or Atsign client access.
 Both read from JSON text with `parse`, which on the Dart VM and in native
 builds never throws on bad input (it is not tested compiled to JavaScript) and
 returns `Parsed` holding the value or `Refused` holding a list of
-`ConfigProblem`s; read it by matching on the two. Each problem has a
-stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
-and a message a person can act on. A caller that
-already holds a decoded JSON value reads it with `read`, which gives the same
-problems and the same `version` as `parse` for the same tree, with no size
-limit; a value JSON cannot hold, such as a `DateTime`, in a field that is read
-is refused as the wrong type. A configuration built from a form checks with `check()`, which gives the
-same answers as reading the map `toJson()` returns. Publishers store what
-`encode()` returns. The 256 KiB limit is judged on the text `parse` is given,
-whitespace included, and on nothing else.
+`ConfigProblem`s; read it by matching on the two. Each problem has a stable
+`code`, the `path` of the field (for example `tunnels[0].remotePort`) and a
+message a person can act on. A caller that already holds a decoded JSON value
+reads it with `read`, which gives the same problems and the same `version` as
+`parse` for the same tree, with no size limit; the value must be shaped as
+`jsonDecode` returns it, and a value `jsonDecode` cannot produce, such as a
+`DateTime`, in a field that is read is refused. A configuration built from a
+form checks with `check()`, which gives the same answers as reading the map
+`toJson()` returns. Any configuration `check()` accepts encodes within the
+limit `parse` applies. Publishers store what `encode()` returns. The 256 KiB
+limit is judged on the text `parse` is given, whitespace included, and on
+nothing else.
 
 A refused configuration still reports its `version` when one could be read, so
 a status can say which version was turned down.

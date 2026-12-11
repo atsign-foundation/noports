@@ -7,8 +7,11 @@ const Set<int> supportedStatusSchemas = {1};
 /// The most bytes of JSON text either record's `parse` accepts.
 const int maxRecordBytes = 256 * 1024;
 
-/// The most tunnels a configuration or a status may hold.
+/// The most tunnels a configuration may hold.
 const int maxTunnels = 64;
+
+/// The most tunnels a status may report.
+const int maxStatusTunnels = 64;
 
 /// The most relays a tunnel may name.
 const int maxRelays = 8;

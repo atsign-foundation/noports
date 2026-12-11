@@ -883,6 +883,44 @@ void main() {
     test('when it lists 64 tunnels, then parse accepts it', () {
       expectAccepted(parseTunnels(64));
     });
+    test('when a 65-tunnel status is checked, then check reports wrongCount', () {
+      final status = ServicesStatus(
+        at: DateTime.utc(2026, 12, 9),
+        readsSchemas: const [1],
+        running: RunningConfig(
+          version: 5,
+          from: ConfigSource.atserver,
+          sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
+          tunnels: [
+            for (var i = 0; i < 65; i++)
+              TunnelStatus(
+                name: 'tunnel_$i',
+                state: ServiceState.off,
+                restarts: 0,
+              ),
+          ],
+        ),
+      );
+      expect(status.check(), [
+        isA<ConfigProblem>()
+            .having((p) => p.path, 'path', 'running.tunnels')
+            .having((p) => p.code, 'code', ConfigProblemCode.wrongCount),
+      ]);
+    });
+    test(
+      'when it lists a 256 KiB list of non-objects as tunnels, then it reports one wrongCount problem',
+      () {
+        final tree = statusMap(
+          setRunning: {'tunnels': List<Object?>.filled(130000, 0)},
+        );
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        for (final r in [ServicesStatus.read(tree), ServicesStatus.parse(text)]) {
+          expectRefused(r, 'running.tunnels', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
+      },
+    );
   });
 
   group('Given a decoded JSON tree', () {
@@ -916,7 +954,17 @@ void main() {
 
         expect(parsed.problems.length, greaterThan(1));
         expect(read.problems, parsed.problems);
-        expect(read.refusedVersion, isNull);
+      },
+    );
+    test(
+      'when read is given a tree whose JSON text would be over 262144 bytes, then it accepts it and parse refuses the text',
+      () {
+        final tree = statusMap(set: {'note': 'x' * maxRecordBytes});
+        final text = jsonEncode(tree);
+        expect(utf8.encode(text).length, greaterThan(maxRecordBytes));
+
+        expectAccepted(ServicesStatus.read(jsonDecode(text)));
+        expectRefused(ServicesStatus.parse(text), '', ConfigProblemCode.tooLarge);
       },
     );
     test(

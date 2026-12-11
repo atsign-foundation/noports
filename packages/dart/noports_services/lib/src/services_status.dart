@@ -196,9 +196,10 @@ final class ServicesStatus {
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
   /// field, a wrong type, an unknown enum value, an over-long reason or more
-  /// than [maxTunnels] tunnels is a problem. It never throws on bad input. The
-  /// size limit of [maxRecordBytes] applies to the bytes of [json] as given,
-  /// whitespace included. A JSON key given twice takes its last value.
+  /// than [maxStatusTunnels] tunnels is a problem. It never throws on bad
+  /// input. The size limit of [maxRecordBytes] applies to the bytes of [json]
+  /// as given, whitespace included. A JSON key given twice takes its last
+  /// value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);
@@ -207,12 +208,13 @@ final class ServicesStatus {
   }
 
   /// Reads a status from an already decoded JSON value, or returns every
-  /// problem found, as [parse] does for the same tree. There is no size limit,
-  /// and a value JSON cannot hold, such as a `DateTime`, in a field that is
-  /// read is refused as the wrong type; an unknown field is ignored whatever
-  /// it holds. It never throws on bad input.
-  static ParseResult<ServicesStatus> read(Object? json) =>
-      _result(Checker(), json);
+  /// problem found, as [parse] does for the same tree. [tree] must be shaped
+  /// as `jsonDecode` returns it: a `String` or a `Map` not keyed by `String`
+  /// is refused. There is no size limit, and a value `jsonDecode` cannot
+  /// produce, such as a `DateTime`, in a field that is read is refused; an
+  /// unknown field is ignored whatever it holds. It never throws on bad input.
+  static ParseResult<ServicesStatus> read(Object? tree) =>
+      _result(Checker(), tree);
 
   static ParseResult<ServicesStatus> _result(Checker checker, Object? tree) {
     final status = _readStatus(checker, tree);
@@ -409,12 +411,13 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
   final list = c.list(v, path);
   if (list == null) return null;
-  if (list.length > maxTunnels) {
+  if (list.length > maxStatusTunnels) {
     c.add(
       ConfigProblemCode.wrongCount,
       path,
-      'at most $maxTunnels tunnels are allowed, found ${list.length}',
+      'at most $maxStatusTunnels tunnels are allowed, found ${list.length}',
     );
+    return null;
   }
   final names = <String>{};
   final tunnels = <TunnelStatus>[];
