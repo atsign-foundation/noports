@@ -1,5 +1,12 @@
 ## 1.2.2
 
+- fix: sshnpd keeps trying to connect to its atServer at startup, backing
+  off 1, 2, 4, 8, 16 then 30 s between attempts, rather than exiting when
+  the first attempt fails, for example while DNS or the network is still
+  coming up. It still exits when the atServer refuses its authentication,
+  as the Dart daemon does. The monitor connection is now made and started
+  just before the main loop, so it isn't left idle while the worker
+  connects (#3113)
 - fix: sshnpd accepts session requests from NoPorts v6 clients. It can't
   verify their ML-DSA-65 enrollment signature, so it treats the request as it
   does one with no enrollment signature: the session opens, and isn't ended

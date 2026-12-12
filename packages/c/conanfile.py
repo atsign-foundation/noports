@@ -8,7 +8,7 @@ from conan.tools.files import get
 
 class at_cRecipe(ConanFile):
     name = "noports"
-    version = "1.2.1"
+    version = "1.2.2"
     package_type = "application"
 
     # Optional metadata

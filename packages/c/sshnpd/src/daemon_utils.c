@@ -83,6 +83,44 @@ bool monitor_reconnect_due(long now_ms) { return now_ms - monitor_reconnect_not_
 
 void monitor_connection_alive(void) { monitor_reconnect_attempts = 0; }
 
+int sshnpd_connect_at_startup(const char *what, int (*connect)(bool *refused), void (*wait_a_second)(void)) {
+  int ret = 1;
+  unsigned attempts = 0;
+  while (should_run) {
+    bool refused = false;
+    ret = connect(&refused);
+    if (attempts < UINT_MAX) {
+      attempts++;
+    }
+    if (ret == 0) {
+      if (attempts > 1) {
+        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Connected the %s to the atServer on attempt %u.\n", what,
+                     attempts);
+      }
+      return 0;
+    }
+    if (refused) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
+                   "The atServer refused to authenticate the %s (error %d), so the daemon won't try again\n", what,
+                   ret);
+      return ret;
+    }
+    if (!should_run) {
+      break;
+    }
+    unsigned delay_s = sshnpd_reconnect_delay_s(attempts);
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
+                 "Failed to connect the %s to the atServer (attempt %u, error %d), trying again in %u second%s...\n",
+                 what, attempts, ret, delay_s, delay_s == 1 ? "" : "s");
+    for (unsigned waited_s = 0; waited_s < delay_s && should_run; waited_s++) {
+      wait_a_second();
+    }
+  }
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Stopped connecting the %s to the atServer: shutting down\n",
+               what);
+  return ret;
+}
+
 int reconnect_monitor() {
   if (monitor_reconnect_attempts < UINT_MAX) {
     monitor_reconnect_attempts++;
