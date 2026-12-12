@@ -198,7 +198,7 @@ that sets its own needs `TimeoutStopSec=15` or more.
 
 ## srvd half-closed connections
 
-A client that sends its request and then finishes sending, as `echo ping | nc`
+A client that sends its request and then finishes sending, as `echo ping | nc -N`
 does, is still relayed the answer when its client and its daemon are both the
 Dart ones of v6.1.0 or later. Once either end of a relayed connection
 has finished sending, srvd keeps the connection open for the other end to

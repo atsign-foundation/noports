@@ -68,7 +68,7 @@ enum RelayAuthMode {
 typedef RelayAuthModesBySide = ({RelayAuthMode sideA, RelayAuthMode sideB});
 
 /// How long a tunnelled connection stays open with nothing relayed once one
-/// end has finished sending, at every hop: client, relay and daemon.
+/// end has finished sending, at every hop: the Dart client, relay and daemon.
 ///
 /// A client which shuts down the write half of its socket once its request
 /// is sent is still relayed the answer. Without this each hop closed the

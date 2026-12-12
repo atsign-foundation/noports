@@ -265,7 +265,7 @@ void main() {
       await report('newConnection');
       final connection = worker.connector!.connections.single;
       client.add(Uint8List(sent));
-      unawaited(client.close());
+      unawaited(client.close().catchError((_) {}));
       await waitUntil(() => connection.sideA.closedAt != null);
       expect(connection.sideA.rcvd, sent,
           reason: 'the relay has read everything the client sent');

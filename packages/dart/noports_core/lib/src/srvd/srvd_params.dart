@@ -64,7 +64,7 @@ class SrvdParams {
   /// finishes. At most [maxHalfCloseTimeoutSecs].
   final int halfCloseTimeoutSecs;
 
-  /// The longest [halfCloseTimeoutSecs], and its default: the client and
+  /// The longest [halfCloseTimeoutSecs], and its default: the Dart client and
   /// daemon wait no longer than this, so a longer wait here would gain
   /// nothing.
   static final int maxHalfCloseTimeoutSecs = tunnelHalfCloseTimeout.inSeconds;

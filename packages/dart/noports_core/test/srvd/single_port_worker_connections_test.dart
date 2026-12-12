@@ -184,7 +184,7 @@ void main() {
       await reportsFor('newConnection', s1);
       final request = StringBuffer();
       final answer = StringBuffer();
-      final clientEnded = Completer<void>();
+      final clientEnded = Completer<bool>();
       reading[b]!
         ..onData((d) => request.write(String.fromCharCodes(d as List<int>)))
         ..onDone(() {
@@ -193,14 +193,18 @@ void main() {
         });
       reading[a]!
         ..onData((d) => answer.write(String.fromCharCodes(d as List<int>)))
-        ..onDone(clientEnded.complete);
+        ..onDone(() => clientEnded.complete(true));
 
       a.write('request');
       await a.close();
-      await clientEnded.future.timeout(const Duration(seconds: 5));
+      final ended = await clientEnded.future
+          .timeout(const Duration(seconds: 5), onTimeout: () => false);
 
-      expect(request.toString(), 'request');
-      expect(answer.toString(), 'answer');
+      expect((
+        clientEnded: ended,
+        request: request.toString(),
+        answer: answer.toString(),
+      ), (clientEnded: true, request: 'request', answer: 'answer'));
     });
   });
 
@@ -316,7 +320,7 @@ void main() {
       final connector = worker.sessions[s1]!.connector!;
       final connection = connector.connections.single;
       a.add(Uint8List(sent));
-      unawaited(a.close());
+      unawaited(a.close().catchError((_) {}));
       await waitUntil(() => connection.sideA.closedAt != null);
       expect(connection.sideA.rcvd, sent,
           reason: 'the relay has read everything the client sent');

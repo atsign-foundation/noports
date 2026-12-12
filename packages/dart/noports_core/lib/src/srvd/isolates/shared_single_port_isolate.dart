@@ -58,11 +58,8 @@ class SinglePortWorker extends RelayWorker {
   final Duration connectorTimeout;
 
   /// How long a connection stays open with nothing relayed once one of its
-  /// sides has ended; zero closes it as soon as either side ends. The worker
-  /// does not check it: `SrvdImpl` keeps it within zero to
-  /// [tunnelHalfCloseTimeout], and `SocketConnector` refuses a value outside
-  /// its own limits when the session starts. See
-  /// [SocketConnector.halfCloseTimeout].
+  /// sides has ended; zero closes it as soon as either side ends. At most
+  /// [tunnelHalfCloseTimeout]; the worker does not check it.
   final Duration halfCloseTimeout;
 
   SinglePortWorker({
