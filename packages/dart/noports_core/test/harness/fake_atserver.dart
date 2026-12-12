@@ -1664,26 +1664,44 @@ class FakeConnection {
   String? _batched;
 
   /// `batch`, as an atServer answers it: one entry per listed command, by id,
-  /// holding its data or its error. Only `plookup` is answered here.
-  void _batch(Map<String, String?> params) {
+  /// holding its data or its error. Each entry is recorded, held, failed and
+  /// served as the same command sent alone would be; only `plookup`, `update`
+  /// and `notify` are served, and any other entry is answered AT0003.
+  Future<void> _batch(Map<String, String?> params) async {
     final answers = [];
     for (final request in jsonDecode(params['json']!) as List) {
       final String command = request['command'];
+      commands.add(command);
+      final Future<void>? hold = atSign.holdCommand?.call(command);
+      if (hold != null) {
+        await hold;
+        if (isClosed) return;
+      }
+      if (enrollment!.status != 'approved') {
+        _close();
+        return;
+      }
       Map<String, Object?> response;
-      final p = _match(VerbSyntax.plookup, command);
-      if (p == null) {
-        atSign.server.unhandled.add(command);
-        response = {'error_code': 'AT0003', 'error_message': command};
-      } else {
-        _batching = true;
-        try {
-          _plookup(p);
-          response = {'data': _batched};
-        } on _VerbError catch (e) {
-          response = {'error_code': e.code, 'error_message': e.description};
-        } finally {
-          _batching = false;
+      _batching = true;
+      try {
+        if (atSign.failCommand?.call(command) ?? false) {
+          throw _VerbError('AT0011', 'the atServer failed to serve $command');
         }
+        if (_match(VerbSyntax.plookup, command) case final p?) {
+          _plookup(p);
+        } else if (_match(VerbSyntax.update, command) case final p?) {
+          _update(p);
+        } else if (_match(VerbSyntax.notify, command) case final p?) {
+          _notify(p);
+        } else {
+          atSign.server.unhandled.add(command);
+          throw _VerbError('AT0003', command);
+        }
+        response = {'data': _batched};
+      } on _VerbError catch (e) {
+        response = {'error_code': e.code, 'error_message': e.description};
+      } finally {
+        _batching = false;
       }
       answers.add({'id': request['id'], 'response': response});
     }
