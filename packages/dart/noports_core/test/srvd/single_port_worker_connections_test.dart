@@ -169,6 +169,38 @@ void main() {
     expect(reports.where((r) => r.type == 'connectionClosed'), hasLength(2));
   });
 
+  group(
+      'Given a relay serving both sides of a session on one port (the port-443'
+      ' worker),', () {
+    test(
+        'when the client side finishes sending, then an answer the device side'
+        ' sends afterwards is relayed to the client.', () async {
+      final key = await startSession(s1);
+      final a = await connectAs(s1, key, '@alice', isSideA: true);
+      final b = await connectAs(s1, key, '@bob', isSideA: false);
+      await reportsFor('newConnection', s1);
+      final request = StringBuffer();
+      final answer = StringBuffer();
+      final clientEnded = Completer<void>();
+      reading[b]!
+        ..onData((d) => request.write(String.fromCharCodes(d as List<int>)))
+        ..onDone(() {
+          b.write('answer');
+          unawaited(b.close().catchError((_) {}));
+        });
+      reading[a]!
+        ..onData((d) => answer.write(String.fromCharCodes(d as List<int>)))
+        ..onDone(clientEnded.complete);
+
+      a.write('request');
+      await a.close();
+      await clientEnded.future.timeout(const Duration(seconds: 5));
+
+      expect(request.toString(), 'request');
+      expect(answer.toString(), 'answer');
+    });
+  });
+
   test(
       'A stop of the port-443 worker reports each session complete before'
       ' the worker exits', () async {
