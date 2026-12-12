@@ -300,10 +300,10 @@ void main() {
         'when the session is ended for a withdrawn key, then the connection is'
         ' closed and the session reported complete within a second.',
         () async {
-      // NOTE: with the relay's high-water mark raised it reads everything the
-      // client sends however little the device takes, so 32 MiB, more than
-      // any socket buffer holds, is left queued for the device when the
-      // client's end arrives.
+      // NOTE: this relies on two things: the host's socket buffers hold less
+      // than 32 MiB, so the device side cannot drain what the device does not
+      // read; and the relay reads all 32 MiB within socket_connector's
+      // one-second flush window, since it stops reading when that runs out.
       final int highWaterMark = SocketConnector.bufferHighWaterMark;
       SocketConnector.bufferHighWaterMark = 1 << 30;
       addTearDown(() => SocketConnector.bufferHighWaterMark = highWaterMark);
@@ -316,7 +316,7 @@ void main() {
       final connector = worker.sessions[s1]!.connector!;
       final connection = connector.connections.single;
       a.add(Uint8List(sent));
-      await a.close();
+      unawaited(a.close());
       await waitUntil(() => connection.sideA.closedAt != null);
       expect(connection.sideA.rcvd, sent,
           reason: 'the relay has read everything the client sent');

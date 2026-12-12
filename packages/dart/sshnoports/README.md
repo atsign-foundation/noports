@@ -200,7 +200,7 @@ that sets its own needs `TimeoutStopSec=15` or more.
 
 A client that sends its request and then finishes sending, as `echo ping | nc`
 does, is still relayed the answer when its client and its daemon are both the
-Dart ones of this release or later. Once either end of a relayed connection
+Dart ones of v6.1.0 or later. Once either end of a relayed connection
 has finished sending, srvd keeps the connection open for the other end to
 answer, and closes it when that end finishes too or when nothing has been
 relayed for 120 seconds. `--half-close-timeout-secs` sets that wait: 120
