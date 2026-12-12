@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:at_chops/at_chops.dart';
 import 'package:noports_core/src/common/types.dart';
@@ -248,23 +249,6 @@ void main() {
     server.listen(worker.socketHandler);
   }
 
-  /// A session whose client has sent 3.9 MB for a device that reads nothing
-  /// and then finished sending, in a worker that gives a closing side the
-  /// default 30 seconds to take its pending data.
-  Future<SocketConnector> clientFinishesWithDataWaiting({
-    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
-  }) async {
-    await withDefaultFlush(halfCloseTimeout: halfCloseTimeout);
-    const int sent = 3900000;
-    final key = await startSession(s1);
-    final a = await connectAs(s1, key, '@alice', isSideA: true);
-    await connectAs(s1, key, '@bob', isSideA: false, reads: false);
-    await reportsFor('newConnection', s1);
-    a.add(List<int>.filled(sent, 7));
-    await a.close();
-    return worker.sessions[s1]!.connector!;
-  }
-
   Future<void> waitUntil(bool Function() condition) async {
     final DateTime giveUp = DateTime.now().add(const Duration(seconds: 5));
     while (!condition() && DateTime.now().isBefore(giveUp)) {
@@ -279,7 +263,12 @@ void main() {
         'when the session is ended, then that connection is cut short (its'
         ' read side has ended) rather than left to the half-close timeout.',
         () async {
-      final connector = await clientFinishesWithDataWaiting();
+      final key = await startSession(s1);
+      final a = await connectAs(s1, key, '@alice', isSideA: true);
+      await connectAs(s1, key, '@bob', isSideA: false);
+      await reportsFor('newConnection', s1);
+      await a.close();
+      final connector = worker.sessions[s1]!.connector!;
       bool halfClosed() =>
           connector.connections.isNotEmpty &&
           connector.connections.every((c) => c.sideA.readEnded);
@@ -310,11 +299,32 @@ void main() {
         'when the session is ended for a withdrawn key, then the connection is'
         ' closed and the session reported complete within a second.',
         () async {
-      final connector = await clientFinishesWithDataWaiting(
-          halfCloseTimeout: Duration.zero);
-      await waitUntil(() => connector.connections.isEmpty);
+      // NOTE: with the relay's high-water mark raised it reads everything the
+      // client sends however little the device takes, so 32 MiB, more than
+      // any socket buffer holds, is left queued for the device when the
+      // client's end arrives.
+      final int highWaterMark = SocketConnector.bufferHighWaterMark;
+      SocketConnector.bufferHighWaterMark = 1 << 30;
+      addTearDown(() => SocketConnector.bufferHighWaterMark = highWaterMark);
+      const int sent = 32 * 1024 * 1024;
+      await withDefaultFlush(halfCloseTimeout: Duration.zero);
+      final key = await startSession(s1);
+      final a = await connectAs(s1, key, '@alice', isSideA: true);
+      await connectAs(s1, key, '@bob', isSideA: false, reads: false);
+      await reportsFor('newConnection', s1);
+      final connector = worker.sessions[s1]!.connector!;
+      final connection = connector.connections.single;
+      a.add(Uint8List(sent));
+      await a.close();
+      await waitUntil(() => connection.sideA.closedAt != null);
+      expect(connection.sideA.rcvd, sent,
+          reason: 'the relay has read everything the client sent');
+      expect(connection.sideA.closedAt, isNotNull);
+      expect(connection.sideB.closedAt, isNull,
+          reason: 'the device side is still draining what the device has not'
+              ' read');
       expect(connector.connections, isEmpty,
-          reason: 'the connection is ending, its device side draining');
+          reason: 'the connection is ending');
       expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
           reason: 'the control: nothing has closed it yet');
 

@@ -205,23 +205,6 @@ void main() {
     expect(await findsItsSocketClosed(client), isTrue);
   });
 
-  /// A session whose client has sent [sent] bytes for a device that reads
-  /// nothing and then finished sending, in a worker that gives a closing
-  /// side the default 30 seconds to take its pending data.
-  Future<void> clientFinishesWithDataWaiting({
-    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
-  }) async {
-    const int sent = 3900000;
-    await start(
-      closeFlushTimeout: SocketConnector.defaultCloseFlushTimeout,
-      halfCloseTimeout: halfCloseTimeout,
-    );
-    final (client, _) = await pair();
-    await report('newConnection');
-    client.add(List<int>.filled(sent, 7));
-    await client.close();
-  }
-
   Future<void> waitUntil(bool Function() condition) async {
     final DateTime giveUp = DateTime.now().add(const Duration(seconds: 5));
     while (!condition() && DateTime.now().isBefore(giveUp)) {
@@ -235,7 +218,10 @@ void main() {
         'when the session is ended, then that connection is cut short (its'
         ' read side has ended) rather than left to the half-close timeout.',
         () async {
-      await clientFinishesWithDataWaiting();
+      await start();
+      final (client, _) = await pair();
+      await report('newConnection');
+      await client.close();
       bool halfClosed() =>
           worker.connector!.connections.isNotEmpty &&
           worker.connector!.connections.every((c) => c.sideA.readEnded);
@@ -263,10 +249,32 @@ void main() {
     test(
         'when the session is ended for a withdrawn key, then the connection is'
         ' closed within a second.', () async {
-      await clientFinishesWithDataWaiting(halfCloseTimeout: Duration.zero);
-      await waitUntil(() => worker.connector!.connections.isEmpty);
+      // NOTE: with the relay's high-water mark raised it reads everything the
+      // client sends however little the device takes, so 32 MiB, more than
+      // any socket buffer holds, is left queued for the device when the
+      // client's end arrives.
+      final int highWaterMark = SocketConnector.bufferHighWaterMark;
+      SocketConnector.bufferHighWaterMark = 1 << 30;
+      addTearDown(() => SocketConnector.bufferHighWaterMark = highWaterMark);
+      const int sent = 32 * 1024 * 1024;
+      await start(
+        closeFlushTimeout: SocketConnector.defaultCloseFlushTimeout,
+        halfCloseTimeout: Duration.zero,
+      );
+      final (client, _) = await pair();
+      await report('newConnection');
+      final connection = worker.connector!.connections.single;
+      client.add(Uint8List(sent));
+      await client.close();
+      await waitUntil(() => connection.sideA.closedAt != null);
+      expect(connection.sideA.rcvd, sent,
+          reason: 'the relay has read everything the client sent');
+      expect(connection.sideA.closedAt, isNotNull);
+      expect(connection.sideB.closedAt, isNull,
+          reason: 'the device side is still draining what the device has not'
+              ' read');
       expect(worker.connector!.connections, isEmpty,
-          reason: 'the connection is ending, its device side draining');
+          reason: 'the connection is ending');
       expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
           reason: 'the control: nothing has closed it yet');
 
