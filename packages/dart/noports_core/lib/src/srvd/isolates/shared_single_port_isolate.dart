@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:at_utils/at_logger.dart';
+import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srv/srv_impl.dart';
 import 'package:noports_core/src/srvd/isolates/connection_tracker.dart';
 import 'package:noports_core/src/srvd/isolates/relay_worker.dart';
@@ -56,6 +57,11 @@ class SinglePortWorker extends RelayWorker {
   /// connections before closing itself once none is established.
   final Duration connectorTimeout;
 
+  /// How long a connection stays open with nothing relayed once one of its
+  /// sides has ended; zero closes it as soon as either side ends. At most
+  /// [tunnelHalfCloseTimeout]; the worker does not check it.
+  final Duration halfCloseTimeout;
+
   SinglePortWorker({
     required super.toMain,
     required super.logTraffic,
@@ -67,6 +73,7 @@ class SinglePortWorker extends RelayWorker {
     this.closeFlushTimeout = SocketConnector.defaultCloseFlushTimeout,
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
+    required this.halfCloseTimeout,
   }) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
@@ -305,6 +312,7 @@ class SinglePortWorker extends RelayWorker {
       logger: ioSinkForLogger(sessionLogger),
       timeout: connectorTimeout,
       closeFlushTimeout: closeFlushTimeout,
+      halfCloseTimeout: halfCloseTimeout,
     );
     final tracker = ConnectionTracker(
       sessionId: params.sessionId,

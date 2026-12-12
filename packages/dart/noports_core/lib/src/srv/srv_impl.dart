@@ -581,6 +581,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: _connectorLogSink(),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info('beforeJoining called');
         // One connection per call to this function, so it's safe to
@@ -740,6 +741,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: _connectorLogSink(),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info(
           '_runClientSideMulti (_clientSidePlainSocket)'
@@ -860,6 +862,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: _connectorLogSink(),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info('_runClientSideMulti Sending connect request');
 
@@ -1138,6 +1141,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       timeout: timeout,
       verbose: Platform.environment['SRV_TRACE'] == 'true',
       logger: _connectorLogSink(),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
 
     // - create control channel and listen for requests
@@ -1385,6 +1389,7 @@ class SrvImplDart implements Srv<SocketConnector> {
     required IOSink logger,
     required bool multi,
     required Duration timeout,
+    required Duration halfCloseTimeout,
     required Future<void> Function(Side, Side) beforeJoining,
   }) async {
     if (_localIsUnix) {
@@ -1407,6 +1412,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: logger,
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: halfCloseTimeout,
       beforeJoining: beforeJoining,
     );
     if (_localIsUnix) {
@@ -1457,6 +1463,7 @@ class SrvImplDart implements Srv<SocketConnector> {
     SocketConnector socketConnector = SocketConnector(
       verbose: verbose,
       logger: _connectorLogSink(),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
     if (verbose) {
       logSink.writeln(

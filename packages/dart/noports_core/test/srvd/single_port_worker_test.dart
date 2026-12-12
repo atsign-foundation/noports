@@ -28,6 +28,7 @@ void main() {
     setUp(() async {
       toMain = ReceivePort();
       worker = SinglePortWorker(
+        halfCloseTimeout: tunnelHalfCloseTimeout,
         toMain: toMain.sendPort,
         logTraffic: false,
         verbose: false,

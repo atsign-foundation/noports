@@ -350,6 +350,9 @@ void main() {
     setUp(() async {
       logs.records.clear();
       rpcLogs.clear();
+      final rpcLevel = AtRpc.logger.level;
+      AtRpc.logger.level = 'info';
+      addTearDown(() => AtRpc.logger.level = rpcLevel);
       final subscription = AtRpc.logger.logger.onRecord.listen(rpcLogs.add);
       addTearDown(subscription.cancel);
       harness = NoPortsHarness.create(atSigns: {policy, daemon, other});
