@@ -34,6 +34,10 @@ class _Grants implements NPARequestHandler {
       );
 }
 
+/// Whether this process runs as root, which no file mode keeps out.
+final bool runningAsRoot =
+    Process.runSync('id', ['-u']).stdout.toString().trim() == '0';
+
 void main() {
   /// A short, symlink-free directory, deleted after the test.
   Directory tempDir() {
@@ -237,6 +241,88 @@ void main() {
       throwsA(isA<StateError>()),
     );
     expect(await roundTrip(unix(entryPath), 0, 'still mine'), 'still mine');
+  });
+
+  group(
+    'Given a unix socket with a live listener that this user may not connect'
+    ' to',
+    () {
+      test(
+        'when npt is started with `--local-socket` at that path, then npt'
+        ' refuses to start and the socket is left in place',
+        () async {
+          final dir = tempDir();
+          final entryPath = '${dir.path}/entry.sock';
+          await startUnixEchoServer(entryPath);
+          expect(Process.runSync('chmod', ['000', entryPath]).exitCode, 0);
+          final harness = NoPortsHarness.create();
+          final echo = await startEchoServer();
+          await harness.startRelay();
+          await harness.startDaemon(permitOpen: ['127.0.0.1:${echo.port}']);
+          final npt = await nptTo(
+            harness,
+            remoteHost: '127.0.0.1',
+            remotePort: echo.port,
+            localHost: UnixSocket.hostFor(entryPath),
+          );
+
+          await expectLater(
+            npt.run(),
+            throwsA(
+              isA<SshnpError>().having(
+                (e) => e.toString(),
+                'message',
+                contains('may be in use'),
+              ),
+            ),
+          );
+          expect(
+            FileSystemEntity.typeSync(entryPath, followLinks: false),
+            FileSystemEntityType.unixDomainSock,
+            reason: 'the socket is left in place',
+          );
+        },
+        skip: runningAsRoot
+            ? 'root may connect to a socket whatever its mode'
+            : false,
+      );
+    },
+  );
+
+  group('Given a stale unix socket in a directory this user cannot write to',
+      () {
+    test(
+      'when the entry is prepared, then it refuses with a plain error and'
+      ' leaves the socket in place',
+      () async {
+        final dir = tempDir();
+        final entryPath = '${dir.path}/entry.sock';
+        final result = Process.runSync(Platform.resolvedExecutable, [
+          'test/harness/leave_stale_socket.dart',
+          entryPath,
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(Process.runSync('chmod', ['500', dir.path]).exitCode, 0);
+        addTearDown(() => Process.runSync('chmod', ['700', dir.path]));
+
+        await expectLater(
+          UnixSocket.prepareEntry(entryPath),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('could not be replaced'),
+            ),
+          ),
+        );
+        expect(
+          FileSystemEntity.typeSync(entryPath, followLinks: false),
+          FileSystemEntityType.unixDomainSock,
+          reason: 'the socket is left in place',
+        );
+      },
+      skip: runningAsRoot ? 'root may remove a file from any directory' : false,
+    );
   });
 
   test(

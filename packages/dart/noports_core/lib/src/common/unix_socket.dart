@@ -43,6 +43,8 @@ class UnixSocket {
   static int get maxPathBytes =>
       Platform.isLinux || Platform.isAndroid ? 107 : 103;
 
+  static int get _econnrefused => Platform.isLinux ? 111 : 61;
+
   static bool get supported => Platform.isLinux || Platform.isMacOS;
 
   /// Whether [host] names a unix socket rather than a network host.
@@ -155,11 +157,11 @@ class UnixSocket {
   ///   directory is used as it is, and a description of the problem is passed
   ///   to [warn] when group or others can get into it, as the directory is
   ///   the primary gate on who may connect
-  /// - removes a socket nobody is listening on which a previous run left
-  ///   behind
+  /// - removes a socket which refuses connections, as one which a previous
+  ///   run left behind does
   ///
-  /// Throws a [StateError] when [socketPath] is something other than a socket
-  /// or is a socket which something is still listening on.
+  /// Throws a [StateError] when [socketPath] is something other than a socket,
+  /// is a socket which something may be listening on, or cannot be removed.
   static Future<void> prepareEntry(
     String socketPath, {
     void Function(String)? warn,
@@ -193,9 +195,18 @@ class UnixSocket {
         timeout: Duration(seconds: 1),
       );
       probe.destroy();
-    } catch (_) {
-      // Nobody is listening: stale
-      File(socketPath).deleteSync();
+    } on SocketException catch (e) {
+      final int? errorCode = e.osError?.errorCode;
+      // NOTE: a refused connection is taken as stale; macOS also refuses when
+      // a live listener's accept queue is full
+      if (errorCode != _econnrefused) {
+        throw StateError('$socketPath may be in use by another process: $e');
+      }
+      try {
+        File(socketPath).deleteSync();
+      } on FileSystemException catch (failure) {
+        throw StateError('$socketPath could not be replaced: $failure');
+      }
       return;
     }
     throw StateError('$socketPath is in use by another process');
