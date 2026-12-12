@@ -14,6 +14,8 @@ import 'package:noports_core/src/commands/at_activate/at_activate.dart'
     show conveyorAskInterval, conveyorUsage;
 import 'package:noports_core/src/commands/utils/enrolling_posture.dart'
     show ApproverClientOpener;
+import 'package:noports_core/src/common/post_quantum.dart'
+    show postQuantumStartUpLimit;
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
@@ -1080,6 +1082,125 @@ void main() {
       reason: 'each client\'s storage is deleted',
     );
   }, timeout: long);
+
+  group('Given another program holds the mint lock for a namespace', () {
+    test('when the conveyor ensures that namespace, then it retries while the'
+        ' lock is held, up to the start-up limit', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      fake.holdCommand = (command) =>
+          command.startsWith('update') &&
+              command.contains('public:__nskey.sshnp$alice')
+          ? release.future
+          : null;
+      int lockAttempts(Iterable<FakeConnection> connections) => connections
+          .expand((c) => c.commands)
+          .where(
+            (c) =>
+                c.startsWith('update:') && c.contains('_nskeylock.sshnp$alice'),
+          )
+          .length;
+
+      final holder = v6Client(
+        InMemoryAtKeysIo.holding(alice, fake.firstEnrollment.keys),
+        publishes: ['sshnp'],
+      );
+      await until(
+        () => lockAttempts(harness.server.connections) >= 1,
+        'the other program taking the lock',
+      );
+      final int conveyorFrom = harness.server.connections.length;
+      int conveyorAttempts() =>
+          lockAttempts(harness.server.connections.skip(conveyorFrom));
+
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'})),
+      );
+      var exited = false;
+      unawaited(running.exitCode.whenComplete(() => exited = true));
+      await until(
+        () => exited || conveyorAttempts() >= 3,
+        'the conveyor asking for the lock again after its first ask',
+      );
+      expect(
+        exited,
+        isFalse,
+        reason:
+            'the conveyor exited while another program held the lock; it'
+            ' printed ${running.out.lines} and on stderr ${running.err.lines}',
+      );
+      expect(
+        conveyorAttempts(),
+        greaterThanOrEqualTo(3),
+        reason:
+            'the conveyor asked for the lock at start-up and once more, and'
+            ' then waited instead of asking again while another program held'
+            ' it',
+      );
+
+      release.complete();
+      await holder;
+      await printed(running, waitingFor('sshnp'));
+      expect(await running.stop(), 0);
+      expect(
+        running.err.lines.where((l) => l.contains('could not publish')),
+        isEmpty,
+      );
+    }, timeout: long);
+
+    test('when the lock is never released, then the conveyor exits 1 with the'
+        ' refusal once the start-up limit passes', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      fake.holdCommand = (command) =>
+          command.startsWith('update') &&
+              command.contains('public:__nskey.sshnp$alice')
+          ? release.future
+          : null;
+      final holder = v6Client(
+        InMemoryAtKeysIo.holding(alice, fake.firstEnrollment.keys),
+        publishes: ['sshnp'],
+      );
+      unawaited(holder.then((client) => client.stop(), onError: (_) {}));
+      await until(
+        () => harness.server.connections
+            .expand((c) => c.commands)
+            .any(
+              (c) =>
+                  c.startsWith('update:') &&
+                  c.contains('_nskeylock.sshnp$alice'),
+            ),
+        'the other program taking the lock',
+      );
+      final Duration limit = postQuantumStartUpLimit;
+      postQuantumStartUpLimit = const Duration(seconds: 3);
+      addTearDown(() => postQuantumStartUpLimit = limit);
+
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'})),
+      );
+
+      expect(await running.exitCode.timeout(const Duration(seconds: 15)), 1);
+      final String refusal = running.err.lines.singleWhere(
+        (l) => l.contains('could not publish'),
+      );
+      expect(
+        refusal,
+        allOf(
+          startsWith(
+            'The conveyor could not publish $alice\'s post-quantum key at'
+            ' "sshnp" (failed: ',
+          ),
+          contains('holds the mint lock'),
+        ),
+      );
+      expect(running.out.lines, isEmpty);
+    }, timeout: long);
+  });
 
   test('the conveyor exits 1 when it cannot publish a key', () async {
     final release = Completer<void>();

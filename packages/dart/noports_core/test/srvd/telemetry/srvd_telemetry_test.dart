@@ -85,6 +85,30 @@ class _Capture implements LoggingHandler {
   void call(LogRecord record) => messages.add(record.message);
 }
 
+/// A relay's telemetry against a collector whose sends fail with [failure],
+/// or succeed when it is null.
+class _CollectorRig {
+  final List<String> logged = [];
+  final Set<String> refused = {};
+  final List<String> delivered = [];
+  Object Function()? failure;
+  int sends = 0;
+  int _produced = 0;
+  late final RelayTelemetry telemetry;
+
+  /// How many times the relay said its telemetry batches are not sent.
+  int get shouts => logged.where((m) => m.contains('telemetry batches')).length;
+
+  /// Opens a session, so the relay has another batch, and waits for the send.
+  Future<void> sendsAnother() async {
+    final int before = sends;
+    final String id = 'session-${_produced++}';
+    telemetry.connectionOpened(
+        id, sessionInfo(sessionParams(sessionId: id)), opened(1));
+    await until(() => sends > before, what: 'another send');
+  }
+}
+
 void main() {
   late MockAtClient atClient;
   late MockNotificationService notificationService;
@@ -324,6 +348,128 @@ void main() {
 
     expect(logged.where((m) => m.contains('Could not read the opted-in list')),
         isNotEmpty);
+  });
+
+  Future<_CollectorRig> collectorRig() async {
+    final String rootLevel = AtSignLogger.root_level;
+    final LoggingHandler previousHandler = AtSignLogger.defaultLoggingHandler;
+    final rig = _CollectorRig();
+    AtSignLogger.defaultLoggingHandler = _Capture(rig.logged);
+    AtSignLogger.root_level = 'SHOUT';
+    addTearDown(() {
+      AtSignLogger.root_level = rootLevel;
+      AtSignLogger.defaultLoggingHandler = previousHandler;
+    });
+    when(() => atClient.get(any(),
+            getRequestOptions: any(named: 'getRequestOptions')))
+        .thenAnswer((i) async {
+      final AtKey key = i.positionalArguments.first as AtKey;
+      final Object obj = key.key == CollectionOptedInListSource.manifestId
+          ? {
+              'builtAt': DateTime.timestamp().toUtc().toIso8601String(),
+              'chunks': 1,
+              'window': '30d',
+            }
+          : {
+              'atsigns': ['@alice'],
+            };
+      return AtValue()..value = jsonEncode({'type': 'n/a', 'obj': obj});
+    });
+    when(
+      () => notificationService.send(
+        to: any(named: 'to'),
+        idAndNamespace: any(named: 'idAndNamespace'),
+        body: any(named: 'body'),
+        shouldEncrypt: any(named: 'shouldEncrypt'),
+      ),
+    ).thenAnswer((i) async {
+      rig.sends++;
+      final String body = i.namedArguments[#body] as String;
+      final Object Function()? failure = rig.failure;
+      if (failure != null) {
+        rig.refused.add(body);
+        throw failure();
+      }
+      rig.delivered.add(body);
+      return 'notification id';
+    });
+    rig.telemetry = SrvdImpl.relayTelemetryFor(
+      atClient: atClient,
+      collector: '@telemetry',
+      version: 'srvd 9.9.9',
+    );
+    rig.telemetry.start();
+    addTearDown(rig.telemetry.stop);
+    await rig.telemetry.list.firstGoodRead.timeout(const Duration(seconds: 2));
+    return rig;
+  }
+
+  void refusedTelemetryTest(
+      String name, Object Function() refusal, String shout) {
+    test(name, () async {
+      final rig = await collectorRig();
+      rig.failure = refusal;
+
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+
+      expect(rig.shouts, 1,
+          reason: 'refused sends after the first log nothing');
+      expect(rig.logged.singleWhere((m) => m.contains('@telemetry')), shout);
+
+      rig.failure = null;
+      await rig.sendsAnother();
+      await until(() => rig.delivered.toSet().containsAll(rig.refused),
+          what: 'the batches the collector refused, sent once it accepts');
+      rig.failure = refusal;
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+
+      expect(rig.shouts, 2,
+          reason: 'a send that succeeded re-arms the log, once');
+    });
+  }
+
+  refusedTelemetryTest(
+    'A relay that cannot seal telemetry to its collector says why, once',
+    () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry'),
+    'The telemetry collector @telemetry has no post-quantum key, so nothing'
+    ' was sent to it; --allow-legacy-encryption sends it with the encryption'
+    ' earlier releases use. This relay\'s telemetry batches, sealed to'
+    ' "at_telemetry", are not sent and, past the backlog limit, the oldest'
+    ' are dropped',
+  );
+
+  refusedTelemetryTest(
+    'A relay whose collector offers no key under a KEM it shares says why,'
+    ' once',
+    () => SealingSchemeMismatchException('no shared KEM'),
+    'The telemetry collector @telemetry offers no post-quantum key under a KEM'
+    ' in --kems ${AtClientPreference().sealsToKeyAlgorithms.join(',')}, so'
+    ' nothing was sent to it; give every program a --kems list they share.'
+    ' This relay\'s telemetry batches, sealed to "at_telemetry", are not sent'
+    ' and, past the backlog limit, the oldest are dropped',
+  );
+
+  test('A send that fails for another reason is not said to be a post-quantum'
+      ' refusal', () async {
+    final rig = await collectorRig();
+    rig.failure = () => Exception('connection reset');
+    await rig.sendsAnother();
+    await rig.sendsAnother();
+    expect(rig.shouts, 0, reason: 'only a refusal about keys is shouted here');
+
+    rig.failure =
+        () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry');
+    await rig.sendsAnother();
+    expect(rig.shouts, 1);
+    rig.failure = () => Exception('connection reset');
+    await rig.sendsAnother();
+    await rig.sendsAnother();
+
+    expect(rig.shouts, 1,
+        reason: 'a failure that is not a refusal says nothing');
   });
 
   test('A session ended for a withdrawn client data signing key says so',
