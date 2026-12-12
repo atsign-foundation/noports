@@ -154,8 +154,7 @@ class SrvImplExec implements Srv<Process> {
     Process p = await Process.start(
       command,
       rvArgs,
-      // NOTE: dart:io collects only a process it started attached. srv
-      // leaves this program's session itself, so it still outlives it.
+      // NOTE: dart:io collects only a process it started attached.
       mode: Platform.isWindows
           ? ProcessStartMode.detachedWithStdio
           : ProcessStartMode.normal,
