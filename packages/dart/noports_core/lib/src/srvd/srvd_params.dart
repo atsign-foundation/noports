@@ -331,7 +331,7 @@ class SrvdParams {
           ' relayed once one end has finished sending, so that the other end'
           ' can still send its answer. 0 closes a connection as soon as'
           ' either end finishes. At most $maxHalfCloseTimeoutSecs, which is'
-          ' also how long the client and daemon wait.',
+          ' also how long the Dart client and daemon wait.',
     );
     parser.addFlag(
       'help',

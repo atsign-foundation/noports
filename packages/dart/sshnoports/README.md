@@ -199,12 +199,18 @@ that sets its own needs `TimeoutStopSec=15` or more.
 ## srvd half-closed connections
 
 A client that sends its request and then finishes sending, as `echo ping | nc`
-does, is still relayed the answer. Once either end of a relayed connection has
-finished sending, srvd keeps the connection open for the other end to answer,
-and closes it when that end finishes too or when nothing has been relayed for
-120 seconds. `--half-close-timeout-secs` sets that wait: 120 seconds by
-default, which is also how long the client and daemon wait, and at most 120.
-With 0, srvd closes a connection as soon as either end finishes.
+does, is still relayed the answer when its client and its daemon are both the
+Dart ones of this release or later. Once either end of a relayed connection
+has finished sending, srvd keeps the connection open for the other end to
+answer, and closes it when that end finishes too or when nothing has been
+relayed for 120 seconds. `--half-close-timeout-secs` sets that wait: 120
+seconds by default, which is also how long the Dart client and daemon wait,
+and at most 120. With 0, srvd closes a connection as soon as either end
+finishes.
+
+The C and Arduino daemons close a connection as soon as either end finishes
+sending, so an answer that comes after the client has finished sending is not
+relayed to it through them, whatever srvd waits.
 
 ## srvd session telemetry
 
