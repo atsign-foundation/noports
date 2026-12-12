@@ -239,17 +239,21 @@ void main() {
     }
 
     /// What [client] receives once it has sent a request and finished
-    /// sending, from a device which answers when its request has ended.
-    Future<String> answerReceivedBy(
+    /// sending, from a device which answers when its request has ended, and
+    /// what the device read of the request.
+    Future<({String answer, String request})> answerReceivedBy(
       Stream<Uint8List> clientReads,
       Socket client,
       Stream<Uint8List> deviceReads,
       Socket device,
     ) async {
+      final request = StringBuffer();
+      final deviceEnded = Completer<void>();
       deviceReads.listen(
-        (_) {},
+        (data) => request.write(String.fromCharCodes(data)),
         onError: (_) {},
         onDone: () {
+          deviceEnded.complete();
           device.write('answer');
           unawaited(device.close().catchError((_) {}));
         },
@@ -264,7 +268,9 @@ void main() {
           );
       client.write('request');
       unawaited(client.close().catchError((_) {}));
-      return answer;
+      final received = await answer;
+      await deviceEnded.future.timeout(const Duration(seconds: 5));
+      return (answer: received, request: request.toString());
     }
 
     /// The worker binds its port after it has told main it exists, so this
@@ -281,7 +287,7 @@ void main() {
       }
     }
 
-    Future<String> answerViaPortPair(SrvdImpl relay) async {
+    Future<({String answer, String request})> answerViaPortPair(SrvdImpl relay) async {
       final ((portA, portB), _, _) = await relay.spawnNewPortPairIsolate(
         SrvdSessionParams(
           sessionId: pairSession,
@@ -301,7 +307,7 @@ void main() {
       return answerReceivedBy(client, client, device, device);
     }
 
-    Future<String> answerVia443(SrvdImpl relay) async {
+    Future<({String answer, String request})> answerVia443(SrvdImpl relay) async {
       final relayAuthAesKey = AESKey.generate(32).key;
       relay.preFetched[session443] = {
         for (final atSign in ['@alice', '@bob'])
@@ -363,8 +369,14 @@ void main() {
           () async {
             final relay = await relayStartedWith([]);
 
-            expect(await answerViaPortPair(relay), 'answer');
-            expect(await answerVia443(relay), 'answer');
+            expect(await answerViaPortPair(relay), (
+              answer: 'answer',
+              request: 'request',
+            ));
+            expect(await answerVia443(relay), (
+              answer: 'answer',
+              request: 'request',
+            ));
           },
         );
       },
@@ -386,8 +398,14 @@ void main() {
               '0',
             ]);
 
-            expect(await answerViaPortPair(relay), isEmpty);
-            expect(await answerVia443(relay), isEmpty);
+            expect(await answerViaPortPair(relay), (
+              answer: '',
+              request: 'request',
+            ));
+            expect(await answerVia443(relay), (
+              answer: '',
+              request: 'request',
+            ));
           },
         );
       },
