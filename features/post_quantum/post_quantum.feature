@@ -1,7 +1,7 @@
 Feature: NoPorts programs use post-quantum encryption
   From v6 every Dart NoPorts program (the daemon, the relay, npt, sshnp, the
   policy service, np_admin, the npp commands, npevents and the desktop app)
-  encrypts what it sends with post-quantum keys, and signs with ML-DSA-65.
+  encrypts what it sends with post-quantum keys.
   A program started with "--allow-legacy-encryption" may also send with the
   encryption v5 uses, to a peer that has no post-quantum key; "the flag"
   below is that option. sshnp and npt do so by default, so that a client
@@ -34,8 +34,8 @@ Feature: NoPorts programs use post-quantum encryption
   time, under at_client's lock file beside the keyfile. A client that asked
   for a daemon's device key just before the daemon published it may be told
   for up to 30 seconds that the daemon has none.
-  Replay: signatures change algorithm, to ML-DSA-65; what each signature
-  covers and every check against replay stay as they are.
+  Replay: what each signature covers and every check against replay stay as
+  they are.
   Denial of service: a stranger sending legacy requests to a program
   without the flag gets no answer, and costs it one warning line a minute
   per sender, remembered for a bounded number of senders (scenario 21).
@@ -475,7 +475,8 @@ Feature: NoPorts programs use post-quantum encryption
     Given @c publishes a key at "sshnp" whose private half this program's keyfile does not hold
     When the program starts
     Then it warns, naming the key, that it cannot open what peers seal there
-      until a program on a keyfile of @c that holds the key has run
+      until a program on a keyfile of @c that holds the key shares it, and to
+      start one and then restart
     And the warning names the upgrade guide
     And it starts
 

@@ -31,18 +31,21 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 <!-- pyml disable-num-lines 5 md013-->
 | Device | Chip | Connectivity | UI | Package |
 |---|---|---|---|---|
-| **CYD** (ESP32-2432S028R / v2) | ESP32 | WiFi | 2.8" touchscreen | `NoPorts_CYD` |
 | **Freenove FNK0104** (CYD S3) | ESP32-S3 | WiFi | 2.8" touchscreen | `NoPorts_CYD` |
 | **Elecrow CrowPanel Advance 7.0** | ESP32-S3 | WiFi | 7" 800x480 touchscreen | `NoPorts_CYD` |
 | **M5Stack Unit PoE-P4** | ESP32-P4 | Fast Ethernet (10/100) + PoE | Web UI | `NoPorts_PoE` |
 
 ### CYD — Cheap Yellow Display
 
-The
-[ESP32-2432S028R](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display)
-is an inexpensive (~$15) ESP32 board with a built-in 2.8" ILI9341 TFT
-touchscreen. It provides a full onboard UI for WiFi setup, atSign enrollment,
-and a live dashboard showing tunnel activity and system stats.
+The Freenove FNK0104 is an ESP32-S3 take on the
+[Cheap Yellow Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display):
+an inexpensive board with a built-in 2.8" TFT touchscreen. It provides a full
+onboard UI for WiFi setup, atSign enrollment, and a live dashboard showing
+tunnel activity and system stats.
+
+The original CYD (ESP32-2432S028R and its v2) is no longer supported: TLS 1.3
+needs more RAM than those boards have.
+[Details](packages/NoPorts_CYD/README.md#no-longer-supported-the-original-cyd).
 
 ### M5Stack Unit PoE-P4
 
@@ -87,7 +90,7 @@ noports/packages/arduino/
 <!-- pyml disable-num-lines 4 md013-->
 | Package | Target hardware | Description |
 |---|---|---|
-| **[NoPorts_CYD](packages/NoPorts_CYD/)** | ESP32-2432S028R, ESP32-S3 CYD variants, Elecrow CrowPanel Advance 7.0 | Touchscreen UI — WiFi setup, enrollment, live dashboard. |
+| **[NoPorts_CYD](packages/NoPorts_CYD/)** | Freenove FNK0104 (ESP32-S3 CYD), Elecrow CrowPanel Advance 7.0 | Touchscreen UI — WiFi setup, enrollment, live dashboard. |
 | **[NoPorts_PoE](packages/NoPorts_PoE/)** | M5Stack Unit PoE-P4 (ESP32-P4) | Headless daemon with web UI. Connects over Fast Ethernet (10/100), powered by PoE. |
 
 ---
@@ -97,9 +100,19 @@ noports/packages/arduino/
 ### Prerequisites
 
 - [PlatformIO](https://docs.platformio.org/en/latest/core/installation.html)
-(CLI or VS Code extension)
+(CLI or VS Code extension), **Core 6.2 or newer**.
 - Two **atSigns** — one for the ESP32 (device) and one for your laptop
 (manager). Get free atSigns at [atsign.com](https://atsign.com).
+
+### Build notes
+
+- **The first build takes several minutes.** It rebuilds the Arduino framework
+  libraries with TLS 1.3, which the prebuilt ones leave out. Later builds are
+  quick.
+- **If a build fails with `[check_tls13] ERROR`**, delete the project's
+  generated `sdkconfig.defaults` and build again. This happens after building
+  a different project, because the projects share one copy of those
+  libraries.
 
 ### CYD Quick Start
 
@@ -110,9 +123,7 @@ the touchscreen on first boot.
 
 ### M5Stack Unit PoE-P4 Quick Start
 
-1. Clone the repo and open `packages/NoPorts_PoE` in PlatformIO (uses the
-[pioarduino](https://github.com/pioarduino/platform-espressif32) platform for
-ESP32-P4 support).
+1. Clone the repo and open `packages/NoPorts_PoE` in PlatformIO.
 2. Flash firmware via USB-C. **Note the web UI admin PIN** printed to the
 serial console at boot (see below) — it is required to sign in to the config
 UI.
@@ -205,8 +216,8 @@ Or use the hosted installer at [cyd.crushware.com](https://cyd.crushware.com).
 - **No SSH server on-device** — tunnels to TCP services on the local network
 - **RSA operations are slow** — envelope verification takes 1–2 seconds
 - **Limited concurrent tunnels** — realistically 2–4 simultaneous connections
-- **NoPorts_PoE requires pioarduino** — the official espressif32 PlatformIO
-platform does not yet support ESP32-P4
+- **Requires pioarduino and PlatformIO Core 6.2+** — the official
+espressif32 platform supports neither ESP32-P4 nor TLS 1.3
 - **Keys are not encrypted at rest by default** — atSign keys and WiFi
   credentials are recoverable from a flash dump by anyone with physical access
   unless ESP32 flash encryption is enabled. Keys are per-device and revocable;
