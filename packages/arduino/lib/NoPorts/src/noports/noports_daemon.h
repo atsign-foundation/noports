@@ -35,7 +35,8 @@ struct ClientSigningKey {
 };
 
 // Maximum concurrent relays (limited by memory/sockets)
-// S3 has more SRAM/PSRAM and a larger lwIP PCB pool (see sdkconfig.defaults.s3)
+// S3 has more SRAM and PSRAM. Its lwIP PCB pool is the same 16 as every other
+// board (see the PCB budget in noports_relay.cpp).
 #ifdef ESP32S3_2432S028R
 #define NOPORTS_MAX_RELAYS 6
 #else
