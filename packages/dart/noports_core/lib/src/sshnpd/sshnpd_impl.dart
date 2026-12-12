@@ -108,6 +108,9 @@ class SshnpdImpl
   @override
   final bool requireEnrollmentSignature;
 
+  @override
+  final bool unixSockets;
+
   /// How this daemon looks up the `_apsk` records clients sign requests with.
   final PublicLookup publicLookup;
 
@@ -175,8 +178,7 @@ class SshnpdImpl
 
   bool _stopped = false;
 
-  void _addTimer(Timer timer) =>
-      _stopped ? timer.cancel() : _timers.add(timer);
+  void _addTimer(Timer timer) => _stopped ? timer.cancel() : _timers.add(timer);
 
   void _addSubscription(StreamSubscription subscription) => _stopped
       ? unawaited(subscription.cancel())
@@ -216,6 +218,7 @@ class SshnpdImpl
     required this.strict,
     required this.clientKeyCheckInterval,
     required this.requireEnrollmentSignature,
+    this.unixSockets = false,
     PublicLookup? publicLookup,
   }) : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
        sshPublicKeyPermissions = _permissionsLeavingOutFrom(
@@ -224,6 +227,12 @@ class SshnpdImpl
     this.inline = inline ?? Platform.environment['SRV_INLINE'] == 'true';
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
+    }
+    for (final String entry in permitOpen) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw ArgumentError('Invalid --permit-open entry $problem');
+      }
     }
     logger.hierarchicalLoggingEnabled = true;
 
@@ -255,6 +264,7 @@ class SshnpdImpl
       },
       'authModes': RelayAuthMode.values.map((c) => c.name).toList(),
       'allowedServices': permitOpen,
+      'unixSockets': unixSockets,
       'npCpVersion': DaemonFeature.latestVersion.toString(),
       'publicSigningKeyUri': publicSigningKeyUri,
     };
@@ -329,6 +339,7 @@ class SshnpdImpl
         strict: p.strict,
         clientKeyCheckInterval: Duration(seconds: p.clientKeyCheckSecs),
         requireEnrollmentSignature: p.requireEnrollmentSignature,
+        unixSockets: p.unixSockets,
         notifPreProcessor: notifPreProcessor,
       );
 
@@ -773,7 +784,9 @@ class SshnpdImpl
         message:
             'Approved without policy check;'
             ' client atSign $clientAtsign is a manager of this daemon',
-        permitOpen: ['*:*'],
+        // No wildcard permits a unix socket, so a manager is granted, by
+        // name, each one which this daemon permits
+        permitOpen: ['*:*', ...permitOpen.where(UnixSocket.isUnixHost)],
       );
     }
 
@@ -1233,8 +1246,33 @@ class SshnpdImpl
     ..metadata = (Metadata()..namespaceAware = false);
 
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
+  ///
+  /// [po] is the daemon's own list unless [perClient], when it is the list
+  /// which this client is authorized for
   bool _permittedToOpen(List<String> po, dynamic req) {
     if (req is NptSessionRequest) {
+      final String? hostProblem = UnixSocket.hostProblem(req.requestedHost);
+      if (hostProblem != null) {
+        logger.warning('denied: $hostProblem');
+        return false;
+      }
+      if (UnixSocket.isUnixHost(req.requestedHost)) {
+        if (!unixSockets) {
+          logger.warning(
+            'unix socket denied: ${req.requestedHost} :'
+            ' this daemon was not started with --unix-sockets',
+          );
+          return false;
+        }
+        // Exact path only: no wildcard, in the daemon's list or in the one
+        // the client was granted, permits a unix socket
+        return UnixSocket.permittedExitPath(
+              po,
+              req.requestedHost,
+              onDenied: (why) => logger.warning('unix socket denied: $why'),
+            ) !=
+            null;
+      }
       String requested = '${req.requestedHost}:${req.requestedPort}';
       // Check if this daemon allows connections to the requested host / port
       return (po.contains(requested) ||
@@ -1314,13 +1352,26 @@ class SshnpdImpl
         d2cBundle = await genBundle(encKeyType, req.clientEphemeralPK);
       }
     }
+    // For a unix socket, connect to the path which the permit-open check
+    // resolved the request to, not to whatever the requested path, which
+    // may run through symlinks, points at by the time we connect.
+    String exitHost = req.requestedHost;
+    if (UnixSocket.isUnixHost(exitHost)) {
+      final String? exitPath = unixSockets
+          ? UnixSocket.permittedExitPath(permitOpen, exitHost)
+          : null;
+      if (exitPath == null) {
+        throw Exception('$exitHost is not permitted');
+      }
+      exitHost = UnixSocket.hostFor(exitPath);
+    }
     if (inline) {
       SocketConnector sc = await Srv.dart(
         req.rvdHost,
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -1346,7 +1397,7 @@ class SshnpdImpl
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -2113,7 +2164,8 @@ class SshnpdImpl
     return (refused: false, signingKey: signingKey);
   }
 
-  static const _unsignedRefused = 'This daemon requires session requests'
+  static const _unsignedRefused =
+      'This daemon requires session requests'
       ' signed with the client\'s enrollment key';
 
   /// Tells [requestingAtsign] that this daemon refuses [sessionId], and [why].

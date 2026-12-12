@@ -6,6 +6,7 @@ import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
 import 'package:noports_core/src/common/post_quantum.dart'
     show ownAtsignRecordsStartLine, sendOrSayWhy, unaskedSendProvider;
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/npa/heartbeat_device.dart';
 
@@ -130,6 +131,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     if (group.id != null) {
       throw StateError('New groups must not already have an ID');
     }
+    _checkPermitOpens(group);
     group.id = '${_maxGroupId() + 1}';
 
     await atClient.put(
@@ -157,6 +159,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     if (group.id == null) {
       throw StateError('Existing groups must already have an ID');
     }
+    _checkPermitOpens(group);
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
@@ -202,6 +205,21 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
       what: '${params.atKey}',
       peer: atClient.getCurrentAtSign()!,
     );
+  }
+}
+
+/// Throws an [ArgumentError] when a permitOpen in [group] could never permit
+/// anything (see [UnixSocket.ruleProblem]), so that it is refused when it is
+/// written rather than stored and silently granting nothing.
+void _checkPermitOpens(UserGroup group) {
+  for (final String permitOpen in [
+    for (final Device d in group.devices) ...d.permitOpens,
+    for (final DeviceGroup dg in group.deviceGroups) ...dg.permitOpens,
+  ]) {
+    final String? problem = UnixSocket.ruleProblem(permitOpen);
+    if (problem != null) {
+      throw ArgumentError('Invalid permitOpen $problem');
+    }
   }
 }
 
@@ -297,6 +315,7 @@ class PolicyServiceInMem implements PolicyService {
     if (group.id != null) {
       throw StateError('New groups must not already have an ID');
     }
+    _checkPermitOpens(group);
     group.id = '${_maxGroupId() + 1}';
 
     groups[group.id!] = group;
@@ -308,6 +327,7 @@ class PolicyServiceInMem implements PolicyService {
     if (group.id == null) {
       throw StateError('Existing groups must already have an ID');
     }
+    _checkPermitOpens(group);
     groups[group.id!] = group;
   }
 

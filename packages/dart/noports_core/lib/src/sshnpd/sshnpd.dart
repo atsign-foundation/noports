@@ -112,6 +112,11 @@ abstract class Sshnpd {
   /// its enrollment key.
   abstract final bool requireEnrollmentSignature;
 
+  /// Whether to permit connections to the unix sockets listed, as
+  /// `unix:<path>`, in the permit-open list. When false, every request for a
+  /// unix socket is refused.
+  abstract final bool unixSockets;
+
   static Future<Sshnpd> fromCommandLineArgs(
     List<String> args, {
     AtClient? atClient,

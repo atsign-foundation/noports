@@ -101,7 +101,15 @@ Directory for local storage.
 
 Comma separated-list of host:port to which the daemon will permit a connection from an authorized client. Hosts may be dns names or ip addresses.
 
+A unix socket is listed as `unix:<path>`, with the socket's exact, symlink-free path (on macOS `/var` and `/tmp` resolve under `/private`). No wildcard matches a unix socket, and unix socket entries grant nothing unless the daemon is started with `--unix-sockets`.
+
 (Defaults to "localhost:22,localhost:3389")
+
+### --\[no-]unix-sockets
+
+(Experimental; Linux and macOS only) Permit connections to the unix sockets listed in `--permit-open` as `unix:<path>`. Without this flag every request for a unix socket is refused, whatever the permit-open list says.
+
+(Defaults to off. Config key: `/access/unix-sockets`)
 
 ### --client-key-check-secs
 

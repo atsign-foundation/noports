@@ -241,8 +241,8 @@ class _NptImpl extends NptBase
     // binary, and the awaits below still see it.
     featureCheckFuture.ignore();
 
-    final DaemonRelayAuthSupport? known =
-        await sshnpdChannel.knownRelayAuthSupport();
+    final DaemonRelayAuthSupport? known = await sshnpdChannel
+        .knownRelayAuthSupport();
     if (known == null) {
       sendProgress('Waiting for daemon feature check response');
       await featureCheckFuture;
@@ -295,7 +295,8 @@ class _NptImpl extends NptBase
     );
 
     if (SrvdChannel.escrRequestedButUnreconcilable(
-      explicitEscr: params.relayAuthModeExplicit &&
+      explicitEscr:
+          params.relayAuthModeExplicit &&
           params.relayAuthMode == RelayAuthMode.escr,
       only443: params.only443,
       authenticateDeviceToRvd: params.authenticateDeviceToRvd,
@@ -320,6 +321,13 @@ class _NptImpl extends NptBase
   /// Shared setup log for [run] and [runInline]
   /// returns [localRvPort]
   Future<int> _preRun() async {
+    final String? hostProblem =
+        UnixSocket.hostProblem(params.localHost) ??
+        UnixSocket.hostProblem(params.remoteHost);
+    if (hostProblem != null) {
+      throw SshnpError(hostProblem);
+    }
+
     /// Ensure that npt is initialized
     await callInitialization();
 
@@ -401,7 +409,13 @@ class _NptImpl extends NptBase
 
     int localRvPort;
 
-    if (params.localPort == 0) {
+    if (UnixSocket.isUnixHost(params.localHost)) {
+      // A unix socket has no port
+      sendProgress(
+        'Will use local socket ${UnixSocket.pathOf(params.localHost!)}',
+      );
+      localRvPort = 0;
+    } else if (params.localPort == 0) {
       sendProgress('Finding an available local port');
 
       /// Find a port to use - params.localHost is now a resolved IP address

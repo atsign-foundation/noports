@@ -4,6 +4,7 @@ import 'package:noports_core/npa.dart';
 import 'package:noports_core/src/npp/npp_cache.dart' show newPolicyEntryId;
 import 'package:mutex/mutex.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/version.dart' as core_version;
 
 /// Receives each rule a delete removes with the one it names.
@@ -600,6 +601,16 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
               rule.addAll(serviceACL.toJson());
               success = false;
               message = namesMissing;
+              break;
+            }
+            // A rule no daemon could ever match is refused now, rather than
+            // being stored and silently granting nothing
+            final String? permitOpenProblem =
+                UnixSocket.ruleProblem(serviceACL.permitOpen);
+            if (permitOpenProblem != null) {
+              rule.addAll(serviceACL.toJson());
+              success = false;
+              message = 'Invalid permitOpen $permitOpenProblem';
               break;
             }
             serviceACL.id = newPolicyEntryId();

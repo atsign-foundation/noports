@@ -206,6 +206,11 @@ class NptParams extends ClientParamsBase
   final Duration? controlChannelHeartbeat;
 
   /// Local IP address to bind to. If null, binds to localhost (127.0.0.1)
+  ///
+  /// Alternatively `unix:<path>` (see [UnixSocket]) to listen on a unix
+  /// socket at that path rather than on a TCP port; [remoteHost] likewise
+  /// may be `unix:<path>`, with a [remotePort] of 0, to have the daemon
+  /// connect to a unix socket.
   final String? localHost;
 
   NptParams({
