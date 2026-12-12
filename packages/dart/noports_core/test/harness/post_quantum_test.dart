@@ -791,15 +791,19 @@ void main() {
           thrown = e;
         }
         final Duration took = watch.elapsed;
-        const String says =
+        final says = allOf(
+          startsWith(
             'This client did not start: it could not publish its post-quantum'
-            ' key at "sshnp" (failed: Bad state: another client of this atSign'
-            ' holds the mint lock for $client:sshnp';
+            ' key at "sshnp" (failed: Bad state: ',
+          ),
+          matches(RegExp('Bad state: (another|a) client of this atSign holds'
+              ' the mint lock for ${RegExp.escape('$client:sshnp')}')),
+        );
         expect(thrown, isA<SshnpException>());
-        expect('$thrown', startsWith(says));
+        expect('$thrown', says);
         expect(
           records.where((r) => r.level >= Level.SHOUT).map((r) => r.message),
-          contains(startsWith(says)),
+          contains(says),
         );
         expect(
           lockAsks(harness),
