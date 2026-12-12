@@ -16,7 +16,7 @@ import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/common/types.dart'
-    show RelayAuthMode, checkedHalfCloseTimeout, tunnelHalfCloseTimeout;
+    show RelayAuthMode, tunnelHalfCloseTimeout;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/src/srvd/build_env.dart';
@@ -217,10 +217,17 @@ class SrvdImpl
     PublicLookup? reportedKeyLookup,
     this.telemetry,
     this.reportLoopLag = Duration.zero,
-    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
-  })  : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout),
-        publicLookup = publicLookup ?? DirectPublicLookup(atClient),
+    this.halfCloseTimeout = tunnelHalfCloseTimeout,
+  })  : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
         _reportedKeyLookup = reportedKeyLookup {
+    if (halfCloseTimeout.isNegative ||
+        halfCloseTimeout > tunnelHalfCloseTimeout) {
+      throw ArgumentError.value(
+        halfCloseTimeout,
+        'halfCloseTimeout',
+        'must be from zero to $tunnelHalfCloseTimeout',
+      );
+    }
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
   }

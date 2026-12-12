@@ -40,6 +40,11 @@
   when it cannot send the ask it refuses the request, naming the cause
 - fix: srvd logs one warning, saying why, for a notification that is not one
   of its requests, where it used to log an error and a stack trace
+- feat: a tunnel relays the answer a server sends after its client has
+  finished sending: the Dart client, relay and daemon keep a half-closed
+  connection open for up to 2 minutes with nothing relayed, and
+  `SrvdParams.halfCloseTimeoutSecs` sets the relay's wait, 0 to 120 seconds
+- build: socket_connector 2.8.0
 
 # 6.9.0
 
