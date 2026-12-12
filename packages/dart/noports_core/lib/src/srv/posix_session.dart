@@ -6,10 +6,9 @@ import 'package:posix/posix.dart' as posix;
 /// sent to the process group of the program that started it does not reach
 /// it.
 ///
-/// Returns whether this process now leads a new session: false on Windows,
-/// and when the operating system refuses because this process already leads
-/// its process group.
-bool leadNewPosixSession() {
-  if (Platform.isWindows) return false;
-  return posix.setsid() != -1;
+/// Does nothing on Windows, or when the operating system refuses because
+/// this process already leads its process group.
+void leadNewPosixSession() {
+  if (Platform.isWindows) return;
+  posix.setsid();
 }
