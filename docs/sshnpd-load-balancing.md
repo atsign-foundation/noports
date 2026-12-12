@@ -27,7 +27,7 @@ Any other daemon learns its enrollment's grants once when it starts, and takes t
 ### Mutex Acquisition
 1. When sshnpd receives a session-based notification (`ssh_request` or `npt_request`), it takes at_client's server mutex (`tryAcquireServerMutex`) on each key in turn: an immutable record written straight to the atServer with `:nc`, so it reaches no client's sync and, on atServers from c3.16.3 and p3.16.5, leaves no commit log entry
 2. The first sshnpd instance to create the records acquires the mutex and processes the request
-3. Other instances find a record already there and ignore the request. Daemons from earlier releases write the same immutable record under the second key, so a group of daemons on mixed releases still lets only one instance handle each session. An instance whose enrollment covers only its device's namespace cannot write the second key, so it and an instance on a release before device-named locks share no lock: run every instance of a device on this release before enrolling one of them for its device alone
+3. Other instances find a record already there and ignore the request. Daemons from earlier releases write the same immutable record under the second key, so a group of daemons on mixed releases still lets only one instance handle each session. This was tested between v5 releases; a group mixing v5 and v6 daemons on one Atsign is not tested. An instance whose enrollment covers only its device's namespace cannot write the second key, so it and an instance on a release before device-named locks share no lock: run every instance of a device on this release before enrolling one of them for its device alone
 4. The mutex key has a TTL of 30 seconds to prevent stale locks
 
 ### Session ID Extraction
@@ -67,7 +67,7 @@ Requests that don't have sessions (like `ping` and `sshpublickey`) are processed
 1. **Load Balancing**: Multiple sshnpd instances can share the load automatically
 2. **Redundancy**: If one instance fails, others can take over new sessions
 3. **No Configuration Changes**: Existing clients work without modification
-4. **Mixed Releases**: Instances on earlier releases take the lock every device shares, so one instance still handles each session
+4. **Mixed Releases**: Instances on earlier releases take the lock every device shares, so one instance still handles each session (tested between v5 releases, before v6)
 
 ## Testing
 
