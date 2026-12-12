@@ -5,7 +5,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:at_client/at_client.dart' hide Atsign, StringBuffer;
 import 'package:at_client_cli/at_client_cli.dart' show Atsign;
+import 'package:noports_core/events.dart';
 import 'package:noports_core/npa.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
@@ -31,6 +33,10 @@ class _Grants implements NPARequestHandler {
         permitOpen: permitOpen,
       );
 }
+
+/// Whether this process runs as root, which no file mode keeps out.
+final bool runningAsRoot =
+    Process.runSync('id', ['-u']).stdout.toString().trim() == '0';
 
 void main() {
   /// A short, symlink-free directory, deleted after the test.
@@ -235,6 +241,88 @@ void main() {
       throwsA(isA<StateError>()),
     );
     expect(await roundTrip(unix(entryPath), 0, 'still mine'), 'still mine');
+  });
+
+  group(
+    'Given a unix socket with a live listener that this user may not connect'
+    ' to',
+    () {
+      test(
+        'when npt is started with `--local-socket` at that path, then npt'
+        ' refuses to start and the socket is left in place',
+        () async {
+          final dir = tempDir();
+          final entryPath = '${dir.path}/entry.sock';
+          await startUnixEchoServer(entryPath);
+          expect(Process.runSync('chmod', ['000', entryPath]).exitCode, 0);
+          final harness = NoPortsHarness.create();
+          final echo = await startEchoServer();
+          await harness.startRelay();
+          await harness.startDaemon(permitOpen: ['127.0.0.1:${echo.port}']);
+          final npt = await nptTo(
+            harness,
+            remoteHost: '127.0.0.1',
+            remotePort: echo.port,
+            localHost: UnixSocket.hostFor(entryPath),
+          );
+
+          await expectLater(
+            npt.run(),
+            throwsA(
+              isA<SshnpError>().having(
+                (e) => e.toString(),
+                'message',
+                contains('may be in use'),
+              ),
+            ),
+          );
+          expect(
+            FileSystemEntity.typeSync(entryPath, followLinks: false),
+            FileSystemEntityType.unixDomainSock,
+            reason: 'the socket is left in place',
+          );
+        },
+        skip: runningAsRoot
+            ? 'root may connect to a socket whatever its mode'
+            : false,
+      );
+    },
+  );
+
+  group('Given a stale unix socket in a directory this user cannot write to',
+      () {
+    test(
+      'when the entry is prepared, then it refuses with a plain error and'
+      ' leaves the socket in place',
+      () async {
+        final dir = tempDir();
+        final entryPath = '${dir.path}/entry.sock';
+        final result = Process.runSync(Platform.resolvedExecutable, [
+          'test/harness/leave_stale_socket.dart',
+          entryPath,
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(Process.runSync('chmod', ['500', dir.path]).exitCode, 0);
+        addTearDown(() => Process.runSync('chmod', ['700', dir.path]));
+
+        await expectLater(
+          UnixSocket.prepareEntry(entryPath),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('could not be replaced'),
+            ),
+          ),
+        );
+        expect(
+          FileSystemEntity.typeSync(entryPath, followLinks: false),
+          FileSystemEntityType.unixDomainSock,
+          reason: 'the socket is left in place',
+        );
+      },
+      skip: runningAsRoot ? 'root may remove a file from any directory' : false,
+    );
   });
 
   test(
@@ -486,6 +574,272 @@ void main() {
       );
     });
   });
+
+  group(
+    'Given a daemon run with `--unix-sockets` whose permit-open names unix'
+    ' sockets A and B, and a client whose policy grants only A',
+    () {
+      const policy = '@policy';
+      const events = '@events';
+
+      /// A unix socket server which says [tag] before whatever it echoes,
+      /// and counts the connections it accepts.
+      Future<int Function()> startTaggedServer(String path, String tag) async {
+        int accepted = 0;
+        final server = await ServerSocket.bind(unix(path), 0);
+        server.listen((s) {
+          accepted++;
+          s.listen(
+            (bytes) => s.add(utf8.encode('$tag:${utf8.decode(bytes)}')),
+            onDone: s.destroy,
+          );
+        });
+        addTearDown(server.close);
+        return () => accepted;
+      }
+
+      /// A daemon, run with unix sockets, that permits [permits] and asks a
+      /// policy service which grants [grants]. The function returned gives the
+      /// states of the session events the daemon has logged; [onState] is
+      /// called with each as it is logged.
+      Future<(NoPortsHarness, List<String> Function())> startDaemonFor({
+        required List<String> grants,
+        required List<String> permits,
+        void Function(String state)? onState,
+      }) async {
+        final harness = NoPortsHarness.create(
+          atSigns: {
+            NoPortsHarness.clientAtSign,
+            NoPortsHarness.daemonAtSign,
+            NoPortsHarness.relayAtSign,
+            policy,
+            events,
+          },
+        );
+        await NPAImpl(
+          atClient: await harness.openClient(
+            policy,
+            namespace: DefaultArgs.namespace,
+          ),
+          homeDirectory: harness.home.path,
+          handler: _Grants(grants),
+          eventLoggingAtsign: null,
+        ).run();
+        await harness.startRelay();
+        final states = <String>[];
+        await harness.startDaemon(
+          permitOpen: permits,
+          managerAtsigns: [],
+          policyAtSign: policy,
+          unixSockets: true,
+          configure: (daemon) {
+            daemon.elc = AtEventConfig(
+              atSign: events.toAtsign(),
+              topic: 'events.logging.harness.sshnp',
+              ttln: 60000,
+            );
+            // NOTE: the events are read here and not sent
+            daemon.eventLoggerRunning = true;
+            daemon.eventStreamController.stream.listen((event) {
+              final String state = event.$2.atEventPayload['state'];
+              states.add(state);
+              onState?.call(state);
+            });
+          },
+        );
+        return (harness, () => states);
+      }
+
+      /// Waits until the daemon has logged [state].
+      Future<void> waitForState(
+        List<String> Function() states,
+        String state,
+      ) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (!states().contains(state) && DateTime.now().isBefore(deadline)) {
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+        expect(states(), contains(state));
+      }
+
+      test(
+        'when the client requests a symlink that resolves to A when the daemon'
+        ' checks it and is re-pointed to B before the daemon connects, then'
+        ' the daemon connects to A, and the client does not reach B',
+        () async {
+          final dir = tempDir();
+          final a = '${dir.path}/a.sock';
+          final b = '${dir.path}/b.sock';
+          final link = '${dir.path}/link.sock';
+          final connectionsToA = await startTaggedServer(a, 'A');
+          final connectionsToB = await startTaggedServer(b, 'B');
+          Link(link).createSync(a);
+          final (harness, _) = await startDaemonFor(
+            grants: [UnixSocket.hostFor(a)],
+            permits: [UnixSocket.hostFor(a), UnixSocket.hostFor(b)],
+            onState: (state) {
+              if (state == 'approved') Link(link).updateSync(b);
+            },
+          );
+          final npt = await nptTo(
+            harness,
+            remoteHost: UnixSocket.hostFor(link),
+            remotePort: 0,
+            localHost: '127.0.0.1',
+          );
+
+          final localPort = await npt.run();
+          final reply = await roundTrip(
+            InternetAddress.loopbackIPv4,
+            localPort,
+            'hi',
+          );
+
+          expect(
+            Link(link).targetSync(),
+            b,
+            reason: 'the link was re-pointed once the daemon approved',
+          );
+          expect(reply, 'A:hi');
+          expect([connectionsToA(), connectionsToB()], [1, 0]);
+        },
+      );
+
+      test('a client granted only A which requests a symlink to B is refused'
+          ' by the policy, and no approval is recorded for the session',
+          () async {
+        final dir = tempDir();
+        final a = '${dir.path}/a.sock';
+        final b = '${dir.path}/b.sock';
+        final link = '${dir.path}/link.sock';
+        final connectionsToA = await startTaggedServer(a, 'A');
+        final connectionsToB = await startTaggedServer(b, 'B');
+        Link(link).createSync(b);
+        final (harness, states) = await startDaemonFor(
+          grants: [UnixSocket.hostFor(a)],
+          permits: [UnixSocket.hostFor(a), UnixSocket.hostFor(b)],
+        );
+        final npt = await nptTo(
+          harness,
+          remoteHost: UnixSocket.hostFor(link),
+          remotePort: 0,
+          localHost: '127.0.0.1',
+        );
+
+        await expectLater(
+          npt.run(),
+          throwsA(
+            isA<SshnpError>().having(
+              (e) => e.toString(),
+              'message',
+              contains('denied based on POLICY'),
+            ),
+          ),
+        );
+
+        await waitForState(states, 'denied');
+        expect(states(), isNot(contains('approved')));
+        expect([connectionsToA(), connectionsToB()], [0, 0]);
+      });
+
+      test('a client granted A and B which requests a symlink to B, which the'
+          ' daemon does not list, is refused by the daemon, and no approval'
+          ' is recorded for the session', () async {
+        final dir = tempDir();
+        final a = '${dir.path}/a.sock';
+        final b = '${dir.path}/b.sock';
+        final link = '${dir.path}/link.sock';
+        final connectionsToA = await startTaggedServer(a, 'A');
+        final connectionsToB = await startTaggedServer(b, 'B');
+        Link(link).createSync(b);
+        final (harness, states) = await startDaemonFor(
+          grants: [UnixSocket.hostFor(a), UnixSocket.hostFor(b)],
+          permits: [UnixSocket.hostFor(a)],
+        );
+        final npt = await nptTo(
+          harness,
+          remoteHost: UnixSocket.hostFor(link),
+          remotePort: 0,
+          localHost: '127.0.0.1',
+        );
+
+        await expectLater(
+          npt.run(),
+          throwsA(
+            isA<SshnpError>().having(
+              (e) => e.toString(),
+              'message',
+              contains('denied based on daemon --permit-open'),
+            ),
+          ),
+        );
+
+        await waitForState(states, 'denied');
+        expect(states(), isNot(contains('approved')));
+        expect([connectionsToA(), connectionsToB()], [0, 0]);
+      });
+
+      test('a client granted only A which requests A through a symlinked'
+          ' directory is approved and reaches A', () async {
+        final dir = tempDir();
+        Directory('${dir.path}/real').createSync();
+        Link('${dir.path}/alias').createSync('${dir.path}/real');
+        final a = '${dir.path}/real/a.sock';
+        final b = '${dir.path}/real/b.sock';
+        await startTaggedServer(a, 'A');
+        await startTaggedServer(b, 'B');
+        final (harness, _) = await startDaemonFor(
+          grants: [UnixSocket.hostFor(a)],
+          permits: [UnixSocket.hostFor(a), UnixSocket.hostFor(b)],
+        );
+        final npt = await nptTo(
+          harness,
+          remoteHost: UnixSocket.hostFor('${dir.path}/alias/a.sock'),
+          remotePort: 0,
+          localHost: '127.0.0.1',
+        );
+
+        final localPort = await npt.run();
+
+        expect(
+          await roundTrip(InternetAddress.loopbackIPv4, localPort, 'hi'),
+          'A:hi',
+        );
+      });
+
+      test('a client which requests a listed path that is not a socket is'
+          ' refused, and no approval is recorded for the session', () async {
+        final dir = tempDir();
+        final a = '${dir.path}/a.sock';
+        final notSocket = File('${dir.path}/b.sock')..writeAsStringSync('x');
+        await startTaggedServer(a, 'A');
+        final (harness, states) = await startDaemonFor(
+          grants: [UnixSocket.hostFor(a), UnixSocket.hostFor(notSocket.path)],
+          permits: [UnixSocket.hostFor(a), UnixSocket.hostFor(notSocket.path)],
+        );
+        final npt = await nptTo(
+          harness,
+          remoteHost: UnixSocket.hostFor(notSocket.path),
+          remotePort: 0,
+          localHost: '127.0.0.1',
+        );
+
+        await expectLater(
+          npt.run(),
+          throwsA(
+            isA<SshnpError>().having(
+              (e) => e.toString(),
+              'message',
+              contains('denied'),
+            ),
+          ),
+        );
+
+        await waitForState(states, 'denied');
+        expect(states(), isNot(contains('approved')));
+      });
+    },
+  );
 
   group('a host which is called unix', () {
     test('is a network host, not a socket', () {
