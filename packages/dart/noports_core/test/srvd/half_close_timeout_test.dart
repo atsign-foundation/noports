@@ -10,7 +10,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srv/relay_authenticators.dart';
 import 'package:noports_core/src/srvd/isolates/port_pair_isolate.dart';
-import 'package:noports_core/src/srvd/isolates/shared_single_port_isolate.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/src/srvd/srvd_params.dart';
@@ -72,68 +71,37 @@ void main() {
     });
   });
 
-  group('the relay workers', () {
-    final ports = <ReceivePort>[];
-    tearDown(() {
-      for (final p in ports) {
-        p.close();
-      }
-      ports.clear();
-    });
+  group('srvd', () {
+    SrvdImpl relayWith(Duration halfCloseTimeout) => SrvdImpl(
+      atClient: MockAtClient(),
+      atSign: '@relay'.toAtsign(),
+      homeDirectory: Directory.systemTemp.path,
+      atKeysFilePath: Directory.systemTemp.path,
+      managerAtsign: 'open',
+      ipAddress: '127.0.0.1',
+      logTraffic: false,
+      verbose: false,
+      bind443: false,
+      localBindPort443: 0,
+      signingKeyCheckInterval: Duration.zero,
+      halfCloseTimeout: halfCloseTimeout,
+    );
 
-    SendPort toMain() {
-      final port = ReceivePort();
-      ports.add(port);
-      return port.sendPort;
-    }
-
-    test('checkedHalfCloseTimeout allows zero to 2 minutes only', () {
-      expect(checkedHalfCloseTimeout(Duration.zero), Duration.zero);
+    test('is built with a half-close timeout of zero to 2 minutes only', () {
+      expect(relayWith(Duration.zero).halfCloseTimeout, Duration.zero);
       expect(
-        checkedHalfCloseTimeout(tunnelHalfCloseTimeout),
+        relayWith(tunnelHalfCloseTimeout).halfCloseTimeout,
         tunnelHalfCloseTimeout,
       );
       expect(
-        () => checkedHalfCloseTimeout(const Duration(seconds: 121)),
+        () => relayWith(const Duration(seconds: 121)),
         throwsArgumentError,
       );
       expect(
-        () => checkedHalfCloseTimeout(const Duration(seconds: -1)),
+        () => relayWith(const Duration(seconds: -1)),
         throwsArgumentError,
       );
     });
-
-    test('a port pair worker refuses a half-close timeout over 2 minutes', () {
-      expect(
-        () => PortPairWorker(
-          toMain: toMain(),
-          logTraffic: false,
-          verbose: false,
-          loggingTag: 'half-close test',
-          halfCloseTimeout: const Duration(minutes: 3),
-        ),
-        throwsArgumentError,
-      );
-    });
-
-    test(
-      'a single port worker refuses a half-close timeout over 2 minutes',
-      () {
-        expect(
-          () => SinglePortWorker(
-            toMain: toMain(),
-            logTraffic: false,
-            verbose: false,
-            loggingTag: 'half-close test',
-            address: '127.0.0.1',
-            useTLS: false,
-            bindPort: 0,
-            halfCloseTimeout: const Duration(minutes: 3),
-          ),
-          throwsArgumentError,
-        );
-      },
-    );
   });
 
   group('a port pair session whose client half-closes', () {

@@ -68,8 +68,8 @@ class PortPairWorker extends RelayWorker {
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
     this.authTimeout = SocketConnector.defaultTimeout,
-    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
-  }) : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout) {
+    this.halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
     reqHandlers['end'] = end;

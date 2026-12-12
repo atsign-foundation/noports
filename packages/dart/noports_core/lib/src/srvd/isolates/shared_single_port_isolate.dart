@@ -73,8 +73,8 @@ class SinglePortWorker extends RelayWorker {
     this.closeFlushTimeout = SocketConnector.defaultCloseFlushTimeout,
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
-    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
-  }) : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout) {
+    this.halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
     reqHandlers['endSession'] = endSession;
