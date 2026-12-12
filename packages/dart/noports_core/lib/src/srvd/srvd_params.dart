@@ -64,7 +64,7 @@ class SrvdParams {
   /// finishes. At most [maxHalfCloseTimeoutSecs].
   final int halfCloseTimeoutSecs;
 
-  /// The longest [halfCloseTimeoutSecs], and its default: the client and
+  /// The longest [halfCloseTimeoutSecs], and its default: the Dart client and
   /// daemon wait no longer than this, so a longer wait here would gain
   /// nothing.
   static final int maxHalfCloseTimeoutSecs = tunnelHalfCloseTimeout.inSeconds;
@@ -331,7 +331,7 @@ class SrvdParams {
           ' relayed once one end has finished sending, so that the other end'
           ' can still send its answer. 0 closes a connection as soon as'
           ' either end finishes. At most $maxHalfCloseTimeoutSecs, which is'
-          ' also how long the client and daemon wait.',
+          ' also how long the Dart client and daemon wait.',
     );
     parser.addFlag(
       'help',

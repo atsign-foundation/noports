@@ -8,7 +8,8 @@ import 'package:at_client/at_client.dart';
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:noports_core/sshnp_foundation.dart' show RelayAuthMode;
+import 'package:noports_core/src/common/types.dart'
+    show RelayAuthMode, tunnelHalfCloseTimeout;
 import 'package:noports_core/src/srv/relay_authenticators.dart';
 import 'package:noports_core/src/srvd/isolates/shared_single_port_isolate.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
@@ -582,6 +583,7 @@ void main() {
         }
       });
       final worker = SinglePortWorker(
+        halfCloseTimeout: tunnelHalfCloseTimeout,
         toMain: main.sendPort,
         logTraffic: false,
         verbose: false,
