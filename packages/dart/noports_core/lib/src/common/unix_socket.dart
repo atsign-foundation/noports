@@ -207,23 +207,15 @@ class UnixSocket {
   }
 
   /// The real path of the socket which the `unix:<path>` [requestedHost]
-  /// refers to, when [permitOpen] allows a connection to it, or null.
-  ///
-  /// Allowed means that, once symlinks in the requested path are resolved,
-  /// it is a socket whose path is listed in [permitOpen] exactly, as
-  /// `unix:<path>`. No wildcard matches a unix socket: some (docker.sock) are
-  /// root-equivalent. That holds for the daemon's own list and for the list
-  /// a policy service grants a client alike, so a `*:*` written when it
-  /// could only mean TCP never comes to mean a socket as well.
-  static String? permittedExitPath(
-    List<String> permitOpen,
+  /// refers to once symlinks in the requested path are resolved, or null when
+  /// that path is invalid or not a socket; [onDenied] is told why.
+  static String? resolveExit(
     String requestedHost, {
     void Function(String)? onDenied,
   }) {
-    final String requested;
     final String resolved;
     try {
-      requested = pathOf(requestedHost);
+      final String requested = pathOf(requestedHost);
       validatePath(requested, requireAbsolute: true);
       resolved = File(requested).resolveSymbolicLinksSync();
     } catch (e) {
@@ -233,13 +225,6 @@ class UnixSocket {
     if (FileSystemEntity.typeSync(resolved, followLinks: false) !=
         FileSystemEntityType.unixDomainSock) {
       onDenied?.call('$requestedHost : $resolved is not a socket');
-      return null;
-    }
-    if (!permitOpen.contains(hostFor(resolved))) {
-      onDenied?.call(
-        '$requestedHost : ${hostFor(resolved)} is not in permit-open'
-        ' (unix sockets must be listed by their exact, symlink-free path)',
-      );
       return null;
     }
     return resolved;

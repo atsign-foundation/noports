@@ -1131,8 +1131,9 @@ class SshnpdImpl
     if (refused) return;
 
     String requested = '${req.requestedHost}:${req.requestedPort}';
+    final String? resolvedUnixHost = _resolveUnixExit(req);
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1160,7 +1161,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1201,6 +1202,7 @@ class SshnpdImpl
         request: notification,
         requestingAtsign: requestingAtsign,
         req: req,
+        exitHost: resolvedUnixHost ?? req.requestedHost,
         clientSigningKey: signingKey,
       );
     } catch (e) {
@@ -1245,11 +1247,42 @@ class SshnpdImpl
     ..sharedBy = deviceAtsign
     ..metadata = (Metadata()..namespaceAware = false);
 
+  /// For a request to a unix socket, the `unix:<real path>` host of the socket
+  /// it resolves to, resolved once, for every check of the request and for the
+  /// connection; null when [req] is for a network host, or when this daemon
+  /// does not permit unix sockets, or there is no such socket.
+  String? _resolveUnixExit(NptSessionRequest req) {
+    if (!UnixSocket.isUnixHost(req.requestedHost)) return null;
+    if (!unixSockets) {
+      logger.warning(
+        'unix socket denied: ${req.requestedHost} :'
+        ' this daemon was not started with --unix-sockets',
+      );
+      return null;
+    }
+    final String? path = UnixSocket.resolveExit(
+      req.requestedHost,
+      onDenied: (why) => logger.warning('unix socket denied: $why'),
+    );
+    return path == null ? null : UnixSocket.hostFor(path);
+  }
+
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
   ///
-  /// [po] is the daemon's own list unless [perClient], when it is the list
-  /// which this client is authorized for
-  bool _permittedToOpen(List<String> po, dynamic req) {
+  /// [po] is the daemon's own list, or the list this client is authorized for.
+  /// [resolvedUnixHost] is what [_resolveUnixExit] gave for [req], or null for
+  /// a request which is not for a unix socket.
+  ///
+  /// A unix socket is permitted only when [po] lists `unix:<real path>`
+  /// exactly. No wildcard matches a unix socket: some (docker.sock) are
+  /// root-equivalent. That holds for the daemon's own list and for the list a
+  /// policy service grants a client alike, so a `*:*` written when it could
+  /// only mean TCP never comes to mean a socket as well.
+  bool _permittedToOpen(
+    List<String> po,
+    dynamic req,
+    String? resolvedUnixHost,
+  ) {
     if (req is NptSessionRequest) {
       final String? hostProblem = UnixSocket.hostProblem(req.requestedHost);
       if (hostProblem != null) {
@@ -1257,21 +1290,16 @@ class SshnpdImpl
         return false;
       }
       if (UnixSocket.isUnixHost(req.requestedHost)) {
-        if (!unixSockets) {
-          logger.warning(
-            'unix socket denied: ${req.requestedHost} :'
-            ' this daemon was not started with --unix-sockets',
-          );
-          return false;
-        }
+        if (resolvedUnixHost == null) return false;
         // Exact path only: no wildcard, in the daemon's list or in the one
         // the client was granted, permits a unix socket
-        return UnixSocket.permittedExitPath(
-              po,
-              req.requestedHost,
-              onDenied: (why) => logger.warning('unix socket denied: $why'),
-            ) !=
-            null;
+        if (po.contains(resolvedUnixHost)) return true;
+        logger.warning(
+          'unix socket denied: ${req.requestedHost} : $resolvedUnixHost is'
+          ' not in permit-open (unix sockets must be listed by their exact,'
+          ' symlink-free path)',
+        );
+        return false;
       }
       String requested = '${req.requestedHost}:${req.requestedPort}';
       // Check if this daemon allows connections to the requested host / port
@@ -1293,10 +1321,13 @@ class SshnpdImpl
     return false;
   }
 
+  /// Starts this daemon's side of the tunnel for [req], connecting to
+  /// [exitHost], the host the request's permit-open checks were made against.
   Future<void> startNpt({
     required AtNotification request,
     required String requestingAtsign,
     required NptSessionRequest req,
+    required String exitHost,
     String? clientSigningKey,
   }) async {
     logger.info(
@@ -1351,19 +1382,6 @@ class SshnpdImpl
         logger.info('Session will use twinned keys');
         d2cBundle = await genBundle(encKeyType, req.clientEphemeralPK);
       }
-    }
-    // For a unix socket, connect to the path which the permit-open check
-    // resolved the request to, not to whatever the requested path, which
-    // may run through symlinks, points at by the time we connect.
-    String exitHost = req.requestedHost;
-    if (UnixSocket.isUnixHost(exitHost)) {
-      final String? exitPath = unixSockets
-          ? UnixSocket.permittedExitPath(permitOpen, exitHost)
-          : null;
-      if (exitPath == null) {
-        throw Exception('$exitHost is not permitted');
-      }
-      exitHost = UnixSocket.hostFor(exitPath);
     }
     if (inline) {
       SocketConnector sc = await Srv.dart(
@@ -1504,7 +1522,7 @@ class SshnpdImpl
 
     String requested = '$localSshdHost:$localSshdPort';
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1531,7 +1549,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
