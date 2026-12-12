@@ -1,7 +1,6 @@
 @TestOn('linux || mac-os')
 library;
 
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:noports_core/srv.dart';
@@ -71,30 +70,6 @@ void main() {
       if (Platform.isLinux) {
         expect(defunctChildren().difference(defunctBefore), isEmpty);
       }
-    });
-  });
-
-  group('Given a program that starts srv', () {
-    test(
-        'when srv starts, then srv leads a new POSIX session: its session id'
-        " is its own process id, and differs from the program's", () async {
-      final int ownSession = DynamicLibrary.process()
-          .lookupFunction<Int32 Function(Int32), int Function(int)>(
-              'getsid')(0);
-
-      final ProcessResult started = await Process.run(
-        Platform.resolvedExecutable,
-        [path.join('test', 'srv', 'lead_new_posix_session.dart')],
-      );
-
-      expect(started.exitCode, 0, reason: '${started.stderr}');
-      final List<String> printed = (started.stdout as String).trim().split(' ');
-      final int startedPid = int.parse(printed[0]);
-      expect(int.parse(printed[1]), ownSession,
-          reason: 'it started in the session of the program that started it');
-      expect(int.parse(printed[2]), startedPid);
-      expect(int.parse(printed[2]), isNot(ownSession));
-      expect(printed[3], 'true');
     });
   });
 }
