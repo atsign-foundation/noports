@@ -10,6 +10,7 @@ import 'package:noports_core/src/srvd/isolates/connection_tracker.dart'
 import 'package:noports_core/src/srvd/isolates/shared_single_port_isolate.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
 import 'package:noports_core/src/srvd/srvd_session_params.dart';
+import 'package:socket_connector/socket_connector.dart';
 import 'package:test/test.dart';
 
 const s1 = '51000000-0000-4000-8000-000000000001';
@@ -227,7 +228,9 @@ void main() {
 
   /// A worker that gives a closing side the default 30 seconds to take its
   /// pending data, in place of the one [setUp] built.
-  Future<void> withDefaultFlush() async {
+  Future<void> withDefaultFlush({
+    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) async {
     worker.fromMain.close();
     await server.close();
     worker = SinglePortWorker(
@@ -239,17 +242,19 @@ void main() {
       useTLS: false,
       bindPort: 0,
       connectorTimeout: const Duration(seconds: 1),
+      halfCloseTimeout: halfCloseTimeout,
     );
     server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     server.listen(worker.socketHandler);
   }
 
-  test(
-      'Given a single-port connection whose client has closed while data still'
-      ' waits for its device, when the session is ended for a withdrawn key,'
-      ' then the connection is closed and the session reported complete'
-      ' within a second', () async {
-    await withDefaultFlush();
+  /// A session whose client has sent 3.9 MB for a device that reads nothing
+  /// and then finished sending, in a worker that gives a closing side the
+  /// default 30 seconds to take its pending data.
+  Future<SocketConnector> clientFinishesWithDataWaiting({
+    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
+  }) async {
+    await withDefaultFlush(halfCloseTimeout: halfCloseTimeout);
     const int sent = 3900000;
     final key = await startSession(s1);
     final a = await connectAs(s1, key, '@alice', isSideA: true);
@@ -257,31 +262,71 @@ void main() {
     await reportsFor('newConnection', s1);
     a.add(List<int>.filled(sent, 7));
     await a.close();
-    final connector = worker.sessions[s1]!.connector!;
+    return worker.sessions[s1]!.connector!;
+  }
+
+  Future<void> waitUntil(bool Function() condition) async {
     final DateTime giveUp = DateTime.now().add(const Duration(seconds: 5));
-    // Either it is ending, its device side draining, or (with the tunnel's
-    // half-close) it is still open, relaying the device's answer to the
-    // client that has finished sending: either way it is waiting on its
-    // device, and ending the session must cut that short.
-    bool waitingOnDevice() =>
-        connector.connections.isEmpty ||
-        connector.connections.every((c) => c.sideA.readEnded);
-    while (!waitingOnDevice() && DateTime.now().isBefore(giveUp)) {
+    while (!condition() && DateTime.now().isBefore(giveUp)) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    expect(waitingOnDevice(), isTrue,
-        reason: 'the client has finished; the connection waits on its device');
-    expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
-        reason: 'the control: nothing has closed it yet');
+  }
 
-    final stopwatch = Stopwatch()..start();
-    await worker.reqHandlers['endSession']!(
-        IIRequest.create('endSession', s1));
-    await reportsFor('connectionClosed', s1);
-    await reportsFor('sessionComplete', s1);
+  group(
+      'Given a single-port worker with a connection one side has'
+      ' half-closed,', () {
+    test(
+        'when the session is ended, then that connection is cut short (its'
+        ' read side has ended) rather than left to the half-close timeout.',
+        () async {
+      final connector = await clientFinishesWithDataWaiting();
+      bool halfClosed() =>
+          connector.connections.isNotEmpty &&
+          connector.connections.every((c) => c.sideA.readEnded);
+      await waitUntil(halfClosed);
+      expect(halfClosed(), isTrue,
+          reason: 'the client has finished and the connection stays open,'
+              ' waiting on its device for up to the half-close timeout');
+      expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
+          reason: 'the control: nothing has closed it yet');
 
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)),
-        reason: 'its 30 seconds to drain are cut short');
+      final stopwatch = Stopwatch()..start();
+      await worker.reqHandlers['endSession']!(
+          IIRequest.create('endSession', s1));
+      await reportsFor('connectionClosed', s1);
+      await reportsFor('sessionComplete', s1);
+
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)),
+          reason: 'ending the session closes it without waiting out the'
+              ' half-close timeout');
+    });
+  });
+
+  group(
+      'Given a single-port worker with a zero half-close timeout and a'
+      ' connection whose client has closed while data still waits for its'
+      ' device,', () {
+    test(
+        'when the session is ended for a withdrawn key, then the connection is'
+        ' closed and the session reported complete within a second.',
+        () async {
+      final connector = await clientFinishesWithDataWaiting(
+          halfCloseTimeout: Duration.zero);
+      await waitUntil(() => connector.connections.isEmpty);
+      expect(connector.connections, isEmpty,
+          reason: 'the connection is ending, its device side draining');
+      expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
+          reason: 'the control: nothing has closed it yet');
+
+      final stopwatch = Stopwatch()..start();
+      await worker.reqHandlers['endSession']!(
+          IIRequest.create('endSession', s1));
+      await reportsFor('connectionClosed', s1);
+      await reportsFor('sessionComplete', s1);
+
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)),
+          reason: 'its 30 seconds to drain are cut short');
+    });
   });
 
   test(
