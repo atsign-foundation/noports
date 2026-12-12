@@ -37,6 +37,13 @@ updates:
       docker:
         patterns:
           - "*"
+    ignore:
+      # The Arduino flasher images build on pioarduino's platform, whose
+      # installer supports Python 3.10 - 3.14 and fails on anything newer.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
   - package-ecosystem: "pub"
     directories:
       - "/packages/dart/sshnoports/"

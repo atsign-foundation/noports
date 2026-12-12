@@ -2,7 +2,8 @@ name: Arduino Firmware
 
 # Builds every firmware target on pull requests (build verification), and on
 # version tags additionally assembles single-file factory images and attaches
-# them to the GitHub release.
+# them to the GitHub release. The targets marked build_only are built and
+# nothing more: no factory image, SBOM or release asset.
 
 on:
   pull_request:
@@ -24,45 +25,35 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # A build_only target that fails to build on a tag does not hold back the
+    # release of the firmware that is released; on a pull request it fails.
+    continue-on-error: ${{ matrix.build_only == true && startsWith(github.ref, 'refs/tags/') }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The pioarduino platform used by esp32p4 produces a merged
-          # firmware.factory.bin itself; the CYD targets use the older
-          # espressif32 platform, so their images are merged with esptool.
+          # The pioarduino platform every target builds on produces a merged
+          # firmware.factory.bin itself.
           - name: NoPorts_PoE-esp32p4
             project: packages/arduino/packages/NoPorts_PoE
             pio_env: esp32p4
-            factory: platform # firmware.factory.bin comes from the platform
-          - name: NoPorts_CYD-cyd
-            project: packages/arduino/packages/NoPorts_CYD
-            pio_env: cyd
-            chip: esp32
-            flash_size: 4MB
-            flash_freq: 40m
-            bootloader_offset: "0x1000"
-          - name: NoPorts_CYD-cyd2usb
-            project: packages/arduino/packages/NoPorts_CYD
-            pio_env: cyd2usb
-            chip: esp32
-            flash_size: 4MB
-            flash_freq: 40m
-            bootloader_offset: "0x1000"
           - name: NoPorts_CYD-cyd2usb_s3
             project: packages/arduino/packages/NoPorts_CYD
             pio_env: cyd2usb_s3
-            chip: esp32s3
-            flash_size: 16MB
-            flash_freq: 80m
-            bootloader_offset: "0x0"
           - name: NoPorts_CYD-crowpanel_adv7
             project: packages/arduino/packages/NoPorts_CYD
             pio_env: crowpanel_adv7
-            chip: esp32s3
-            flash_size: 16MB
-            flash_freq: 80m
-            bootloader_offset: "0x0"
+          # Built so that a platform update is known to build everywhere, and
+          # not released: the example is a starting point for a sketch, and
+          # test_esp32s3 is NoPorts_PoE for a bench board.
+          - name: NoPorts-esp32dev
+            project: packages/arduino/packages/NoPorts
+            pio_env: esp32dev
+            build_only: true
+          - name: NoPorts_PoE-test_esp32s3
+            project: packages/arduino/packages/NoPorts_PoE
+            pio_env: test_esp32s3
+            build_only: true
 
     steps:
       - name: Checkout
@@ -80,7 +71,6 @@ jobs:
           activate-environment: true
 
       # uv used with lock file to ensure dependencies pinned to hashes
-      # esptool pinned to 4.x: v5 renamed merge_bin and changed CLI flags
       - name: Install PlatformIO + esptool
         run: uv pip install --require-hashes -r packages/arduino/tools/pylock.toml
 
@@ -92,11 +82,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pio-${{ matrix.name }}-
 
+      # The platform rebuilds the framework libraries for the custom_sdkconfig
+      # lines in platformio.ini (TLS 1.3), which takes several minutes, and
+      # tools/check_tls13.py fails the build if the firmware has no TLS 1.3.
       - name: Build
         working-directory: ${{ matrix.project }}
         run: pio run -e ${{ matrix.pio_env }}
 
       - name: Assemble factory image
+        if: ${{ !matrix.build_only }}
         working-directory: ${{ matrix.project }}
         run: |
           set -euo pipefail
@@ -108,22 +102,11 @@ jobs:
           OUT="$RUNNER_TEMP/assets"
           mkdir -p "$OUT"
           BUILD=".pio/build/${{ matrix.pio_env }}"
-          if [[ "${{ matrix.factory }}" == "platform" ]]; then
-            cp "$BUILD/firmware.factory.bin" "$OUT/${{ matrix.name }}-$VERSION.factory.bin"
-          else
-            # boot_app0.bin ships inside the Arduino framework package
-            BOOT0=$(ls "$HOME"/.platformio/packages/framework-arduinoespressif32*/tools/partitions/boot_app0.bin | head -1)
-            python -m esptool --chip ${{ matrix.chip }} merge_bin \
-              -o "$OUT/${{ matrix.name }}-$VERSION.factory.bin" \
-              --flash_mode dio --flash_freq ${{ matrix.flash_freq }} --flash_size ${{ matrix.flash_size }} \
-              ${{ matrix.bootloader_offset }} "$BUILD/bootloader.bin" \
-              0x8000 "$BUILD/partitions.bin" \
-              0xe000 "$BOOT0" \
-              0x10000 "$BUILD/firmware.bin"
-          fi
+          cp "$BUILD/firmware.factory.bin" "$OUT/${{ matrix.name }}-$VERSION.factory.bin"
           ls -la "$OUT"
 
       - name: Sanitise GitHub ref
+        if: ${{ !matrix.build_only }}
         id: sanitise
         shell: bash
         run: |
@@ -132,7 +115,7 @@ jobs:
           echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Generate SBOM
-        if: github.actor != 'dependabot[bot]'
+        if: ${{ !matrix.build_only && github.actor != 'dependabot[bot]' }}
         uses: sbomify/github-action@c299cf552cb5744bad81e2a3caa55757d78d5ddd # v26.11.0
         env:
           TOKEN: ${{ secrets.SBOMIFY_TOKEN }}
@@ -146,6 +129,7 @@ jobs:
 
 
       - name: Upload artifact
+        if: ${{ !matrix.build_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}

@@ -11,12 +11,10 @@ import 'saved_config.dart';
 String describeServices({String? appliedText, String? statusText}) {
   final SavedConfig? saved =
       appliedText == null ? null : SavedConfig.decode(appliedText);
-  final ServicesStatus? status = switch (statusText) {
-    null => null,
-    final text => switch (ServicesStatus.parse(text)) {
-        Parsed(:final value) => value,
-        Refused() => null,
-      },
+  final Object? tree = statusText == null ? null : _decode(statusText);
+  final ServicesStatus? status = switch (ServicesStatus.read(tree)) {
+    Parsed(:final value) => value,
+    Refused() => null,
   };
   final StringBuffer out = StringBuffer();
 
@@ -43,7 +41,7 @@ String describeServices({String? appliedText, String? statusText}) {
   }
   out.writeln('Last run: ${status.at.toIso8601String()}');
   out.writeln('Reads configuration schemas: ${status.readsSchemas.join(', ')}');
-  for (final Object? problem in _problems(statusText!)) {
+  for (final Object? problem in _problems(tree)) {
     out.writeln('Problem: $problem');
   }
   final TurnedDown? turnedDown = status.turnedDown;
@@ -94,7 +92,15 @@ String describeServices({String? appliedText, String? statusText}) {
   return out.toString();
 }
 
-List<Object?> _problems(String statusText) => switch (jsonDecode(statusText)) {
+Object? _decode(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+List<Object?> _problems(Object? tree) => switch (tree) {
       {'problems': final List<Object?> problems} => problems,
       _ => const [],
     };
