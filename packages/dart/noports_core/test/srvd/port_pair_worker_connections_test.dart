@@ -457,4 +457,37 @@ void main() {
     expect(r.payload['index'], 1);
     expect(stopwatch.elapsed, lessThan(flush + const Duration(seconds: 2)));
   });
+
+  test(
+      'A half-closed connection is closed once nothing has been relayed for'
+      ' the half-close timeout', () async {
+    const halfClose = Duration(seconds: 2);
+    await start(halfCloseTimeout: halfClose);
+    final (client, device) = await pair();
+    await report('newConnection');
+    Future<void> ends(Socket socket) => socket
+        .listen((_) {}, onError: (_) {})
+        .asFuture<void>()
+        .catchError((_) {});
+    final bothEnded = Future.wait([ends(client), ends(device)]);
+
+    final stopwatch = Stopwatch()..start();
+    await client.close();
+    await waitUntil(() => worker.connector!.connections
+        .every((c) => c.sideA.readEnded));
+    expect(worker.connector!.connections, hasLength(1));
+    expect(reports.where((r) => r.type == 'connectionClosed'), isEmpty,
+        reason: 'the control: a side has finished sending and nothing has'
+            ' closed the connection yet');
+    final r = await report('connectionClosed');
+    stopwatch.stop();
+
+    expect(r.payload['sessionId'], 'S');
+    expect(r.payload['index'], 1);
+    expect(stopwatch.elapsed, greaterThanOrEqualTo(halfClose),
+        reason: 'the connection was held for the half-close timeout');
+    expect(stopwatch.elapsed, lessThan(halfClose + const Duration(seconds: 3)),
+        reason: 'and closed soon after it');
+    await bothEnded.timeout(const Duration(seconds: 2));
+  });
 }
