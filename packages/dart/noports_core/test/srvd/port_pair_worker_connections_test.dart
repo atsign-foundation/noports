@@ -428,6 +428,7 @@ void main() {
       ' bound when the relay closes the connector', () async {
     expect(
       PortPairWorker(
+        halfCloseTimeout: tunnelHalfCloseTimeout,
         toMain: ReceivePort().sendPort,
         logTraffic: false,
         verbose: false,
@@ -438,6 +439,7 @@ void main() {
     );
     expect(
       SinglePortWorker(
+        halfCloseTimeout: tunnelHalfCloseTimeout,
         toMain: ReceivePort().sendPort,
         logTraffic: false,
         verbose: false,

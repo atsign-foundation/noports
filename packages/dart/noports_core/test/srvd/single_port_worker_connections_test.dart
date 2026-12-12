@@ -40,6 +40,7 @@ void main() {
       if (m is IIRequest) reports.add(m);
     });
     worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,
@@ -364,6 +365,7 @@ void main() {
     worker.fromMain.close();
     await server.close();
     worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,
@@ -445,6 +447,7 @@ void main() {
     worker.fromMain.close();
     await server.close();
     worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,

@@ -84,6 +84,7 @@ class ScenarioSrvd extends SrvdImpl {
       }
     });
     worker = PortPairWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,

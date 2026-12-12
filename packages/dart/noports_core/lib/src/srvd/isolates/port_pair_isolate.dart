@@ -40,8 +40,11 @@ class PortPairWorker extends RelayWorker {
   final Duration authTimeout;
 
   /// How long a connection stays open with nothing relayed once one of its
-  /// sides has ended; zero closes it as soon as either side ends. At most
-  /// [tunnelHalfCloseTimeout]. See [SocketConnector.halfCloseTimeout].
+  /// sides has ended; zero closes it as soon as either side ends. The worker
+  /// does not check it: `SrvdImpl` keeps it within zero to
+  /// [tunnelHalfCloseTimeout], and `SocketConnector` refuses a value outside
+  /// its own limits when the session starts. See
+  /// [SocketConnector.halfCloseTimeout].
   final Duration halfCloseTimeout;
 
   /// Set when we start the session
@@ -68,7 +71,7 @@ class PortPairWorker extends RelayWorker {
     this.progressInterval = defaultProgressInterval,
     this.connectorTimeout = SocketConnector.defaultTimeout,
     this.authTimeout = SocketConnector.defaultTimeout,
-    this.halfCloseTimeout = tunnelHalfCloseTimeout,
+    required this.halfCloseTimeout,
   }) {
     reqHandlers['start'] = startSession;
     reqHandlers['stop'] = stop;
