@@ -308,6 +308,9 @@ void main() {
       expect(
           logs.records
               .where((r) => r.level >= Level.WARNING)
+              // NOTE: at_client's AtRpc logs its own request/mutex
+              // bookkeeping at shout; that is its noise, not ours.
+              .where((r) => !r.message.contains('handle request from'))
               .map((r) => r.message),
           isEmpty);
     });
@@ -660,6 +663,9 @@ void main() {
       expect(
           npaLogs
               .where((r) => r.level >= Level.WARNING)
+              // NOTE: at_client's AtRpc logs its own request/mutex
+              // bookkeeping at shout; that is its noise, not ours.
+              .where((r) => !r.message.contains('handle request from'))
               .map((r) => r.message),
           isEmpty);
     });
