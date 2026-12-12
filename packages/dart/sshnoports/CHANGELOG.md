@@ -8,6 +8,13 @@
   and the tunnels the endpoint's configuration on its atServer lists, every
   5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
   shows what each was doing at the last run
+* feat: a tunnel relays the answer a server sends after its client has
+  finished sending (`echo ping | nc -N`), when the device runs the Dart
+  daemon; a half-closed connection stays open for up to 2 minutes with
+  nothing relayed
+* feat: `srvd --half-close-timeout-secs` sets that wait at the relay, 0 to
+  120 seconds, 120 by default; 0 closes a connection as soon as either end
+  finishes
 
 ## v6.0.1
 
