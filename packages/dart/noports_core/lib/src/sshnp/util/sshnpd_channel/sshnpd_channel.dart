@@ -393,8 +393,11 @@ abstract class SshnpdChannel
   /// Resolve the remote username to use in the ssh session.
   /// If [params.remoteUsername] is set, it will be used.
   /// Otherwise, the username will be fetched from the remote atSign.
-  /// Returns null if the username could not be resolved.
-  /// Throws [SshnpError] if the device's username is not a plain login name.
+  /// Returns null if the device shares no username value.
+  /// Throws [SshnpError] if the device's username is not a plain login name,
+  /// or if its record cannot be read. A record that was not found is reported
+  /// as hidden or missing, or as unreadable by this keyfile, because at_client
+  /// raises the same exception for both.
   Future<String?> resolveRemoteUsername() async {
     if (params.remoteUsername != null) {
       return params.remoteUsername!;
@@ -403,12 +406,15 @@ abstract class SshnpdChannel
       '${params.clientAtSign}:username.$namespace${params.sshnpdAtSign}',
     );
 
-    final username = (await atClient.get(userNameRecordID).catchError((_) {
-      throw SshnpError(
-        "Device is hidden or doesn't exist.\n"
-        "Hint: If the device is set to hidden, use -u to specify the login username.",
-      );
-    })).value;
+    final AtValue record;
+    try {
+      record = await atClient.get(userNameRecordID);
+    } on AtKeyNotFoundException catch (e, st) {
+      throw _usernameRecordNotFound(e, st);
+    } catch (e, st) {
+      throw _usernameRecordUnreadable(e, st);
+    }
+    final username = record.value;
     if (username == null) {
       return null;
     }
@@ -420,6 +426,28 @@ abstract class SshnpdChannel
     }
     return username;
   }
+
+  SshnpError _usernameRecordNotFound(
+    AtKeyNotFoundException notFound,
+    StackTrace stackTrace,
+  ) =>
+      SshnpError(
+        "Device is hidden or doesn't exist, or this keyfile cannot read its"
+        ' username record: ${notFound.message}\n'
+        'Hint: If the device is set to hidden, use -u to specify the login'
+        ' username.',
+        error: notFound,
+        stackTrace: stackTrace,
+      );
+
+  SshnpError _usernameRecordUnreadable(Object e, StackTrace stackTrace) =>
+      SshnpError(
+        "Could not read the device's username record: "
+        '${e is AtException ? e.message : e.runtimeType}\n'
+        'Hint: use -u to specify the login username.',
+        error: e,
+        stackTrace: stackTrace,
+      );
 
   static final _plainLoginName = RegExp(
     r'^[\p{L}\p{M}\p{N}_.@][\p{L}\p{M}\p{N}_.@-]{0,63}$',

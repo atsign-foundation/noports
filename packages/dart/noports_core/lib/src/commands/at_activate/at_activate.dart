@@ -413,7 +413,9 @@ Future<int> _conveyor(
 
       final Set<String> waiting = {};
       for (final namespace in clientPostQuantumNamespaces) {
-        final result = await unlessStopped(client.ensureReachable(namespace));
+        final result = await unlessStopped(
+          ensureReachableWithin(client, namespace),
+        );
         if (result == null) return 0;
         if (!result.isReachable) {
           stderr.writeln(
