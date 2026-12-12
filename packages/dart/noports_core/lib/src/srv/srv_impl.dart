@@ -23,8 +23,8 @@ class SrvImplExec implements Srv<Process> {
 
   final Completer<void> _exited = Completer<void>();
 
-  /// Completes once the srv process [run] started has exited, which a
-  /// detached process reports only by closing its stdout.
+  /// Completes once the srv process [run] started has exited: on Windows,
+  /// where it is started detached, once it has closed its stdout.
   Future<void> get exited => _exited.future;
 
   @override
@@ -154,10 +154,21 @@ class SrvImplExec implements Srv<Process> {
     Process p = await Process.start(
       command,
       rvArgs,
-      mode: ProcessStartMode.detachedWithStdio,
+      // NOTE: dart:io collects only a process it started attached. srv
+      // leaves this program's session itself, so it still outlives it.
+      mode: Platform.isWindows
+          ? ProcessStartMode.detachedWithStdio
+          : ProcessStartMode.normal,
       includeParentEnvironment: true,
       environment: environment,
     );
+    if (!Platform.isWindows) {
+      unawaited(
+        p.exitCode.then((_) {
+          if (!_exited.isCompleted) _exited.complete();
+        }),
+      );
+    }
     await p.stdin.close();
     Completer rvPortBound = Completer();
     p.stdout.listen((List<int> l) {
@@ -173,7 +184,7 @@ class SrvImplExec implements Srv<Process> {
         }
       }
     }, onError: (e) {}, onDone: () {
-      if (!_exited.isCompleted) _exited.complete();
+      if (Platform.isWindows && !_exited.isCompleted) _exited.complete();
     });
     p.stderr.listen(
       (List<int> l) {
