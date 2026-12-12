@@ -2,7 +2,7 @@
 
 <!-- pyml disable md034-->
 
-## v6.1.0
+## v6.0.1
 
 * feat: (experimental, Linux and macOS) npt tunnels can use unix sockets:
   `npt --local-socket` listens on one instead of a TCP port, and
@@ -21,8 +21,6 @@
 * feat: `srvd --half-close-timeout-secs` sets that wait at the relay, 0 to
   120 seconds, 120 by default; 0 closes a connection as soon as either end
   finishes
-
-## v6.0.1
 
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left

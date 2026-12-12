@@ -67,7 +67,7 @@ journalctl -u srvd -f
 `atsc services apply` reads this endpoint's configuration from its own
 atServer and starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then writes a status. This managed mode comes with
-NoPorts v6.1.0 and is installed by the deb and rpm packages only, for now.
+NoPorts v6.0.1 and is installed by the deb and rpm packages only, for now.
 
 It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and
