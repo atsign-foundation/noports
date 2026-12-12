@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/sshnp_foundation.dart';
+import 'package:noports_core/utils.dart';
 import 'package:test/test.dart';
 
 import 'noports_harness.dart';
@@ -15,6 +16,19 @@ import 'noports_harness.dart';
 /// socket is still relayed the answer, however long after it comes
 /// (socket_connector issue 47).
 void main() {
+  Directory tempDir() {
+    final dir = Directory(
+      Directory.systemTemp.createTempSync('nph').resolveSymbolicLinksSync(),
+    );
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    return dir;
+  }
+
+  InternetAddress unix(String path) =>
+      InternetAddress(path, type: InternetAddressType.unix);
+
   /// A server which reads each request to its end, waits [delay], answers
   /// `reply to <request>` and closes.
   Future<ServerSocket> startReplyServer(
@@ -70,6 +84,33 @@ void main() {
         .bind(socket)
         .join()
         .timeout(const Duration(seconds: 15));
+  }
+
+  for (final delayMs in [0, 300, 1500]) {
+    test('a unix socket tunnel relays an answer sent ${delayMs}ms after the'
+        ' client half-closes', () async {
+      final dir = tempDir();
+      final exitPath = '${dir.path}/exit.sock';
+      final entryPath = '${dir.path}/entry.sock';
+      final harness = NoPortsHarness.create();
+      await startReplyServer(unix(exitPath), Duration(milliseconds: delayMs));
+      await harness.startRelay();
+      await harness.startDaemon(
+        permitOpen: [UnixSocket.hostFor(exitPath)],
+        unixSockets: true,
+      );
+      final npt = await nptTo(
+        harness,
+        remoteHost: UnixSocket.hostFor(exitPath),
+        remotePort: 0,
+        localHost: UnixSocket.hostFor(entryPath),
+      );
+      await npt.run();
+
+      expect(await request(unix(entryPath), 0), 'reply to ping');
+      // A second connection on the same session works just as well.
+      expect(await request(unix(entryPath), 0), 'reply to ping');
+    });
   }
 
   test(

@@ -140,7 +140,24 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
           'Comma separated-list of host:port to which the daemon will permit'
           ' a connection from an authorized client. Hosts may be dns names or'
           ' ip addresses.'
+          ' A unix socket (Linux and macOS only) is permitted by listing it'
+          ' as unix:<path>, where <path> is its exact, absolute path with'
+          ' no symlinks in it; wildcards never match a unix socket.'
           ' Alias: --po',
+      group: accessControlGroup,
+    ),
+  ),
+
+  unixSockets(
+    FlagOption(
+      argName: 'unix-sockets',
+      configKey: '/access/unix-sockets',
+      helpText:
+          '(Experimental; Linux and macOS only) Permit connections to the'
+          ' unix sockets listed in --permit-open as unix:<path>. Without'
+          ' this flag every request for a unix socket is refused.',
+      hide: false,
+      defaultsTo: false,
       group: accessControlGroup,
     ),
   ),
@@ -313,7 +330,8 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       configKey: '/runtime/client-key-check-secs',
       mandatory: false,
       defaultsTo: DefaultSshnpdArgs.clientKeyCheckSecs,
-      helpText: 'How often (seconds) to check that the enrollment each'
+      helpText:
+          'How often (seconds) to check that the enrollment each'
           ' client signed its session request with is still valid. A session'
           ' is ended once that enrollment is revoked, superseded, deleted or'
           ' expires. Only signed requests are checked (see'
@@ -329,7 +347,8 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
     FlagOption(
       argName: 'require-enrollment-signature',
       configKey: '/runtime/require-enrollment-signature',
-      helpText: 'Refuse session requests that aren\'t signed with the client\'s'
+      helpText:
+          'Refuse session requests that aren\'t signed with the client\'s'
           ' enrollment key, or whose signature can\'t be checked because the'
           ' client\'s atServer can\'t be reached. Older clients, and clients'
           ' whose enrollment holds no signing key, don\'t sign them.',
@@ -434,7 +453,6 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       group: runtimeGroup,
     ),
   );
-
 
   const SshnpdOption(this.option);
 

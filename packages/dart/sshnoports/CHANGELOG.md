@@ -4,6 +4,12 @@
 
 ## v6.1.0
 
+* feat: (experimental, Linux and macOS) npt tunnels can use unix sockets:
+  `npt --local-socket` listens on one instead of a TCP port, and
+  `npt --remote-socket` asks the daemon to connect to one. Off by default:
+  the daemon refuses every unix socket request unless started with
+  `--unix-sockets`, and `--permit-open` or policy must name the socket's
+  exact path as `unix:<path>` - no wildcard matches a unix socket
 * feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
   and the tunnels the endpoint's configuration on its atServer lists, every
   5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`

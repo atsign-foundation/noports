@@ -70,6 +70,11 @@ class NoPortsHarness {
 
     /// Null when a daemon may connect to [host]:[port], else why not.
     SocketException? refusal(dynamic host, int port) {
+      // NOTE: a unix socket never leaves the machine, which is all this
+      // zone polices, so it counts as loopback.
+      if (host is InternetAddress && host.type == InternetAddressType.unix) {
+        return null;
+      }
       final bool loopback = host is InternetAddress
           ? host.isLoopback
           : host == 'localhost' ||
@@ -265,6 +270,7 @@ class NoPortsHarness {
     Duration clientKeyCheckInterval =
         const Duration(seconds: DefaultSshnpdArgs.clientKeyCheckSecs),
     bool requireEnrollmentSignature = false,
+    bool unixSockets = false,
     bool inline = true,
     PqPosture posture = PqPosture.legacy,
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
@@ -312,6 +318,7 @@ class NoPortsHarness {
       strict: strict,
       clientKeyCheckInterval: clientKeyCheckInterval,
       requireEnrollmentSignature: requireEnrollmentSignature,
+      unixSockets: unixSockets,
       inline: inline,
       publicLookup: lookupOn(daemonHttp, atClient),
     );

@@ -96,6 +96,14 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
     });
+    test('leaves unix sockets off unless --unix-sockets is given', () async {
+      final off = await SshnpdParams.fromArgs('-a @daemon -m @bob'.split(' '));
+      expect(off.unixSockets, isFalse);
+      final on = await SshnpdParams.fromArgs(
+        '-a @daemon -m @bob --unix-sockets'.split(' '),
+      );
+      expect(on.unixSockets, isTrue);
+    });
     test('takes --require-enrollment-signature', () async {
       final p = await SshnpdParams.fromArgs(
         '-a @daemon -m @bob --require-enrollment-signature'.split(' '),
