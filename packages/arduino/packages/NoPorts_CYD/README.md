@@ -2,7 +2,7 @@
 
 ## Overview
 
-NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-2432S028R board.
+NoPorts daemon with touchscreen UI for **CYD (Cheap Yellow Display)** style ESP32-S3 boards.
 
 ### Features
 
@@ -18,8 +18,6 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
 
 ### Hardware Support
 
-- **ESP32-2432S028R** (CYD) - standard version with micro-USB
-- **ESP32-2432S028Rv2** (CYD2USB) - newer version with micro-USB + USB-C
 - **Freenove FNK0104** (ESP32-S3, 2.8" IPS, FT6336U capacitive touch) -
   `cyd2usb_s3`
 - **Elecrow CrowPanel Advance 7.0-HMI** (ESP32-S3-N16R8, 7" 800x480 IPS, GT911
@@ -29,6 +27,19 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
   than V1.3 need `-DCROWPANEL_ADVANCE_REV=120` (V1.2) and V1.0 is not
   supported.
 
+#### No longer supported: the original CYD
+
+The **ESP32-2432S028R** (CYD) and **ESP32-2432S028Rv2** (CYD2USB) are no longer
+supported, from firmware 1.3.0.
+
+- **Why:** the atServers are moving to TLS 1.3 only
+  ([at_server#2896](https://github.com/atsign-foundation/at_server/issues/2896)),
+  and the TLS 1.3 firmware needs more RAM. The S3 boards keep their TLS
+  buffers in PSRAM; these boards have none, and the firmware only just fitted
+  before.
+- **What remains:** nothing to build. The `cyd` and `cyd2usb` environments
+  were removed from `platformio.ini`; they were never run on the new platform.
+
 ## Memory Optimization
 
 This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
@@ -37,26 +48,26 @@ This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
 |-----------|--------------|
 | GUI Framework | 5-10 KB (vs 32-48 KB LVGL) |
 | Stack Size | 16 KB (vs 32 KB) |
-| **Free Heap** | **~150-180 KB** |
+| **Free internal heap** | **~165 KB** (Freenove FNK0104, connected, TLS 1.3 firmware) |
 
-See [MIGRATION.md](MIGRATION.md) for full details on the memory optimization work.
+TLS buffers live in PSRAM and each connection's output buffer is 4 KB, not
+16 KB (see `custom_sdkconfig` in `platformio.ini`); without both, the internal
+heap runs out during a session.
+
+[MIGRATION.md](MIGRATION.md) has the history of this work, done on the original
+CYD.
 
 ## Building
 
 ### Prerequisites
 
-- PlatformIO CLI or PlatformIO IDE
+- PlatformIO CLI or PlatformIO IDE, Core 6.2 or newer. The first build takes
+  several minutes; see the [build notes](../../README.md#build-notes).
 - NoPorts library (in `../../lib/NoPorts`)
 
 ### Compile and Upload
 
 ```bash
-# For standard CYD (micro-USB)
-pio run -e cyd -t upload
-
-# For CYD2USB (micro-USB + USB-C)
-pio run -e cyd2usb -t upload
-
 # For Freenove FNK0104 (ESP32-S3, native USB)
 pio run -e cyd2usb_s3 -t upload
 
@@ -291,8 +302,8 @@ for the threat model and mitigations.
 
 - **Frame Rate**: 60 FPS (flicker-free partial updates)
 - **Touch Latency**: <50ms
-- **RAM Usage**: ~17% (56 KB / 328 KB)
-- **Flash Usage**: ~36% (901 KB / 2.5 MB)
+- **Static RAM**: ~22% (72 KB / 328 KB)
+- **Flash Usage**: ~23% (1.5 MB of the 6.5 MB app partition)
 - **Relay Throughput**: Real-time bps display with color-coded RX (cyan) / TX (green)
 - **CPU Monitoring**: Per-core usage displayed on dashboard
 - **Liveness**: dashboard state reflects the atServer sessions; `Health:`
@@ -308,6 +319,6 @@ For issues specific to the CYD package, please open an issue on GitHub.
 
 ---
 
-**Last Updated**: July 2025  
-**Tested Platform**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB)  
-**Framework**: TFT_eSPI (memory-optimized)
+**Last Updated**: December 2026  
+**Tested Platform**: Freenove FNK0104 (ESP32-S3), Elecrow CrowPanel Advance 7.0  
+**Framework**: arduino-esp32 3.3.x, TFT_eSPI / LovyanGFX

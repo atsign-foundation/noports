@@ -13,8 +13,10 @@
 # ---------------------------------------------------------------------------
 # Stage 1: build firmware
 # ---------------------------------------------------------------------------
-# Using Python 3.14 as espressif32@55.3.312 specifies Python 3.10 - 3.14
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
+# Python 3.14: the pioarduino platform supports 3.10 - 3.14 and its installer
+# fails on 3.15 ("Failed to install Python dependencies into penv").
+# .github/dependabot.yml holds this image back from minor bumps.
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
 
 # System dependencies needed by PlatformIO / esptool
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -55,6 +57,9 @@ WORKDIR /build
 COPY packages/NoPorts_CYD/platformio.ini   packages/NoPorts_CYD/platformio.ini
 COPY packages/NoPorts_CYD/boards/          packages/NoPorts_CYD/boards/
 COPY packages/NoPorts_CYD/partitions.csv   packages/NoPorts_CYD/partitions.csv
+COPY packages/NoPorts_CYD/default_16MB.csv packages/NoPorts_CYD/default_16MB.csv
+# The post-build check platformio.ini names (extra_scripts)
+COPY tools/check_tls13.py tools/check_tls13.py
 
 # Create a minimal stub so lib_extra_dirs path (../../lib) resolves during
 # package scan, but no source code is included yet (keeps this layer cached).
@@ -63,7 +68,7 @@ RUN mkdir -p lib/NoPorts
 WORKDIR /build/packages/NoPorts_CYD
 
 # Fetch all registry packages + ESP32 toolchain (cached unless platformio.ini changes)
-RUN platformio pkg install -e cyd2usb -e cyd2usb_s3 -e crowpanel_adv7
+RUN platformio pkg install -e cyd2usb_s3 -e crowpanel_adv7
 
 # ---------------------------------------------------------------------------
 # Now copy the full source and build
@@ -75,23 +80,18 @@ COPY packages/NoPorts_CYD/  packages/NoPorts_CYD/
 
 WORKDIR /build/packages/NoPorts_CYD
 
-RUN platformio run -e cyd2usb -e cyd2usb_s3 -e crowpanel_adv7
+# The first environment built rebuilds the framework libraries for the
+# custom_sdkconfig lines in platformio.ini (TLS 1.3), which takes several
+# minutes.
+RUN platformio run -e cyd2usb_s3 -e crowpanel_adv7
 
 # ---------------------------------------------------------------------------
 # Merge each environment into a single self-contained binary.
-#   ESP32  – bootloader at 0x1000
 #   ESP32-S3 – bootloader at 0x0
 # The merged binary can be written at offset 0x0 in one shot by ESPTool.js.
 # ---------------------------------------------------------------------------
 RUN BOOT=$(find /root/.platformio/packages -name "boot_app0.bin" | head -1) && \
     echo "Using boot_app0: $BOOT" && \
-    \
-    esptool.py --chip esp32 merge_bin \
-        -o merged-cyd2usb.bin \
-        0x1000  .pio/build/cyd2usb/bootloader.bin \
-        0x8000  .pio/build/cyd2usb/partitions.bin \
-        0xe000  "$BOOT" \
-        0x10000 .pio/build/cyd2usb/firmware.bin && \
     \
     esptool.py --chip esp32s3 merge_bin \
         -o merged-cyd2usb_s3.bin \
@@ -108,25 +108,22 @@ RUN BOOT=$(find /root/.platformio/packages -name "boot_app0.bin" | head -1) && \
         0x10000 .pio/build/crowpanel_adv7/firmware.bin
 
 # Binaries for upgrade manifests — exactly what PlatformIO flashes on every upload:
-#   bootloader @ 0x1000 (ESP32) or 0x0 (ESP32-S3)
+#   bootloader @ 0x0
 #   partitions @ 0x8000
 #   boot_app0  @ 0xe000  (resets otadata -> boot app0)
 #   firmware   @ 0x10000
 # NVS at 0x9000 is a separate 4KB sector never touched by any of these offsets.
-RUN cp .pio/build/cyd2usb/firmware.bin      firmware-cyd2usb.bin       && \
-    cp .pio/build/cyd2usb_s3/firmware.bin   firmware-cyd2usb_s3.bin    && \
+RUN cp .pio/build/cyd2usb_s3/firmware.bin   firmware-cyd2usb_s3.bin    && \
     cp .pio/build/crowpanel_adv7/firmware.bin   firmware-crowpanel_adv7.bin   && \
-    cp .pio/build/cyd2usb/partitions.bin    partitions-cyd2usb.bin     && \
     cp .pio/build/cyd2usb_s3/partitions.bin partitions-cyd2usb_s3.bin  && \
     cp .pio/build/crowpanel_adv7/partitions.bin partitions-crowpanel_adv7.bin && \
-    cp .pio/build/cyd2usb/bootloader.bin    bootloader-cyd2usb.bin     && \
     cp .pio/build/cyd2usb_s3/bootloader.bin bootloader-cyd2usb_s3.bin  && \
     cp .pio/build/crowpanel_adv7/bootloader.bin bootloader-crowpanel_adv7.bin && \
     BOOT=$(find /root/.platformio/packages -name "boot_app0.bin" | head -1) && \
     cp "$BOOT" boot_app0.bin && \
-    wc -c firmware-cyd2usb.bin firmware-cyd2usb_s3.bin firmware-crowpanel_adv7.bin \
-               partitions-cyd2usb.bin partitions-cyd2usb_s3.bin partitions-crowpanel_adv7.bin \
-               bootloader-cyd2usb.bin bootloader-cyd2usb_s3.bin bootloader-crowpanel_adv7.bin \
+    wc -c firmware-cyd2usb_s3.bin firmware-crowpanel_adv7.bin \
+               partitions-cyd2usb_s3.bin partitions-crowpanel_adv7.bin \
+               bootloader-cyd2usb_s3.bin bootloader-crowpanel_adv7.bin \
                boot_app0.bin
 
 # ---------------------------------------------------------------------------
@@ -146,16 +143,12 @@ COPY packages/NoPorts_CYD/web/ /usr/share/nginx/html/
 COPY --from=builder /esp-web-tools/ /usr/share/nginx/html/esp-web-tools/
 
 # Merged firmware binaries (used by factory-reset manifests)
-COPY --from=builder /build/packages/NoPorts_CYD/merged-cyd2usb.bin     /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/merged-cyd2usb_s3.bin  /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/merged-crowpanel_adv7.bin /usr/share/nginx/html/
 
 # Upgrade binaries (mirrors exact PlatformIO upload sequence)
-COPY --from=builder /build/packages/NoPorts_CYD/firmware-cyd2usb.bin       /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/firmware-cyd2usb_s3.bin    /usr/share/nginx/html/
-COPY --from=builder /build/packages/NoPorts_CYD/partitions-cyd2usb.bin     /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/partitions-cyd2usb_s3.bin  /usr/share/nginx/html/
-COPY --from=builder /build/packages/NoPorts_CYD/bootloader-cyd2usb.bin     /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/bootloader-cyd2usb_s3.bin  /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/firmware-crowpanel_adv7.bin   /usr/share/nginx/html/
 COPY --from=builder /build/packages/NoPorts_CYD/partitions-crowpanel_adv7.bin /usr/share/nginx/html/

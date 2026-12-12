@@ -3,7 +3,7 @@
  * @brief NoPorts PoE — headless daemon for M5Stack Unit PoE (ESP32-P4)
  *
  * Boot flow:
- *   1. Init Ethernet (DHCP) — or WiFi AP in test_esp32 build
+ *   1. Init Ethernet (DHCP) — or WiFi AP in test_esp32s3 build
  *   2. Start web server on port 80 immediately
  *   3. After network is up: mDNS, NTP, daemon (if already configured)
  *   4. loop(): web_server_handle(), npDaemon.loop(), Ethernet watchdog
@@ -13,7 +13,7 @@
  *   Complete /setup → /enroll → dashboard
  *
  * Test build (NOPORTS_TEST_WIFI_AP):
- *   Compile env=test_esp32, flash any ESP32.
+ *   Compile env=test_esp32s3, flash any ESP32-S3.
  *   Connect laptop to "NoPorts-Test" AP, browse to 192.168.4.1
  */
 
@@ -192,7 +192,10 @@ static bool start_daemon() {
     if (colon > 0) {
       String port_str = po_items[i].substring(colon + 1);
       uint16_t port;
-      if (port_str == "*") {
+      // "0" is the any-port spelling the setup pages used to recommend, so
+      // devices in the field have it stored. Only the exact text counts:
+      // "00", "-0" or an empty port still fail the strict parse below.
+      if (port_str == "*" || port_str == "0") {
         port = 0;  // explicit port wildcard
       } else {
         // Strict parse, fail closed: toInt() stops at the first non-digit
@@ -482,7 +485,7 @@ void setup() {
     };
     esp_task_wdt_reconfigure(&wdt_cfg);
 #else
-    // IDF 4.x (test_esp32s3 env): seconds-based API, no config struct
+    // IDF 4.x: seconds-based API, no config struct
     esp_task_wdt_init(WDT_TIMEOUT_MS / 1000, true);
 #endif
     esp_task_wdt_add(NULL);  // subscribe the current (loop) task
