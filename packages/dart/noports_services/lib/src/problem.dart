@@ -1,6 +1,6 @@
 /// Why a field or a whole record was refused.
 enum ConfigProblemCode {
-  /// The encoded value is over the size limit.
+  /// The JSON text is over the size limit.
   tooLarge,
 
   /// The text is not JSON.
@@ -104,7 +104,7 @@ final class Refused<T> extends ParseResult<T> {
   /// Every problem found; never empty.
   final List<ConfigProblem> problems;
 
-  /// The version of a refused configuration, when its text was an object
+  /// The version of a refused configuration, when its value was an object
   /// whose `version` was an integer in range, whatever else was wrong; null
   /// otherwise, and always null for a status.
   final int? version;

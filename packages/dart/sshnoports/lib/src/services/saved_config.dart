@@ -30,7 +30,7 @@ final class SavedConfig {
     final ConfigSource? source =
         ConfigSource.values.where((s) => s.name == from).firstOrNull;
     if (source == null) return null;
-    return switch (ServicesConfig.parse(jsonEncode(tree['config']))) {
+    return switch (ServicesConfig.read(tree['config'])) {
       Parsed(:final value) => SavedConfig(value, source),
       Refused() => null,
     };

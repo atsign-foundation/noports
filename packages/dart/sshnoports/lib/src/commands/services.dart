@@ -40,8 +40,8 @@ final class ServicesHost {
   /// Runs npt with the given arguments.
   final Future<void> Function(List<String> args) npt;
 
-  /// Whether this process runs as root.
-  final bool Function() root;
+  /// Whether this process runs as root, or null when it cannot tell.
+  final bool? Function() root;
 
   /// Creates a host.
   ServicesHost({
@@ -253,10 +253,13 @@ final class _Tunnel extends _ServicesCommand {
     }
     final StateDir state = FileStateDir(host.stateDir);
     final List<String> args;
+    final String? passPhrase;
     try {
+      final DaemonSettings settings = readDaemonSettings(host.settingsPath);
+      passPhrase = settings.passPhrase;
       args = tunnelNptArgs(
         appliedText: await state.read(appliedFile),
-        settings: readDaemonSettings(host.settingsPath),
+        settings: settings,
         name: tunnel,
       );
       await state.write(startedFile(tunnel), jsonEncode(args));
@@ -273,7 +276,10 @@ final class _Tunnel extends _ServicesCommand {
       host.err.writeln('$name failed: $e');
       return 1;
     }
-    await host.npt(args);
+    await host.npt([
+      ...args,
+      if (passPhrase != null) '--passPhrase=$passPhrase',
+    ]);
     return 0;
   }
 }
