@@ -15,6 +15,28 @@ ParseResult<ServicesConfig> parseRoot({
   List<String> remove = const [],
 }) => ServicesConfig.parse(jsonEncode(configMap(set: set, remove: remove)));
 
+ServicesConfig longestConfig() {
+  String atsign(int i) => '@${String.fromCharCode(0xD800 + i) * 55}';
+  return ServicesConfig(
+    schema: 1,
+    version: maxVersion,
+    sshnpd: false,
+    tunnels: [
+      for (var i = 0; i < maxTunnels; i++)
+        TunnelConfig(
+          name: 'tunnel_${i.toString().padLeft(2, '0')}'.padRight(36, 'x'),
+          on: false,
+          to: atsign(0),
+          device: 'd' * 36,
+          remoteHost: ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.'),
+          remotePort: 65535,
+          localPort: 10000 + i,
+          relays: [for (var r = 0; r < maxRelays; r++) atsign(r)],
+        ),
+    ],
+  );
+}
+
 void main() {
   group('Given a valid configuration', () {
     const wire =
@@ -470,6 +492,10 @@ void main() {
       'a b',
       'a;b',
       'a,b',
+      '010.0.0.1',
+      '::ffff:010.0.0.1',
+      '${'0' * 250}1.0.0.1',
+      '::ffff:${'0' * 250}1.2.3.4',
     ]) {
       test('when it is ${jsonEncode(bad)}, then it is refused', () {
         expectRefused(
@@ -770,7 +796,7 @@ void main() {
       });
     }
     test('when the text is too large, then no version is given', () {
-      expect(versionOf('{"version":5}${' ' * 20000}'), isNull);
+      expect(versionOf('{"version":5}${' ' * 262144}'), isNull);
     });
   });
 
@@ -802,64 +828,175 @@ void main() {
     });
   });
 
-  group('Given the size limit of 16384 bytes', () {
+  group('Given the size limit of 262144 bytes on the text parse is given', () {
     String padded(int bytes) {
       final base = jsonEncode(configMap());
       return base + ' ' * (bytes - utf8.encode(base).length);
     }
 
-    test('when the input is exactly 16384 bytes, then it is accepted', () {
-      final text = padded(16384);
-      expect(utf8.encode(text).length, 16384);
-      expectAccepted(ServicesConfig.parse(text));
-    });
-    test('when the input is 16385 bytes, then it is refused as too large', () {
-      final text = padded(16385);
-      expect(utf8.encode(text).length, 16385);
-      final r = ServicesConfig.parse(text);
-      expectRefused(r, '', ConfigProblemCode.tooLarge);
-      expect(r.problems, hasLength(1));
-    });
     test(
-      'when the input is invalid JSON over the limit, then it is too large',
+      'when a configuration text is 262145 bytes, then parse refuses it as tooLarge alone',
+      () {
+        final text = padded(262145);
+        expect(utf8.encode(text).length, 262145);
+        final r = ServicesConfig.parse(text);
+        expectRefused(r, '', ConfigProblemCode.tooLarge);
+        expect(r.problems, hasLength(1));
+      },
+    );
+    test(
+      'when a configuration text is exactly 262144 bytes, then parse accepts it',
+      () {
+        final text = padded(262144);
+        expect(utf8.encode(text).length, 262144);
+        expectAccepted(ServicesConfig.parse(text));
+      },
+    );
+    test(
+      'when an invalid JSON text is over the limit, then parse refuses it as tooLarge',
       () {
         expectRefused(
-          ServicesConfig.parse('{' * 20000),
+          ServicesConfig.parse('{' * 262145),
           '',
           ConfigProblemCode.tooLarge,
         );
       },
     );
-    test('when the input has few characters but over 16384 bytes, then it is '
-        'refused as too large', () {
-      final text = '{"x":"${'€' * 6000}"}';
-      expect(text.length, lessThan(16384));
+    test('when a text has few characters but over 262144 bytes, then parse '
+        'refuses it as tooLarge', () {
+      final text = '{"x":"${'€' * 90000}"}';
+      expect(text.length, lessThan(262144));
+      expect(utf8.encode(text).length, greaterThan(262144));
       expectRefused(ServicesConfig.parse(text), '', ConfigProblemCode.tooLarge);
     });
+  });
+
+  group('Given a configuration whose every field is at its maximum', () {
     test(
-      'when 64 tunnels with long hosts encode past it, then check refuses',
+      'when it has 64 tunnels whose every field encodes at its longest, then parse, read and check all accept it',
       () {
-        final host = ['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61].join('.');
-        final config = ServicesConfig(
-          schema: 1,
-          version: 1,
-          sshnpd: true,
+        final config = longestConfig();
+        final text = config.encode();
+        final bytes = utf8.encode(text).length;
+        printOnFailure('encoded length: $bytes');
+        expect(bytes, greaterThan(219000));
+        expect(bytes, lessThanOrEqualTo(maxRecordBytes));
+
+        expect(ServicesConfig.parse(text).parsed, config);
+        expect(ServicesConfig.read(jsonDecode(text)).parsed, config);
+        expect(config.check(), isEmpty);
+      },
+    );
+  });
+
+  group('Given a decoded JSON tree', () {
+    test(
+      'when ServicesConfig.read is given a valid tree, then it returns the same value parse does',
+      () {
+        final tree = configMap(
+          tunnels: [tunnelMap(), tunnelMap(set: {'name': 'other', 'localPort': 2})],
+        );
+        final text = jsonEncode(tree);
+
+        expect(ServicesConfig.read(jsonDecode(text)).parsed,
+            ServicesConfig.parse(text).parsed);
+        expect(ServicesConfig.read(tree).parsed,
+            ServicesConfig.parse(text).parsed);
+      },
+    );
+    test(
+      'when ServicesConfig.read is given a refused tree, then it reports the same problems and version parse does',
+      () {
+        final tree = configMap(
+          set: {'version': 7, 'extra': 1},
           tunnels: [
-            for (var i = 0; i < 64; i++)
-              TunnelConfig(
-                name: 'tunnel_$i',
-                on: true,
-                to: '@hub',
-                device: 'hub',
-                remoteHost: host,
-                remotePort: 1883,
-                localPort: 20000 + i,
-                relays: const ['@relay'],
-              ),
+            tunnelMap(set: {'remotePort': 0}),
+            tunnelMap(set: {'localPort': 11883}),
           ],
         );
-        expect(config.check().map((p) => p.code), [ConfigProblemCode.tooLarge]);
-        expect(utf8.encode(config.encode()).length, greaterThan(16384));
+        final text = jsonEncode(tree);
+        final parsed = ServicesConfig.parse(text);
+
+        final read = ServicesConfig.read(jsonDecode(text));
+
+        expect(parsed.isValid, isFalse);
+        expect(parsed.problems.length, greaterThan(2));
+        expect(read.problems, parsed.problems);
+        expect(parsed.refusedVersion, 7);
+        expect(read.refusedVersion, 7);
+      },
+    );
+    test(
+      'when read is given a tree holding a value JSON cannot hold, then it refuses with wrongType and does not throw',
+      () {
+        expectRefused(
+          ServicesConfig.read(configMap(set: {'version': DateTime.utc(2026)})),
+          'version',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(configMap(set: {'tunnels': <Object?>{1}})),
+          'tunnels',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(
+            configMap(tunnels: [tunnelMap(set: {'relays': DateTime.utc(2026)})]),
+          ),
+          'tunnels[0].relays',
+          ConfigProblemCode.wrongType,
+        );
+        expectRefused(
+          ServicesConfig.read(<int, Object?>{1: 2}),
+          '',
+          ConfigProblemCode.wrongType,
+        );
+      },
+    );
+
+    test(
+      'when read is given a refused tree whose compact JSON text is over 262144 bytes, then it reports wrongCount and parse refuses the text as tooLarge',
+      () {
+        final tree = configMap(tunnels: List<Object?>.filled(140000, 0));
+        final text = jsonEncode(tree);
+        expect(utf8.encode(text).length, greaterThan(maxRecordBytes));
+
+        final r = ServicesConfig.read(tree);
+        expectRefused(r, 'tunnels', ConfigProblemCode.wrongCount);
+        expect(r.problems, hasLength(1));
+        expectRefused(ServicesConfig.parse(text), '', ConfigProblemCode.tooLarge);
+      },
+    );
+    test('when read is given NaN as the version, then it refuses it as outOfRange', () {
+      final r = ServicesConfig.read(configMap(set: {'version': double.nan}));
+      expectRefused(r, 'version', ConfigProblemCode.outOfRange);
+      expect(r.problems.single.message, 'version must be an integer');
+    });
+    test(
+      'when read is given 130000 non-objects, about 260000 bytes of text, as tunnels, then it reports one wrongCount problem',
+      () {
+        final tree = configMap(tunnels: List<Object?>.filled(130000, 0));
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        for (final r in [ServicesConfig.read(tree), ServicesConfig.parse(text)]) {
+          expectRefused(r, 'tunnels', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
+      },
+    );
+    test(
+      'when read is given 130000 non-objects, about 260000 bytes of text, as relays, then it reports one wrongCount problem',
+      () {
+        final tree = configMap(
+          tunnels: [tunnelMap(set: {'relays': List<Object?>.filled(130000, 0)})],
+        );
+        final text = jsonEncode(tree);
+        expect(text.length, greaterThan(256000));
+        expect(text.length, lessThan(maxRecordBytes));
+        for (final r in [ServicesConfig.read(tree), ServicesConfig.parse(text)]) {
+          expectRefused(r, 'tunnels[0].relays', ConfigProblemCode.wrongCount);
+          expect(r.problems, hasLength(1));
+        }
       },
     );
   });

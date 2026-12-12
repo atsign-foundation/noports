@@ -97,9 +97,12 @@ share an Atsign could write one another's configuration.
   installs. Anyone on the endpoint can read the last status; the rest, such
   as the last configuration applied and the Atsign's local files, only that
   user can read. `atsc services apply` and `tunnel` refuse to run as root,
-  and stop when the directory is missing or this user cannot write it; run
-  them as the user named by `User=` in
-  `/etc/systemd/system/sshnpd.service.d/override.conf`.
+  and stop when the directory is missing, this user cannot write it, or they
+  cannot tell which user they run as; run them as the user named by `User=`
+  in `/etc/systemd/system/sshnpd.service.d/override.conf`.
+- `atsc-apply.service` and the `npt@` units run with a private `/tmp`
+  (`PrivateTmp`), so a keys file under `/tmp` or `/var/tmp` that `sshnpd` can
+  read is not visible to them: keep the keys elsewhere.
 
 ### Usage
 
@@ -154,6 +157,9 @@ journalctl -u atsc-apply
   `systemctl edit` for example, is not undone.
 - Nothing runs by itself until the timer is enabled: the install does not
   enable it, the operator does, with the command above.
+- A new keys passphrase in `sshnpd`'s configuration takes effect when a
+  tunnel next starts, and does not by itself restart a running one. Run
+  `sudo systemctl restart 'npt@*.service'` to apply it now.
 - Deleting the configuration record from the atServer stops nothing: the
   last configuration applied stays in force.
 - A configuration applied with `--file` is replaced at the next run when the
@@ -172,6 +178,5 @@ journalctl -u atsc-apply
   `--file` was turned down.
 - Removing the package leaves the polkit rule in
   `/etc/polkit-1/rules.d/50-noports-services.rules` and the state directory,
-  which holds the Atsign's local files and each tunnel's arguments,
-  including the keys passphrase when `sshnpd.yaml` sets one. Delete both by
-  hand when they are no longer wanted.
+  which holds the Atsign's local files and each tunnel's arguments, without
+  the keys passphrase. Delete both by hand when they are no longer wanted.

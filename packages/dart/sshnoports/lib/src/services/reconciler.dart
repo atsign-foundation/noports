@@ -39,6 +39,9 @@ const int maxProblemLength = 200;
 
 final List<int> _readsSchemas = supportedSchemas.toList()..sort();
 
+/// How long a run waits for another run to finish before it gives up.
+const Duration defaultLockWait = Duration(seconds: 60);
+
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
 /// and reports what they are doing.
 final class Reconciler {
@@ -61,7 +64,7 @@ final class Reconciler {
     required StateDir state,
     required Clock clock,
     required DaemonSettings Function() settings,
-    Duration lockWait = const Duration(seconds: 60),
+    Duration lockWait = defaultLockWait,
     Duration lockPoll = const Duration(milliseconds: 250),
   })  : _services = services,
         _records = records,
@@ -274,10 +277,13 @@ final class Reconciler {
           ? state.restarts - baseline
           : state.restarts;
       // NOTE systemd clears the last exit once a restarted process runs.
-      final LastExit? lastExit = state.lastExit ?? seen[unit]?.lastExit;
+      final LastExit? exit = state.lastExit;
+      final LastExit? lastExit = exit ?? seen[unit]?.lastExit;
       nextSeen[unit] = {
         'restarts': state.restarts,
-        'lastExit': state.lastExit?.toJson(),
+        'lastExit': exit == null
+            ? null
+            : {'how': exit.how.name, 'status': exit.status},
       };
       final _Action? action = actions[unit];
       final ServiceState reported;

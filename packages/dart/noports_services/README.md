@@ -13,12 +13,19 @@ network or Atsign client access.
 Both read from JSON text with `parse`, which on the Dart VM and in native
 builds never throws on bad input (it is not tested compiled to JavaScript) and
 returns `Parsed` holding the value or `Refused` holding a list of
-`ConfigProblem`s; read it by matching on the two. Each problem has a
-stable `code`, the `path` of the field (for example `tunnels[0].remotePort`)
-and a message a person can act on. A configuration built from a form checks
-with `check()`, which gives the same answers as parsing the text `encode()`
-returns. Publishers store what `encode()` returns: the 16 KiB limit is judged
-on those compact bytes by `check()`, and on the bytes given by `parse`.
+`ConfigProblem`s; read it by matching on the two. Each problem has a stable
+`code`, the `path` of the field (for example `tunnels[0].remotePort`) and a
+message a person can act on. A caller that already holds a decoded JSON value
+reads it with `read`, which gives the same problems and the same `version` as
+`parse` for the same tree, with no size limit; the value must be shaped as
+`jsonDecode` returns it, and in a field that is read, anything but null, a
+bool, a number, a `String`, a `List` or a `Map` keyed by `String`, such as a
+`DateTime`, is refused. A configuration built from a form checks with
+`check()`, which gives the same answers as reading the map `toJson()`
+returns. Any configuration `check()` accepts encodes within the
+limit `parse` applies. Publishers store what `encode()` returns. The 256 KiB
+limit is judged on the text `parse` is given, whitespace included, and on
+nothing else.
 
 A refused configuration still reports its `version` when one could be read, so
 a status can say which version was turned down.
@@ -28,7 +35,7 @@ do the same.
 
 A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
-the rest. Each record is at most 16 KiB.
+the rest. The text `parse` is given is at most 256 KiB.
 
 ## How the records change
 
@@ -133,8 +140,12 @@ It prints one line like this, shown here wrapped:
  "turnedDown":null}
 ```
 
-`running` is null until a configuration has been accepted; while it is null
-the status holds no daemon state and no tunnels.
+`running` is null whenever no configuration is in force on the endpoint:
+before one has been accepted, or when the endpoint has lost its saved copy
+and cannot get a usable one from the atServer. While it is null the status
+holds no daemon state and no tunnels, though tunnels started under an earlier
+configuration may still be loaded on the endpoint; the next run that has a
+configuration stops any it does not list.
 
 | Field | Rule |
 |---|---|
@@ -146,7 +157,7 @@ the status holds no daemon state and no tunnels.
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
 | `lastExit` | null, or `how` (`exited`, `killed` or `dumped`) and `status`, 0 to 255 |
-| `tunnels` | names listed once each |
+| `tunnels` | up to 64; names listed once each |
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.
