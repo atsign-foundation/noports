@@ -570,6 +570,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: ioSinkForLogger(logger),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info('beforeJoining called');
         // One connection per call to this function, so it's safe to
@@ -729,6 +730,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: ioSinkForLogger(logger),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info(
           '_runClientSideMulti (_clientSidePlainSocket)'
@@ -849,6 +851,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       logger: ioSinkForLogger(logger),
       multi: multi,
       timeout: timeout,
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       beforeJoining: (Side sideA, Side sideB) async {
         logger.info('_runClientSideMulti Sending connect request');
 
@@ -1127,6 +1130,7 @@ class SrvImplDart implements Srv<SocketConnector> {
       timeout: timeout,
       verbose: Platform.environment['SRV_TRACE'] == 'true',
       logger: ioSinkForLogger(logger),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
 
     // - create control channel and listen for requests
@@ -1372,6 +1376,7 @@ class SrvImplDart implements Srv<SocketConnector> {
     SocketConnector socketConnector = SocketConnector(
       verbose: verbose,
       logger: ioSinkForLogger(logger),
+      halfCloseTimeout: tunnelHalfCloseTimeout,
     );
     if (verbose) {
       logSink.writeln(

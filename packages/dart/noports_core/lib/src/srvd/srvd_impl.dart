@@ -15,7 +15,8 @@ import 'package:noports_core/src/common/handle_server_events.dart';
 import 'package:noports_core/src/common/noports_exception.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
-import 'package:noports_core/src/common/types.dart' show RelayAuthMode;
+import 'package:noports_core/src/common/types.dart'
+    show RelayAuthMode, checkedHalfCloseTimeout, tunnelHalfCloseTimeout;
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/src/srvd/build_env.dart';
@@ -130,6 +131,11 @@ class SrvdImpl
 
   /// How often to log the event-loop lag; [Duration.zero] logs none.
   final Duration reportLoopLag;
+
+  /// How long a relayed connection stays open with nothing relayed once one
+  /// end has finished sending; zero closes it as soon as either end finishes.
+  /// At most [tunnelHalfCloseTimeout].
+  final Duration halfCloseTimeout;
   LoopLagProbe? _loopLag;
 
   Timer? _signingKeyCheckTimer;
@@ -211,7 +217,9 @@ class SrvdImpl
     PublicLookup? reportedKeyLookup,
     this.telemetry,
     this.reportLoopLag = Duration.zero,
-  })  : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
+    Duration halfCloseTimeout = tunnelHalfCloseTimeout,
+  })  : halfCloseTimeout = checkedHalfCloseTimeout(halfCloseTimeout),
+        publicLookup = publicLookup ?? DirectPublicLookup(atClient),
         _reportedKeyLookup = reportedKeyLookup {
     logger.hierarchicalLoggingEnabled = true;
     logger.logger.level = Level.SHOUT;
@@ -273,6 +281,7 @@ class SrvdImpl
         reportedSigningKeyCheckInterval:
             Duration(seconds: p.reportedSigningKeyCheckSecs),
         reportLoopLag: Duration(seconds: p.reportLoopLagSecs),
+        halfCloseTimeout: Duration(seconds: p.halfCloseTimeoutSecs),
       );
 
       if (p.verbose) {
@@ -1533,6 +1542,7 @@ class SrvdImpl
       BuildEnv.enableSnoop && logTraffic,
       verbose,
       sessionParams.sessionId,
+      halfCloseTimeout,
     );
 
     logger.info(
@@ -1551,6 +1561,7 @@ class SrvdImpl
         logTraffic: connectorParams.$2,
         verbose: connectorParams.$3,
         loggingTag: connectorParams.$4,
+        halfCloseTimeout: connectorParams.$5,
       );
 
       await worker.run();
@@ -1696,6 +1707,7 @@ class SrvdImpl
       address,
       useTLS,
       bindPort,
+      halfCloseTimeout,
     );
 
     /// This function is meant to be run in a separate isolate
@@ -1710,6 +1722,7 @@ class SrvdImpl
         address: params.$5,
         useTLS: params.$6,
         bindPort: params.$7,
+        halfCloseTimeout: params.$8,
       );
 
       await worker.run();

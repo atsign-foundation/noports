@@ -15,7 +15,7 @@ dependencies:
   at_client_cli: '>=1.1.0 <1.2.0'
   at_client: ^4.3.1
   args: 2.7.0
-  socket_connector: 2.7.0
+  socket_connector: 2.8.0
   # Pinned: dartssh2 added SSHSocket.flush in the 2.22.2 minor release (a semver
   # slip that breaks `implements SSHSocket`), so pin it here rather than let this
   # app float to a surprise-breaking release.
