@@ -18,6 +18,7 @@ const String _description =
     ' or client programs as required.';
 
 Future<void> main(List<String> args) async {
+  leadNewPosixSession();
   AtSignLogger.root_level = 'INFO';
   var fileLoggingHandler = TmpFileLoggingHandler();
   AtSignLogger.defaultLoggingHandler = fileLoggingHandler;

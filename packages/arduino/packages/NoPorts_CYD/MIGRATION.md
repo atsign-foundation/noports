@@ -1,5 +1,9 @@
 # NoPorts CYD - Migration & Optimization Log
 
+> **Historical.** This log, and its memory figures, describe work on the
+> original CYD (ESP32-2432S028R and v2), which is
+> [no longer supported](README.md#no-longer-supported-the-original-cyd).
+
 ## Overview
 
 This package has been migrated from **LVGL + esp32-smartdisplay** to **TFT_eSPI** to dramatically reduce memory usage and improve performance on the CYD (ESP32-2432S028R) device. Subsequent work added multi-session relay support, dashboard enhancements, and stability improvements.
@@ -78,8 +82,8 @@ All original features have been preserved:
 
 ```bash
 cd packages/NoPorts_CYD
-pio run -e cyd
-pio run -e cyd -t upload
+pio run -e cyd2usb_s3
+pio run -e cyd2usb_s3 -t upload
 ```
 
 ## Testing Checklist
@@ -242,5 +246,5 @@ ESP32 lwIP defaults to 10 TCP PCBs. Budget per relay:
 
 **Migration Date**: February 2025  
 **Multi-Session Relay**: July 2025  
-**Tested On**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB)  
-**Status**: ✅ Production Ready
+**Tested On (at the time)**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB)  
+**Status**: historical — those boards are no longer supported (December 2026)

@@ -127,8 +127,9 @@ extern "C" {
 // starved by relay traffic.
 // Every board: 16 TCP PCBs (CONFIG_LWIP_MAX_ACTIVE_TCP in the prebuilt
 // Arduino framework). The S3 build used to assume 24, from a
-// sdkconfig.defaults.s3 that asked for it; an Arduino-only PlatformIO build
-// never applies a project sdkconfig, so the pool was 16 all along and a
+// sdkconfig.defaults.s3 (now sdkconfig.unapplied.s3) that asked for it; an
+// Arduino-only PlatformIO build never applies a project sdkconfig file, so
+// the pool was 16 all along and a
 // budget of 19 let one busy session take every PCB, after which the monitor
 // and worker could not reconnect (the cascade this budget exists to prevent).
 #define LWIP_TOTAL_PCBS        16
