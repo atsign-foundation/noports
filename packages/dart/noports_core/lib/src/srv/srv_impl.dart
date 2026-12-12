@@ -23,8 +23,8 @@ class SrvImplExec implements Srv<Process> {
 
   final Completer<void> _exited = Completer<void>();
 
-  /// Completes once the srv process [run] started has exited: on Windows,
-  /// where it is started detached, once it has closed its stdout.
+  /// Completes once the srv process [run] started has exited; on Windows,
+  /// where it is started detached, that is when it closes its stdout.
   Future<void> get exited => _exited.future;
 
   @override
@@ -163,11 +163,7 @@ class SrvImplExec implements Srv<Process> {
       environment: environment,
     );
     if (!Platform.isWindows) {
-      unawaited(
-        p.exitCode.then((_) {
-          if (!_exited.isCompleted) _exited.complete();
-        }),
-      );
+      unawaited(p.exitCode.then((_) => _exited.complete()));
     }
     await p.stdin.close();
     Completer rvPortBound = Completer();
@@ -184,7 +180,7 @@ class SrvImplExec implements Srv<Process> {
         }
       }
     }, onError: (e) {}, onDone: () {
-      if (Platform.isWindows && !_exited.isCompleted) _exited.complete();
+      if (Platform.isWindows) _exited.complete();
     });
     p.stderr.listen(
       (List<int> l) {
