@@ -25,6 +25,19 @@
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left
   the notification alone
+* fix: on Linux and macOS, sshnpd and npt collect each srv they started once
+  it ends
+* fix: the warning for a keyfile without a post-quantum private key says to
+  start a program that shares the key, such as `at_activate conveyor`, then
+  restart
+* fix: `at_activate conveyor` waits up to 30 seconds for another client's
+  mint lock, where it used to stop
+* fix: srvd warns once, until a batch next goes out, when its telemetry
+  collector has no post-quantum key to seal to
+* fix: when sshnp cannot read a device's username record it says whether the
+  record was missing or unreadable, and why
+* fix: a program started before `at_activate conveyor` gets its shared keys
+  once the conveyor starts, without a restart (at_client 4.4.0)
 
 ## v6.0.0
 
