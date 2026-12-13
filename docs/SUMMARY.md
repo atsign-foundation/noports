@@ -55,6 +55,7 @@
   * [Upgrading NoPorts Software](installation/upgrading-noports-software/README.md)
     * [NoPorts Client Upgrade](installation/upgrading-noports-software/client-upgrade-sshnp.md)
     * [NoPorts Daemon Upgrade](installation/upgrading-noports-software/device-upgrade-sshnpd.md)
+    * [Upgrading from v5 to v6](installation/upgrading-noports-software/upgrading-from-v5-to-v6.md)
   * [Policy Service Installation](installation/policy-service-installation.md)
 * [Use Cases](use-cases/README.md)
   * [MCP](use-cases/mcp.md)
