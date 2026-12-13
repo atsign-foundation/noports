@@ -52,7 +52,8 @@ before it publishes one.
 A status may gain fields within status schema 1, and a reader ignores fields
 it does not know. `packageVersion` and `packageInstalledAt` are required from
 the first release that writes a status, so a reader refuses a status without
-them. A new value of an existing status field, such as a new `state`, is not a
+them; `packageInstalledAt` may hold null, for an install time that is not
+known. A new value of an existing status field, such as a new `state`, is not a
 new field: a reader refuses the whole status when a field holds a value it
 does not know.
 

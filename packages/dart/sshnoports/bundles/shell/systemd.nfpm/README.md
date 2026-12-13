@@ -103,7 +103,8 @@ its command line alone leaves its tunnels allowing legacy.
   apply` puts that time, and the NoPorts version, in the status. An endpoint
   with no such file, such as one not installed from a package, reports the
   version and no install time. A run that overlaps an upgrade can report the
-  old version beside the new time; the next run reports both right.
+  new value of one beside the old value of the other; the first run after
+  the upgrade has finished reports both right.
 - The rule needs polkit 0.106 or later, which the package recommends. On an
   endpoint without it, every service is reported `failing`, and the log says
   "not permitted to manage units".

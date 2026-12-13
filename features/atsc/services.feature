@@ -42,8 +42,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery and impersonation: the status is the endpoint's own record, written
   with its own keys, so the version and install time are what the endpoint
   says about itself. Whoever could change them already controls the endpoint.
-  DoS: the version is at most 64 characters, and atsc reads no more than one
-  line of the install file.
+  DoS: the version is at most 64 characters. Only root can write the install
+  file, and root already controls the endpoint.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
