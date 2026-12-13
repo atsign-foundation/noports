@@ -85,15 +85,6 @@ void main() {
     test('when the bytes are not UTF-8, then there is no time', () {
       expect(read([0xff, 0xfe, 0x0a]), isNull);
     });
-
-    test(
-        'when the first line is longer than the most read, then there is '
-        'no time', () {
-      final String line = '2026-12-09T11:30:00Z'.padRight(maxInstallNoteBytes);
-      expect(line, hasLength(maxInstallNoteBytes));
-      expect(readText('$line\n'), isNull);
-      expect(readText(line), isNull);
-    });
   });
 
   group('install-note.sh, as the package runs it', () {

@@ -7,22 +7,14 @@ import 'package:noports_services/noports_services.dart';
 /// upgraded or reinstalled.
 const String defaultInstallNotePath = '/var/lib/noports/installed';
 
-/// The most bytes of the install note that are read.
-const int maxInstallNoteBytes = 64;
-
 /// When the NoPorts package was last installed, upgraded or reinstalled, from
 /// the first line of the file at [file]; null when the file is missing,
 /// cannot be read, or its first line is not a UTC time such as
-/// `2026-12-09T11:30:00Z`. At most [maxInstallNoteBytes] bytes are read.
+/// `2026-12-09T11:30:00Z`.
 DateTime? readInstallTime([String file = defaultInstallNotePath]) {
   final List<int> bytes;
   try {
-    final RandomAccessFile open = File(file).openSync();
-    try {
-      bytes = open.readSync(maxInstallNoteBytes);
-    } finally {
-      open.closeSync();
-    }
+    bytes = File(file).readAsBytesSync();
   } on FileSystemException {
     return null;
   }
