@@ -150,6 +150,9 @@ atsc services status
 Run by a user other than sshnpd's, it shows the status alone, without what
 the configuration asks of each service.
 
+The NoPorts version and install time it shows are those recorded at the last
+`atsc services apply` run, not what is installed at this moment.
+
 The status gives each service's state and how many times it restarted
 since the previous run. Why a service stopped is in its journal, which
 root or a member of the systemd-journal group can read:
