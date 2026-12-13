@@ -48,6 +48,7 @@ Feature: npp loads every stored rule, or says which it could not
     When npp loads its rules, from the atServer or from files
     Then every other stored rule loads
     And npp's list of rules not loaded holds that rule's full atKey or file path, with the reason <reason>
+    And the npp policy service, starting, prints that list on stderr, one rule per line
 
     Examples:
       | is                                                   | reason                          |

@@ -149,7 +149,9 @@ void main() {
     expect(await printed.closed(), isEmpty);
   });
 
-  test('A load that leaves rules out starts, saying which and why', () async {
+  test(
+      '6. A rule that will never load is listed with why, and the rest load'
+      ' (the policy service prints the list at start)', () async {
     File('${policyDirectory.path}/g1_client_group.json')
         .writeAsStringSync(jsonEncode({'id': 'g1', 'name': 'G'}));
     final File bad = File('${policyDirectory.path}/bad_client_group.json')
