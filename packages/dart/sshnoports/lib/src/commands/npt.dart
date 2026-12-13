@@ -485,11 +485,11 @@ Future<void> main(List<String> args) async {
       storageDir?.createSync(recursive: true);
 
       ProcessSignal.sigint.watch().listen((signal) {
-        exitProgram(exitCode: 1);
+        exitProgram(exitCode: 130);
       });
       if (!Platform.isWindows) {
         ProcessSignal.sigterm.watch().listen((signal) {
-          exitProgram(exitCode: 1);
+          exitProgram(exitCode: 0);
         });
       }
 
