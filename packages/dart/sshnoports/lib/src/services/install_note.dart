@@ -27,7 +27,6 @@ DateTime? readInstallTime([String file = defaultInstallNotePath]) {
     return null;
   }
   final int end = bytes.indexOf(0x0a);
-  if (end < 0 && bytes.length == maxInstallNoteBytes) return null;
   try {
     return parseTimestamp(
       utf8.decode(end < 0 ? bytes : bytes.sublist(0, end)),

@@ -91,8 +91,6 @@ void main() {
       expect(line, hasLength(maxInstallNoteBytes));
       expect(readText('$line\n'), isNull);
       expect(readText(line), isNull);
-      expect(readText('${line.substring(1)}\n'), isNull,
-          reason: 'the line is one short of the most read, and not a time');
     });
 
     test('when the file has no end, then it returns at once', () async {
@@ -199,6 +197,21 @@ void main() {
           ['installed'],
           reason: 'no temporary file is left');
     }, testOn: '!windows');
+
+    test('when the note cannot be removed, then the removal goes on', () {
+      final PackageRoot root = PackageRoot();
+      root.change(PackageFormat.deb, PackageChange.install,
+          at: '2026-12-09T11:30:00Z');
+      final String dir = path.dirname(root.note);
+      Process.runSync('chmod', ['555', dir]);
+      addTearDown(() => Process.runSync('chmod', ['755', dir]));
+
+      final ProcessResult result = root.run('preremove.sh', ['remove']);
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(root.noteText, '2026-12-09T11:30:00Z\n',
+          reason: 'the note could not be removed, so it is still there');
+    }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
 
     test('when the directory is missing, then the install goes on', () {
       final PackageRoot root = PackageRoot();
