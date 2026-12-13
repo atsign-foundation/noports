@@ -22,10 +22,9 @@ Feature: NoPorts programs use post-quantum encryption
   key" is the post-quantum key its Atsign publishes at "<device>.sshnp"; an
   "Atsign-wide key" is the one at "sshnp".
 
-  Relays, policy services and events receivers are upgraded to v6 before
-  daemons and clients. Every program on one Atsign is given
-  the same "--kems"; every list holds ML-KEM-1024, so two v6 programs
-  always have a KEM in common.
+  Programs can be upgraded to v6 in any order. Every program on one Atsign
+  is given the same "--kems"; every list holds ML-KEM-1024, so two v6
+  programs always have a KEM in common.
 
   A program that refuses to start waits five seconds before it exits, so a
   service manager that restarts it does not reach its start limit: with the
