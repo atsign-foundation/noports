@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/install_note.dart';
+import 'package:sshnoports/src/version.dart' as binaries;
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
@@ -148,6 +149,15 @@ void main() {
       expect(files, ['${root.dir.path}$defaultInstallNotePath']);
       expect(readInstallTime(files.single), DateTime.utc(2026, 12, 9, 11, 30));
     }, testOn: '!windows');
+
+    test('when the package is built, then its version is the one atsc reports',
+        () {
+      final String version =
+          (loadYaml(File('pubspec.yaml').readAsStringSync()) as Map)['version'];
+
+      expect(binaries.packageVersion, version,
+          reason: 'the deb and rpm take their version from pubspec.yaml');
+    });
 
     test('when the production host is made, then its install time comes from '
         'the reader of the path the package writes', () {
