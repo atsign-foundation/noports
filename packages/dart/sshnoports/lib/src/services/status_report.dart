@@ -41,6 +41,11 @@ String describeServices({String? appliedText, String? statusText}) {
   }
   out.writeln('Last run: ${status.at.toIso8601String()}');
   out.writeln('Reads configuration schemas: ${status.readsSchemas.join(', ')}');
+  final DateTime? installedAt = status.packageInstalledAt;
+  final String installed = installedAt == null
+      ? 'install time not known'
+      : 'installed ${installedAt.toIso8601String()}';
+  out.writeln('NoPorts: version ${status.packageVersion}, $installed');
   for (final Object? problem in _problems(tree)) {
     out.writeln('Problem: $problem');
   }

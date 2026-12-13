@@ -1327,6 +1327,8 @@ void main() {
           records: (_) => records,
           npt: (args) async => nptRuns.add(args),
           root: () => false,
+          packageVersion: testPackageVersion,
+          installedAt: () => null,
           out: out,
           err: err,
         );
@@ -1402,6 +1404,7 @@ void main() {
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3, from a file on the endpoint',
         'Reads configuration schemas: 1',
+        'NoPorts: version $testPackageVersion, install time not known',
         'sshnpd       state starting  restarts 0',
         'tunnel mqtt  state starting  restarts 0',
         '',

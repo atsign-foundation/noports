@@ -279,6 +279,8 @@ void main() {
         'schema': 1,
         'at': '2026-12-09T12:00:00.000Z',
         'readsSchemas': [1],
+        'packageVersion': testPackageVersion,
+        'packageInstalledAt': '2026-12-09T11:30:00.000Z',
         'running': null,
         'turnedDown': null,
       });
@@ -550,6 +552,8 @@ void main() {
         state: endpoint.state,
         clock: endpoint.clock,
         settings: () => endpoint1,
+        packageVersion: testPackageVersion,
+        installedAt: () => testInstalledAt,
       );
 
       final ApplyResult result = await reconciler.apply();
@@ -658,6 +662,8 @@ void main() {
         'schema': 1,
         'at': '2026-12-09T12:05:00.000Z',
         'readsSchemas': [1],
+        'packageVersion': testPackageVersion,
+        'packageInstalledAt': '2026-12-09T11:30:00.000Z',
         'running': {
           'version': 4,
           'from': 'atserver',
@@ -738,6 +744,8 @@ void main() {
         "Configuration: version 5, from the endpoint's atServer",
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',
+        'NoPorts: version $testPackageVersion, '
+            'installed 2026-12-09T11:30:00.000Z',
         'sshnpd           asked on   state running  restarts 0',
         'tunnel mqtt      asked on   state failing  restarts 3',
         'tunnel database  asked on   state running  restarts 0',

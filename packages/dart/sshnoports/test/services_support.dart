@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/install_note.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
@@ -22,6 +23,12 @@ const DaemonSettings endpoint1 = DaemonSettings(
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
 );
+
+/// The package version the fakes report, one no release has.
+const String testPackageVersion = '9.8.7-test.1+build.5';
+
+/// The install time the fakes report until a test changes it.
+final DateTime testInstalledAt = DateTime.utc(2026, 12, 9, 11, 30);
 
 /// One systemd unit as the fake holds it.
 class FakeUnit {
@@ -247,6 +254,9 @@ class Endpoint {
   final FakeClock clock = FakeClock();
   DaemonSettings Function() settings = () => endpoint1;
 
+  /// When the package was installed, as the next run finds it.
+  DateTime? installedAt = testInstalledAt;
+
   /// A reconciler over this endpoint's fakes.
   Reconciler reconciler() => Reconciler(
         services: services,
@@ -254,6 +264,8 @@ class Endpoint {
         state: state,
         clock: clock,
         settings: settings,
+        packageVersion: testPackageVersion,
+        installedAt: () => installedAt,
       );
 
   /// Runs `atsc services apply` once, with [file] as `--file` gives it, and
@@ -338,6 +350,9 @@ class DiskEndpoint {
 
   String get state => path.join(dir.path, 'state');
 
+  /// Where this endpoint's install note is, when the package wrote one.
+  String get installNote => path.join(dir.path, 'installed');
+
   /// Writes the settings file, with [passPhrase] when given.
   void writeSettings(String? passPhrase) =>
       File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
@@ -387,6 +402,7 @@ class DiskEndpoint {
         records: (_) => records,
         npt: (args) async => nptRuns.add(args),
         root: root,
+        installedAt: () => readInstallTime(installNote),
         out: out,
         err: err,
       );
