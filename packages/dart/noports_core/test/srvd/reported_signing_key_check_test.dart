@@ -1445,7 +1445,7 @@ void main() {
         localBindPort443: 443,
         signingKeyCheckSecs: 300,
         debug: false,
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       expect(params.reportedSigningKeyCheckSecs, 3);

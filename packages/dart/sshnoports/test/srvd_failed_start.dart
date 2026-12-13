@@ -19,7 +19,7 @@ Future<void> main(List<String> args) async {
   if (args.first == 'postquantum') {
     when(() => atClient.enrollmentId).thenReturn(null);
     when(() => atClient.getPreferences())
-        .thenReturn(PostQuantumOptions().preference());
+        .thenReturn(PostQuantumOptions(allowLegacyEncryption: false).preference());
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
     when(() => atClient.atKeysIo).thenReturn(null);
   }

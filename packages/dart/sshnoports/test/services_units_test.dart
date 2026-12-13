@@ -272,14 +272,31 @@ void main() {
       expect(s.postQuantum.allowLegacyEncryption, isTrue);
     });
 
-    test('defaults to the daemon\'s KEMs and no legacy encryption', () {
+    test('defaults to the daemon\'s KEMs and legacy encryption allowed', () {
       final DaemonSettings s = readDaemonSettings(write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         'device:\n  name: endpoint_1\n',
       ));
 
       expect(s.kems, ['ml-kem-1024', 'x-wing']);
+      expect(s.allowLegacyEncryption, isTrue);
+      expect(s.postQuantum.allowLegacyEncryption, isTrue);
+      expect(
+        nptArgs(_tunnel(), s).last,
+        '--allow-legacy-encryption',
+        reason: 'every tunnel of a file that says nothing allows legacy',
+      );
+    });
+
+    test('takes allow-legacy-encryption: false as strict', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n'
+        'runtime:\n  allow-legacy-encryption: false\n',
+      ));
+
       expect(s.allowLegacyEncryption, isFalse);
+      expect(nptArgs(_tunnel(), s).last, '--no-allow-legacy-encryption');
     });
 
     test('refuses KEMs the daemon would refuse', () {

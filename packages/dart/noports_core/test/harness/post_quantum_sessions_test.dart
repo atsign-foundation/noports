@@ -1452,7 +1452,7 @@ void main() {
           client,
           namespace: DefaultArgs.namespace,
           enrollment: enroll(harness, client, 'client', {'$pump.sshnp': 'rw'}),
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
         await completePostQuantumStartUp(
           alice,
@@ -2183,7 +2183,7 @@ void main() {
         client,
         namespace: DefaultArgs.namespace,
         enrollment: enroll(harness, client, 'client', {'relays.sshnp': 'rw'}),
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
       await completePostQuantumStartUp(
         alice,
@@ -2539,7 +2539,7 @@ void main() {
           events,
           namespace: DefaultArgs.namespace,
           enrollment: enroll(harness, events, 'npevents', {'sshnp': 'rw'}),
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
         await completePostQuantumStartUp(
           receiver,
@@ -2563,7 +2563,7 @@ void main() {
         await v6PolicyService(harness, policyClient, eventsAtSign: events);
         await harness.startRelay(
           enrollment: harness.server[relay].primaryEnrollment,
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
         final sshnpd = await v6Daemon(
           harness,

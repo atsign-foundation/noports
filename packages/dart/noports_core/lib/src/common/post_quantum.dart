@@ -19,6 +19,10 @@ class PostQuantumOptions {
   /// The option naming the KEMs a program mints and seals to.
   static const String kemsOption = 'kems';
 
+  /// Whether a program allows legacy encryption when neither
+  /// `--allow-legacy-encryption` nor `--no-allow-legacy-encryption` is given.
+  static const bool defaultAllowLegacyEncryption = true;
+
   /// The KEMs a program runs with when `--kems` is not given.
   static const List<String> defaultKems = [
     SecretSharingAlgos.mlKem1024,
@@ -64,8 +68,11 @@ class PostQuantumOptions {
   final List<String> kems;
 
   /// Takes [kems] as given: a list [parseKems] has read, or [defaultKems].
+  ///
+  /// A host that has no parser to take [allowLegacyEncryption] from says it;
+  /// a program's command line defaults it to [defaultAllowLegacyEncryption].
   PostQuantumOptions({
-    this.allowLegacyEncryption = false,
+    required this.allowLegacyEncryption,
     List<String> kems = defaultKems,
   }) : kems = List.unmodifiable(kems);
 
@@ -84,8 +91,7 @@ class PostQuantumOptions {
   static void addTo(ArgParser parser, {bool client = false}) {
     parser.addFlag(
       allowLegacyEncryptionOption,
-      defaultsTo: client,
-      negatable: client,
+      defaultsTo: defaultAllowLegacyEncryption,
       help: client
           ? clientAllowLegacyEncryptionHelp
           : allowLegacyEncryptionHelp,

@@ -51,7 +51,7 @@ void main() {
         final daemon = await harness.startDaemon(
           permitOpen: ['*:*'],
           device: 'policy',
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
 
         final warnings = deviceNameWarnings(records);
@@ -78,7 +78,7 @@ void main() {
       final records = logsFromStart();
       await harness.startDaemon(
         permitOpen: ['*:*'],
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       expect(saidPosture(records), isTrue, reason: 'its start was captured');

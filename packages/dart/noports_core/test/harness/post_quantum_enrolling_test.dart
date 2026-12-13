@@ -409,7 +409,7 @@ void main() {
       alice,
       namespace: 'sshnp',
       keys: keys,
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
     await completePostQuantumStartUp(
       client,
@@ -992,7 +992,7 @@ void main() {
         alice,
         namespace: 'sshnp',
         keys: FileAtKeysIo(filePath: (_) => keyfile),
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
       await completePostQuantumStartUp(
         program,
@@ -1010,7 +1010,7 @@ void main() {
       final peer = await harness.openClient(
         bob,
         namespace: 'sshnp',
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
       await (peer as AtClientImpl).pqBootstrap!.startupComplete;
       await peer.notificationService.notify(
@@ -1081,7 +1081,7 @@ void main() {
     final first = await harness.openClient(
       bob,
       namespace: 'sshnp',
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
     await completePostQuantumStartUp(
       first,
@@ -1100,7 +1100,7 @@ void main() {
         deviceName: NoPortsHarness.device,
         namespaces: const {'sshnp': 'rw', 'sshrvd': 'rw'},
       ),
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
 
     final warnings = records

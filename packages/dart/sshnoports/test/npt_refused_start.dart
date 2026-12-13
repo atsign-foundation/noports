@@ -13,7 +13,7 @@ Future<void> main(List<String> args) {
   when(() => atClient.enrollmentId).thenReturn(null);
   when(() => atClient.getLocalSecondary()).thenReturn(null);
   when(() => atClient.getPreferences())
-      .thenReturn(PostQuantumOptions().preference());
+      .thenReturn(PostQuantumOptions(allowLegacyEncryption: false).preference());
   when(() => atClient.getCurrentAtSign()).thenReturn('@client');
   when(() => atClient.atKeysIo).thenReturn(null);
   npt.openNptClient = (_) async => atClient;

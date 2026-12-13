@@ -120,7 +120,7 @@ void main() {
           final records = logsFromStart();
           final atClient = await policyClient(
             harness,
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           );
 
           final logged = await start(atClient);

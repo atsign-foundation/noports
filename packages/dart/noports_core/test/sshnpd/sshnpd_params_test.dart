@@ -174,11 +174,20 @@ void main() {
     // sshpublickey-permissions
   });
   group('Given the Dart daemon\'s post-quantum options', () {
-    test('when neither is given, then it refuses legacy encryption and runs'
+    test('2a. Every program allows legacy unless started strict: when neither'
+        ' option is given, then the daemon allows legacy encryption and runs'
         ' with ML-KEM-1024, then X-Wing', () async {
       final p = await SshnpdParams.fromArgs('-a @daemon -m @bob'.split(' '));
-      expect(p.postQuantum.allowLegacyEncryption, isFalse);
+      expect(p.postQuantum.allowLegacyEncryption, isTrue);
       expect(p.postQuantum.kems, ['ml-kem-1024', 'x-wing']);
+    });
+    test('2a. Every program allows legacy unless started strict: when'
+        ' --no-allow-legacy-encryption is given, then the daemon is strict',
+        () async {
+      final p = await SshnpdParams.fromArgs(
+        '-a @daemon -m @bob --no-allow-legacy-encryption'.split(' '),
+      );
+      expect(p.postQuantum.allowLegacyEncryption, isFalse);
     });
     test('when both are given on the command line, then it takes them',
         () async {
@@ -204,6 +213,33 @@ void main() {
       );
       expect(p.postQuantum.allowLegacyEncryption, isTrue);
       expect(p.postQuantum.kems, ['x-wing', 'ml-kem-1024']);
+    });
+    group('when the config file says allow-legacy-encryption', () {
+      Future<SshnpdParams> withFile(String value, List<String> args) async {
+        final Directory dir = Directory.systemTemp.createTempSync('sshnpd_cfg');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final File config = File('${dir.path}/sshnpd.yaml')
+          ..writeAsStringSync('runtime:\n  allow-legacy-encryption: $value\n');
+        return SshnpdParams.fromArgs(
+          ['-a', '@daemon', '-m', '@bob', '--config', config.path, ...args],
+        );
+      }
+
+      test('2a. Every program allows legacy unless started strict: false in'
+          ' its file makes the daemon strict', () async {
+        final p = await withFile('false', []);
+        expect(p.postQuantum.allowLegacyEncryption, isFalse);
+      });
+      test('an argument beats the file: --allow-legacy-encryption over false',
+          () async {
+        final p = await withFile('false', ['--allow-legacy-encryption']);
+        expect(p.postQuantum.allowLegacyEncryption, isTrue);
+      });
+      test('an argument beats the file: --no-allow-legacy-encryption over true',
+          () async {
+        final p = await withFile('true', ['--no-allow-legacy-encryption']);
+        expect(p.postQuantum.allowLegacyEncryption, isFalse);
+      });
     });
     test('when --kems names no ml-kem-1024, then it refuses to start',
         () async {

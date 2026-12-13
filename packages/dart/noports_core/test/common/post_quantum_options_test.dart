@@ -21,48 +21,38 @@ PostQuantumOptions parsed(List<String> args, {bool client = false}) {
 }
 
 void main() {
-  group('2a. sshnp and npt allow legacy unless started strict, and no other'
-      ' program does', () {
-    for (final (args, allowed) in [
-      (<String>[], true),
-      (['--no-allow-legacy-encryption'], false),
-      (['--allow-legacy-encryption'], true),
-    ]) {
-      final String options = args.isEmpty ? 'neither option' : args.single;
-      test('2a. sshnp and npt allow legacy unless started strict, and no other'
-          ' program does: a client, $options', () {
-        final options = parsed(args, client: true);
-        expect(options.allowLegacyEncryption, allowed);
-        expect(
-          CryptoRuntime.mayFallBackToLegacy(options.preference()),
-          allowed,
-        );
-        expect(
-          postQuantumStartLine(options.preference(), client: true),
-          'Post-quantum posture pqActive; legacy encryption'
-          ' ${allowed ? 'allowed' : 'not allowed'}'
-          ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
-          ' (--kems)',
-          reason: 'its start line says so',
-        );
-      });
+  group('2a. Every program allows legacy unless started strict', () {
+    for (final client in [true, false]) {
+      for (final (args, allowed) in [
+        (<String>[], true),
+        (['--no-allow-legacy-encryption'], false),
+        (['--allow-legacy-encryption'], true),
+      ]) {
+        final String options = args.isEmpty ? 'neither option' : args.single;
+        test('2a. Every program allows legacy unless started strict:'
+            ' ${client ? 'a client' : 'any other program'}, $options', () {
+          final parsedOptions = parsed(args, client: client);
+          expect(parsedOptions.allowLegacyEncryption, allowed);
+          expect(
+            CryptoRuntime.mayFallBackToLegacy(parsedOptions.preference()),
+            allowed,
+          );
+          expect(
+            postQuantumStartLine(parsedOptions.preference(), client: client),
+            'Post-quantum posture pqActive; legacy encryption'
+            ' ${allowed ? 'allowed' : 'not allowed'}'
+            ' (--${client ? '[no-]' : ''}allow-legacy-encryption);'
+            ' KEMs ml-kem-1024,x-wing (--kems)',
+            reason: 'its start line says so',
+          );
+        });
+      }
     }
 
-    test('2a. sshnp and npt allow legacy unless started strict, and no other'
-        ' program does: any other program, neither option', () {
-      final options = parsed([]);
-      expect(options.allowLegacyEncryption, isFalse);
-      expect(
-        postQuantumStartLine(options.preference()),
-        'Post-quantum posture pqActive; legacy encryption not allowed'
-        ' (--allow-legacy-encryption); KEMs ml-kem-1024,x-wing (--kems)',
-        reason: 'its start line says so',
-      );
-      expect(
-        () => parsed(['--no-allow-legacy-encryption']),
-        throwsA(isA<ArgParserException>()),
-        reason: 'only sshnp and npt take --no-allow-legacy-encryption',
-      );
+    test('the default every parser takes is the one constant', () {
+      expect(PostQuantumOptions.defaultAllowLegacyEncryption, isTrue);
+      expect(parsed([]).allowLegacyEncryption,
+          PostQuantumOptions.defaultAllowLegacyEncryption);
     });
   });
 
@@ -107,8 +97,10 @@ void main() {
         ' X-Wing', () {
       final options = parsed([]);
       expect(options.kems, ['ml-kem-1024', 'x-wing']);
-      expect(options.kems, PostQuantumOptions().kems);
-      expect(options.allowLegacyEncryption, isFalse);
+      expect(
+        options.kems,
+        PostQuantumOptions(allowLegacyEncryption: false).kems,
+      );
     });
 
     test('refuses a list without ml-kem-1024, saying a list must hold it', () {
@@ -159,18 +151,19 @@ void main() {
       );
     });
 
-    test('without the flag, the preference is plain pqActive with no legacy'
-        ' fallback', () {
-      final preference = parsed([]).preference();
+    test('with --no-allow-legacy-encryption, the preference is plain pqActive'
+        ' with no legacy fallback', () {
+      final preference =
+          parsed(['--no-allow-legacy-encryption']).preference();
       expect(preference.posture, same(PqPosture.pqActive));
       expect(preference.disallowLegacyEncryption, isTrue);
       expect(preference.allowLegacyCryptoFallback, isFalse);
       expect(CryptoRuntime.mayFallBackToLegacy(preference), isFalse);
     });
 
-    test('with the flag, the preference is pqActive allowing legacy, with the'
+    test('by default, the preference is pqActive allowing legacy, with the'
         ' legacy fallback on', () {
-      final preference = parsed(['--allow-legacy-encryption']).preference();
+      final preference = parsed([]).preference();
       expect(preference.posture.writesPqByDefault, isTrue);
       expect(preference.posture.configuresPqProviders, isTrue);
       expect(preference.authenticationKeyAlgorithm, SigningAlgoType.mldsa65);
@@ -203,7 +196,7 @@ void main() {
         'Post-quantum posture pqReady',
       );
       expect(
-        named(PostQuantumOptions().preference()),
+        named(PostQuantumOptions(allowLegacyEncryption: false).preference()),
         'Post-quantum posture pqActive',
       );
     });

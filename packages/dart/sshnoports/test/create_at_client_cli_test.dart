@@ -47,7 +47,7 @@ void main() {
           storagePath: path.join(scratch.path, 'storage'),
           namespace: 'sshnp',
           appName: 'atsc.test',
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           rootDomain: 'root.invalid',
         ),
         throwsA(anything),
@@ -68,7 +68,7 @@ void main() {
         namespace: 'sshnp',
         rootDomain: 'root.example:1234',
         appName: 'atsc.sshnp',
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       expect(preference.atClientParticulars.appName, 'atsc.sshnp');
@@ -86,7 +86,7 @@ void main() {
     test('runs at the posture and with the KEMs its post-quantum options'
         ' give', () {
       for (final options in [
-        PostQuantumOptions(),
+        PostQuantumOptions(allowLegacyEncryption: false),
         PostQuantumOptions(
           allowLegacyEncryption: true,
           kems: ['x-wing', 'ml-kem-1024'],
