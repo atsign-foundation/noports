@@ -136,6 +136,12 @@ atsc services status
 Run by a user other than sshnpd's, it shows the status alone, without what
 the configuration asks of each service.
 
+The status gives each service's state and how many times it restarted
+since the previous run. Why a service stopped is in its journal, which
+root or a member of the systemd-journal group can read:
+`sudo journalctl -u npt@<name>` for a tunnel, `sudo journalctl -u sshnpd`
+for the daemon.
+
 `sshnpd.service` stays enabled, so on a configuration with the daemon off,
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again.
@@ -169,9 +175,6 @@ journalctl -u atsc-apply
   unit that could not be stopped. The reason is in the local status, which
   `atsc services status` prints, and in the journal. A service asked off
   that could not be stopped is reported `failing`.
-- `last exit` is how a unit last stopped as a run saw it. systemd forgets
-  it once the unit is running again, so a run sees it only while the unit
-  waits to restart, and it is shown for one more run after that.
 - `atsc services apply` exits 0 whenever it ran, whatever state the
   services are in, a configuration on the atServer turned down included. It
   exits 1 only when it could not run, or when a configuration given with

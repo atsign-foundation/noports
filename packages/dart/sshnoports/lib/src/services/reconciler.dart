@@ -267,24 +267,16 @@ final class Reconciler {
       }
     }
 
-    final Map<String, _Seen> seen = await _readSeen();
+    final Map<String, int> seen = await _readSeen();
     final Map<String, Map<String, Object?>> nextSeen = {};
 
-    Future<(ServiceState, int, LastExit?)> report(String unit, bool on) async {
+    Future<(ServiceState, int)> report(String unit, bool on) async {
       final UnitState state = await _show(unit);
-      final int baseline = seen[unit]?.restarts ?? 0;
+      final int baseline = seen[unit] ?? 0;
       final int rise = state.restarts >= baseline
           ? state.restarts - baseline
           : state.restarts;
-      // NOTE systemd clears the last exit once a restarted process runs.
-      final LastExit? exit = state.lastExit;
-      final LastExit? lastExit = exit ?? seen[unit]?.lastExit;
-      nextSeen[unit] = {
-        'restarts': state.restarts,
-        'lastExit': exit == null
-            ? null
-            : {'how': exit.how.name, 'status': exit.status},
-      };
+      nextSeen[unit] = {'restarts': state.restarts};
       final _Action? action = actions[unit];
       final ServiceState reported;
       if (rise > 0 || action == _Action.failed) {
@@ -296,20 +288,19 @@ final class Reconciler {
       } else {
         reported = ServiceState.running;
       }
-      return (reported, rise, lastExit);
+      return (reported, rise);
     }
 
-    final (daemonState, daemonRestarts, daemonExit) =
+    final (daemonState, daemonRestarts) =
         await report(sshnpdUnit, config.sshnpd);
     final List<TunnelStatus> tunnels = [];
     for (final TunnelConfig tunnel in config.tunnels) {
-      final (state, restarts, lastExit) =
+      final (state, restarts) =
           await report(tunnelUnit(tunnel.name), tunnel.on);
       tunnels.add(TunnelStatus(
         name: tunnel.name,
         state: state,
         restarts: restarts,
-        lastExit: lastExit,
       ));
     }
     await _state.write(restartsFile, jsonEncode(nextSeen));
@@ -320,11 +311,7 @@ final class Reconciler {
       running: RunningConfig(
         version: config.version,
         from: inForce.from,
-        sshnpd: ServiceStatus(
-          state: daemonState,
-          restarts: daemonRestarts,
-          lastExit: daemonExit,
-        ),
+        sshnpd: ServiceStatus(state: daemonState, restarts: daemonRestarts),
         tunnels: tunnels,
       ),
       turnedDown: turnedDown,
@@ -355,16 +342,11 @@ final class Reconciler {
       return await _services.show(unit);
     } on UnitActionException catch (e) {
       _warn('$unit: $e');
-      return const UnitState(
-        activeState: 'unknown',
-        restarts: 0,
-        execMainCode: 0,
-        execMainStatus: 0,
-      );
+      return const UnitState(activeState: 'unknown', restarts: 0);
     }
   }
 
-  Future<Map<String, _Seen>> _readSeen() async {
+  Future<Map<String, int>> _readSeen() async {
     final String? text = await _state.read(restartsFile);
     if (text == null) return {};
     try {
@@ -373,7 +355,7 @@ final class Reconciler {
         return {
           for (final MapEntry(:key, :value) in tree.entries)
             if (value case {'restarts': final int restarts})
-              key: (restarts: restarts, lastExit: _lastExit(value['lastExit'])),
+              key: restarts,
         };
       }
     } on FormatException {
@@ -384,13 +366,3 @@ final class Reconciler {
 }
 
 final RegExp _startedName = RegExp(r'^npt@(.+)\.args$');
-
-/// A unit's restart count and last exit as the previous run saw them.
-typedef _Seen = ({int restarts, LastExit? lastExit});
-
-LastExit? _lastExit(Object? json) => switch (json) {
-      {'how': final String how, 'status': final int status}
-          when ExitHow.values.asNameMap().containsKey(how) =>
-        LastExit(how: ExitHow.values.byName(how), status: status),
-      _ => null,
-    };
