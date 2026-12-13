@@ -61,8 +61,10 @@ class NppRuleNotLoaded {
   /// or what it names that is not loaded.
   final String why;
 
-  /// The rule's id when it parsed, which a manager deletes it by; null for a
-  /// rule that did not parse.
+  /// The rule's id when it parsed; null for a rule that did not parse. A
+  /// manager deletes a [NppNotLoadedReason.namesMissing] rule by it. A
+  /// [NppNotLoadedReason.duplicate] is not in the cache, so a manager's delete
+  /// by id does not reach it; it is removed by its [storedName].
   final String? id;
 
   /// A rule at [storedName] that did not load, for [reason].
@@ -205,10 +207,12 @@ void _putRule(NppCache cache, PolicyEntry rule) {
 
 /// The parse and put steps of loading one fetched rule, shared by both
 /// loaders: puts the rule of [kind] in [text], stored as [storedName] under
-/// [name], into [cache], or adds it to [notLoaded].
+/// [name], into [cache] and notes its stored name in [storedNames], or adds
+/// it to [notLoaded].
 void _load(
   NppCache cache,
-  List<NppRuleNotLoaded> notLoaded, {
+  List<NppRuleNotLoaded> notLoaded,
+  Map<PolicyEntry, String> storedNames, {
   required String kind,
   required String name,
   required String storedName,
@@ -231,6 +235,7 @@ void _load(
   }
   try {
     _putRule(cache, rule);
+    storedNames[rule] = storedName;
   } catch (e) {
     final String why = _messageOf(e);
     _logger.warning('Not loading $storedName: $why');
@@ -258,26 +263,18 @@ void _throwIfUnread(List<({String storedName, Object? cause})> unread) {
   throw NppRulesUnreadableException(unread);
 }
 
-/// The kind each rule kind [NppCache.removeRulesNamingMissing] can remove is
-/// stored as, in its key or file name.
-const Map<String, String> _storedKinds = {
-  'ClientGroupMember': 'client_group_member',
-  'Service': 'service',
-  'ServiceACL': 'service_acl',
-};
-
 /// Removes from [nppCache] each rule naming a rule it doesn't hold, with a
-/// warning for each naming the [noun] (`key` or `file`) that [storedAs] gives
-/// for its stored kind and id: the one its pre-delete hook removes. Returns
-/// each rule removed.
+/// warning for each naming the [noun] (`key` or `file`) that [storedNames]
+/// gives for it: the one its pre-delete hook removes. Returns each rule
+/// removed.
 List<NppRuleNotLoaded> _removeRulesNamingMissing(
   NppCache nppCache,
   String noun,
-  String Function(String kind, String id) storedAs,
+  Map<PolicyEntry, String> storedNames,
 ) {
   final List<NppRuleNotLoaded> removed = [];
   for (final (kind, rule, missing) in nppCache.removeRulesNamingMissing()) {
-    final String place = storedAs(_storedKinds[kind]!, rule.id!);
+    final String place = storedNames[rule]!;
     _logger.warning(
       'Not loading $kind with id ${rule.id}: it names '
       '${missing.join(' and ')}, which is not loaded. It is still stored, as '
@@ -296,6 +293,24 @@ List<NppRuleNotLoaded> _removeRulesNamingMissing(
   return removed;
 }
 
+/// Whether the atServer holds no record under [atKey]. A read of a record that
+/// is held but cannot be opened also throws [AtKeyNotFoundException] when a
+/// key needed to open it is missing, so only the atServer's own miss on the
+/// metadata, which opens nothing, counts.
+Future<bool> _goneFromAtServer(AtClient atClient, AtKey atKey) async {
+  try {
+    await atClient.getMeta(
+      atKey,
+      getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
+    );
+    return false;
+  } on AtKeyNotFoundException {
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Generate policy cache by fetching AtKeys from the atServer.
 /// 1) *.client.policy_v2.sshnp --> a client (e.g. "@alice", "Alice")
 /// 2) *.client_group.policy_v2.sshnp --> a client group (e.g. client.id, "Atsign Engineers")
@@ -306,7 +321,9 @@ List<NppRuleNotLoaded> _removeRulesNamingMissing(
 ///
 /// Returns the cache with each stored rule it found but will never load.
 /// Throws [NppRulesUnreadableException], with no cache, when any stored rule
-/// could not be read; a rule deleted after the listing is not one.
+/// could not be read; a rule deleted after the listing is not one. Walks the
+/// listing sorted by stored name, so which of two rules that clash loads does
+/// not depend on the order the atServer lists them in.
 /// Logs [ownAtsignRecordsStartLine] at shout first, when there is one.
 Future<NppLoad> nppCacheFromAtServer({
   // assuming that this is an authenticated atClient which has AtKeys that we need to go out and fetch.
@@ -331,6 +348,7 @@ Future<NppLoad> nppCacheFromAtServer({
   final NppCache nppCache = NppCache();
   final List<NppRuleNotLoaded> notLoaded = [];
   final List<({String storedName, Object? cause})> unread = [];
+  final Map<PolicyEntry, String> storedNames = {};
   // Fetch all policy-related AtKeys in a single call
   final String allPolicyRegex =
       r'.*\.'
@@ -338,11 +356,13 @@ Future<NppLoad> nppCacheFromAtServer({
       r'\.'
       '$baseNamespace';
 
-  final List<AtKey> allPolicyAtKeys = await atClient.getAtKeys(
-    sharedBy: atClient.getCurrentAtSign(),
-    useRemoteAtServer: true,
-    regex: allPolicyRegex,
-  );
+  final List<AtKey> allPolicyAtKeys = [
+    ...await atClient.getAtKeys(
+      sharedBy: atClient.getCurrentAtSign(),
+      useRemoteAtServer: true,
+      regex: allPolicyRegex,
+    ),
+  ]..sort((a, b) => a.toString().compareTo(b.toString()));
 
   _logger.info('Found ${allPolicyAtKeys.length} policy AtKeys from atServer');
 
@@ -385,8 +405,12 @@ Future<NppLoad> nppCacheFromAtServer({
         atKey,
         getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
       );
-    } on AtKeyNotFoundException {
-      _logger.info('Not loading $storedName: it was deleted after listing');
+    } on AtKeyNotFoundException catch (e) {
+      if (await _goneFromAtServer(atClient, atKey)) {
+        _logger.info('Not loading $storedName: it was deleted after listing');
+      } else {
+        unread.add((storedName: storedName, cause: e));
+      }
       continue;
     } catch (e) {
       unread.add((storedName: storedName, cause: e));
@@ -402,6 +426,7 @@ Future<NppLoad> nppCacheFromAtServer({
     _load(
       nppCache,
       notLoaded,
+      storedNames,
       kind: entityType,
       name: keyParts.sublist(0, keyParts.length - 2).join('.'),
       storedName: storedName,
@@ -413,15 +438,7 @@ Future<NppLoad> nppCacheFromAtServer({
   _throwIfUnread(unread);
 
   notLoaded.addAll(
-    _removeRulesNamingMissing(
-      nppCache,
-      'key',
-      (kind, id) => (AtKey()
-            ..key = id
-            ..namespace = '$kind.$domainNamespace.$baseNamespace'
-            ..sharedBy = atClient.getCurrentAtSign())
-          .toString(),
-    ),
+    _removeRulesNamingMissing(nppCache, 'key', storedNames),
   );
   _logger.info('Loaded ${nppCache.clients.length} Clients into cache');
   _logger.info(
@@ -448,7 +465,9 @@ Future<NppLoad> nppCacheFromAtServer({
 ///
 /// Returns the cache with each rule file it found but will never load.
 /// Throws [NppRulesUnreadableException], with no cache, when any rule file
-/// could not be read; a file deleted after the listing is not one.
+/// could not be read; a file deleted after the listing is not one. Walks the
+/// listing sorted by path, so which of two rules that clash loads does not
+/// depend on the order the file system lists them in.
 Future<NppLoad> nppCacheFromFiles({
   required Directory
   policyDirectory, // directory path where JSON files are stored e.g. "~/.atsign/npp/@jeremy"
@@ -456,6 +475,7 @@ Future<NppLoad> nppCacheFromFiles({
   final NppCache nppCache = NppCache();
   final List<NppRuleNotLoaded> notLoaded = [];
   final List<({String storedName, Object? cause})> unread = [];
+  final Map<PolicyEntry, String> storedNames = {};
   if (!(await policyDirectory.exists())) {
     _logger.info(
       'Directory $policyDirectory does not exist. Returning an empty NppCache()',
@@ -463,7 +483,8 @@ Future<NppLoad> nppCacheFromFiles({
     return NppLoad(cache: nppCache, notLoaded: notLoaded);
   }
 
-  final List<FileSystemEntity> files = policyDirectory.listSync();
+  final List<FileSystemEntity> files = [...policyDirectory.listSync()]
+    ..sort((a, b) => a.path.compareTo(b.path));
   if (files.isEmpty) {
     _logger.info(
       'No files found in directory $policyDirectory. Starting with empty NppCache()',
@@ -523,6 +544,7 @@ Future<NppLoad> nppCacheFromFiles({
     _load(
       nppCache,
       notLoaded,
+      storedNames,
       kind: kind,
       name: fileName.substring(0, fileName.length - '_$kind.json'.length),
       storedName: file.path,
@@ -534,11 +556,7 @@ Future<NppLoad> nppCacheFromFiles({
   _throwIfUnread(unread);
 
   notLoaded.addAll(
-    _removeRulesNamingMissing(
-      nppCache,
-      'file',
-      (kind, id) => '${policyDirectory.path}/${id}_$kind.json',
-    ),
+    _removeRulesNamingMissing(nppCache, 'file', storedNames),
   );
   _logger.info(
     'Finished populating NppCache from files in ${policyDirectory.path}',
