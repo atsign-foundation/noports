@@ -281,7 +281,7 @@ void main() {
       opened.lastWhere((c) => c.getPreferences()!.posture.configuresPqProviders)
           as AtClientImpl;
 
-  /// A v6 client of [alice] from [keys], started with the flag when [flag],
+  /// A v6 client of [alice] from [keys], started allowing legacy encryption when [flag],
   /// its start-up complete.
   Future<AtClient> v6Client(
     WrittenAtKeysIo keys, {
@@ -415,7 +415,7 @@ void main() {
       alice,
       namespace: 'sshnp',
       keys: firstKeys,
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
     await (again as AtClientImpl).pqBootstrap!.startupComplete;
     final startedUp = DateTime.now();
@@ -527,7 +527,7 @@ void main() {
         },
       ),
       managerAtsigns: [alice],
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       addSshPublicKeys: true,
     );
 
@@ -608,7 +608,7 @@ void main() {
     final peer = await harness.openClient(
       bob,
       namespace: 'sshrvd',
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
     await (peer as AtClientImpl).pqBootstrap!.startupComplete;
     await peer.notificationService.notify(

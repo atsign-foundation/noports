@@ -56,14 +56,6 @@ getApkamWhich() {
   fi
 }
 
-# --allow-legacy-encryption for a program of version $1 that runs NoPorts v6,
-# so it reaches peers with no post-quantum key; nothing for a release
-getLegacyEncryptionFlag() {
-  if runsNoPortsV6 "$1"; then
-    echo "--allow-legacy-encryption"
-  fi
-}
-
 getBaseSshnpCommand() {
   if (($# != 1)); then
     logErrorAndExit "getBaseSshnpCommand requires 1 argument (clientBinaryPath)"
@@ -75,7 +67,7 @@ getBaseSshnpCommand() {
   else
     l2=" -t $daemonAtSign -r $srvAtSign -u $remoteUsername"
   fi
-  l3=" --root-domain $atDirectoryHost $(getLegacyEncryptionFlag "$clientVersion")"
+  l3=" --root-domain $atDirectoryHost"
   echo "$l1" "$l2" "$l3"
 }
 
@@ -86,7 +78,7 @@ getBaseNptCommand() {
   clientBinaryPath="$1"
   l1="$clientBinaryPath/npt -f $clientAtSign -d $deviceName"
   l2=" -t $daemonAtSign -r $srvAtSign"
-  l3=" --root-domain $atDirectoryHost $(getLegacyEncryptionFlag "$clientVersion")"
+  l3=" --root-domain $atDirectoryHost"
   if [ -z "$2" ]; then
     echo "$l1" "$l2" "$l3"
   else

@@ -728,7 +728,6 @@ class _NarrowRig {
         '-A',
         context.nppAtsign,
         '-v',
-        ...legacyEncryptionArgs(version ?? _current),
       ],
       additionalDockerArgs: hostGatewayAddHostArgs(),
       volumeMappings: [

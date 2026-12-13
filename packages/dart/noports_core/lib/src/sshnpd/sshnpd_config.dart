@@ -363,7 +363,7 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       argName: PostQuantumOptions.allowLegacyEncryptionOption,
       configKey: '/runtime/allow-legacy-encryption',
       helpText: PostQuantumOptions.allowLegacyEncryptionHelp,
-      defaultsTo: false,
+      defaultsTo: PostQuantumOptions.defaultAllowLegacyEncryption,
       group: runtimeGroup,
     ),
   ),

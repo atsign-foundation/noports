@@ -128,6 +128,7 @@ Future<void> main(List<String> args) async {
 
   stderr.writeln('Will bind to port $bindPort on $bindIp');
 
+  shoutOwnAtsignRecordsStartLine(AtSignLogger('np_admin'), cli.atClient);
   final api = PolicyService.withAtClient(atClient: cli.atClient);
   await api.init();
 

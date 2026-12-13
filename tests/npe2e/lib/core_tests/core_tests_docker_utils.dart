@@ -95,10 +95,6 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
     final String daemonAtsignContainerKeyFilePath =
         '/atsign/.atsign/keys/'
         '${path.basename(keysFile.path)}';
-    final String legacyEncryption = legacyEncryptionArgs(
-      daemonVersion,
-    ).map((a) => ' $a').join();
-
     // 1. start up first docker instance (without -s -u flag)
     final DockerInstance dockerInstance1 = await runDockerInstance(
       dockerImage: dockerImage,
@@ -114,7 +110,7 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
             '-k ${daemonAtsignContainerKeyFilePath} '
             '--root-domain ${rootDomain} '
             '-d ${getDeviceNameNoFlags(testRunId: testRunId, noPortsVersion: daemonVersion)} '
-            '-v$legacyEncryption',
+            '-v',
       ],
       quiet: false,
       removeWhenStopped: true,
@@ -144,7 +140,7 @@ Future<List<(String, DockerInstance)>> startDockerDaemonsParallel({
             '-k ${daemonAtsignContainerKeyFilePath} '
             '--root-domain ${rootDomain} '
             '-d ${deviceNameWithFlags} '
-            '-v -s -u$legacyEncryption',
+            '-v -s -u',
       ],
       quiet: false,
       removeWhenStopped: true,

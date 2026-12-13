@@ -21,6 +21,12 @@
 * feat: `srvd --half-close-timeout-secs` sets that wait at the relay, 0 to
   120 seconds, 120 by default; 0 closes a connection as soon as either end
   finishes
+* feat: every v6 program works with programs that have not been upgraded
+  unless started with `--no-allow-legacy-encryption`; daemons, relays, the
+  policy service and events receivers no longer need
+  `--allow-legacy-encryption` for that
+* feat: `allow-legacy-encryption: false` in `sshnpd.yaml` makes the daemon,
+  and the tunnels `atsc services apply` starts, strict
 
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left

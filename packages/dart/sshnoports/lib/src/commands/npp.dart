@@ -164,6 +164,8 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
+  shoutOwnAtsignRecordsStartLine(logger, atClient);
+
   // 5. Set up NppService
   // 5a. Set up NppCache and NppOperationHooks
   final NppCache nppCache;

@@ -38,16 +38,16 @@ void main() {
 
     for (final (title, options, line) in [
       (
-        '2a. sshnp and npt allow legacy unless started strict, and no other'
-            ' program does: npt, neither option',
+        '2a. Every program allows legacy unless started strict'
+            ' (npt, neither option)',
         <String>[],
         'Post-quantum posture pqActive; legacy encryption allowed'
             ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
             ' (--kems)',
       ),
       (
-        '2a. sshnp and npt allow legacy unless started strict, and no other'
-            ' program does: npt, "--no-allow-legacy-encryption"',
+        '2a. Every program allows legacy unless started strict'
+            ' (npt, "--no-allow-legacy-encryption")',
         ['--no-allow-legacy-encryption'],
         'Post-quantum posture pqActive; legacy encryption not allowed'
             ' (--[no-]allow-legacy-encryption); KEMs ml-kem-1024,x-wing'
@@ -86,17 +86,15 @@ void main() {
   });
 
   group(
-      '2a. sshnp and npt allow legacy unless started strict, and no other'
-      ' program does', () {
+      '2a. Every program allows legacy unless started strict', () {
     for (final (options, allowed) in [
       (<String>[], true),
       (['--no-allow-legacy-encryption'], false),
       (['--allow-legacy-encryption'], true),
     ]) {
       test(
-          '2a. sshnp and npt allow legacy unless started strict, and no other'
-          ' program does: sshnp,'
-          ' ${options.isEmpty ? 'neither option' : '"${options.single}"'}', () {
+          '2a. Every program allows legacy unless started strict (sshnp,'
+          ' ${options.isEmpty ? 'neither option' : '"${options.single}"'})', () {
         const core = ['-f', '@client', '-t', '@daemon', '-d', 'pump'];
         final results = ExtendedArgParser().parse([...core, ...options]);
         expect(

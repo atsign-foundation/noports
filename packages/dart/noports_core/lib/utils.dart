@@ -9,7 +9,8 @@ export 'src/common/post_quantum.dart'
         PostQuantumOptions,
         clientPostQuantumNamespaces,
         completePostQuantumStartUp,
-        policyServicePostQuantumNamespaces;
+        policyServicePostQuantumNamespaces,
+        shoutOwnAtsignRecordsStartLine;
 
 export 'src/common/types.dart';
 export 'src/common/unix_socket.dart';

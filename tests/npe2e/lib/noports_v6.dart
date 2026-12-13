@@ -3,20 +3,15 @@ import 'dart:io';
 import 'package:npe2e/language.dart';
 import 'package:npe2e/noports_version.dart';
 
-/// The option that lets a NoPorts v6 program send with the encryption earlier
-/// releases use, to a peer that has no post-quantum key.
-const String allowLegacyEncryptionOption = '--allow-legacy-encryption';
+/// The option that makes a NoPorts v6 program refuse to send with the
+/// encryption earlier releases use, which it otherwise does to a peer that has
+/// no post-quantum key.
+const String noAllowLegacyEncryptionOption = '--no-allow-legacy-encryption';
 
 /// Whether a program of [version] is this checkout's Dart build, the only
 /// NoPorts v6 program the harness runs.
 bool runsNoPortsV6(NoPortsVersion version) =>
     version.language == Language.dart && version.version == 'current';
-
-/// The options that let a program of [version] reach peers with no
-/// post-quantum key: [allowLegacyEncryptionOption] for a v6 build, and
-/// nothing for a release or a C daemon, which would refuse it.
-List<String> legacyEncryptionArgs(NoPortsVersion version) =>
-    runsNoPortsV6(version) ? const [allowLegacyEncryptionOption] : const [];
 
 /// Whether a client of [client] can open a session to a daemon of [daemon]
 /// run without `--require-enrollment-signature`. A v6 client signs its

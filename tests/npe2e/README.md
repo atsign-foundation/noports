@@ -162,9 +162,10 @@ Each run also needs its own `--test-run-id` and Atsigns.
 The packs run this checkout's Dart build, which is NoPorts v6, beside released
 programs and the C daemon:
 
-- Every program of the Dart build gets `--allow-legacy-encryption`, so it
-  reaches peers with no post-quantum key; sshnp and npt do so without it.
-  Releases are never given it.
+- Every program of the Dart build allows legacy encryption by default, so it
+  reaches peers with no post-quantum key, and is given no option for it; a
+  test that needs a strict program gives it `--no-allow-legacy-encryption`.
+  Releases are never given either option.
 - A v6 program rewrites the keyfile it reads, so no keyfile is read by both a
   v6 program and a release. Each Atsign that both run as gets a second
   enrollment, `<which>_legacy`, made at the legacy posture, for releases and

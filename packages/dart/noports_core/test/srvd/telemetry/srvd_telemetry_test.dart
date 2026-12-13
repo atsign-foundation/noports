@@ -432,11 +432,14 @@ void main() {
   }
 
   refusedTelemetryTest(
-    'A relay that cannot seal telemetry to its collector says why, once',
+    'A relay started with "--no-allow-legacy-encryption" that cannot seal'
+    ' telemetry to its collector says why, once',
     () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry'),
     'The telemetry collector @telemetry has no post-quantum key, so nothing'
-    ' was sent to it; --allow-legacy-encryption sends it with the encryption'
-    ' earlier releases use. This relay\'s telemetry batches, sealed to'
+    ' was sent to it; this program does not allow legacy encryption'
+    ' (--no-allow-legacy-encryption), so it does not send'
+    ' with the encryption earlier releases use.'
+    ' This relay\'s telemetry batches, sealed to'
     ' "at_telemetry", are not sent and, past the backlog limit, the oldest'
     ' are dropped',
   );

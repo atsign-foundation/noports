@@ -106,3 +106,8 @@ keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
 folder does not use: it takes them from its `override.conf`. Each endpoint
 must have an Atsign of its own: devices that share an Atsign could write one
 another's configuration.
+
+Its tunnels allow legacy encryption unless that file says
+`allow-legacy-encryption: false` under `runtime`: `atsc services` reads
+nothing else, so a daemon made strict with `--no-allow-legacy-encryption` on
+its command line alone leaves its tunnels allowing legacy.

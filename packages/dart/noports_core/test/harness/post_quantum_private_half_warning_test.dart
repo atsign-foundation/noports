@@ -47,7 +47,7 @@ void main() {
     final first = await harness.openClient(
       atSign,
       namespace: namespace,
-      postQuantum: PostQuantumOptions(),
+      postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
     );
     await completePostQuantumStartUp(
       first,
@@ -71,7 +71,7 @@ void main() {
       deviceName: 'second',
       namespaces: grants,
     ),
-    postQuantum: PostQuantumOptions(),
+    postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
   );
 
   /// The warnings in [records] that a keyfile does not hold a private half.
@@ -114,7 +114,7 @@ void main() {
           deviceName: 'second',
           namespaces: const {Srvd.namespace: 'rw', Srvd.sshnpNamespace: 'rw'},
         ),
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       warnedAtShout(records, warning(relay, Srvd.namespace, 'relay'));

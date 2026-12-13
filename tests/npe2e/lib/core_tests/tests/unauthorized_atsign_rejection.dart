@@ -6,7 +6,6 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
-import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -122,7 +121,6 @@ Future<CoreTestResult> _runUnauthorizedAtsignRejectionTest({
     '-x',
     '-k',
     context.unauthorizedKeysFile.path,
-    ...legacyEncryptionArgs(clientVersion),
   ];
 
   logFragment.start();

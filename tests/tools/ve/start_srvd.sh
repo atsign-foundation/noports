@@ -44,7 +44,7 @@ LOG="$SRVD_DIR/srvd.log"
 
 echo "Starting srvd for $RELAY_ATSIGN..."
 "$SRVD_DIR/srvd" -a "$RELAY_ATSIGN" -k "$KEYS" --root-domain "$ROOT_DOMAIN" --ip "$RELAY_IP" \
-  --allow-legacy-encryption -v >> "$LOG" 2>&1 &
+  -v >> "$LOG" 2>&1 &
 SRVD_PID=$!
 echo "$SRVD_PID" > "$SRVD_DIR/srvd.pid"
 

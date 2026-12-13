@@ -51,17 +51,17 @@ void main() {
         final daemon = await harness.startDaemon(
           permitOpen: ['*:*'],
           device: 'policy',
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
 
         final warnings = deviceNameWarnings(records);
         expect(warnings.map((r) => r.message), [
           'This daemon\'s device name "policy" cannot name a post-quantum key'
               ' (a device name may not be "policy", a label NoPorts keys use),'
-              ' so v6 clients reach it only while this daemon runs with'
-              ' --allow-legacy-encryption and they are not started with'
-              ' --no-allow-legacy-encryption; re-enrol it under another device'
-              ' name; see the v6 upgrade guide',
+              ' so v6 clients reach it only while this daemon and they allow'
+              ' legacy encryption (--no-allow-legacy-encryption turns that'
+              ' off); re-enrol it under another device name; see the v6 upgrade'
+              ' guide',
         ]);
         expect(
           warnings.single.level,
@@ -78,7 +78,7 @@ void main() {
       final records = logsFromStart();
       await harness.startDaemon(
         permitOpen: ['*:*'],
-        postQuantum: PostQuantumOptions(),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       expect(saidPosture(records), isTrue, reason: 'its start was captured');

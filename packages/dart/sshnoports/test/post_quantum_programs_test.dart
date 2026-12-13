@@ -76,26 +76,21 @@ void main() {
   });
 
   test(
-      '2a. sshnp and npt allow legacy unless started strict, and no other'
-      ' program does: only sshnp and npt take --no-allow-legacy-encryption,'
-      ' on by default', () async {
+      '2a. Every program allows legacy unless started strict: every program'
+      ' takes --no-allow-legacy-encryption, on by default', () async {
     for (final String program in [...programs.keys, 'npp_client']) {
       final result = await run(program, ['--help']);
       final String usage = '${result.stdout}${result.stderr}';
       final bool client = program == 'sshnp' || program == 'npt';
-      if (client) {
-        expect(usage, contains('--[no-]allow-legacy-encryption'),
-            reason: program);
-      } else if (program != 'sshnpd') {
-        expect(usage, isNot(contains('[no-]allow-legacy-encryption')),
-            reason: program);
-      }
+      expect(usage, contains('--[no-]allow-legacy-encryption'),
+          reason: program);
+      expect(usage, contains('On by default; --no-allow-legacy-encryption'),
+          reason: program);
+      expect(usage, isNot(contains('Off by default')), reason: program);
       expect(
         usage,
-        client
-            ? contains('On by default; --no-allow-legacy-encryption refuses')
-            : allOf(contains('always written that way'),
-                contains('Off by default')),
+        client ? isNot(contains('always written that way')) : contains(
+            'always written that way'),
         reason: program,
       );
     }

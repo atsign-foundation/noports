@@ -8,7 +8,6 @@ import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/docker_utils.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/language.dart';
-import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_tests_context.dart';
 import 'package:npe2e/policy_tests/policy_tests_logging.dart';
@@ -799,8 +798,7 @@ Future<DockerInstance> startPolicyFlowDaemon({
       '--root-domain ${context.rootDomain} '
       '-d $deviceName '
       '--permit-open "$policySshPermitOpen" '
-      '-v -s -u'
-      '${legacyEncryptionArgs(daemonVersion).map((a) => ' $a').join()}';
+      '-v -s -u';
 
   transcript.info('starting daemon from image ${dockerImage.fullImageName}');
   transcript.command('sshnpd', [sshnpdCommand]);
@@ -1129,7 +1127,6 @@ List<String> _buildNptArgs({
     args.add('-k');
     args.add(context.keysFor(context.clientAtsign, clientVersion).path);
   }
-  args.addAll(legacyEncryptionArgs(clientVersion));
   return args;
 }
 

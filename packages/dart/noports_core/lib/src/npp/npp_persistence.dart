@@ -5,7 +5,7 @@ import 'package:at_client/at_client.dart';
 import 'package:meta/meta.dart';
 
 import 'package:noports_core/src/common/post_quantum.dart'
-    show ownAtsignRecordsStartLine, unaskedSendProvider;
+    show unaskedSendProvider;
 import 'package:noports_core/src/common/validation_utils.dart';
 
 import './models.dart';
@@ -324,7 +324,6 @@ Future<bool> _goneFromAtServer(AtClient atClient, AtKey atKey) async {
 /// could not be read; a rule deleted after the listing is not one. Walks the
 /// listing sorted by stored name, so which of two rules that clash loads does
 /// not depend on the order the atServer lists them in.
-/// Logs [ownAtsignRecordsStartLine] at shout first, when there is one.
 Future<NppLoad> nppCacheFromAtServer({
   // assuming that this is an authenticated atClient which has AtKeys that we need to go out and fetch.
   required final AtClient atClient,
@@ -338,12 +337,6 @@ Future<NppLoad> nppCacheFromAtServer({
       'function.',
     );
   }
-
-  final String? startLine = ownAtsignRecordsStartLine(
-    atClient,
-    rulesOnAtServer: true,
-  );
-  if (startLine != null) _logger.shout(startLine);
 
   final NppCache nppCache = NppCache();
   final List<NppRuleNotLoaded> notLoaded = [];

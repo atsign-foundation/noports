@@ -25,20 +25,6 @@ void main() {
     version: 'current',
   );
 
-  test('only the branch Dart build is given --allow-legacy-encryption', () {
-    expect(legacyEncryptionArgs(branch), ['--allow-legacy-encryption']);
-    expect(
-      legacyEncryptionArgs(release),
-      isEmpty,
-      reason: 'a release refuses an option it does not know',
-    );
-    expect(
-      legacyEncryptionArgs(branchC),
-      isEmpty,
-      reason: 'the C daemon is not a NoPorts v6 program',
-    );
-  });
-
   test(
     'a release and a C daemon read the legacy keyfile, a v6 build its own',
     () {

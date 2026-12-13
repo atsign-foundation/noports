@@ -194,8 +194,8 @@ void main() {
       '1. A program that does not allow legacy sends only post-quantum',
       () async {
         final harness = newHarness();
-        final sender = await started(harness, client, PostQuantumOptions());
-        await started(harness, bothPeer, PostQuantumOptions());
+        final sender = await started(harness, client, PostQuantumOptions(allowLegacyEncryption: false));
+        await started(harness, bothPeer, PostQuantumOptions(allowLegacyEncryption: false));
 
         final refused = await send(sender, legacyPeer);
         expect(
@@ -248,7 +248,7 @@ void main() {
       final sender = await started(
         harness,
         client,
-        PostQuantumOptions(),
+        PostQuantumOptions(allowLegacyEncryption: false),
         publishes: ['sshnp'],
       );
 
@@ -266,7 +266,7 @@ void main() {
         }, reason: 'its namespace key at $namespace holds both');
       }
 
-      await started(harness, bothPeer, PostQuantumOptions());
+      await started(harness, bothPeer, PostQuantumOptions(allowLegacyEncryption: false));
       await xWingOnly(harness);
       expect((await send(sender, bothPeer)).thrown, isNull);
       expect(
@@ -284,7 +284,7 @@ void main() {
 
     for (final flag in [false, true]) {
       test('4. A program started with "--kems ml-kem-1024" mints and seals to'
-          ' ML-KEM-1024 only, ${flag ? 'with' : 'without'} the flag', () async {
+          ' ML-KEM-1024 only, ${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = newHarness();
         final sender = await started(
           harness,
@@ -326,7 +326,7 @@ void main() {
 
     for (final flag in [false, true]) {
       test('6. A program says at start what it will send, '
-          '${flag ? 'with' : 'without'} the flag', () async {
+          '${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = newHarness();
         final records = logsFromStart();
         await harness.startDaemon(
@@ -341,7 +341,7 @@ void main() {
         expect(lines, [
           'Post-quantum posture pqActive;'
               ' legacy encryption ${flag ? 'allowed' : 'not allowed'}'
-              ' (--allow-legacy-encryption);'
+              ' (--[no-]allow-legacy-encryption);'
               ' KEMs ml-kem-1024,x-wing (--kems)',
         ]);
       }, timeout: long);
@@ -364,7 +364,7 @@ void main() {
         final sshnpd = await harness.startDaemon(
           permitOpen: ['*:*'],
           keys: keys,
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
 
         final successor = harness.server[daemon].enrollments.values.singleWhere(
@@ -403,7 +403,7 @@ void main() {
         final first = await harness.startDaemon(
           permitOpen: ['*:*'],
           keys: keys,
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
         final String id = first.atClient.enrollmentId!;
         expect(
@@ -425,7 +425,7 @@ void main() {
         final second = await harness.startDaemon(
           permitOpen: ['*:*'],
           keys: keys,
-          postQuantum: PostQuantumOptions(),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
         expect(second.atClient.enrollmentId, id);
         expect(harness.server.connections.length, greaterThan(before));
@@ -447,7 +447,7 @@ void main() {
           await harness.startDaemon(
             permitOpen: ['*:*'],
             enrollment: enrollment(harness, daemon, narrow),
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           );
           expect(publishedAt(harness, daemon, '$device.sshnp'), isNotNull);
           expect(
@@ -463,7 +463,7 @@ void main() {
           final sshnpd = await harness.startDaemon(
             permitOpen: ['*:*'],
             enrollment: enrollment(harness, daemon, wide),
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           );
           expect(sshnpd.postQuantumNamespaces, [
             '$device.sshnp',
@@ -481,7 +481,7 @@ void main() {
             final sshnpd = await harness.startDaemon(
               permitOpen: ['*:*'],
               enrollment: harness.server[daemon].primaryEnrollment,
-              postQuantum: PostQuantumOptions(),
+              postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
             );
             expect(sshnpd.postQuantumNamespaces, [
               '$device.sshnp',
@@ -504,7 +504,7 @@ void main() {
                 Srvd.namespace: 'rw',
                 Srvd.sshnpNamespace: 'rw',
               }),
-              postQuantum: PostQuantumOptions(),
+              postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
             );
             expect(
               records.where((r) => r.message.startsWith('Post-quantum')),
@@ -523,7 +523,7 @@ void main() {
           await started(
             harness,
             client,
-            PostQuantumOptions(),
+            PostQuantumOptions(allowLegacyEncryption: false),
             held: harness.server[client].primaryEnrollment,
             publishes: clientPostQuantumNamespaces,
           );
@@ -537,7 +537,7 @@ void main() {
           await started(
             harness,
             policy,
-            PostQuantumOptions(),
+            PostQuantumOptions(allowLegacyEncryption: false),
             held: harness.server[policy].primaryEnrollment,
             publishes: policyServicePostQuantumNamespaces,
           );
@@ -595,7 +595,7 @@ void main() {
           () => harness.startDaemon(
             permitOpen: ['*:*'],
             enrollment: enrollment(harness, daemon, narrow),
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           ),
           equals(
             'This daemon did not start: its post-quantum start-up did'
@@ -623,7 +623,7 @@ void main() {
           () => harness.startDaemon(
             permitOpen: ['*:*'],
             keys: FileAtKeysIo(filePath: (_) => path),
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           ),
           startsWith(
             'This daemon did not start: it could not write its'
@@ -650,7 +650,7 @@ void main() {
               '$device.devices.policy.sshnp': 'rw',
               '$device.sessions.relays.sshnp': 'rw',
             }),
-            postQuantum: PostQuantumOptions(),
+            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
           ),
           startsWith(
             'This daemon did not start: it could not publish its'
@@ -702,7 +702,7 @@ void main() {
         final first = started(
           harness,
           client,
-          PostQuantumOptions(),
+          PostQuantumOptions(allowLegacyEncryption: false),
           held: enrollment(harness, client, clientGrants),
           publishes: const ['sshnp'],
         );
@@ -710,7 +710,7 @@ void main() {
         final second = started(
           harness,
           client,
-          PostQuantumOptions(),
+          PostQuantumOptions(allowLegacyEncryption: false),
           held: enrollment(harness, client, clientGrants),
           publishes: const ['sshnp'],
         );
@@ -735,7 +735,7 @@ void main() {
           started(
             harness,
             client,
-            PostQuantumOptions(),
+            PostQuantumOptions(allowLegacyEncryption: false),
             held: enrollment(harness, client, const {'sshrvd': 'rw'}),
             publishes: const ['sshnp'],
           ),
@@ -769,7 +769,7 @@ void main() {
           started(
             harness,
             client,
-            PostQuantumOptions(),
+            PostQuantumOptions(allowLegacyEncryption: false),
             held: enrollment(harness, client, clientGrants),
             publishes: const ['sshnp'],
           ).then((_) {}, onError: (_) {}),
@@ -783,7 +783,7 @@ void main() {
           await started(
             harness,
             client,
-            PostQuantumOptions(),
+            PostQuantumOptions(allowLegacyEncryption: false),
             held: enrollment(harness, client, clientGrants),
             publishes: const ['sshnp'],
           );

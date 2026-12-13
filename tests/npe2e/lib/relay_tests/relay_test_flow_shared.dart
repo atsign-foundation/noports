@@ -1055,8 +1055,7 @@ Future<DockerInstance> _startDaemon({
         '-k $containerKeyFilePath '
         '--root-domain ${context.rootDomain} '
         '-d $deviceName '
-        '-v -s -u'
-        '${legacyEncryptionArgs(daemonVersion).map((a) => ' $a').join()}',
+        '-v -s -u',
   ];
   _admitContainer(context, uniqueIdentifier, command);
   return runDockerInstance(
@@ -1105,7 +1104,6 @@ Future<DockerInstance> _startSelfRelay({
     relayAlias,
     '-v',
     if (relayOnly443) ...['--443'],
-    if (!production) ...legacyEncryptionArgs(relayVersion),
   ];
   final String uniqueIdentifier =
       '_relay_${relayVersion.language.name}_${relayVersion.version}_$metadata';
@@ -1272,7 +1270,6 @@ Future<DockerInstance> _runSshnpPrimeCommand({
     '-s',
     '-k',
     containerKeyFilePath,
-    ...legacyEncryptionArgs(clientVersion),
     ..._sshnpNonInteractiveArgs(
       clientVersion: clientVersion,
       daemonVersion: daemonVersion,
@@ -1347,7 +1344,6 @@ String _clientScript({
       '-k',
       clientKeyPath,
       ...relayAuthArgs,
-      ...legacyEncryptionArgs(clientVersion),
     ];
     return '''
 set -e
@@ -1379,7 +1375,6 @@ eval "\$CMD -o StrictHostKeyChecking=accept-new echo TEST PASSED"
     '-k',
     clientKeyPath,
     ...relayAuthArgs,
-    ...legacyEncryptionArgs(clientVersion),
   ];
   final String nptCommand = nptArgs.map(_shellQuote).join(' ');
   if (!relayCase.expectSuccess) {

@@ -62,7 +62,7 @@ And, between NoPorts v6 and the release named by `--released-version`, before
 any enrollment is revoked:
 
 - **11.** A v6 npt started with `--no-allow-legacy-encryption` opens a
-  session to a v6 daemon started without `--allow-legacy-encryption`.
+  session to a v6 daemon started with `--no-allow-legacy-encryption`.
 - **33.** A v6 npt started by default opens a session to a released daemon
   started with `--require-enrollment-signature`, and says the daemon
   `has not been upgraded to NoPorts v6`.
@@ -70,14 +70,14 @@ any enrollment is revoked:
   legacy posture, which that first run replaces, then again on the replaced
   keyfile, to a released daemon started with `--require-enrollment-signature`,
   saying the daemon `has not been upgraded to NoPorts v6`.
-- **34.** A released npt opens a session to a v6 daemon with the flag.
+- **34.** A released npt opens a session to a v6 daemon started by default.
 - **35.** A v6 npt started with `--no-allow-legacy-encryption` stops within
   15 seconds on a released daemon, and says that the device
   `has no post-quantum key` and that
   `leaving out --no-allow-legacy-encryption allows the session`.
 
-Every v6 program gets `--allow-legacy-encryption` except where a test says
-otherwise; sshnp and npt allow legacy encryption without it. Releases and the
+Every v6 program allows legacy encryption by default; a test that needs one
+strict gives it `--no-allow-legacy-encryption`. Releases and the
 C daemon read enrollments made at the legacy posture, and v6 programs their
 own. Before it enrols anything, the pack runs `at_activate conveyor` on a
 copy of the client Atsign's keyfile until the run ends, so the Atsign's
