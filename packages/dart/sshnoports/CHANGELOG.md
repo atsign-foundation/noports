@@ -30,14 +30,14 @@
 * docs: a v6 client works with a C daemon newer than c1.2.1 and a
   PlatformIO (Arduino) daemon newer than a1.2.3; a C daemon at c1.2.1 or
   older, or a PlatformIO daemon at a1.2.3 or older, needs a v5 client
-* fix: npt exits 0 on SIGTERM and 130 on Ctrl-C, where it exited 1, so systemd
-  records a stopped npt unit as stopped and not failed
 
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left
   the notification alone
 * fix: on Linux and macOS, sshnpd and npt collect each srv they started once
   it ends
+* fix: npt exits 0 on SIGTERM and 130 on Ctrl-C, where it exited 1, so systemd
+  records a stopped npt unit as stopped and not failed
 * fix: the warning for a keyfile without a post-quantum private key says to
   start a program that shares the key, such as `at_activate conveyor`, then
   restart
