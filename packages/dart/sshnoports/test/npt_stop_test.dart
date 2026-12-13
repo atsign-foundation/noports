@@ -92,7 +92,11 @@ void main() {
     final File ran = File(path.join(home.path, 'other command ran'));
     final File script = File(path.join(home.path, 'tunnel.sh'))
       ..writeAsStringSync(
-        '${[Platform.resolvedExecutable, program, ...nptArgs].map(_quoted).join(' ')}'
+        '${[
+          Platform.resolvedExecutable,
+          program,
+          ...nptArgs
+        ].map(_quoted).join(' ')}'
         ' && touch ${_quoted(ran.path)}\n',
       );
     final shell = await start(
