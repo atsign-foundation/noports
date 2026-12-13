@@ -27,8 +27,6 @@ const DaemonSettings endpoint1 = DaemonSettings(
 class FakeUnit {
   String activeState = 'inactive';
   int restarts = 0;
-  int execMainCode = 0;
-  int execMainStatus = 0;
 }
 
 /// A [ServiceManager] over units in memory, logging each action to [events].
@@ -105,12 +103,7 @@ class FakeServiceManager implements ServiceManager {
       throw UnitActionException('systemctl show $name: no answer');
     }
     final FakeUnit u = units[name] ?? FakeUnit();
-    return UnitState(
-      activeState: u.activeState,
-      restarts: u.restarts,
-      execMainCode: u.execMainCode,
-      execMainStatus: u.execMainStatus,
-    );
+    return UnitState(activeState: u.activeState, restarts: u.restarts);
   }
 }
 

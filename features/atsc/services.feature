@@ -34,7 +34,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
-    And NoPorts v6.0.0 or later is installed on it
+    And NoPorts v6.0.1 or later is installed on it
 
   # What a configuration does
 
@@ -210,7 +210,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: Every run reports what the endpoint is running
     When atsc services apply runs and can reach @endpoint_1's atServer
     Then the status on the atServer says when the run happened and which version of the configuration is running
-    And for the daemon and for each tunnel it gives the state, how many times it restarted since the last run, and how it last stopped
+    And for the daemon and for each tunnel it gives the state and how many times it restarted since the last run
     And it lists the configuration schemas this NoPorts build reads
 
   Scenario Outline: Each service is in one of four states
@@ -229,7 +229,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given the tunnel "mqtt" stops straight after every start, and is started again each time
     When atsc services apply runs twice, 5 minutes apart
     Then the second status says "mqtt" is failing
-    And it says how many times "mqtt" restarted and how it last stopped
+    And it says how many times "mqtt" restarted
 
   Scenario: Anyone on the endpoint can see what should run and what does
     Given the endpoint is running version 5 of its configuration and "mqtt" is failing

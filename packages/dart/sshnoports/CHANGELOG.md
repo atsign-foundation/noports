@@ -2,7 +2,7 @@
 
 <!-- pyml disable md034-->
 
-## v6.1.0
+## v6.0.1
 
 * feat: (experimental, Linux and macOS) npt tunnels can use unix sockets:
   `npt --local-socket` listens on one instead of a TCP port, and
@@ -22,11 +22,21 @@
   120 seconds, 120 by default; 0 closes a connection as soon as either end
   finishes
 
-## v6.0.1
-
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left
   the notification alone
+* fix: on Linux and macOS, sshnpd and npt collect each srv they started once
+  it ends
+* fix: the warning for a keyfile without a post-quantum private key says to
+  start a program that shares the key, such as `at_activate conveyor`, then
+  restart
+* fix: `at_activate conveyor` waits up to 30 seconds for another client's
+  mint lock, where it used to stop
+* fix: srvd warns once, until a batch next goes out, when its telemetry
+  collector has no post-quantum key to seal to
+* fix: when sshnp cannot read a device's username record it says whether the
+  record was missing or unreadable, and why
+* build: at_client 4.4.0
 
 ## v6.0.0
 
