@@ -26,9 +26,9 @@ void main() {
     const wire =
         '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
         '"running":{"version":5,"from":"atserver",'
-        '"sshnpd":{"state":"running","restarts":0,"lastExit":null},'
-        '"tunnels":[{"name":"mqtt","state":"failing","restarts":12,'
-        '"lastExit":{"how":"exited","status":1}}]},"turnedDown":null}';
+        '"sshnpd":{"state":"running","restarts":0},'
+        '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
+        '"turnedDown":null}';
 
     test('when it is parsed, then every field is read', () {
       final s = ServicesStatus.parse(wire).parsed;
@@ -40,13 +40,10 @@ void main() {
       expect(s.turnedDown, isNull);
       expect(s.running!.sshnpd.state, ServiceState.running);
       expect(s.running!.sshnpd.restarts, 0);
-      expect(s.running!.sshnpd.lastExit, isNull);
       final t = s.running!.tunnels.single;
       expect(t.name, 'mqtt');
       expect(t.state, ServiceState.failing);
       expect(t.restarts, 12);
-      expect(t.lastExit!.how, ExitHow.exited);
-      expect(t.lastExit!.status, 1);
     });
 
     test('when it is encoded, then it gives the same text', () {
@@ -104,7 +101,6 @@ void main() {
       tunnel['extra'] = {
         'a': [1],
       };
-      (tunnel['lastExit']! as Map<String, Object?>)['extra'] = 1;
       final r = ServicesStatus.parse(jsonEncode(m));
       expectAccepted(r);
       expect(
@@ -185,7 +181,7 @@ void main() {
       expectRefused(
         parseStatus(
           setRunning: {
-            'sshnpd': {'restarts': 0, 'lastExit': null},
+            'sshnpd': {'restarts': 0},
           },
         ),
         'running.sshnpd.state',
@@ -196,21 +192,10 @@ void main() {
       expectRefused(
         parseStatus(
           setRunning: {
-            'sshnpd': {'state': 'off', 'lastExit': null},
+            'sshnpd': {'state': 'off'},
           },
         ),
         'running.sshnpd.restarts',
-        ConfigProblemCode.missingField,
-      );
-    });
-    test('when sshnpd.lastExit is missing, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'sshnpd': {'state': 'off', 'restarts': 0},
-          },
-        ),
-        'running.sshnpd.lastExit',
         ConfigProblemCode.missingField,
       );
     });
@@ -219,41 +204,11 @@ void main() {
         parseStatus(
           setRunning: {
             'tunnels': [
-              {'state': 'off', 'restarts': 0, 'lastExit': null},
+              {'state': 'off', 'restarts': 0},
             ],
           },
         ),
         'running.tunnels[0].name',
-        ConfigProblemCode.missingField,
-      );
-    });
-    test('when lastExit.how is missing, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'sshnpd': {
-              'state': 'off',
-              'restarts': 0,
-              'lastExit': {'status': 1},
-            },
-          },
-        ),
-        'running.sshnpd.lastExit.how',
-        ConfigProblemCode.missingField,
-      );
-    });
-    test('when lastExit.status is missing, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'sshnpd': {
-              'state': 'off',
-              'restarts': 0,
-              'lastExit': {'how': 'killed'},
-            },
-          },
-        ),
-        'running.sshnpd.lastExit.status',
         ConfigProblemCode.missingField,
       );
     });
@@ -263,7 +218,6 @@ void main() {
     Map<String, Object?> sshnpd(Object? state, Object? restarts) => {
       'state': state,
       'restarts': restarts,
-      'lastExit': null,
     };
 
     test('when running is a string, then it is refused', () {
@@ -302,12 +256,7 @@ void main() {
         parseStatus(
           setRunning: {
             'tunnels': [
-              {
-                'name': 'mqtt',
-                'state': 'Running',
-                'restarts': 0,
-                'lastExit': null,
-              },
+              {'name': 'mqtt', 'state': 'Running', 'restarts': 0},
             ],
           },
         ),
@@ -340,57 +289,12 @@ void main() {
         ConfigProblemCode.notAnInteger,
       );
     });
-    for (final how in ['exited', 'killed', 'dumped']) {
-      test('when lastExit.how is "$how", then it is accepted', () {
-        expectAccepted(
-          parseStatus(
-            setRunning: {
-              'sshnpd': {
-                'state': 'failing',
-                'restarts': 1,
-                'lastExit': {'how': how, 'status': 9},
-              },
-            },
-          ),
-        );
-      });
-    }
-    test('when lastExit.how is "crashed", then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'sshnpd': {
-              'state': 'failing',
-              'restarts': 1,
-              'lastExit': {'how': 'crashed', 'status': 9},
-            },
-          },
-        ),
-        'running.sshnpd.lastExit.how',
-        ConfigProblemCode.unknownValue,
-      );
-    });
-    test('when lastExit.status is a string, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'sshnpd': {
-              'state': 'failing',
-              'restarts': 1,
-              'lastExit': {'how': 'killed', 'status': '9'},
-            },
-          },
-        ),
-        'running.sshnpd.lastExit.status',
-        ConfigProblemCode.wrongType,
-      );
-    });
     test('when a tunnel name has spaces, then it is refused', () {
       expectRefused(
         parseStatus(
           setRunning: {
             'tunnels': [
-              {'name': 'a b', 'state': 'off', 'restarts': 0, 'lastExit': null},
+              {'name': 'a b', 'state': 'off', 'restarts': 0},
             ],
           },
         ),
@@ -484,7 +388,7 @@ void main() {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"running":{"version":5,"from":"file",'
-          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
+          '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":"x"},"turnedDown":null}',
         );
         expectRefused(r, 'running.tunnels', ConfigProblemCode.wrongType);
@@ -525,9 +429,9 @@ void main() {
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"running":{"version":5,"from":"file",'
-          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
-          '"tunnels":[{"name":"mqtt","state":"off","restarts":-1,'
-          '"lastExit":null}]},"turnedDown":null}',
+          '"sshnpd":{"state":"off","restarts":0},'
+          '"tunnels":[{"name":"mqtt","state":"off","restarts":-1}]},'
+          '"turnedDown":null}',
         ),
         'running.tunnels[0].restarts',
         ConfigProblemCode.outOfRange,
@@ -535,17 +439,9 @@ void main() {
     });
   });
 
-  group('Given counts and exit statuses in a status', () {
-    Map<String, Object?> daemon(Object? restarts, [Object? lastExit]) => {
-      'sshnpd': {
-        'state': 'failing',
-        'restarts': restarts,
-        'lastExit': lastExit,
-      },
-    };
-    Map<String, Object?> exit(Object? status) => {
-      'how': 'exited',
-      'status': status,
+  group('Given restart counts in a status', () {
+    Map<String, Object?> daemon(Object? restarts) => {
+      'sshnpd': {'state': 'failing', 'restarts': restarts},
     };
 
     for (final ok in [0, 2147483647]) {
@@ -567,9 +463,9 @@ void main() {
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"running":{"version":5,"from":"file",'
-          '"sshnpd":{"state":"off","restarts":0,"lastExit":null},'
-          '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648,'
-          '"lastExit":null}]},"turnedDown":null}',
+          '"sshnpd":{"state":"off","restarts":0},'
+          '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648}]},'
+          '"turnedDown":null}',
         ),
         'running.tunnels[0].restarts',
         ConfigProblemCode.outOfRange,
@@ -580,7 +476,7 @@ void main() {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"running":{"version":5,"from":"file",'
-          '"sshnpd":{"state":"off","restarts":$big,"lastExit":null},'
+          '"sshnpd":{"state":"off","restarts":$big},'
           '"tunnels":[]},"turnedDown":null}',
         );
         expectRefused(
@@ -591,38 +487,6 @@ void main() {
         expect(r.problems, hasLength(1));
       });
     }
-    for (final ok in [0, 1, 255]) {
-      test('when lastExit.status is $ok, then it is accepted', () {
-        expectAccepted(parseStatus(setRunning: daemon(1, exit(ok))));
-      });
-    }
-    for (final bad in [256, -1, 4294967296]) {
-      test('when lastExit.status is $bad, then it is refused', () {
-        expectRefused(
-          parseStatus(setRunning: daemon(1, exit(bad))),
-          'running.sshnpd.lastExit.status',
-          ConfigProblemCode.outOfRange,
-        );
-      });
-    }
-    test('when a tunnel lastExit.status is 256, then it is refused', () {
-      expectRefused(
-        parseStatus(
-          setRunning: {
-            'tunnels': [
-              {
-                'name': 'mqtt',
-                'state': 'off',
-                'restarts': 0,
-                'lastExit': exit(256),
-              },
-            ],
-          },
-        ),
-        'running.tunnels[0].lastExit.status',
-        ConfigProblemCode.outOfRange,
-      );
-    });
   });
 
   group('Given the tunnels listed in a status', () {
@@ -630,7 +494,6 @@ void main() {
       'name': name,
       'state': 'off',
       'restarts': 0,
-      'lastExit': null,
     };
 
     test('when a name is listed twice, then the second is refused', () {
@@ -863,12 +726,7 @@ void main() {
           setRunning: {
             'tunnels': [
               for (var i = 0; i < count; i++)
-                {
-                  'name': 'tunnel_$i',
-                  'state': 'off',
-                  'restarts': 0,
-                  'lastExit': null,
-                },
+                {'name': 'tunnel_$i', 'state': 'off', 'restarts': 0},
             ],
           },
         ),
