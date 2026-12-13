@@ -1,50 +1,45 @@
 # 7.0.0
 
-- **BREAKING CHANGE**: every program built on noports_core uses post-quantum
-  encryption and authentication by default
-- **BREAKING CHANGE**: a client built on this version cannot yet reach a C or
-  Arduino daemon; use a NoPorts v5 client for those
-- **BREAKING CHANGE**: the daemon no longer answers the reverse ssh requests
-  that `sshnp --legacy-daemon` sent, up to v5.0.x
+- **BREAKING CHANGE**: post-quantum encryption and authentication by default
+- **BREAKING CHANGE**: a client cannot yet reach a C or Arduino daemon; use a
+  v5 client for those
+- **BREAKING CHANGE**: the daemon no longer answers `sshnp --legacy-daemon`
+  (up to v5.0.x)
+- **BREAKING CHANGE**: `relayAuthMode` defaults to ESCR
 - **BREAKING CHANGE**: with an enrollment, `Sshnpd.init()` and `Srvd.init()`
   throw when they cannot learn its grants
-- **BREAKING CHANGE**: `relayAuthMode` defaults to ESCR
 - **BREAKING CHANGE**: srv is found beside the running program only when that
   program is atsc
-- **BREAKING CHANGE**: `SshnpdParams`, `SrvdParams` and `NPAParams` have new
-  required parameters, `postQuantum` among them, and `Sshnpd`, `Srvd` and
-  `NPA` have new members, `stop()` among them
-- **BREAKING CHANGE**: `authorizerAtsign` is `policyAtsign`, `loggingAtsign`
-  is `eventLoggingAtsign`, and `daemonAtsigns` is removed
-- **BREAKING CHANGE**: removed `getLocallyCachedPK` (use `getRemotePK`) and
-  the cached ping and signing key members of `SshnpdChannel` and
-  `SrvdChannel`
-- **BREAKING CHANGE**: removed `Srvd.wellFormedRequest`
-- **BREAKING CHANGE** build: at_client 4.3.1 and at_client_cli 1.1, so the
-  at_client types in noports_core's API are at_client 4's
-- feat: `PostQuantumOptions` says whether a program works with programs that
-  have not been upgraded, and which post-quantum key types it uses
-- feat: new libraries `commands.dart` (activate, issue-keys and at_activate),
-  `npp.dart` (the npp policy service) and `events.dart`
-- feat: `RelaySelector` chooses the fastest relay for a session, and
-  `SshnpdDoctor` checks a device's sshnpd set-up
-- feat: sshnp and npt sign each session request with the client's enrollment
-  key, and the daemon and srvd end a session once that enrollment is revoked
-- feat: srvd applies ESCR relay authentication to each side separately
-- feat: `SrvdParams.telemetryCollectorAtsign` sends srvd's session telemetry
-  to a collector Atsign
+- **BREAKING CHANGE**: new required parameters in `SshnpdParams`,
+  `SrvdParams` and `NPAParams`, and new members in `Sshnpd`, `Srvd` and `NPA`
+- **BREAKING CHANGE**: renamed `authorizerAtsign` to `policyAtsign` and
+  `loggingAtsign` to `eventLoggingAtsign`; removed `daemonAtsigns`,
+  `getLocallyCachedPK` (use `getRemotePK`) and the channels' cached key
+  members
+- **BREAKING CHANGE** build: at_client 4.4.0 and at_client_cli 1.1
+- feat: `PostQuantumOptions` sets the post-quantum key types and whether a
+  program works with programs not yet upgraded
+- feat: new libraries `commands.dart`, `npp.dart` and `events.dart`
+- feat: `RelaySelector` picks the fastest relay; `SshnpdDoctor` checks a
+  device's set-up
+- feat: a session request is signed with the client's enrollment key, and
+  the session ends when that enrollment is revoked
+- feat: srvd applies ESCR to each side separately
+- feat: srvd sends session telemetry to `SrvdParams.telemetryCollectorAtsign`
+- feat: a tunnel relays a server's answer after its client finishes sending,
+  for up to 2 minutes (`SrvdParams.halfCloseTimeoutSecs` at the relay)
+- fix: on Linux and macOS, a program collects the srv it started once it
+  ends; srv calls the new `leadNewPosixSession()`
 - fix: srvd and the daemon refuse a session id that is not a UUID
-- fix: `Npt.done` completes when startup fails, and `Npt.close` closes an
-  inline tunnel
-- fix: the daemon decides a policy ask as soon as its answer arrives, and
-  when it cannot send the ask it refuses the request, naming the cause
-- fix: srvd logs one warning, saying why, for a notification that is not one
-  of its requests, where it used to log an error and a stack trace
-- feat: a tunnel relays the answer a server sends after its client has
-  finished sending: the Dart client, relay and daemon keep a half-closed
-  connection open for up to 2 minutes with nothing relayed, and
-  `SrvdParams.halfCloseTimeoutSecs` sets the relay's wait, 0 to 120 seconds
-- build: socket_connector 2.8.0
+- fix: `Npt.done` completes when startup fails; `Npt.close` closes an inline
+  tunnel
+- fix: the daemon decides a policy ask as soon as it is answered, and refuses
+  a request whose ask it cannot send, naming the cause
+- fix: srvd logs one warning, not an error and stack trace, for a
+  notification that is not one of its requests
+- fix: `resolveRemoteUsername` tells a missing username record from an
+  unreadable one
+- build: socket_connector 2.8.1
 
 # 6.9.0
 
