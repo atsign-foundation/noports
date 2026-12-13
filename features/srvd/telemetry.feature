@@ -198,12 +198,18 @@ Feature: srvd reports its sessions to a collector Atsign, for the parties that o
     When more records are produced
     Then the oldest batch is dropped, and the relay logs one warning a minute with the number of records lost
 
-  Scenario: A relay that cannot seal telemetry to its collector says why, once
-    Given a relay started without "--allow-legacy-encryption"
+  Scenario: A relay started with "--no-allow-legacy-encryption" that cannot seal telemetry to its collector says why, once
+    Given a relay started with "--no-allow-legacy-encryption"
     And its telemetry collector has no post-quantum key at the telemetry namespace
     When the relay sends telemetry batches
     Then it logs at shout, once, that the collector has no post-quantum key there, so its batches are not sent and, past the backlog limit, the oldest are dropped
     And it logs it again only after a batch has been sent
+
+  Scenario: A relay that allows legacy sends telemetry to a collector with no post-quantum key with legacy encryption
+    Given a relay started by default
+    And its telemetry collector has no post-quantum key at the telemetry namespace
+    When the relay sends telemetry batches
+    Then they are sent with legacy encryption
 
   Scenario: Only the instance that paired a session reports it
     Given two relay instances share @relay and both answer a request
