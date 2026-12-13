@@ -466,7 +466,7 @@ Future<bool> _revocationTests(
   ));
   results.add((
     '34. A ${releasedVersion.version} npt opens a session to a v6 daemon'
-        ' with the flag',
+        ' started by default',
     await _sessionCarriesData(
       context,
       tag: 's34',
