@@ -538,8 +538,7 @@ void main() {
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=inactive\nNRestarts=0\nExecMainCode=0\n'
-                    'ExecMainStatus=0\n'
+                ? 'ActiveState=inactive\nNRestarts=0\n'
                 : args.first == 'list-units'
                     ? 'npt@mqtt.service loaded inactive dead NoPorts tunnel'
                         ' mqtt\n'
@@ -576,7 +575,7 @@ void main() {
       );
       expect(calls.first.$2, [
         'show',
-        '--property=ActiveState,NRestarts,ExecMainCode,ExecMainStatus',
+        '--property=ActiveState,NRestarts',
         'sshnpd.service',
       ]);
 
@@ -650,9 +649,7 @@ void main() {
       await endpoint.apply();
       endpoint.services.unit('npt@mqtt.service')
         ..activeState = 'activating'
-        ..restarts = 2
-        ..execMainCode = 1
-        ..execMainStatus = 3;
+        ..restarts = 2;
       endpoint.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
 
       await endpoint.apply();
@@ -664,14 +661,9 @@ void main() {
         'running': {
           'version': 4,
           'from': 'atserver',
-          'sshnpd': {'state': 'running', 'restarts': 0, 'lastExit': null},
+          'sshnpd': {'state': 'running', 'restarts': 0},
           'tunnels': [
-            {
-              'name': 'mqtt',
-              'state': 'failing',
-              'restarts': 2,
-              'lastExit': {'how': 'exited', 'status': 3},
-            },
+            {'name': 'mqtt', 'state': 'failing', 'restarts': 2},
           ],
         },
         'turnedDown': null,
@@ -712,9 +704,7 @@ void main() {
       await endpoint.apply();
       endpoint.services.unit('npt@mqtt.service')
         ..activeState = 'activating'
-        ..restarts = 97
-        ..execMainCode = 1
-        ..execMainStatus = 1;
+        ..restarts = 97;
       endpoint.clock.time = endpoint.clock.time.add(const Duration(minutes: 5));
       endpoint.events.clear();
 
@@ -725,7 +715,6 @@ void main() {
         'name': 'mqtt',
         'state': 'failing',
         'restarts': 97,
-        'lastExit': {'how': 'exited', 'status': 1},
       });
     });
 
@@ -737,9 +726,7 @@ void main() {
       ));
       endpoint.services.unit('npt@mqtt.service')
         ..activeState = 'activating'
-        ..restarts = 3
-        ..execMainCode = 1
-        ..execMainStatus = 1;
+        ..restarts = 3;
       await endpoint.apply();
 
       final String shown = describeServices(
@@ -751,12 +738,9 @@ void main() {
         "Configuration: version 5, from the endpoint's atServer",
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',
-        'sshnpd           asked on   state running  restarts 0'
-            '  last exit none',
-        'tunnel mqtt      asked on   state failing  restarts 3'
-            '  last exit exited 1',
-        'tunnel database  asked on   state running  restarts 0'
-            '  last exit none',
+        'sshnpd           asked on   state running  restarts 0',
+        'tunnel mqtt      asked on   state failing  restarts 3',
+        'tunnel database  asked on   state running  restarts 0',
         '',
       ]);
     });

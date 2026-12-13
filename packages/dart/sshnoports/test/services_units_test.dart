@@ -175,28 +175,28 @@ void main() {
       // NOTE restarts.json is pinned raw: a later run reads it back.
       expect(
           endpoint.state.files[restartsFile],
-          '{"sshnpd.service":{"restarts":0,"lastExit":null},'
-          '"npt@mqtt.service":{"restarts":1,"lastExit":null}}');
+          '{"sshnpd.service":{"restarts":0},'
+          '"npt@mqtt.service":{"restarts":1}}');
     });
 
-    test('when a tunnel last exited, then restarts.json holds its how and status',
+    test('when a restarts.json entry carries keys besides restarts, then its'
+        ' count is still read',
         () async {
       final Endpoint endpoint = Endpoint();
-      endpoint.records.fetch = ConfigText(version4());
-      await endpoint.apply();
-      endpoint.services.unit('npt@mqtt.service')
-        ..activeState = 'activating'
-        ..restarts = 3
-        ..execMainCode = 2
-        ..execMainStatus = 9;
-
-      await endpoint.apply();
-
-      expect(
-          endpoint.state.files[restartsFile],
+      await endpoint.running(version4());
+      endpoint.state.files[restartsFile] =
           '{"sshnpd.service":{"restarts":0,"lastExit":null},'
-          '"npt@mqtt.service":{"restarts":3,'
-          '"lastExit":{"how":"killed","status":9}}}');
+          '"npt@mqtt.service":{"restarts":9,'
+          '"lastExit":{"how":"killed","status":9}}}';
+      endpoint.services.unit('npt@mqtt.service').restarts = 9;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'), {
+        'name': 'mqtt',
+        'state': 'running',
+        'restarts': 0,
+      });
     });
 
     test('a status the atServer does not take leaves the run working',
@@ -611,22 +611,19 @@ void main() {
           m.stop('sshnpd.service'), throwsA(isA<UnitActionException>()));
     });
 
-    test('reads the state, restart count and last exit of a unit', () async {
+    test('reads the state and restart count of a unit', () async {
       final UnitState state = await manager(
-        stdout: 'ActiveState=activating\nNRestarts=7\nExecMainCode=2\n'
-            'ExecMainStatus=15\n',
+        stdout: 'ActiveState=activating\nNRestarts=7\n',
       ).show('npt@mqtt.service');
 
       expect(calls.single, [
         'systemctl',
         'show',
-        '--property=ActiveState,NRestarts,ExecMainCode,ExecMainStatus',
+        '--property=ActiveState,NRestarts',
         'npt@mqtt.service',
       ]);
       expect(state.activeState, 'activating');
       expect(state.restarts, 7);
-      expect(state.lastExit?.how, ExitHow.killed);
-      expect(state.lastExit?.status, 15);
     });
 
     test('clearing the failed state of a unit no longer loaded is done',
@@ -1045,41 +1042,6 @@ void main() {
       expect(endpoint.applied['from'], 'atserver');
     });
 
-    test(
-        'a tunnel restarted by systemd keeps the last exit it showed while '
-        'it waited for one more run only, and a signal is reported as killed',
-        () async {
-      final Endpoint endpoint = Endpoint();
-      endpoint.records.fetch = ConfigText(version4());
-      await endpoint.apply();
-      endpoint.services.unit('npt@mqtt.service')
-        ..activeState = 'activating'
-        ..restarts = 3
-        ..execMainCode = 2
-        ..execMainStatus = 9;
-      await endpoint.apply();
-      expect(endpoint.tunnelStatus('mqtt')['lastExit'],
-          {'how': 'killed', 'status': 9});
-      endpoint.services.unit('npt@mqtt.service')
-        ..activeState = 'active'
-        ..execMainCode = 0
-        ..execMainStatus = 0;
-
-      await endpoint.apply();
-
-      expect(endpoint.tunnelStatus('mqtt'), {
-        'name': 'mqtt',
-        'state': 'running',
-        'restarts': 0,
-        'lastExit': {'how': 'killed', 'status': 9},
-      });
-
-      await endpoint.apply();
-
-      expect(endpoint.tunnelStatus('mqtt')['lastExit'], isNull,
-          reason: 'no exit older than the previous run is shown');
-    });
-
     test('the daemon switched off and already stopped is left stopped',
         () async {
       final Endpoint endpoint = Endpoint();
@@ -1256,9 +1218,7 @@ void main() {
       expect(endpoint.tunnelStatus('mqtt')['state'], 'starting');
       endpoint.services.unit('npt@mqtt.service')
         ..activeState = 'activating'
-        ..restarts = 4
-        ..execMainCode = 1
-        ..execMainStatus = 1;
+        ..restarts = 4;
       endpoint.events.clear();
 
       await endpoint.apply();
@@ -1268,7 +1228,6 @@ void main() {
         'name': 'mqtt',
         'state': 'failing',
         'restarts': 4,
-        'lastExit': {'how': 'exited', 'status': 1},
       });
     });
 
@@ -1426,8 +1385,8 @@ void main() {
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3, from a file on the endpoint',
         'Reads configuration schemas: 1',
-        'sshnpd       state starting  restarts 0  last exit none',
-        'tunnel mqtt  state starting  restarts 0  last exit none',
+        'sshnpd       state starting  restarts 0',
+        'tunnel mqtt  state starting  restarts 0',
         '',
       ]);
     }, testOn: '!windows', skip: _root ? 'root can read any file' : null);

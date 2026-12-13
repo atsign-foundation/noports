@@ -56,13 +56,12 @@ Map<String, Object?> statusMap({
   final running = <String, Object?>{
     'version': 5,
     'from': 'atserver',
-    'sshnpd': {'state': 'running', 'restarts': 0, 'lastExit': null},
+    'sshnpd': {'state': 'running', 'restarts': 0},
     'tunnels': [
       {
         'name': 'mqtt',
         'state': 'failing',
         'restarts': 12,
-        'lastExit': {'how': 'exited', 'status': 1},
       },
     ],
   };

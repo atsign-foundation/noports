@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:noports_services/noports_services.dart';
-
 /// The systemd unit of the endpoint's own daemon.
 const String sshnpdUnit = 'sshnpd.service';
 
@@ -16,32 +14,12 @@ final class UnitState {
   /// systemd's `NRestarts`: how many times systemd has restarted the unit.
   final int restarts;
 
-  /// systemd's `ExecMainCode`: 0 while the main process has not exited,
-  /// else 1 (exited), 2 (killed) or 3 (dumped core).
-  final int execMainCode;
-
-  /// systemd's `ExecMainStatus`: the exit code, or the signal number.
-  final int execMainStatus;
-
   /// Creates a unit state.
-  const UnitState({
-    required this.activeState,
-    required this.restarts,
-    required this.execMainCode,
-    required this.execMainStatus,
-  });
+  const UnitState({required this.activeState, required this.restarts});
 
   /// Whether the unit is running, or systemd is bringing it up or
   /// restarting it.
   bool get isUp => activeState == 'active' || activeState == 'activating';
-
-  /// How the unit's main process last ended, or null when it has not.
-  LastExit? get lastExit => switch (execMainCode) {
-        1 => LastExit(how: ExitHow.exited, status: execMainStatus),
-        2 => LastExit(how: ExitHow.killed, status: execMainStatus),
-        3 => LastExit(how: ExitHow.dumped, status: execMainStatus),
-        _ => null,
-      };
 }
 
 /// A unit action that systemd refused or that failed.
@@ -141,7 +119,7 @@ final class SystemctlServiceManager implements ServiceManager {
   Future<UnitState> show(String unit) async {
     final String out = await _systemctl([
       'show',
-      '--property=ActiveState,NRestarts,ExecMainCode,ExecMainStatus',
+      '--property=ActiveState,NRestarts',
       unit,
     ]);
     final Map<String, String> values = {
@@ -153,8 +131,6 @@ final class SystemctlServiceManager implements ServiceManager {
     return UnitState(
       activeState: values['ActiveState'] ?? 'unknown',
       restarts: int.tryParse(values['NRestarts'] ?? '') ?? 0,
-      execMainCode: int.tryParse(values['ExecMainCode'] ?? '') ?? 0,
-      execMainStatus: int.tryParse(values['ExecMainStatus'] ?? '') ?? 0,
     );
   }
 
