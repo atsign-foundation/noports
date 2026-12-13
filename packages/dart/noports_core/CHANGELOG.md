@@ -1,8 +1,9 @@
 # 7.0.0
 
 - **BREAKING CHANGE**: post-quantum encryption and authentication by default
-- **BREAKING CHANGE**: a client cannot yet reach a C or Arduino daemon; use a
-  v5 client for those
+- **BREAKING CHANGE**: a client cannot reach a C daemon at c1.2.1 or older,
+  or a PlatformIO (Arduino) daemon at a1.2.3 or older; use a v5 client for
+  those. Newer versions of both work with a v6 client
 - **BREAKING CHANGE**: the daemon no longer answers `sshnp --legacy-daemon`
   (up to v5.0.x)
 - **BREAKING CHANGE**: `relayAuthMode` defaults to ESCR
