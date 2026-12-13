@@ -74,6 +74,11 @@ It reads the endpoint's identity (its Atsign, device name and keys) from
 `/device/name`. Each endpoint must have an Atsign of its own: devices that
 share an Atsign could write one another's configuration.
 
+Its tunnels allow legacy encryption unless that file says
+`allow-legacy-encryption: false` under `runtime`: `atsc services` reads
+nothing else, so a daemon made strict with `--no-allow-legacy-encryption` on
+its command line alone leaves its tunnels allowing legacy.
+
 ### Installation
 
 - `npt@.service`, `atsc-apply.service` and `atsc-apply.timer` are placed in
