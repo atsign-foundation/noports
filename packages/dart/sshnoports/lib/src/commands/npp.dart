@@ -16,14 +16,26 @@ const String _description =
     'NoPorts policy service: makes authorization decisions for NoPorts'
     ' daemons which delegate access control to a policy atSign.';
 
-/// The cache [load] gives, or, when a stored rule could not be read, prints
-/// why to stderr and exits with status 1 before anything is served.
-Future<NppCache> _loadOrExit(Future<NppLoad> Function() load) async {
+/// The cache [load] gives, or, when a stored rule could not be read, writes
+/// why to [err] (stderr by default) and exits with status 1 through
+/// [exitWith] before anything is served.
+Future<NppCache> loadRulesOrExit(
+  Future<NppLoad> Function() load, {
+  IOSink? err,
+  Never Function(int code) exitWith = exit,
+}) async {
   try {
     return (await load()).cache;
   } on NppRulesUnreadableException catch (e) {
-    stderr.writeln(e);
-    exit(1);
+    (err ?? stderr)
+      ..writeln(
+        'npp did not start: it could not read these stored rules. If the'
+        ' reason is a key not yet conveyed to this keyfile, run'
+        ' "at_activate conveyor" on a keyfile of this Atsign that holds it,'
+        ' then start npp again.',
+      )
+      ..writeln(e);
+    exitWith(1);
   }
 }
 
@@ -146,7 +158,7 @@ Future<void> main(List<String> args) async {
   switch(nppParams.persistenceMethod) {
     case 'atserver': {
       logger.info('Using persistence method: "atserver"');
-      nppCache = await _loadOrExit(
+      nppCache = await loadRulesOrExit(
         () => nppCacheFromAtServer(
           atClient: atClient,
           baseNamespace: nppParams.baseNamespace,
@@ -179,7 +191,7 @@ Future<void> main(List<String> args) async {
         logger.info('Successfully created policy directory: ${policyDirectory.path}');
       }
 
-      nppCache = await _loadOrExit(
+      nppCache = await loadRulesOrExit(
         () => nppCacheFromFiles(policyDirectory: policyDirectory),
       );
       nppOperationHooks = nppOperationHooksForFiles(
