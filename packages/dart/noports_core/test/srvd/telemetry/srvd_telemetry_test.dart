@@ -436,8 +436,9 @@ void main() {
     ' telemetry to its collector says why, once',
     () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry'),
     'The telemetry collector @telemetry has no post-quantum key, so nothing'
-    ' was sent to it; --no-allow-legacy-encryption, which this program was'
-    ' started with, does not send with the encryption earlier releases use.'
+    ' was sent to it; this program does not allow legacy encryption'
+    ' (--no-allow-legacy-encryption), so it does not send'
+    ' with the encryption earlier releases use.'
     ' This relay\'s telemetry batches, sealed to'
     ' "at_telemetry", are not sent and, past the backlog limit, the oldest'
     ' are dropped',

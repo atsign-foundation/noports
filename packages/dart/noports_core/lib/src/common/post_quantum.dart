@@ -425,8 +425,8 @@ String? unaskedSendProvider(AtClient atClient) =>
 
 /// The line a program that writes records shared with other keyfiles of its
 /// own Atsign logs at start, after [postQuantumStartLine], when [atClient]
-/// runs at a post-quantum posture started with
-/// `--no-allow-legacy-encryption`; null otherwise.
+/// runs at a post-quantum posture and does not allow legacy encryption
+/// (`--no-allow-legacy-encryption`); null otherwise.
 ///
 /// What such a program writes is sealed post-quantum, which another keyfile
 /// of the Atsign cannot read until the key is conveyed to it.
@@ -437,7 +437,8 @@ String? ownAtsignRecordsStartLine(AtClient atClient) {
   }
   if (legacyEncryptionAllowed(atClient)) return null;
   final String atSign = atClient.getCurrentAtSign()!;
-  return 'Started with --no-${PostQuantumOptions.allowLegacyEncryptionOption}.'
+  return 'This program does not allow legacy encryption'
+      ' (--no-${PostQuantumOptions.allowLegacyEncryptionOption}).'
       ' Records this program writes on $atSign are sealed post-quantum:'
       ' another keyfile of $atSign cannot read them until the key is conveyed'
       ' to it (at_activate conveyor). This keyfile reads them whichever way'
@@ -492,15 +493,15 @@ final Expando<Set<String>> _legacyPeersSaid = Expando('legacy peers said');
 
 /// What a refused send says about `--no-allow-legacy-encryption`, which only
 /// a strict program is refused under: a client's session would go with the
-/// encryption earlier releases use were it left out; any other program names
-/// the option it was started with.
+/// encryption earlier releases use were it left out; any other program says
+/// it does not allow legacy encryption, naming the option that turns it off.
 String _legacyAdvice(AtClient atClient) => _legacyPeersSaid[atClient] != null
     ? 'leaving out --no-${PostQuantumOptions.allowLegacyEncryptionOption}'
           ' allows the session, sending with the encryption earlier releases'
           ' use'
-    : '--no-${PostQuantumOptions.allowLegacyEncryptionOption}, which this'
-          ' program was started with, does not send with the encryption'
-          ' earlier releases use';
+    : 'this program does not allow legacy encryption'
+          ' (--no-${PostQuantumOptions.allowLegacyEncryptionOption}), so it'
+          ' does not send with the encryption earlier releases use';
 
 /// Why a v6 daemon for [device] cannot have a post-quantum key, and so
 /// answers no legacy request unless it allows legacy encryption; null when
@@ -616,8 +617,8 @@ String shownEncryption(AtNotification request) {
 }
 
 /// Whether [atClient] cannot answer a request that arrived with legacy
-/// encryption, as a program started with `--no-allow-legacy-encryption`
-/// cannot.
+/// encryption, as a program that does not allow legacy encryption
+/// (`--no-allow-legacy-encryption`) cannot.
 bool refusesLegacyAnswers(AtClient atClient) =>
     atClient.getPreferences()?.disallowLegacyEncryption == true;
 

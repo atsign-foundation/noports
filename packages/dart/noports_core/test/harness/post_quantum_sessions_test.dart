@@ -1528,8 +1528,9 @@ void main() {
         expect(
           refused(),
           'Did not send $client:heartbeat.$pump.sshnp$daemon: $client has no'
-          ' post-quantum key, so nothing was sent to it; --no-allow-legacy-encryption, which this program was'
-          ' started with, does not send with the encryption earlier releases use',
+          ' post-quantum key, so nothing was sent to it; this program does not allow legacy encryption'
+          ' (--no-allow-legacy-encryption), so it does not send'
+          ' with the encryption earlier releases use',
         );
         expect(
           answers(harness, client),
@@ -1607,8 +1608,9 @@ void main() {
         await warnings.until(3);
         expect(warned(), [
           'Not answering ping from $client, which was sent with the encryption'
-              ' earlier releases use; this daemon was started with'
-              ' --no-allow-legacy-encryption, so it does not answer it',
+              ' earlier releases use; this daemon does not allow'
+              ' legacy encryption (--no-allow-legacy-encryption), so it does'
+              ' not answer it',
         ], reason: 'one warning naming the client, for three requests');
 
         warnings.now = () => DateTime.now().add(const Duration(minutes: 1));
@@ -2018,8 +2020,9 @@ void main() {
         ],
         [
           'Not answering request_ports from $client, which was sent with the'
-              ' encryption earlier releases use; this relay was started with'
-              ' --no-allow-legacy-encryption, so it does not answer it',
+              ' encryption earlier releases use; this relay does not allow'
+              ' legacy encryption (--no-allow-legacy-encryption), so it does'
+              ' not answer it',
         ],
         reason: 'one warning naming the client, for three requests',
       );
@@ -2265,8 +2268,9 @@ void main() {
       expect(
         refused(),
         'Did not send $client:$sessionUuid.relays.sshnp$relay: $client has no'
-        ' post-quantum key, so nothing was sent to it; --no-allow-legacy-encryption, which this program was'
-        ' started with, does not send with the encryption earlier releases use',
+        ' post-quantum key, so nothing was sent to it; this program does not allow legacy encryption'
+        ' (--no-allow-legacy-encryption), so it does not send'
+        ' with the encryption earlier releases use',
       );
       expect(
         relayAnswers(harness, 'relays.sshnp'),
@@ -2832,8 +2836,9 @@ void main() {
           for (final type in ['username', 'device_info'])
             'Did not send $carol:$type.$pump.sshnp$daemon: $carol has no'
                 ' post-quantum key, so nothing was sent to it;'
-                ' --no-allow-legacy-encryption, which this program was'
-                ' started with, does not send with the encryption earlier releases use',
+                ' this program does not allow legacy encryption'
+                ' (--no-allow-legacy-encryption), so it does not send'
+                ' with the encryption earlier releases use',
         ],
       );
     }, timeout: long);
@@ -2964,8 +2969,9 @@ void main() {
               Level.SHOUT,
               'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
                   ' post-quantum key, so nothing was sent to it;'
-                  ' --no-allow-legacy-encryption, which this program was'
-                  ' started with, does not send with the encryption earlier releases use',
+                  ' this program does not allow legacy encryption'
+                  ' (--no-allow-legacy-encryption), so it does not send'
+                  ' with the encryption earlier releases use',
             ),
         ],
         reason:
@@ -3056,8 +3062,9 @@ void main() {
         contains(
           'Did not send $client:username.$pump.sshnp$daemon: $client has no'
           ' post-quantum key, so nothing was sent to it;'
-          ' --no-allow-legacy-encryption, which this program was'
-          ' started with, does not send with the encryption earlier releases use',
+          ' this program does not allow legacy encryption'
+          ' (--no-allow-legacy-encryption), so it does not send'
+          ' with the encryption earlier releases use',
         ),
       );
 
@@ -3364,8 +3371,9 @@ void main() {
     const events = '@events';
     const refused =
         'has no post-quantum key, so nothing was sent to it;'
-        ' --no-allow-legacy-encryption, which this program was'
-        ' started with, does not send with the encryption earlier releases use';
+        ' this program does not allow legacy encryption'
+        ' (--no-allow-legacy-encryption), so it does not send'
+        ' with the encryption earlier releases use';
 
     /// Waits until [records] hold a message [matches] accepts, at most 20
     /// seconds, and answers the first.

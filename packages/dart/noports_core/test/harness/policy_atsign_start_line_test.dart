@@ -25,7 +25,8 @@ void main() {
   const long = Timeout(Duration(seconds: 90));
 
   const said =
-      'Started with --no-allow-legacy-encryption. Records this program writes'
+      'This program does not allow legacy encryption'
+      ' (--no-allow-legacy-encryption). Records this program writes'
       ' on @policy are sealed post-quantum: another keyfile of @policy cannot'
       ' read them until the key is conveyed to it (at_activate conveyor). This'
       ' keyfile reads them whichever way the option is set.';
