@@ -12,4 +12,5 @@ export 'src/common/post_quantum.dart'
         policyServicePostQuantumNamespaces;
 
 export 'src/common/types.dart';
+export 'src/common/unix_socket.dart';
 export 'src/common/validation_utils.dart';

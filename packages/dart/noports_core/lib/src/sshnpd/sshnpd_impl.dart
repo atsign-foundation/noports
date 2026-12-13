@@ -108,6 +108,9 @@ class SshnpdImpl
   @override
   final bool requireEnrollmentSignature;
 
+  @override
+  final bool unixSockets;
+
   /// How this daemon looks up the `_apsk` records clients sign requests with.
   final PublicLookup publicLookup;
 
@@ -175,8 +178,7 @@ class SshnpdImpl
 
   bool _stopped = false;
 
-  void _addTimer(Timer timer) =>
-      _stopped ? timer.cancel() : _timers.add(timer);
+  void _addTimer(Timer timer) => _stopped ? timer.cancel() : _timers.add(timer);
 
   void _addSubscription(StreamSubscription subscription) => _stopped
       ? unawaited(subscription.cancel())
@@ -216,6 +218,7 @@ class SshnpdImpl
     required this.strict,
     required this.clientKeyCheckInterval,
     required this.requireEnrollmentSignature,
+    this.unixSockets = false,
     PublicLookup? publicLookup,
   }) : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
        sshPublicKeyPermissions = _permissionsLeavingOutFrom(
@@ -224,6 +227,12 @@ class SshnpdImpl
     this.inline = inline ?? Platform.environment['SRV_INLINE'] == 'true';
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
+    }
+    for (final String entry in permitOpen) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw ArgumentError('Invalid --permit-open entry $problem');
+      }
     }
     logger.hierarchicalLoggingEnabled = true;
 
@@ -255,6 +264,7 @@ class SshnpdImpl
       },
       'authModes': RelayAuthMode.values.map((c) => c.name).toList(),
       'allowedServices': permitOpen,
+      'unixSockets': unixSockets,
       'npCpVersion': DaemonFeature.latestVersion.toString(),
       'publicSigningKeyUri': publicSigningKeyUri,
     };
@@ -329,6 +339,7 @@ class SshnpdImpl
         strict: p.strict,
         clientKeyCheckInterval: Duration(seconds: p.clientKeyCheckSecs),
         requireEnrollmentSignature: p.requireEnrollmentSignature,
+        unixSockets: p.unixSockets,
         notifPreProcessor: notifPreProcessor,
       );
 
@@ -773,7 +784,9 @@ class SshnpdImpl
         message:
             'Approved without policy check;'
             ' client atSign $clientAtsign is a manager of this daemon',
-        permitOpen: ['*:*'],
+        // No wildcard permits a unix socket, so a manager is granted, by
+        // name, each one which this daemon permits
+        permitOpen: ['*:*', ...permitOpen.where(UnixSocket.isUnixHost)],
       );
     }
 
@@ -1118,8 +1131,9 @@ class SshnpdImpl
     if (refused) return;
 
     String requested = '${req.requestedHost}:${req.requestedPort}';
+    final String? resolvedUnixHost = _resolveUnixExit(req);
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1147,7 +1161,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1188,6 +1202,7 @@ class SshnpdImpl
         request: notification,
         requestingAtsign: requestingAtsign,
         req: req,
+        exitHost: resolvedUnixHost ?? req.requestedHost,
         clientSigningKey: signingKey,
       );
     } catch (e) {
@@ -1232,9 +1247,60 @@ class SshnpdImpl
     ..sharedBy = deviceAtsign
     ..metadata = (Metadata()..namespaceAware = false);
 
+  /// For a request to a unix socket, the `unix:<real path>` host of the socket
+  /// it resolves to, resolved once, for every check of the request and for the
+  /// connection; null when [req] is for a network host, or when this daemon
+  /// does not permit unix sockets, or there is no such socket.
+  String? _resolveUnixExit(NptSessionRequest req) {
+    if (!UnixSocket.isUnixHost(req.requestedHost)) return null;
+    if (!unixSockets) {
+      logger.warning(
+        'unix socket denied: ${req.requestedHost} :'
+        ' this daemon was not started with --unix-sockets',
+      );
+      return null;
+    }
+    final String? path = UnixSocket.resolveExit(
+      req.requestedHost,
+      onDenied: (why) => logger.warning('unix socket denied: $why'),
+    );
+    return path == null ? null : UnixSocket.hostFor(path);
+  }
+
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
-  bool _permittedToOpen(List<String> po, dynamic req) {
+  ///
+  /// [po] is the daemon's own list, or the list this client is authorized for.
+  /// [resolvedUnixHost] is what [_resolveUnixExit] gave for [req], or null for
+  /// a request which is not for a unix socket.
+  ///
+  /// A unix socket is permitted only when [po] lists `unix:<real path>`
+  /// exactly. No wildcard matches a unix socket: some (docker.sock) are
+  /// root-equivalent. That holds for the daemon's own list and for the list a
+  /// policy service grants a client alike, so a `*:*` written when it could
+  /// only mean TCP never comes to mean a socket as well.
+  bool _permittedToOpen(
+    List<String> po,
+    dynamic req,
+    String? resolvedUnixHost,
+  ) {
     if (req is NptSessionRequest) {
+      final String? hostProblem = UnixSocket.hostProblem(req.requestedHost);
+      if (hostProblem != null) {
+        logger.warning('denied: $hostProblem');
+        return false;
+      }
+      if (UnixSocket.isUnixHost(req.requestedHost)) {
+        if (resolvedUnixHost == null) return false;
+        // Exact path only: no wildcard, in the daemon's list or in the one
+        // the client was granted, permits a unix socket
+        if (po.contains(resolvedUnixHost)) return true;
+        logger.warning(
+          'unix socket denied: ${req.requestedHost} : $resolvedUnixHost is'
+          ' not in permit-open (unix sockets must be listed by their exact,'
+          ' symlink-free path)',
+        );
+        return false;
+      }
       String requested = '${req.requestedHost}:${req.requestedPort}';
       // Check if this daemon allows connections to the requested host / port
       return (po.contains(requested) ||
@@ -1255,10 +1321,13 @@ class SshnpdImpl
     return false;
   }
 
+  /// Starts this daemon's side of the tunnel for [req], connecting to
+  /// [exitHost], the host the request's permit-open checks were made against.
   Future<void> startNpt({
     required AtNotification request,
     required String requestingAtsign,
     required NptSessionRequest req,
+    required String exitHost,
     String? clientSigningKey,
   }) async {
     logger.info(
@@ -1320,7 +1389,7 @@ class SshnpdImpl
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -1346,7 +1415,7 @@ class SshnpdImpl
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -1453,7 +1522,7 @@ class SshnpdImpl
 
     String requested = '$localSshdHost:$localSshdPort';
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1480,7 +1549,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -2113,7 +2182,8 @@ class SshnpdImpl
     return (refused: false, signingKey: signingKey);
   }
 
-  static const _unsignedRefused = 'This daemon requires session requests'
+  static const _unsignedRefused =
+      'This daemon requires session requests'
       ' signed with the client\'s enrollment key';
 
   /// Tells [requestingAtsign] that this daemon refuses [sessionId], and [why].

@@ -37,6 +37,9 @@ class SshnpdParams {
   final bool requireEnrollmentSignature;
   final PostQuantumOptions postQuantum;
 
+  /// Whether requests to connect to a unix socket are entertained at all
+  final bool unixSockets;
+
   SshnpdParams({
     required this.device,
     required this.username,
@@ -64,6 +67,7 @@ class SshnpdParams {
     required this.clientKeyCheckSecs,
     required this.requireEnrollmentSignature,
     required this.postQuantum,
+    this.unixSockets = false,
   }) {
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
@@ -205,6 +209,7 @@ class SshnpdParams {
         allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
         kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
       ),
+      unixSockets: c.value(SshnpdOption.unixSockets),
     );
   }
 }

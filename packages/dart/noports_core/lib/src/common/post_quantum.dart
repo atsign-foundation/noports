@@ -174,7 +174,8 @@ const List<String> clientPostQuantumNamespaces = [
 const List<String> policyServicePostQuantumNamespaces = [DefaultArgs.namespace];
 
 /// How long a program waits at start for its post-quantum start-up, and then
-/// for each key it publishes. Only a test changes it.
+/// for each key it publishes, and how long the conveyor asks again for a key
+/// whose mint lock another client holds. Only a test changes it.
 @visibleForTesting
 Duration postQuantumStartUpLimit = const Duration(seconds: 30);
 
@@ -259,8 +260,9 @@ Future<void> completePostQuantumStartUp(
         '$atSign publishes a post-quantum key at "$namespace" whose private'
         ' half this $program\'s keyfile does not hold, so this $program'
         ' cannot open what peers seal there until a program on a keyfile of'
-        ' $atSign that holds the key has run; running "at_activate conveyor"'
-        ' on such a keyfile is one way; see the v6 upgrade guide',
+        ' $atSign that holds the key shares it, for example "at_activate'
+        ' conveyor" on such a keyfile; start one, then restart this $program;'
+        ' see the v6 upgrade guide',
       );
     }
   }
@@ -277,15 +279,18 @@ Set<String> privatesNotHeldAtStart(AtClient atClient) =>
 /// lock another client of its Atsign holds.
 const Duration _mintLockRetryDelay = Duration(seconds: 1);
 
-/// [atClient]'s [AtClient.ensureReachable] for [namespace] within [limit],
-/// asked again [_mintLockRetryDelay] apart while another client of the Atsign
-/// holds the mint lock there and has published nothing yet.
-@visibleForTesting
+/// [atClient]'s [AtClient.ensureReachable] for [namespace], asked again a
+/// second apart while another client of the Atsign holds the mint lock there.
+///
+/// Returns the first result that is not that refusal, or the refusal itself
+/// once less than a second of [limit], by default [postQuantumStartUpLimit],
+/// remains.
 Future<AtReachabilityResult> ensureReachableWithin(
   AtClient atClient,
-  String namespace,
-  Duration limit,
-) async {
+  String namespace, [
+  Duration? limit,
+]) async {
+  limit ??= postQuantumStartUpLimit;
   final Stopwatch elapsed = Stopwatch()..start();
   while (true) {
     final Duration left = limit - elapsed.elapsed;
@@ -302,9 +307,9 @@ Future<AtReachabilityResult> ensureReachableWithin(
 }
 
 /// Whether [result] failed because another client of the Atsign holds the
-/// mint lock and has published nothing yet, which its publish heals.
+/// mint lock, which its publish heals.
 bool _mintLockHeld(AtReachabilityResult result) =>
-    // NOTE: at_client 4.2 tells this case apart only by its message.
+    // NOTE: at_client tells this case apart only by its message.
     result.outcome == AtReachability.failed &&
     result.error is StateError &&
     '${result.error}'.contains('holds the mint lock');

@@ -101,4 +101,59 @@ void main() {
       }
     });
   });
+
+  group('a permitOpen for a unix socket', () {
+    UserGroup groupPermitting(String permitOpen, {String? id}) => UserGroup(
+      id: id,
+      name: 'docker',
+      description: '',
+      userAtSigns: ['@alice'],
+      daemonAtSigns: ['@bob'],
+      devices: [
+        Device(name: 'dev', permitOpens: ['localhost:22', permitOpen]),
+      ],
+      deviceGroups: [],
+    );
+
+    test('is stored when it is the exact path of the socket', () async {
+      final api = PolicyService.inMemory();
+
+      final g = await api.createUserGroup(
+        groupPermitting('unix:/run/docker.sock'),
+      );
+
+      expect(api.groups[g.id]!.devices.single.permitOpens, [
+        'localhost:22',
+        'unix:/run/docker.sock',
+      ]);
+    });
+
+    test('is refused, on create and on update, when it could never match'
+        ' or is of a kind which is not known', () async {
+      final api = PolicyService.inMemory();
+      final g = await api.createUserGroup(groupPermitting('unix:22'));
+
+      for (final permitOpen in [
+        'unix:/run/*.sock',
+        'unix:/run/../run/docker.sock',
+        r'npipe:\\.\pipe\docker_engine',
+      ]) {
+        await expectLater(
+          api.createUserGroup(groupPermitting(permitOpen)),
+          throwsArgumentError,
+          reason: permitOpen,
+        );
+        await expectLater(
+          api.updateUserGroup(groupPermitting(permitOpen, id: g.id)),
+          throwsArgumentError,
+          reason: permitOpen,
+        );
+      }
+      expect(api.groups, hasLength(1));
+      expect(api.groups[g.id]!.devices.single.permitOpens, [
+        'localhost:22',
+        'unix:22',
+      ]);
+    });
+  });
 }

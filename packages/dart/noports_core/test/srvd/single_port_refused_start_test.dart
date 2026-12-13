@@ -61,6 +61,7 @@ void main() {
       if (m is IIRequest) sentToMain.add(m);
     });
     worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,

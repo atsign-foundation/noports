@@ -672,6 +672,103 @@ void main() {
         expect(await remoteUsername, 'mySharedUsername');
       }); // test resolveRemoteUsername
 
+      group("Given the device's username record", () {
+        void whenReadingIt(Future<AtValue> Function() read) {
+          when(() => mockParams.remoteUsername).thenReturn(null);
+          when(() => mockParams.clientAtSign).thenReturn('@client');
+          when(() => mockParams.sshnpdAtSign).thenReturn('@sshnpd');
+          when(
+            () => mockAtClient.get(
+              any<AtKey>(
+                that: predicate(
+                  (AtKey key) => key.key.startsWith('username.'),
+                ),
+              ),
+            ),
+          ).thenAnswer((i) => read());
+        }
+
+        test(
+            'when it does not exist, then sshnp says the device is hidden or'
+            ' does not exist, with the -u hint', () async {
+          whenReadingIt(() async => throw AtKeyNotFoundException('none'));
+          await expectLater(
+            stubbedSshnpdChannel.resolveRemoteUsername(),
+            throwsA(
+              isA<SshnpError>()
+                  .having(
+                    (e) => e.toString(),
+                    'message',
+                    allOf(
+                      contains("Device is hidden or doesn't exist"),
+                      contains('none'),
+                      contains('-u'),
+                    ),
+                  )
+                  .having(
+                    (e) => e.error,
+                    'error',
+                    isA<AtKeyNotFoundException>(),
+                  )
+                  .having((e) => e.stackTrace, 'stackTrace', isNotNull),
+            ),
+          );
+        });
+
+        test(
+            'when reading it fails for another reason, then sshnp says it could'
+            " not read the record, with at_client's reason and the -u hint",
+            () async {
+          whenReadingIt(
+            () async => throw AtClientException.message('server unreachable'),
+          );
+          await expectLater(
+            stubbedSshnpdChannel.resolveRemoteUsername(),
+            throwsA(
+              isA<SshnpError>().having(
+                (e) => e.toString(),
+                'message',
+                allOf(
+                  contains(
+                    "Could not read the device's username record:"
+                    ' server unreachable\n',
+                  ),
+                  contains('-u'),
+                  isNot(contains('hidden or')),
+                ),
+              ).having((e) => e.error, 'error', isA<AtClientException>())
+                  .having((e) => e.stackTrace, 'stackTrace', isNotNull),
+            ),
+          );
+        });
+
+        test(
+            "when reading it fails with an error that is not at_client's, then"
+            " sshnp says it could not read the record, naming the error's type,"
+            ' with the -u hint', () async {
+          whenReadingIt(
+            () async => throw const FormatException('bad', 'the source text'),
+          );
+          await expectLater(
+            stubbedSshnpdChannel.resolveRemoteUsername(),
+            throwsA(
+              isA<SshnpError>().having(
+                (e) => e.toString(),
+                'message',
+                allOf(
+                  contains(
+                    "Could not read the device's username record:"
+                    ' FormatException\n',
+                  ),
+                  contains('-u'),
+                  isNot(contains('the source text')),
+                ),
+              ).having((e) => e.error, 'error', isA<FormatException>()),
+            ),
+          );
+        });
+      });
+
       group("Given the device's shared username record", () {
         void whenShared(Object? username) {
           when(() => mockParams.remoteUsername).thenReturn(null);
