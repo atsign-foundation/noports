@@ -423,29 +423,32 @@ String relayPeer(String relayAtSign) => 'Relay $relayAtSign';
 String? unaskedSendProvider(AtClient atClient) =>
     legacyEncryptionAllowed(atClient) ? legacyCryptoProviderId : null;
 
-/// The line a program that reads or writes records shared with other
-/// programs of its own Atsign logs at start, after [postQuantumStartLine],
-/// when [atClient] runs at a post-quantum posture without
-/// `--allow-legacy-encryption`, adding that rules kept on the atServer may
-/// not load when [rulesOnAtServer]; null otherwise.
-String? ownAtsignRecordsStartLine(
-  AtClient atClient, {
-  bool rulesOnAtServer = false,
-}) {
+/// The line a program that writes records shared with other keyfiles of its
+/// own Atsign logs at start, after [postQuantumStartLine], when [atClient]
+/// runs at a post-quantum posture started with
+/// `--no-allow-legacy-encryption`; null otherwise.
+///
+/// What such a program writes is sealed post-quantum, which another keyfile
+/// of the Atsign cannot read until the key is conveyed to it.
+String? ownAtsignRecordsStartLine(AtClient atClient) {
   final AtClientPreference preference = atClient.getPreferences()!;
   if (!preference.posture.configuresPqProviders) {
     return null;
   }
   if (legacyEncryptionAllowed(atClient)) return null;
   final String atSign = atClient.getCurrentAtSign()!;
-  const String flag = '--${PostQuantumOptions.allowLegacyEncryptionOption}';
-  final String rules = rulesOnAtServer
-      ? ' Policy rules kept on the atServer may not load at the next start.'
-      : '';
-  return 'Started without $flag. In this release another program of'
-      ' $atSign (np_admin, a policy service, the desktop app) may not be able'
-      ' to read what this one writes on $atSign, nor this one what another'
-      ' writes. Start every program of $atSign with $flag.$rules';
+  return 'Started with --no-${PostQuantumOptions.allowLegacyEncryptionOption}.'
+      ' Records this program writes on $atSign are sealed post-quantum:'
+      ' another keyfile of $atSign cannot read them until the key is conveyed'
+      ' to it (at_activate conveyor). This keyfile reads them whichever way'
+      ' the option is set.';
+}
+
+/// Logs [ownAtsignRecordsStartLine] through [logger] at SHOUT, when there is
+/// one; a program calls it at start, before it loads its records.
+void shoutOwnAtsignRecordsStartLine(AtSignLogger logger, AtClient atClient) {
+  final String? line = ownAtsignRecordsStartLine(atClient);
+  if (line != null) logger.shout(line);
 }
 
 /// How a program sends a record that no request asked for: with the legacy

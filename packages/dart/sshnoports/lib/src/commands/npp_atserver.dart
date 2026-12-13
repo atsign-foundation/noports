@@ -94,6 +94,7 @@ Future<void> main(List<String> args) async {
     exit(3);
   }
 
+  shoutOwnAtsignRecordsStartLine(logger, atClient);
   Handler handler = Handler(atClient);
   try {
     await handler.init();

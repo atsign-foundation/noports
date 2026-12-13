@@ -135,6 +135,7 @@ Future<void> main(List<String> args) async {
   switch(nppParams.persistenceMethod) {
     case 'atserver': {
       logger.info('Using persistence method: "atserver"');
+      shoutOwnAtsignRecordsStartLine(logger, atClient);
       nppCache = await nppCacheFromAtServer(
         atClient: atClient,
         baseNamespace: nppParams.baseNamespace,

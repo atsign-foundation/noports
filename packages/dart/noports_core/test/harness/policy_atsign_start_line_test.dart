@@ -25,13 +25,10 @@ void main() {
   const long = Timeout(Duration(seconds: 90));
 
   const said =
-      'Started without --allow-legacy-encryption. In this release another'
-      ' program of @policy (np_admin, a policy service, the desktop app) may'
-      ' not be able to read what this one writes on @policy, nor this one'
-      ' what another writes. Start every program of @policy with'
-      ' --allow-legacy-encryption.';
-  const rulesSaid =
-      '$said Policy rules kept on the atServer may not load at the next start.';
+      'Started with --no-allow-legacy-encryption. Records this program writes'
+      ' on @policy are sealed post-quantum: another keyfile of @policy cannot'
+      ' read them until the key is conveyed to it (at_activate conveyor). This'
+      ' keyfile reads them whichever way the option is set.';
 
   /// The records logged from now until the test ends, at info and above.
   List<LogRecord> logsFromStart() {
@@ -89,96 +86,111 @@ void main() {
     return records;
   }
 
-  final starts = <String, (String, Future<List<LogRecord>> Function(AtClient))>{
-    'a policy Atsign\'s groups (np_admin, npp_atserver)': (
-      said,
-      (atClient) {
-        final groups = PolicyServiceWithAtClient(atClient: atClient);
-        return loggedBy(groups.logger.logger, groups.init);
-      },
-    ),
-    'npp\'s rules kept on the atServer': (
-      rulesSaid,
-      (atClient) => loggedBy(
-        nppPersistenceLogger.logger,
-        () => nppCacheFromAtServer(
-          atClient: atClient,
-          baseNamespace: DefaultArgs.namespace,
-          domainNamespace: 'policy_v2',
-        ),
+  /// What logging the own-Atsign records start line, as each command does
+  /// before it loads its records, logs for [atClient].
+  Future<List<LogRecord>> commandStart(AtClient atClient) {
+    final logger = AtSignLogger('a policy command');
+    return loggedBy(
+      logger.logger,
+      () async => shoutOwnAtsignRecordsStartLine(logger, atClient),
+    );
+  }
+
+  final libraryStarts =
+      <String, Future<List<LogRecord>> Function(AtClient)>{
+    'a policy Atsign\'s groups (np_admin, npp_atserver)': (atClient) {
+      final groups = PolicyServiceWithAtClient(atClient: atClient);
+      return loggedBy(groups.logger.logger, groups.init);
+    },
+    'npp\'s rules kept on the atServer': (atClient) => loggedBy(
+      nppPersistenceLogger.logger,
+      () => nppCacheFromAtServer(
+        atClient: atClient,
+        baseNamespace: DefaultArgs.namespace,
+        domainNamespace: 'policy_v2',
       ),
     ),
   };
 
-  for (final MapEntry(key: reader, value: (line, start)) in starts.entries) {
-    group('A program reading $reader', () {
-      test(
-        'started without the flag says once, after its posture, that'
-        ' other programs of its Atsign may not read what it writes',
-        () async {
-          final harness = NoPortsHarness.create(atSigns: {policy});
-          final records = logsFromStart();
-          final atClient = await policyClient(
-            harness,
-            postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
-          );
-
-          final logged = await start(atClient);
-
-          expect(
-            [
-              for (final r in logged)
-                if (r.message == line) r.level,
-            ],
-            [Level.SHOUT],
-            reason: 'one line, at shout',
-          );
-          final posture = records.lastWhere(
-            (r) => r.message.startsWith('Post-quantum posture'),
-          );
-          expect(
-            logged
-                .firstWhere((r) => r.message == line)
-                .time
-                .isBefore(posture.time),
-            isFalse,
-            reason: 'after the line naming its posture',
-          );
-        },
-        timeout: long,
-      );
-
-      test('started with the flag says nothing of it', () async {
+  group('The own-Atsign records start line of a policy command', () {
+    test(
+      'started with --no-allow-legacy-encryption says once, at shout, after its'
+      ' posture, that another keyfile of its'
+      ' Atsign cannot read what it writes until the key is conveyed',
+      () async {
         final harness = NoPortsHarness.create(atSigns: {policy});
         final records = logsFromStart();
         final atClient = await policyClient(
           harness,
-          postQuantum: PostQuantumOptions(allowLegacyEncryption: true),
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
         );
 
-        final logged = await start(atClient);
+        final logged = await commandStart(atClient);
 
         expect(
-          logged.where((r) => r.message.startsWith('Started without')),
-          isEmpty,
+          [
+            for (final r in logged)
+              if (r.message == said) r.level,
+          ],
+          [Level.SHOUT],
+          reason: 'one line, at shout',
         );
-        expect(logged, isNotEmpty, reason: 'what it logs is captured');
+        final posture = records.lastWhere(
+          (r) => r.message.startsWith('Post-quantum posture'),
+        );
         expect(
-          records.where((r) => r.message.startsWith('Post-quantum posture')),
-          isNotEmpty,
-          reason: 'its start-up was logged',
+          logged
+              .firstWhere((r) => r.message == said)
+              .time
+              .isBefore(posture.time),
+          isFalse,
+          reason: 'after the line naming its posture',
         );
-      }, timeout: long);
+      },
+      timeout: long,
+    );
 
-      test('at the legacy posture says nothing of it', () async {
+    test('started by default says nothing of it', () async {
+      final harness = NoPortsHarness.create(atSigns: {policy});
+      final records = logsFromStart();
+      final atClient = await policyClient(
+        harness,
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: true),
+      );
+
+      final logged = await commandStart(atClient);
+
+      expect(logged, isEmpty);
+      expect(
+        records.where((r) => r.message.startsWith('Post-quantum posture')),
+        isNotEmpty,
+        reason: 'its start-up was logged',
+      );
+    }, timeout: long);
+
+    test('started at the legacy posture says nothing of it', () async {
+      final harness = NoPortsHarness.create(atSigns: {policy});
+      logsFromStart();
+      final atClient = await policyClient(harness);
+
+      expect(await commandStart(atClient), isEmpty);
+    }, timeout: long);
+  });
+
+  for (final MapEntry(key: reader, value: start) in libraryStarts.entries) {
+    group('A host that builds a strict client and runs $reader', () {
+      test('logs no start line of its own', () async {
         final harness = NoPortsHarness.create(atSigns: {policy});
         logsFromStart();
-        final atClient = await policyClient(harness);
+        final atClient = await policyClient(
+          harness,
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
+        );
 
         final logged = await start(atClient);
 
         expect(
-          logged.where((r) => r.message.startsWith('Started without')),
+          logged.where((r) => r.message.startsWith('Started with')),
           isEmpty,
         );
         expect(logged, isNotEmpty, reason: 'what it logs is captured');
