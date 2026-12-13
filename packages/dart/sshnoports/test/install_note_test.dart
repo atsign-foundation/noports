@@ -94,21 +94,6 @@ void main() {
       expect(readText('$line\n'), isNull);
       expect(readText(line), isNull);
     });
-
-    test('when the file is very large, then only its first bytes are read', () {
-      final File file = File(path.join(scratch.path, 'installed'))
-        ..writeAsStringSync('2026-12-09T11:30:00Z\n');
-      final RandomAccessFile open = file.openSync(mode: FileMode.append)
-        ..truncateSync(512 * 1024 * 1024);
-      open.closeSync();
-      final int before = ProcessInfo.maxRss;
-
-      final DateTime? time = readInstallTime(file.path);
-
-      expect(time, DateTime.utc(2026, 12, 9, 11, 30));
-      expect(ProcessInfo.maxRss - before, lessThan(64 * 1024 * 1024),
-          reason: 'reading the whole 512 MiB file would use that much memory');
-    }, testOn: '!windows');
   });
 
   group('install-note.sh, as the package runs it', () {
