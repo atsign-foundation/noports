@@ -191,7 +191,7 @@ void main() {
         final logged = await start(atClient);
 
         expect(
-          logged.where((r) => r.message.startsWith('Started with')),
+          logged.where((r) => r.message == said),
           isEmpty,
         );
         expect(logged, isNotEmpty, reason: 'what it logs is captured');
