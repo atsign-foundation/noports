@@ -284,7 +284,7 @@ void main() {
 
     for (final flag in [false, true]) {
       test('4. A program started with "--kems ml-kem-1024" mints and seals to'
-          ' ML-KEM-1024 only, ${flag ? 'with' : 'without'} the flag', () async {
+          ' ML-KEM-1024 only, ${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = newHarness();
         final sender = await started(
           harness,
@@ -326,7 +326,7 @@ void main() {
 
     for (final flag in [false, true]) {
       test('6. A program says at start what it will send, '
-          '${flag ? 'with' : 'without'} the flag', () async {
+          '${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = newHarness();
         final records = logsFromStart();
         await harness.startDaemon(
@@ -341,7 +341,7 @@ void main() {
         expect(lines, [
           'Post-quantum posture pqActive;'
               ' legacy encryption ${flag ? 'allowed' : 'not allowed'}'
-              ' (--allow-legacy-encryption);'
+              ' (--[no-]allow-legacy-encryption);'
               ' KEMs ml-kem-1024,x-wing (--kems)',
         ]);
       }, timeout: long);

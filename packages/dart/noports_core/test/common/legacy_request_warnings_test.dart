@@ -8,7 +8,7 @@ import 'package:test/test.dart';
 
 void main() {
   const title =
-      '21. A v6 daemon without the flag does not answer a legacy request';
+      '21. A v6 daemon with "--no-allow-legacy-encryption" does not answer a legacy request';
 
   late DateTime now;
   LegacyRequestWarnings warnings({int capacity = 2}) =>

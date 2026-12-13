@@ -13,7 +13,8 @@ import 'package:noports_core/src/srvd/srvd.dart' show Srvd;
 /// with legacy encryption to a peer that has no post-quantum key, and the KEMs
 /// it mints and seals to, preferred first.
 class PostQuantumOptions {
-  /// The flag that lets a program send with legacy encryption.
+  /// The flag that lets a program send with legacy encryption, and whose
+  /// negation makes it refuse to.
   static const String allowLegacyEncryptionOption = 'allow-legacy-encryption';
 
   /// The option naming the KEMs a program mints and seals to.
@@ -41,13 +42,15 @@ class PostQuantumOptions {
     'xwing': SecretSharingAlgos.xWing,
   };
 
-  /// What `--allow-legacy-encryption` and `--kems` say in a program's usage.
+  /// What `--[no-]allow-legacy-encryption` says in the usage of a program
+  /// other than a client.
   static const String allowLegacyEncryptionHelp =
       'Also send with the encryption earlier releases use, to a peer that'
       ' has no post-quantum key. What this program writes that no request'
       ' asked for (a daemon\'s device info and username, a policy service\'s'
-      ' records and events config) is then always written that way. Off by'
-      ' default.';
+      ' records and events config) is then always written that way. On by'
+      ' default; --no-allow-legacy-encryption refuses such sends and seals'
+      ' what no request asked for post-quantum.';
 
   /// What `--[no-]allow-legacy-encryption` says in a client's usage.
   static const String clientAllowLegacyEncryptionHelp =
@@ -85,9 +88,10 @@ class PostQuantumOptions {
         kems: parseKems(results[kemsOption] as String),
       );
 
-  /// Adds `--allow-legacy-encryption` and `--kems` to [parser]; for a
-  /// [client] (sshnp, npt), legacy encryption is allowed unless
-  /// `--no-allow-legacy-encryption` is given.
+  /// Adds `--[no-]allow-legacy-encryption` and `--kems` to [parser]: legacy
+  /// encryption is allowed unless `--no-allow-legacy-encryption` is given.
+  /// A [client] (sshnp, npt) only has the usage text that says it names each
+  /// peer it sends legacy to.
   static void addTo(ArgParser parser, {bool client = false}) {
     parser.addFlag(
       allowLegacyEncryptionOption,
@@ -130,7 +134,7 @@ class PostQuantumOptions {
   }
 
   /// The preference a program's client opens with: posture
-  /// [PqPosture.pqActive], allowing legacy encryption only with
+  /// [PqPosture.pqActive], allowing legacy encryption when
   /// [allowLegacyEncryption], minting and sealing to [kems] in their order.
   AtClientPreference preference() => AtClientPreference(
     posture: allowLegacyEncryption
@@ -147,12 +151,8 @@ bool legacyEncryptionAllowed(AtClient atClient) =>
     CryptoRuntime.mayFallBackToLegacy(atClient.getPreferences());
 
 /// The line a program logs at start naming what [preference] makes its client
-/// send: its posture, whether legacy encryption is allowed, and its KEMs; a
-/// [client] names the option as it takes it, negatable.
-String postQuantumStartLine(
-  AtClientPreference preference, {
-  bool client = false,
-}) {
+/// send: its posture, whether legacy encryption is allowed, and its KEMs.
+String postQuantumStartLine(AtClientPreference preference) {
   final PqPosture posture = preference.posture;
   final String name = !posture.configuresPqProviders
       ? 'legacy'
@@ -162,8 +162,7 @@ String postQuantumStartLine(
   final bool legacy = CryptoRuntime.mayFallBackToLegacy(preference);
   return 'Post-quantum posture $name;'
       ' legacy encryption ${legacy ? 'allowed' : 'not allowed'}'
-      ' (--${client ? '[no-]' : ''}'
-      '${PostQuantumOptions.allowLegacyEncryptionOption});'
+      ' (--[no-]${PostQuantumOptions.allowLegacyEncryptionOption});'
       ' KEMs ${preference.keyEstablishmentAlgorithms.join(',')}'
       ' (--${PostQuantumOptions.kemsOption})';
 }
@@ -219,7 +218,7 @@ Future<void> completePostQuantumStartUp(
   final AtClientPreference preference = atClient.getPreferences()!;
   if (!preference.posture.configuresPqProviders) return;
   final AtSignLogger logger = AtSignLogger(' post-quantum ');
-  logger.shout(postQuantumStartLine(preference, client: client));
+  logger.shout(postQuantumStartLine(preference));
 
   final SigningAlgoType authenticatesWith = AtClientImpl.signingAlgoOf(
     atClient,
@@ -488,25 +487,26 @@ String? whyNotSent(
 /// The peers each client has said it sent legacy to; set only for a client.
 final Expando<Set<String>> _legacyPeersSaid = Expando('legacy peers said');
 
-/// How [atClient]'s user would have sent legacy what it refused: by leaving
-/// out `--no-allow-legacy-encryption` for a client's session, else by
-/// starting the program with `--allow-legacy-encryption`.
+/// What a refused send says about `--no-allow-legacy-encryption`, which only
+/// a strict program is refused under: a client's session would go with the
+/// encryption earlier releases use were it left out; any other program names
+/// the option it was started with.
 String _legacyAdvice(AtClient atClient) => _legacyPeersSaid[atClient] != null
     ? 'leaving out --no-${PostQuantumOptions.allowLegacyEncryptionOption}'
           ' allows the session, sending with the encryption earlier releases'
           ' use'
-    : '--${PostQuantumOptions.allowLegacyEncryptionOption} sends it with the'
-          ' encryption earlier releases use';
+    : '--no-${PostQuantumOptions.allowLegacyEncryptionOption}, which this'
+          ' program was started with, does not send with the encryption'
+          ' earlier releases use';
 
 /// Why a v6 daemon for [device] cannot have a post-quantum key, and so
-/// answers no legacy request unless started with `--allow-legacy-encryption`;
-/// null when its name can carry one.
+/// answers no legacy request unless it allows legacy encryption; null when
+/// its name can carry one.
 String? unkeyableDeviceReason(String device) {
   final String? rule = reservedDeviceNameRule(device);
   if (rule == null) return null;
   return 'a v6 daemon named "$device" cannot have a post-quantum key ($rule),'
-      ' so it answers only when started with'
-      ' --${PostQuantumOptions.allowLegacyEncryptionOption}, or once'
+      ' so it answers only while it allows legacy encryption, or once'
       ' re-enrolled under another name';
 }
 
@@ -613,7 +613,8 @@ String shownEncryption(AtNotification request) {
 }
 
 /// Whether [atClient] cannot answer a request that arrived with legacy
-/// encryption, as a program started without the flag cannot.
+/// encryption, as a program started with `--no-allow-legacy-encryption`
+/// cannot.
 bool refusesLegacyAnswers(AtClient atClient) =>
     atClient.getPreferences()?.disallowLegacyEncryption == true;
 

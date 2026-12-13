@@ -38,10 +38,10 @@ void main() {
             allowed,
           );
           expect(
-            postQuantumStartLine(parsedOptions.preference(), client: client),
+            postQuantumStartLine(parsedOptions.preference()),
             'Post-quantum posture pqActive; legacy encryption'
             ' ${allowed ? 'allowed' : 'not allowed'}'
-            ' (--${client ? '[no-]' : ''}allow-legacy-encryption);'
+            ' (--[no-]allow-legacy-encryption);'
             ' KEMs ml-kem-1024,x-wing (--kems)',
             reason: 'its start line says so',
           );

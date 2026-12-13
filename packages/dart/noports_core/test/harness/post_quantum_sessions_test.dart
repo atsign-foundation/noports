@@ -96,7 +96,7 @@ void main() {
   /// [grants] when given), permitted to open [echo]'s port and sshd's,
   /// managed by [managers] and asking [policy] when given, sharing its device
   /// info and username with its managers when [deviceInfo], started with the
-  /// flag when [flag]; at [posture] instead, with at_client's own KEMs, when
+  /// legacy encryption allowed when [flag]; at [posture] instead, with at_client's own KEMs, when
   /// given.
   Future<SshnpdImpl> v6Daemon(
     NoPortsHarness harness, {
@@ -189,7 +189,7 @@ void main() {
       );
 
   /// A v6 relay enrolled for "sshrvd" and "relays.sshnp", started with the
-  /// flag when [flag].
+  /// legacy encryption allowed when [flag].
   Future<SrvdImpl> v6Relay(NoPortsHarness harness, {bool flag = false}) =>
       harness.startRelay(
         enrollment: enroll(harness, relay, 'relay', {
@@ -817,14 +817,14 @@ void main() {
       expect(sent(harness, client, daemon, 'ping'), isEmpty);
     }, timeout: long);
 
-    test('14a. A v6 client says why a device whose name cannot carry a'
-        ' post-quantum key may not answer', () async {
+    test('14a. A v6 client says why a strict daemon whose device name cannot'
+        ' carry a post-quantum key does not answer', () async {
       const logging = 'logging';
       const reason =
           'a v6 daemon named "$logging" cannot have a post-quantum key (a'
           ' device name may not be "$logging", a label NoPorts keys use), so'
-          ' it answers only when started with --allow-legacy-encryption, or'
-          ' once re-enrolled under another name';
+          ' it answers only while it allows legacy encryption, or once'
+          ' re-enrolled under another name';
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await v6Relay(harness);
@@ -1014,7 +1014,8 @@ void main() {
     }, timeout: long);
 
     test('A v6 sshnp given no remote username reads the one a daemon run'
-        ' without the flag on another Atsign shared with it', () async {
+        ' with --no-allow-legacy-encryption on another Atsign shared with it',
+        () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       final alice = await v6Client(harness, flag: false);
@@ -1147,8 +1148,9 @@ void main() {
     }, timeout: long);
 
     for (final flag in [false, true]) {
-      test('15. A v6 client signs its session requests with ML-DSA-65, flag or'
-          ' no flag: ${flag ? 'with' : 'without'} the flag', () async {
+      test('15. A v6 client signs its session requests with ML-DSA-65, strict'
+          ' or not: ${flag ? 'without' : 'with'} --no-allow-legacy-encryption',
+          () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         final sshnpd = await v6Daemon(harness, echo: echo);
@@ -1204,7 +1206,7 @@ void main() {
     for (final flag in [false, true]) {
       test('4. A program started with "--kems ml-kem-1024" mints and seals to'
           ' ML-KEM-1024 only: npt to a daemon offering only X-Wing,'
-          ' ${flag ? 'with' : 'without'} the flag', () async {
+          ' ${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await harness.startRelay();
@@ -1247,7 +1249,7 @@ void main() {
     for (final flag in [false, true]) {
       test('4. A program started with "--kems ml-kem-1024" mints and seals to'
           ' ML-KEM-1024 only: npt to a daemon on its own Atsign offering only'
-          ' X-Wing, ${flag ? 'with' : 'without'} the flag', () async {
+          ' X-Wing, ${flag ? 'allowing' : 'refusing'} legacy encryption', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await harness.startRelay();
@@ -1386,8 +1388,8 @@ void main() {
           n,
     ];
 
-    test('19. A v6 daemon with the flag answers a legacy request with legacy'
-        ' encryption', () async {
+    test('19. A v6 daemon answers a legacy request with legacy encryption',
+        () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await harness.startRelay();
@@ -1415,7 +1417,7 @@ void main() {
     ]) {
       test('20. A v6 daemon answers a post-quantum request with a post-quantum'
           ' answer: ${narrowly ? 'narrow' : 'wide'}'
-          '${flag ? ', started with the flag' : ''}', () async {
+          '${flag ? ', allowing legacy encryption' : ''}', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
         await v6Relay(harness);
@@ -1490,8 +1492,8 @@ void main() {
         expect(
           refused(),
           'Did not send $client:heartbeat.$pump.sshnp$daemon: $client has no'
-          ' post-quantum key, so nothing was sent to it; --allow-legacy-encryption'
-          ' sends it with the encryption earlier releases use',
+          ' post-quantum key, so nothing was sent to it; --no-allow-legacy-encryption, which this program was'
+          ' started with, does not send with the encryption earlier releases use',
         );
         expect(
           answers(harness, client),
@@ -1522,7 +1524,8 @@ void main() {
     }, timeout: long);
 
     test(
-      '21. A v6 daemon without the flag does not answer a legacy request',
+      '21. A v6 daemon with "--no-allow-legacy-encryption" does not answer a'
+      ' legacy request',
       () async {
         const carol = '@carol';
         final harness = NoPortsHarness.create(
@@ -1568,8 +1571,8 @@ void main() {
         await warnings.until(3);
         expect(warned(), [
           'Not answering ping from $client, which was sent with the encryption'
-              ' earlier releases use; this daemon answers it only when started'
-              ' with --allow-legacy-encryption',
+              ' earlier releases use; this daemon was started with'
+              ' --no-allow-legacy-encryption, so it does not answer it',
         ], reason: 'one warning naming the client, for three requests');
 
         warnings.now = () => DateTime.now().add(const Duration(minutes: 1));
@@ -1844,7 +1847,7 @@ void main() {
       }
 
       test('22. A v6 client\'s relay requests are post-quantum, under the names'
-          ' v5 relays read: with the flag, to a v5 relay, legacy under the same'
+          ' v5 relays read: allowing legacy, to a v5 relay, legacy under the same'
           ' name', () async {
         final harness = NoPortsHarness.create();
         final echo = await startEchoServer();
@@ -1933,8 +1936,8 @@ void main() {
       }, timeout: long);
     });
 
-    test('A v6 relay without the flag does not answer a legacy request',
-        () async {
+    test('A v6 relay with "--no-allow-legacy-encryption" does not answer a'
+        ' legacy request', () async {
       final harness = NoPortsHarness.create();
       final records = logsFromStart();
       final srvd = await v6Relay(harness);
@@ -1979,8 +1982,8 @@ void main() {
         ],
         [
           'Not answering request_ports from $client, which was sent with the'
-              ' encryption earlier releases use; this relay answers it only'
-              ' when started with --allow-legacy-encryption',
+              ' encryption earlier releases use; this relay was started with'
+              ' --no-allow-legacy-encryption, so it does not answer it',
         ],
         reason: 'one warning naming the client, for three requests',
       );
@@ -2226,8 +2229,8 @@ void main() {
       expect(
         refused(),
         'Did not send $client:$sessionUuid.relays.sshnp$relay: $client has no'
-        ' post-quantum key, so nothing was sent to it; --allow-legacy-encryption'
-        ' sends it with the encryption earlier releases use',
+        ' post-quantum key, so nothing was sent to it; --no-allow-legacy-encryption, which this program was'
+        ' started with, does not send with the encryption earlier releases use',
       );
       expect(
         relayAnswers(harness, 'relays.sshnp'),
@@ -2236,8 +2239,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('A v6 relay without the flag still takes a legacy session logging'
-        ' config from a daemon', () async {
+    test('A v6 relay with "--no-allow-legacy-encryption" still takes a legacy'
+        ' session logging config from a daemon', () async {
       final harness = NoPortsHarness.create();
       final srvd = await v6Relay(harness);
       final alice = await v6Client(harness, flag: false);
@@ -2456,8 +2459,8 @@ void main() {
       expect(wentLegacyLines(records), [wentLegacy('Events receiver $events')]);
     }, timeout: long);
 
-    test('Only a client says when a send went legacy: a daemon with the flag'
-        ' sends its events to an events receiver with no post-quantum key,'
+    test('Only a client says when a send went legacy: a daemon allowing legacy'
+        ' encryption sends its events to an events receiver with no post-quantum key,'
         ' saying nothing', () async {
       final harness = servicesHarness();
       final echo = await startEchoServer();
@@ -2488,8 +2491,8 @@ void main() {
       expect(wentLegacyLines(records), isEmpty);
     }, timeout: long);
 
-    test('26. A v6 policy service with the flag answers a v5 daemon with'
-        ' legacy encryption', () async {
+    test('26. A v6 policy service answers a v5 daemon with legacy encryption',
+        () async {
       final harness = servicesHarness();
       final echo = await startEchoServer();
       await v6PolicyService(harness, await v6PolicyClient(harness, flag: true));
@@ -2653,7 +2656,7 @@ void main() {
     });
   });
 
-  group('Sends nobody asked for, with the flag', () {
+  group('Sends nobody asked for, while legacy is allowed', () {
     const policy = '@policy';
     const carol = '@carol';
 
@@ -2669,7 +2672,7 @@ void main() {
       return (username: named('username'), deviceInfo: named('device_info'));
     }
 
-    test('29. With the flag, a daemon sends its device info and username'
+    test('29. By default, a daemon sends its device info and username'
         ' legacy', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
@@ -2702,7 +2705,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('30. Without the flag, a daemon sends its device info and username'
+    test('30. With "--no-allow-legacy-encryption", a daemon sends its device info and'
+        ' username'
         ' post-quantum or not at all', () async {
       final harness = NoPortsHarness.create(
         atSigns: {client, daemon, relay, carol},
@@ -2760,13 +2764,13 @@ void main() {
           for (final type in ['username', 'device_info'])
             'Did not send $carol:$type.$pump.sshnp$daemon: $carol has no'
                 ' post-quantum key, so nothing was sent to it;'
-                ' --allow-legacy-encryption sends it with the encryption'
-                ' earlier releases use',
+                ' --no-allow-legacy-encryption, which this program was'
+                ' started with, does not send with the encryption earlier releases use',
         ],
       );
     }, timeout: long);
 
-    test('29. With the flag, a daemon sends its device info and username'
+    test('29. By default, a daemon sends its device info and username'
         ' legacy: to its own Atsign', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
@@ -2793,7 +2797,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('30. Without the flag, a daemon sends its device info and username'
+    test('30. With "--no-allow-legacy-encryption", a daemon sends its device info and'
+        ' username'
         ' post-quantum or not at all: to its own Atsign, wide, sealed to its'
         ' key at "sshnp"', () async {
       final harness = NoPortsHarness.create();
@@ -2822,7 +2827,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('30. Without the flag, a daemon sends its device info and username'
+    test('30. With "--no-allow-legacy-encryption", a daemon sends its device info and'
+        ' username'
         ' post-quantum or not at all: to its own Atsign, narrow, sealed to its'
         ' key at "sshnp" that a client of it publishes', () async {
       final harness = NoPortsHarness.create();
@@ -2855,7 +2861,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('30. Without the flag, a daemon sends its device info and username'
+    test('30. With "--no-allow-legacy-encryption", a daemon sends its device info and'
+        ' username'
         ' post-quantum or not at all: to its own Atsign, which publishes no'
         ' key at "sshnp"', () async {
       final harness = NoPortsHarness.create();
@@ -2889,8 +2896,8 @@ void main() {
               Level.SHOUT,
               'Did not send $daemon:$type.$pump.sshnp$daemon: $daemon has no'
                   ' post-quantum key, so nothing was sent to it;'
-                  ' --allow-legacy-encryption sends it with the encryption'
-                  ' earlier releases use',
+                  ' --no-allow-legacy-encryption, which this program was'
+                  ' started with, does not send with the encryption earlier releases use',
             ),
         ],
         reason:
@@ -2957,7 +2964,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('Without the flag, a daemon sends its username to a manager that'
+    test('With "--no-allow-legacy-encryption", a daemon sends its username to'
+        ' a manager that'
         ' publishes its key after the daemon started, when it next shares its'
         ' device info', () async {
       final harness = NoPortsHarness.create();
@@ -2980,8 +2988,8 @@ void main() {
         contains(
           'Did not send $client:username.$pump.sshnp$daemon: $client has no'
           ' post-quantum key, so nothing was sent to it;'
-          ' --allow-legacy-encryption sends it with the encryption earlier'
-          ' releases use',
+          ' --no-allow-legacy-encryption, which this program was'
+          ' started with, does not send with the encryption earlier releases use',
         ),
       );
 
@@ -3009,8 +3017,8 @@ void main() {
       );
     }, timeout: long);
 
-    test('Without the flag, a daemon sends its username again to each'
-        ' manager still owed it, and to none already sent it', () async {
+    test('With "--no-allow-legacy-encryption", a daemon sends its username'
+        ' again to each manager still owed it, and to none already sent it', () async {
       const dave = '@dave';
       final harness = NoPortsHarness.create(
         atSigns: {client, daemon, relay, carol, dave},
@@ -3053,8 +3061,8 @@ void main() {
       );
     }, timeout: long);
 
-    /// A policy service's client of [policy], started with the flag when
-    /// [flag], [daemon] publishing a v6 key at "sshnp" beside it.
+    /// A policy service's client of [policy], started with legacy encryption
+    /// allowed when [flag], [daemon] publishing a v6 key at "sshnp" beside it.
     Future<AtClient> policyBeside(NoPortsHarness harness, bool flag) async {
       final atClient = await harness.openClient(
         policy,
@@ -3220,8 +3228,8 @@ void main() {
       return written;
     }
 
-    test('31. With the flag, a policy service writes its own Atsign\'s records'
-        ' and the events config legacy', () async {
+    test('31. By default, a v6 policy service, np_admin or npp command writes'
+        ' its own Atsign\'s records and the events config legacy', () async {
       final harness = NoPortsHarness.create(
         atSigns: {client, daemon, relay, policy},
       );
@@ -3246,8 +3254,9 @@ void main() {
       }
     }, timeout: long);
 
-    test('32. Without the flag, a policy service writes those records'
-        ' post-quantum', () async {
+    test('32. With "--no-allow-legacy-encryption", a v6 policy service,'
+        ' np_admin or npp command writes those records post-quantum',
+        () async {
       final harness = NoPortsHarness.create(
         atSigns: {client, daemon, relay, policy},
       );
@@ -3287,8 +3296,8 @@ void main() {
     const events = '@events';
     const refused =
         'has no post-quantum key, so nothing was sent to it;'
-        ' --allow-legacy-encryption sends it with the encryption earlier'
-        ' releases use';
+        ' --no-allow-legacy-encryption, which this program was'
+        ' started with, does not send with the encryption earlier releases use';
 
     /// Waits until [records] hold a message [matches] accepts, at most 20
     /// seconds, and answers the first.

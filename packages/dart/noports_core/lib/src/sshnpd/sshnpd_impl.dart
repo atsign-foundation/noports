@@ -406,9 +406,10 @@ class SshnpdImpl
     if (!atClient.getPreferences()!.posture.configuresPqProviders) return null;
     const String flag = PostQuantumOptions.allowLegacyEncryptionOption;
     return 'This daemon\'s device name "$device" cannot name a post-quantum'
-        ' key ($rule), so v6 clients reach it only while this daemon runs'
-        ' with --$flag and they are not started with --no-$flag; re-enrol it'
-        ' under another device name; see the v6 upgrade guide';
+        ' key ($rule), so v6 clients reach it only while this daemon allows'
+        ' legacy encryption (--no-$flag turns that off) and they are not'
+        ' started with --no-$flag; re-enrol it under another device name;'
+        ' see the v6 upgrade guide';
   }
 
   /// Sets [narrow] and whether this daemon takes the session lock every
@@ -723,8 +724,9 @@ class SshnpdImpl
     if (!legacyRequestWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which was sent with the'
-      ' encryption earlier releases use; this daemon answers it only when'
-      ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+      ' encryption earlier releases use; this daemon was started with'
+      ' --no-${PostQuantumOptions.allowLegacyEncryptionOption}, so it does'
+      ' not answer it',
     );
   }
 

@@ -281,7 +281,7 @@ void main() {
       opened.lastWhere((c) => c.getPreferences()!.posture.configuresPqProviders)
           as AtClientImpl;
 
-  /// A v6 client of [alice] from [keys], started with the flag when [flag],
+  /// A v6 client of [alice] from [keys], started allowing legacy encryption when [flag],
   /// its start-up complete.
   Future<AtClient> v6Client(
     WrittenAtKeysIo keys, {

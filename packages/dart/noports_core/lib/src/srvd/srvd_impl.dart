@@ -680,8 +680,9 @@ class SrvdImpl
     if (!legacyRequestWarnings.shouldWarn(from)) return;
     logger.shout(
       'Not answering $messageType from $from, which was sent with the'
-      ' encryption earlier releases use; this relay answers it only when'
-      ' started with --${PostQuantumOptions.allowLegacyEncryptionOption}',
+      ' encryption earlier releases use; this relay was started with'
+      ' --no-${PostQuantumOptions.allowLegacyEncryptionOption}, so it does'
+      ' not answer it',
     );
   }
 
