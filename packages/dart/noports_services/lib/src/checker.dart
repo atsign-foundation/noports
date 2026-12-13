@@ -9,6 +9,7 @@ final RegExp _namePattern = RegExp(r'^[a-z0-9_][a-z0-9_-]{1,35}$');
 final RegExp _dnsLabel = RegExp(
   r'^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$',
 );
+final RegExp _packageVersion = RegExp(r'^[0-9A-Za-z.+-]*$');
 final RegExp _plainKey = RegExp(r'^[A-Za-z0-9_-]+$');
 final RegExp _digitsAndDots = RegExp(r'^[0-9.]+$');
 // NOTE no end anchor: the SDK parser refuses any text after the zone letter.
@@ -201,6 +202,32 @@ final class Checker {
   /// Reads a configuration version.
   int? version(Object? v, String path) =>
       integer(v, path, min: 1, max: maxVersion);
+
+  /// Reads the version of a NoPorts package: 1 to
+  /// [maxPackageVersionCharacters] characters of `0-9`, `A-Z`, `a-z`, `.`, `+`
+  /// and `-`.
+  String? packageVersion(Object? v, String path) {
+    final s = string(v, path);
+    if (s == null) return null;
+    if (s.isEmpty || s.length > maxPackageVersionCharacters) {
+      add(
+        ConfigProblemCode.wrongLength,
+        path,
+        '${_label(path)} must be 1 to $maxPackageVersionCharacters '
+        'characters, found ${s.length}',
+      );
+      return null;
+    }
+    if (!_packageVersion.hasMatch(s)) {
+      add(
+        ConfigProblemCode.invalidPackageVersion,
+        path,
+        '${_label(path)} must hold only 0-9, A-Z, a-z, ., + and -',
+      );
+      return null;
+    }
+    return s;
+  }
 
   /// Reads a device or tunnel name.
   String? name(Object? v, String path) {

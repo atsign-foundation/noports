@@ -7,7 +7,8 @@ network or Atsign client access.
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
   off, and a list of tunnels.
 - `ServicesStatus`: what the endpoint reports back: the configuration schemas
-  it reads, the configuration version in force with the state of the daemon
+  it reads, the version of the NoPorts package installed and when it was
+  installed, the configuration version in force with the state of the daemon
   and each tunnel, and a configuration that was turned down.
 
 Both read from JSON text with `parse`, which on the Dart VM and in native
@@ -111,6 +112,8 @@ void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
     readsSchemas: supportedSchemas.toList()..sort(),
+    packageVersion: '6.0.1',
+    packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
     running: RunningConfig(
       version: 5,
       from: ConfigSource.atserver,
@@ -132,6 +135,7 @@ It prints one line like this, shown here wrapped:
 
 ```json
 {"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
+ "packageVersion":"6.0.1","packageInstalledAt":"2026-12-09T11:30:00.000Z",
  "running":{"version":5,"from":"atserver",
   "sshnpd":{"state":"running","restarts":0},
   "tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},
@@ -150,11 +154,17 @@ configuration stops any it does not list.
 | `schema` | integer; `1` is the only one read |
 | `at` | a UTC time such as `2026-12-09T12:00:00Z` |
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
+| `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
+| `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
 | `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
 | `tunnels` | up to 64; names listed once each |
+
+`packageVersion` and `packageInstalledAt` are what the endpoint says about
+itself, in the record it writes with its own keys; they are not attested by
+anything else.
 
 A `reason` for a turned-down configuration is at most 500 characters: building
 a `TurnedDown` cuts a longer one, and parsing refuses it.
