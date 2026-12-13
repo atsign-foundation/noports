@@ -975,9 +975,9 @@ void main() {
       }, timeout: long);
     }
 
-    test('A client whose keyfile does not hold its key at "sshnp" says, when'
-        ' the daemon\'s answer does not come, that this is the likely'
-        ' cause', () async {
+    test('A client whose keyfile did not hold its key at "sshnp" at start says,'
+        ' when the daemon\'s answer does not come, that this is the likely'
+        ' cause if its keyfile still does not hold it', () async {
       final harness = NoPortsHarness.create();
       final echo = await startEchoServer();
       await v6Relay(harness);
@@ -991,10 +991,10 @@ void main() {
           isA<TimeoutException>().having(
             (e) => e.message,
             'message',
-            'Daemon feature check timed out; the likely cause is the warning'
-                ' above, that this client\'s keyfile does not hold the private'
-                ' half of $client\'s key at "sshnp", which the daemon seals its'
-                ' answer to',
+            'Daemon feature check timed out; if this client\'s keyfile still'
+                ' does not hold the private half of $client\'s key at "sshnp",'
+                ' which the daemon seals its answer to (see the warning above),'
+                ' that is the likely cause',
           ),
         ),
       );
