@@ -16,6 +16,17 @@ const String _description =
     'NoPorts policy service: makes authorization decisions for NoPorts'
     ' daemons which delegate access control to a policy atSign.';
 
+/// The cache [load] gives, or, when a stored rule could not be read, prints
+/// why to stderr and exits with status 1 before anything is served.
+Future<NppCache> _loadOrExit(Future<NppLoad> Function() load) async {
+  try {
+    return (await load()).cache;
+  } on NppRulesUnreadableException catch (e) {
+    stderr.writeln(e);
+    exit(1);
+  }
+}
+
 /// Runs npp with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   // 1. Parse if --help or --version was called
@@ -135,10 +146,12 @@ Future<void> main(List<String> args) async {
   switch(nppParams.persistenceMethod) {
     case 'atserver': {
       logger.info('Using persistence method: "atserver"');
-      nppCache = await nppCacheFromAtServer(
-        atClient: atClient,
-        baseNamespace: nppParams.baseNamespace,
-        domainNamespace: nppParams.domainNamespace,
+      nppCache = await _loadOrExit(
+        () => nppCacheFromAtServer(
+          atClient: atClient,
+          baseNamespace: nppParams.baseNamespace,
+          domainNamespace: nppParams.domainNamespace,
+        ),
       );
 
       nppOperationHooks = nppOperationHooksForAtServer(
@@ -166,8 +179,8 @@ Future<void> main(List<String> args) async {
         logger.info('Successfully created policy directory: ${policyDirectory.path}');
       }
 
-      nppCache = await nppCacheFromFiles(
-        policyDirectory: policyDirectory,
+      nppCache = await _loadOrExit(
+        () => nppCacheFromFiles(policyDirectory: policyDirectory),
       );
       nppOperationHooks = nppOperationHooksForFiles(
         policyDirectory: policyDirectory,

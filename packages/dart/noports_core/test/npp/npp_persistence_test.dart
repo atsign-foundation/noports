@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:logging/logging.dart';
@@ -8,6 +9,11 @@ import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/npp.dart';
 import 'package:noports_core/src/npp/npp_persistence.dart'
     show nppPersistenceLogger;
+import 'package:noports_core/utils.dart'
+    show
+        PostQuantumOptions,
+        completePostQuantumStartUp,
+        policyServicePostQuantumNamespaces;
 import 'package:test/test.dart';
 
 import '../harness/noports_harness.dart';
@@ -30,7 +36,7 @@ void main() {
   /// A manager RPC handler using [directory], as npp does with
   /// `--persistence-method file`.
   Future<ManagerRpcCallbacks> callbacks() async {
-    final cache = await nppCacheFromFiles(policyDirectory: directory);
+    final cache = (await nppCacheFromFiles(policyDirectory: directory)).cache;
     return ManagerRpcCallbacks(
       atClient: atClient,
       nppCache: cache,
@@ -208,7 +214,7 @@ void main() {
         expect(response.respType, AtRpcRespType.success);
         expect(savedFiles(), unorderedEquals(files));
         expect(
-          ruleIds(await nppCacheFromFiles(policyDirectory: directory)),
+          ruleIds((await nppCacheFromFiles(policyDirectory: directory)).cache),
           unorderedEquals(named.values),
         );
       });
@@ -223,11 +229,11 @@ void main() {
       policyClient = await harness.openClient(policy, namespace: 'sshnp');
     });
 
-    Future<NppCache> load() => nppCacheFromAtServer(
+    Future<NppCache> load() async => (await nppCacheFromAtServer(
       atClient: policyClient,
       baseNamespace: 'sshnp',
       domainNamespace: 'npp',
-    );
+    )).cache;
 
     /// A manager RPC handler saving to the atServer, as npp does with
     /// `--persistence-method atserver`.
@@ -272,7 +278,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final harness = NoPortsHarness.create(atSigns: {policy});
     final policyClient = await harness.openClient(policy, namespace: 'sshnp');
-    return [_FileStore(dir, atClient), _AtServerStore(policyClient)];
+    return [_FileStore(dir, atClient), _AtServerStore(policyClient, harness)];
   }
 
   /// A manager RPC handler on the rules [store] holds now, as npp has after
@@ -776,7 +782,7 @@ void main() {
           .listen((r) => warnings.add(r.message));
       late NppCache loaded;
       try {
-        loaded = await nppCacheFromFiles(policyDirectory: directory);
+        loaded = (await nppCacheFromFiles(policyDirectory: directory)).cache;
       } finally {
         await subscription.cancel();
         logger.level = level;
@@ -925,11 +931,11 @@ void main() {
           .listen((r) => warnings.add(r.message));
       late NppCache loaded;
       try {
-        loaded = await nppCacheFromAtServer(
+        loaded = (await nppCacheFromAtServer(
           atClient: policyClient,
           baseNamespace: 'sshnp',
           domainNamespace: 'npp',
-        );
+        )).cache;
       } finally {
         await subscription.cancel();
         logger.level = level;
@@ -949,6 +955,379 @@ void main() {
           isNotEmpty,
           reason: 'a warning naming $skipped',
         );
+      }
+    });
+  });
+
+  group('npp loads every stored rule, or says which it could not', () {
+    const rulesNamespace = 'npp';
+
+    setUp(() {
+      final rootLevel = AtSignLogger.root_level;
+      addTearDown(() => AtSignLogger.root_level = rootLevel);
+      AtSignLogger.root_level = 'severe';
+    });
+
+    /// The result of loading from [store], or the exception it throws.
+    Future<Object> outcome(_Store store) async {
+      try {
+        return await store.loadAll();
+      } on NppRulesUnreadableException catch (e) {
+        return e;
+      }
+    }
+
+    /// The load [store] gives, which the test expects to succeed.
+    Future<NppLoad> loaded(_Store store) async {
+      final result = await outcome(store);
+      expect(result, isA<NppLoad>(), reason: '${store.name}: $result');
+      return result as NppLoad;
+    }
+
+    /// The exception [store]'s load throws, which the test expects.
+    Future<NppRulesUnreadableException> refused(_Store store) async {
+      final result = await outcome(store);
+      expect(
+        result,
+        isA<NppRulesUnreadableException>(),
+        reason: '${store.name}: the load returned',
+      );
+      return result as NppRulesUnreadableException;
+    }
+
+    test('1. A rule npp cannot read stops the load', () async {
+      final harness = NoPortsHarness.create(atSigns: {policy});
+      final enrollment = harness.server[policy].enroll(
+        appName: 'npp',
+        deviceName: 'npp',
+        namespaces: {'sshnp': 'rw'},
+      );
+      Future<AtClient> open(WrittenAtKeysIo keys) async {
+        final atClient = await harness.openClient(
+          policy,
+          namespace: 'sshnp',
+          keys: keys,
+          postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
+        );
+        await completePostQuantumStartUp(
+          atClient,
+          program: 'policy service',
+          publishes: policyServicePostQuantumNamespaces,
+        );
+        return atClient;
+      }
+
+      final writer = await open(
+        InMemoryAtKeysIo.holding(policy, enrollment.keys),
+      );
+      await nppOperationHooksForAtServer(
+        atClient: writer,
+        domainNamespace: rulesNamespace,
+        baseNamespace: 'sshnp',
+      ).prePutClientGroup!(ClientGroup(id: 'g1', name: 'G'));
+      await writer.stop();
+      final reader = await open(
+        InMemoryAtKeysIo.holding(
+          policy,
+          harness.server[policy]
+              .enroll(
+                appName: 'npp2',
+                deviceName: 'npp2',
+                namespaces: {'sshnp': 'rw'},
+              )
+              .keys,
+        ),
+      );
+
+      Object? returned;
+      Object? thrown;
+      try {
+        returned = await nppCacheFromAtServer(
+          atClient: reader,
+          baseNamespace: 'sshnp',
+          domainNamespace: rulesNamespace,
+        );
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(returned, isNull, reason: 'no rules are returned');
+      expect(thrown, isA<NppRulesUnreadableException>());
+      final unread = (thrown as NppRulesUnreadableException).unread.single;
+      expect(unread.storedName, 'g1.client_group.npp.sshnp@policy');
+      expect(
+        AtKey.fromString(unread.storedName).toString(),
+        unread.storedName,
+        reason: 'the name is a full atKey',
+      );
+      expect(unread.cause, isA<NskeyPrivateUnavailableException>());
+      final message = (unread.cause as AtException).message;
+      expect(message, contains('no nskey private held for @policy:sshnp'));
+      expect(thrown.toString(), '${unread.storedName}: $message');
+    }, timeout: const Timeout(Duration(seconds: 180)));
+
+    test('2. A rule with no value stops the load', () async {
+      final store = (await newStores()).last;
+      await store.save('client_group', 'g1', {'id': 'g1', 'name': 'G'});
+      await store.saveText('client_group', 'empty', '');
+      await store.saveText('client_group', 'empty2', '');
+
+      final e = await refused(store);
+
+      expect(
+        e.unread.map((u) => u.storedName),
+        unorderedEquals([
+          'empty.client_group.npp.sshnp@policy',
+          'empty2.client_group.npp.sshnp@policy',
+        ]),
+        reason: 'every rule with no value is named, not only the first',
+      );
+      expect(e.unread.map((u) => u.cause), everyElement(isNull));
+      expect(
+        e.toString().split('\n'),
+        unorderedEquals([
+          'empty.client_group.npp.sshnp@policy: no value',
+          'empty2.client_group.npp.sshnp@policy: no value',
+        ]),
+      );
+      final unread = e.unread.firstWhere(
+        (u) => u.storedName.startsWith('empty.'),
+      );
+      final key = AtKey.fromString(unread.storedName);
+      expect(
+        (key.key, key.namespace, key.sharedBy),
+        ('empty.client_group.npp', 'sshnp', policy),
+        reason: 'the name round-trips as the atKey a delete takes',
+      );
+    });
+
+    test('3. A rule file npp cannot read stops the load', () async {
+      final store = (await newStores()).first as _FileStore;
+      await store.save('client_group', 'g1', {'id': 'g1', 'name': 'G'});
+      await store.save('client_group', 'locked', {'id': 'locked', 'name': 'L'});
+      final locked = File(store.storedName('client_group', 'locked'));
+      await Process.run('chmod', ['000', locked.path]);
+      addTearDown(() => Process.run('chmod', ['644', locked.path]));
+      try {
+        await locked.readAsBytes();
+        markTestSkipped('this user can read a file with no permissions');
+        return;
+      } on FileSystemException {
+        // NOTE: the read this test is about fails as the load's does
+      }
+
+      final e = await refused(store);
+
+      final unread = e.unread.single;
+      expect(unread.storedName, locked.path);
+      expect(unread.cause, isA<FileSystemException>());
+      expect(
+        e.toString(),
+        allOf(startsWith('${locked.path}: '), contains('Permission denied')),
+      );
+    });
+
+    test('4. A rule deleted while npp loads is not an error', () async {
+      for (final store in await newStores()) {
+        await store.save('client_group', 'g1', {'id': 'g1', 'name': 'G'});
+        await store.save('client_group', 'gone', {'id': 'gone', 'name': 'X'});
+        final deleted = await store.deleteWhenRead('client_group', 'gone');
+
+        final result = await loaded(store);
+
+        expect(deleted(), isTrue, reason: '${store.name}: the delete ran');
+        expect(ruleIds(result.cache), ['g1'], reason: store.name);
+        expect(result.notLoaded, isEmpty, reason: store.name);
+      }
+    });
+
+    /// A rule, with the others it needs, of each kind of stored rule that
+    /// will never load, by what is wrong with it.
+    final neverLoads =
+        <
+          String,
+          ({
+            Future<void> Function(_Store) store,
+            NppNotLoadedReason reason,
+            String why,
+            String? id,
+            String named,
+            List<String> loads,
+          })
+        >{
+          'not JSON': (
+            store: (s) => s.saveText('client_group', 'bad', 'not json'),
+            reason: NppNotLoadedReason.notParsed,
+            why: 'it is not JSON',
+            id: null,
+            named: 'bad',
+            loads: ['g1'],
+          ),
+          'JSON that is not a rule of its kind': (
+            store: (s) => s.save('client_group', 'bad', {'id': 'bad'}),
+            reason: NppNotLoadedReason.notParsed,
+            why: 'it is not a client_group',
+            id: null,
+            named: 'bad',
+            loads: ['g1'],
+          ),
+          'stored under a name other than its id': (
+            store: (s) => s.save('client_group', 'bad', {
+              'id': 'other',
+              'name': 'B',
+            }),
+            reason: NppNotLoadedReason.notParsed,
+            why: 'does not carry its id other',
+            id: null,
+            named: 'bad',
+            loads: ['g1'],
+          ),
+          "a second client with a loaded client's atSign": (
+            store: (s) async {
+              await s.save('client', 'c1', {
+                'id': 'c1',
+                'name': 'A',
+                'atSign': '@alice',
+              });
+              await s.save('client', 'c2', {
+                'id': 'c2',
+                'name': 'B',
+                'atSign': '@alice',
+              });
+            },
+            reason: NppNotLoadedReason.duplicate,
+            why: 'with atSign @alice when that atSign already exists',
+            id: '',
+            named: '',
+            loads: ['g1'],
+          ),
+          'a membership naming a client group that is not stored': (
+            store: (s) async {
+              await s.save('client', 'c1', {
+                'id': 'c1',
+                'name': 'A',
+                'atSign': '@alice',
+              });
+              await s.save('client_group_member', 'm1', {
+                'id': 'm1',
+                'clientId': 'c1',
+                'clientGroupId': 'nogroup',
+              });
+            },
+            reason: NppNotLoadedReason.namesMissing,
+            why: 'ClientGroup with id nogroup',
+            id: 'm1',
+            named: 'm1',
+            loads: ['g1', 'c1'],
+          ),
+        };
+
+    for (final MapEntry(key: row, value: want) in neverLoads.entries) {
+      test('6. A rule that will never load is listed with why, and the rest'
+          ' load ($row)', () async {
+        for (final store in await newStores()) {
+          await store.save('client_group', 'g1', {'id': 'g1', 'name': 'G'});
+          await want.store(store);
+
+          final result = await loaded(store);
+
+          final reason = store.name;
+          final kind = switch (want.reason) {
+            NppNotLoadedReason.duplicate => 'client',
+            NppNotLoadedReason.namesMissing => 'client_group_member',
+            NppNotLoadedReason.notParsed => 'client_group',
+          };
+          expect(
+            result.notLoaded,
+            hasLength(1),
+            reason: '$reason: the one rule that will never load',
+          );
+          final entry = result.notLoaded.single;
+          expect(entry.reason, want.reason, reason: reason);
+          expect(entry.why, contains(want.why), reason: reason);
+          if (want.reason == NppNotLoadedReason.duplicate) {
+            final ids = ruleIds(result.cache);
+            expect(ids, hasLength(2), reason: reason);
+            expect(ids, contains('g1'), reason: reason);
+            final loadedClient = ids.firstWhere((id) => id != 'g1');
+            expect(
+              entry.id,
+              ['c1', 'c2'].singleWhere((id) => id != loadedClient),
+              reason: '$reason: the id of the client not loaded',
+            );
+            expect(
+              entry.storedName,
+              store.storedName(kind, entry.id!),
+              reason: reason,
+            );
+          } else {
+            expect(ruleIds(result.cache), unorderedEquals(want.loads),
+                reason: reason);
+            expect(entry.id, want.id, reason: reason);
+            expect(
+              entry.storedName,
+              store.storedName(kind, want.named),
+              reason: reason,
+            );
+          }
+        }
+      });
+    }
+
+    test('7. A load with every rule readable lists nothing as not loaded',
+        () async {
+      for (final store in await newStores()) {
+        for (final (kind, json) in [
+          ('client', {'id': 'c1', 'name': 'A', 'atSign': '@alice'}),
+          ('client_group', {'id': 'g1', 'name': 'G'}),
+          (
+            'client_group_member',
+            {'id': 'm1', 'clientId': 'c1', 'clientGroupId': 'g1'},
+          ),
+          ('daemon', {'id': 'd1', 'atSign': '@daemon'}),
+          (
+            'service',
+            {
+              'id': 's1',
+              'daemonId': 'd1',
+              'deviceName': 'dev',
+              'deviceGroupName': 'grp',
+            },
+          ),
+          (
+            'service_acl',
+            {
+              'id': 'a1',
+              'serviceId': 's1',
+              'clientGroupId': 'g1',
+              'permitOpen': 'localhost:22',
+            },
+          ),
+        ]) {
+          await store.save(kind, json['id']!, json);
+        }
+
+        final result = await loaded(store);
+
+        expect(
+          ruleIds(result.cache),
+          unorderedEquals(['c1', 'g1', 'm1', 'd1', 's1', 'a1']),
+          reason: store.name,
+        );
+        expect(result.notLoaded, isEmpty, reason: store.name);
+      }
+    });
+
+    test('a stored rule of a kind npp does not know is skipped, not read and'
+        ' not listed', () async {
+      for (final store in await newStores()) {
+        await store.save('client_group', 'g1', {'id': 'g1', 'name': 'G'});
+        await store.saveText('widget', 'w1', '');
+
+        final result = await loaded(store);
+
+        expect(ruleIds(result.cache), ['g1'], reason: store.name);
+        expect(result.notLoaded, isEmpty, reason: store.name);
       }
     });
   });
@@ -973,11 +1352,27 @@ abstract class _Store {
   bool get foldsNames;
   AtClient get atClient;
   Future<NppCache> load();
+
+  /// What the store's loader returns, with what it did not load.
+  Future<NppLoad> loadAll();
+
+  /// Arranges that the [kind] rule under [name] is deleted from the store
+  /// after the loader lists the stored rules and before it reads that one,
+  /// and returns whether that delete has run.
+  Future<bool Function()> deleteWhenRead(String kind, String name);
   NppOperationHooks hooks();
 
   /// Saves [json] as a [kind] rule (`client`, `service_acl` …) under [name],
   /// as something other than npp's own hooks might.
   Future<void> save(String kind, String name, Map<String, dynamic> json);
+
+  /// Saves [text] as the value of the [kind] rule under [name], whatever it
+  /// holds.
+  Future<void> saveText(String kind, String name, String text);
+
+  /// The name a load gives the [kind] rule stored under [name]: the full
+  /// atKey a delete takes, or the file's path.
+  String storedName(String kind, String name);
 
   /// The names of the [kind] rules the store holds, read from the store
   /// itself rather than through npp's loader.
@@ -1001,7 +1396,21 @@ class _FileStore implements _Store {
   bool get foldsNames => false;
 
   @override
-  Future<NppCache> load() => nppCacheFromFiles(policyDirectory: directory);
+  Future<NppCache> load() async => (await loadAll()).cache;
+
+  @override
+  Future<NppLoad> loadAll() => nppCacheFromFiles(policyDirectory: _directory);
+
+  late Directory _directory = directory;
+
+  @override
+  Future<bool Function()> deleteWhenRead(String kind, String name) async {
+    var deleted = false;
+    _directory = _DeleteOnRead(directory, storedName(kind, name), () {
+      deleted = true;
+    });
+    return () => deleted;
+  }
 
   @override
   NppOperationHooks hooks() =>
@@ -1009,9 +1418,15 @@ class _FileStore implements _Store {
 
   @override
   Future<void> save(String kind, String name, Map<String, dynamic> json) =>
-      File('${directory.path}/${name}_$kind.json').writeAsString(
-        jsonEncode(json),
-      );
+      saveText(kind, name, jsonEncode(json));
+
+  @override
+  Future<void> saveText(String kind, String name, String text) =>
+      File(storedName(kind, name)).writeAsString(text);
+
+  @override
+  String storedName(String kind, String name) =>
+      '${directory.path}/${name}_$kind.json';
 
   @override
   Matcher storedAt(String kind, String name) => endsWith(
@@ -1033,7 +1448,9 @@ class _AtServerStore implements _Store {
   @override
   final AtClient atClient;
 
-  _AtServerStore(this.atClient);
+  _AtServerStore(this.atClient, this._harness);
+
+  final NoPortsHarness _harness;
 
   @override
   String get name => 'atserver';
@@ -1042,11 +1459,52 @@ class _AtServerStore implements _Store {
   bool get foldsNames => true;
 
   @override
-  Future<NppCache> load() => nppCacheFromAtServer(
+  Future<NppCache> load() async => (await loadAll()).cache;
+
+  @override
+  Future<NppLoad> loadAll() => nppCacheFromAtServer(
     atClient: atClient,
     baseNamespace: 'sshnp',
     domainNamespace: 'npp',
   );
+
+  @override
+  Future<bool Function()> deleteWhenRead(String kind, String name) async {
+    final key = AtKey()
+      ..key = name
+      ..namespace = '$kind.npp.sshnp'
+      ..sharedBy = atClient.getCurrentAtSign();
+    // NOTE: another connection deletes, because a held command holds every
+    // later one on its own
+    final policy = atClient.getCurrentAtSign()!;
+    final deleter = await _harness.openClient(
+      policy,
+      namespace: 'sshnp',
+      keys: InMemoryAtKeysIo.holding(
+        policy,
+        _harness.server[policy]
+            .enroll(
+              appName: 'deleter',
+              deviceName: 'deleter',
+              namespaces: {'sshnp': 'rw'},
+            )
+            .keys,
+      ),
+    );
+    var deleted = false;
+    _harness.server[policy].holdCommand = (command) {
+      if (deleted || !command.startsWith('llookup:')) return null;
+      if (!command.contains(storedName(kind, name))) return null;
+      return deleter
+          .delete(
+            key,
+            deleteRequestOptions: DeleteRequestOptions()
+              ..useRemoteAtServer = true,
+          )
+          .then((_) => deleted = true);
+    };
+    return () => deleted;
+  }
 
   @override
   NppOperationHooks hooks() => nppOperationHooksForAtServer(
@@ -1056,19 +1514,27 @@ class _AtServerStore implements _Store {
   );
 
   @override
-  Future<void> save(String kind, String name, Map<String, dynamic> json) async {
+  Future<void> save(String kind, String name, Map<String, dynamic> json) =>
+      saveText(kind, name, jsonEncode(json));
+
+  @override
+  Future<void> saveText(String kind, String name, String text) async {
     final bool saved = await atClient.put(
       AtKey()
         ..key = name
         ..namespace = '$kind.npp.sshnp'
         ..sharedBy = atClient.getCurrentAtSign(),
-      jsonEncode(json),
+      text,
       putRequestOptions: PutRequestOptions()
         ..shouldEncrypt = true
         ..useRemoteAtServer = true,
     );
     expect(saved, isTrue, reason: 'saving $kind $name');
   }
+
+  @override
+  String storedName(String kind, String name) =>
+      '$name.$kind.npp.sshnp${atClient.getCurrentAtSign()}';
 
   @override
   Matcher storedAt(String kind, String name) => allOf(
@@ -1092,6 +1558,62 @@ class _AtServerStore implements _Store {
   ];
 }
 
+/// A policy directory whose listing holds a file that is deleted when the
+/// loader reads it, so the loader finds it gone after listing it.
+class _DeleteOnRead implements Directory {
+  _DeleteOnRead(this._real, this._path, this._onDelete);
+
+  final Directory _real;
+  final String _path;
+  final void Function() _onDelete;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  String get path => _real.path;
+
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => [
+    for (final entity in _real.listSync())
+      if (entity is File && entity.path == _path)
+        _DeletedOnRead(entity, _onDelete)
+      else
+        entity,
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('$invocation');
+}
+
+class _DeletedOnRead implements File {
+  _DeletedOnRead(this._real, this._onDelete);
+
+  final File _real;
+  final void Function() _onDelete;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Uri get uri => _real.uri;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    await _real.delete();
+    _onDelete();
+    return _real.readAsBytes();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('$invocation');
+}
+
 /// Runs [npp] in a new isolate, as a new npp process on the policy files in
 /// [directory] would, and returns the ids it reports.
 Future<List<String>> _inNewIsolate(
@@ -1102,7 +1624,9 @@ Future<List<String>> _inNewIsolate(
 /// A manager RPC handler on the rules in [directory], as npp has after it
 /// starts with `--persistence-method file`.
 Future<ManagerRpcCallbacks> _startOnFiles(String directory) async {
-  final cache = await nppCacheFromFiles(policyDirectory: Directory(directory));
+  final cache = (await nppCacheFromFiles(
+    policyDirectory: Directory(directory),
+  )).cache;
   return ManagerRpcCallbacks(
     atClient: _PolicyAtClient(),
     nppCache: cache,
