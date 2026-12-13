@@ -481,11 +481,11 @@ abstract class SshnpdChannel
     } on TimeoutException catch (_) {
       throw TimeoutException(
         privatesNotHeldAtStart(atClient).contains(DefaultArgs.namespace)
-            ? 'Daemon feature check timed out; the likely cause is the warning'
-                  ' above, that this client\'s keyfile does not hold the private'
-                  ' half of ${atClient.getCurrentAtSign()}\'s key at'
+            ? 'Daemon feature check timed out; if this client\'s keyfile still'
+                  ' does not hold the private half of'
+                  ' ${atClient.getCurrentAtSign()}\'s key at'
                   ' "${DefaultArgs.namespace}", which the daemon seals its'
-                  ' answer to'
+                  ' answer to (see the warning above), that is the likely cause'
             : 'Daemon feature check timed out'
                   '${switch (unkeyableDeviceReason(params.device)) {
                     final String reason => '; $reason',
