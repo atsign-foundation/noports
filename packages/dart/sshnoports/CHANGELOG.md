@@ -36,8 +36,7 @@
   collector has no post-quantum key to seal to
 * fix: when sshnp cannot read a device's username record it says whether the
   record was missing or unreadable, and why
-* fix: a program started before `at_activate conveyor` gets its shared keys
-  once the conveyor starts, without a restart (at_client 4.4.0)
+* build: at_client 4.4.0
 
 ## v6.0.0
 
