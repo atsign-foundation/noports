@@ -35,7 +35,10 @@ Feature: An endpoint runs the tunnels its configuration lists
   Impersonation: the endpoint's Atsign, keys and device name are its own.
 
   Races (version and install time): a run that overlaps an upgrade can report
-  the old version beside the new install time; the next run reports both right.
+  the new value of one beside the old value of the other; the first run after
+  the upgrade has finished reports both right.
+  Replay (version and install time): only the endpoint's own atServer could
+  hand back an old status, and we do not design against that.
   Forgery and impersonation: the status is the endpoint's own record, written
   with its own keys, so the version and install time are what the endpoint
   says about itself. Whoever could change them already controls the endpoint.
