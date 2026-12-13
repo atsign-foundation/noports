@@ -416,8 +416,7 @@ Future<bool> _revocationTests(
   final List<(String, bool)> results = [];
   results.add((
     '11. A v6 client seals its session traffic to a v6 daemon\'s device key'
-        ' (npt, wide daemon), the client strict and the daemon without the'
-        ' flag',
+        ' (npt, wide daemon), the client and the daemon strict',
     await _sessionCarriesData(
       context,
       tag: 's11',

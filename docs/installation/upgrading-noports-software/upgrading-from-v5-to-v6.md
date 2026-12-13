@@ -11,8 +11,8 @@ also uses the encryption v5 uses when the program it's talking to is still on
 v5. A v6 client (`sshnp`, `npt`) tells you each time a session does that.
 What a program writes without being asked (a daemon's device info and
 username, a policy service's records and events config) is written the v5
-way for as long as the older encryption is allowed, so that any v5 program
-on the same Atsign can still read it.
+way for as long as the older encryption is allowed, so that a v5 program
+can still read it.
 
 So you can upgrade your daemons, clients, relays, policy services and events
 receivers in whatever order suits you, and v5 and v6 programs keep working
@@ -129,15 +129,17 @@ Once every program you use is on v6, you can have a v6 program refuse the
 encryption v5 uses by starting it with `--no-allow-legacy-encryption`. A v5
 program can't reach a program started that way, and what it writes without
 being asked is then sealed post-quantum, or not sent to a peer that has no
-post-quantum key. Only `sshnp` and `npt` say when
-they use the older encryption, so check that every program is on v6 rather
-than waiting for a daemon or relay to tell you. (NoPorts v7 makes this the
+post-quantum key. Only `sshnp` and `npt` tell you each time they use the
+older encryption, and a daemon or relay says nothing when a v5 program
+reaches it, so check that every program is on v6 rather than waiting to be
+told. (NoPorts v7 makes this the
 default.)
 
 A daemon installed from a package takes its options from
 `/etc/noports/sshnpd.yaml`, not a command line. Take a copy of the file, then
 find its `runtime:` section and add this line inside it (a newly installed
-file has it there already, commented out, so take away the `#`):
+file has it there already, commented out, so take away the `# ` and keep
+the line's indentation):
 
 ```yaml
   allow-legacy-encryption: false
