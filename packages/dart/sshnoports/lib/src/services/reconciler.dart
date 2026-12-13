@@ -163,15 +163,16 @@ final class Reconciler {
         _warn('The configuration record could not be read: $reason');
     }
 
+    final DateTime? installedAt = _installedAt();
     final ServicesStatus status = inForce == null
         ? ServicesStatus(
             at: _clock.now(),
             readsSchemas: _readsSchemas,
             packageVersion: _packageVersion,
-            packageInstalledAt: _installedAt(),
+            packageInstalledAt: installedAt,
             turnedDown: turnedDown,
           )
-        : await _converge(settings, inForce, turnedDown);
+        : await _converge(settings, inForce, turnedDown, installedAt);
 
     if (fetch is! AtServerUnreachable) {
       try {
@@ -202,6 +203,7 @@ final class Reconciler {
     DaemonSettings settings,
     SavedConfig inForce,
     TurnedDown? turnedDown,
+    DateTime? installedAt,
   ) async {
     final ServicesConfig config = inForce.config;
     final Map<String, _Action> actions = {};
@@ -319,7 +321,7 @@ final class Reconciler {
       at: _clock.now(),
       readsSchemas: _readsSchemas,
       packageVersion: _packageVersion,
-      packageInstalledAt: _installedAt(),
+      packageInstalledAt: installedAt,
       running: RunningConfig(
         version: config.version,
         from: inForce.from,

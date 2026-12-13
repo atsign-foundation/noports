@@ -143,6 +143,32 @@ void main() {
       expect(endpoint.events.first, 'write applied.json');
     });
 
+    test('reads the install time once in a run, whatever status it writes',
+        () async {
+      for (final bool configured in [false, true]) {
+        final Endpoint endpoint = Endpoint();
+        endpoint.records.fetch =
+            configured ? ConfigText(version4()) : const NoConfigRecord();
+        int reads = 0;
+        final Reconciler reconciler = Reconciler(
+          services: endpoint.services,
+          records: endpoint.records,
+          state: endpoint.state,
+          clock: endpoint.clock,
+          settings: () => endpoint1,
+          packageVersion: testPackageVersion,
+          installedAt: () {
+            reads++;
+            return testInstalledAt;
+          },
+        );
+
+        await reconciler.apply();
+
+        expect(reads, 1, reason: 'configured: $configured');
+      }
+    });
+
     test('takes the restart count after a restart it issued as the baseline',
         () async {
       final Endpoint endpoint = Endpoint();
