@@ -96,7 +96,8 @@ its command line alone leaves its tunnels allowing legacy.
   `sudo systemctl restart 'npt@*.service'`. It refuses a user name that is
   not of letters, digits, `_` and `-`.
 - `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
-  the time the package was last installed, upgraded or reinstalled, in UTC, to
+  the time the package was last installed, upgraded or reinstalled (a
+  `dpkg-reconfigure` also moves it), in UTC, to
   `/var/lib/noports/installed`, and deletes the file when the package is
   removed (not when it is upgraded). Only root can change it. `atsc services
   apply` puts that time, and the NoPorts version, in the status. An endpoint

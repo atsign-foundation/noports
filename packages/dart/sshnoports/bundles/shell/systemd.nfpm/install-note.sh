@@ -12,7 +12,7 @@ set -e
 file="${NOPORTS_ROOT:-}/var/lib/noports/installed"
 
 case "$1:$2" in
-postinstall:configure | postinstall:1 | postinstall:2)
+postinstall:configure | postinstall:[1-9]*)
   tmp="$file.tmp"
   trap 'rm -f "$tmp"' EXIT
   date -u +%Y-%m-%dT%H:%M:%SZ >"$tmp"

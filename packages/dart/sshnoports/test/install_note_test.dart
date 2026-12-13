@@ -176,6 +176,19 @@ void main() {
       expect(time!.difference(before).inSeconds.abs(), lessThan(60));
     }, testOn: '!windows');
 
+    test('when rpm counts three or more installed versions, then the note is '
+        'written', () {
+      for (final String count in ['3', '9', '10', '123']) {
+        final PackageRoot root = PackageRoot();
+        root.now = '2026-12-09T11:30:00Z';
+
+        final ProcessResult result = root.run('postinstall.sh', [count]);
+
+        expect(result.exitCode, 0, reason: '$count ${result.stderr}');
+        expect(root.noteText, '2026-12-09T11:30:00Z\n', reason: count);
+      }
+    }, testOn: '!windows');
+
     test(
         'when the package manager rolls back or does something else, then '
         'the note is left as it was', () {
