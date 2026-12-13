@@ -8,7 +8,7 @@ import 'package:test/test.dart';
 /// The commands that read or write records shared with the other programs of
 /// their Atsign, each with the call that first loads or serves them.
 const Map<String, (String, String)> _commands = {
-  'npp': ('lib/src/commands/npp.dart', 'nppCacheFromAtServer('),
+  'npp': ('lib/src/commands/npp.dart', 'switch(nppParams.persistenceMethod)'),
   'npp_atserver': ('lib/src/commands/npp_atserver.dart', 'handler.init()'),
   'np_admin': ('lib/src/commands/np_admin.dart', 'api.init()'),
 };

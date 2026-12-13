@@ -164,6 +164,8 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
+  shoutOwnAtsignRecordsStartLine(logger, atClient);
+
   // 5. Set up NppService
   // 5a. Set up NppCache and NppOperationHooks
   final NppCache nppCache;
@@ -171,7 +173,6 @@ Future<void> main(List<String> args) async {
   switch(nppParams.persistenceMethod) {
     case 'atserver': {
       logger.info('Using persistence method: "atserver"');
-      shoutOwnAtsignRecordsStartLine(logger, atClient);
       nppCache = await loadRulesOrExit(
         () => nppCacheFromAtServer(
           atClient: atClient,
