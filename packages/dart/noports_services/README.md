@@ -120,7 +120,6 @@ void main() {
           name: 'mqtt',
           state: ServiceState.failing,
           restarts: 12,
-          lastExit: LastExit(how: ExitHow.exited, status: 1),
         ),
       ],
     ),
@@ -134,9 +133,8 @@ It prints one line like this, shown here wrapped:
 ```json
 {"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
  "running":{"version":5,"from":"atserver",
-  "sshnpd":{"state":"running","restarts":0,"lastExit":null},
-  "tunnels":[{"name":"mqtt","state":"failing","restarts":12,
-   "lastExit":{"how":"exited","status":1}}]},
+  "sshnpd":{"state":"running","restarts":0},
+  "tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},
  "turnedDown":null}
 ```
 
@@ -156,7 +154,6 @@ configuration stops any it does not list.
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
-| `lastExit` | null, or `how` (`exited`, `killed` or `dumped`) and `status`, 0 to 255 |
 | `tunnels` | up to 64; names listed once each |
 
 A `reason` for a turned-down configuration is at most 500 characters: building

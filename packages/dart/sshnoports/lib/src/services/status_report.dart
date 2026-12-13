@@ -55,14 +55,13 @@ String describeServices({String? appliedText, String? statusText}) {
     for (final TunnelStatus t in reported) t.name: t,
   };
   final ServiceStatus? daemon = inForce?.sshnpd;
-  final List<(String, bool?, ServiceState?, int?, LastExit?)> rows = [
+  final List<(String, bool?, ServiceState?, int?)> rows = [
     if (saved != null || daemon != null)
       (
         'sshnpd',
         saved?.config.sshnpd,
         daemon?.state,
         daemon?.restarts,
-        daemon?.lastExit,
       ),
     for (final (String name, bool? on) in saved == null
         ? [for (final TunnelStatus t in reported) (t.name, null)]
@@ -72,21 +71,17 @@ String describeServices({String? appliedText, String? statusText}) {
         on,
         tunnels[name]?.state,
         tunnels[name]?.restarts,
-        tunnels[name]?.lastExit,
       ),
   ];
   if (rows.isEmpty) return out.toString();
   final int width =
       rows.map((r) => r.$1.length).reduce((a, b) => a > b ? a : b);
-  for (final (name, on, state, restarts, lastExit) in rows) {
-    final String exit =
-        lastExit == null ? 'none' : '${lastExit.how.name} ${lastExit.status}';
+  for (final (name, on, state, restarts) in rows) {
     out.writeln(
       '${name.padRight(width)}'
       '${on == null ? '' : '  asked ${on ? 'on ' : 'off'}'}'
       '  state ${state?.name ?? 'unknown'}'
-      '  restarts ${restarts ?? 0}'
-      '  last exit $exit',
+      '  restarts ${restarts ?? 0}',
     );
   }
   return out.toString();

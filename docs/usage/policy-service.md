@@ -10,6 +10,8 @@ This page describes using the policy service
 
 The Policy Service must remain running at all times to listen for incoming requests from daemons querying the policy server.&#x20;
 
+Run one policy service for each policy Atsign: two running at once each keep their own copy of the rules, so both can add the same rule.
+
 ### Policy Roles
 
 In the context of the Policy Service, a **role** defines a set of access permissions that determine which Atsigns can interact with specific devices or groups of devices through NoPorts.

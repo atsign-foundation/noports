@@ -28,18 +28,6 @@ enum ServiceState {
   off,
 }
 
-/// How a service last ended.
-enum ExitHow {
-  /// It exited by itself.
-  exited,
-
-  /// A signal ended it.
-  killed,
-
-  /// A signal ended it and it dumped core.
-  dumped,
-}
-
 /// The configuration an endpoint is running, and the state of what it runs.
 final class RunningConfig {
   /// The version of the configuration in force.
@@ -94,21 +82,6 @@ final class TurnedDown {
   Map<String, Object?> _toJson() => {'version': version, 'reason': reason};
 }
 
-/// How a service last ended.
-final class LastExit {
-  /// How it ended.
-  final ExitHow how;
-
-  /// The exit code, or the signal number.
-  final int status;
-
-  /// Creates a last-exit record.
-  const LastExit({required this.how, required this.status});
-
-  /// The record as a JSON map.
-  Map<String, Object?> _toJson() => {'how': how.name, 'status': status};
-}
-
 /// The state of the endpoint's own daemon.
 final class ServiceStatus {
   /// How the service is doing.
@@ -117,22 +90,11 @@ final class ServiceStatus {
   /// How many times it has restarted since the last run.
   final int restarts;
 
-  /// How it last ended, if it has.
-  final LastExit? lastExit;
-
   /// Creates a service status.
-  const ServiceStatus({
-    required this.state,
-    required this.restarts,
-    this.lastExit,
-  });
+  const ServiceStatus({required this.state, required this.restarts});
 
   /// The status as a JSON map.
-  Map<String, Object?> _toJson() => {
-    'state': state.name,
-    'restarts': restarts,
-    'lastExit': lastExit?._toJson(),
-  };
+  Map<String, Object?> _toJson() => {'state': state.name, 'restarts': restarts};
 }
 
 /// The state of one tunnel.
@@ -146,15 +108,11 @@ final class TunnelStatus {
   /// How many times it has restarted since the last run.
   final int restarts;
 
-  /// How it last ended, if it has.
-  final LastExit? lastExit;
-
   /// Creates a tunnel status.
   const TunnelStatus({
     required this.name,
     required this.state,
     required this.restarts,
-    this.lastExit,
   });
 
   /// The status as a JSON map.
@@ -162,7 +120,6 @@ final class TunnelStatus {
     'name': name,
     'state': state.name,
     'restarts': restarts,
-    'lastExit': lastExit?._toJson(),
   };
 }
 
@@ -244,7 +201,6 @@ final class ServicesStatus {
 }
 
 const int _maxRestarts = 2147483647;
-const int _maxExitStatus = 255;
 
 ServicesStatus? _readStatus(Checker c, Object? tree) {
   final root = c.object(tree, '');
@@ -364,26 +320,6 @@ String? _readReason(Checker c, Object? v, String path) {
   return s;
 }
 
-LastExit? _readLastExit(Checker c, Object? v, String path) {
-  final map = c.object(v, path);
-  if (map == null) return null;
-  final start = c.problems.length;
-  final how = c.read(
-    map,
-    path,
-    'how',
-    (v, p) => c.enumValue(v, p, ExitHow.values),
-  );
-  final status = c.read(
-    map,
-    path,
-    'status',
-    (v, p) => c.integer(v, p, min: 0, max: _maxExitStatus),
-  );
-  if (c.problems.length != start) return null;
-  return LastExit(how: how!, status: status!);
-}
-
 ServiceStatus? _readService(Checker c, Object? v, String path) {
   final map = c.object(v, path);
   if (map == null) return null;
@@ -400,14 +336,8 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
     'restarts',
     (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
   );
-  final lastExit = c.readOrNull(
-    map,
-    path,
-    'lastExit',
-    (v, p) => _readLastExit(c, v, p),
-  );
   if (c.problems.length != start) return null;
-  return ServiceStatus(state: state!, restarts: restarts!, lastExit: lastExit);
+  return ServiceStatus(state: state!, restarts: restarts!);
 }
 
 List<TunnelStatus>? _readTunnels(Checker c, Object? v, String path) {
@@ -455,17 +385,10 @@ TunnelStatus? _readTunnel(Checker c, Object? v, String path) {
     'restarts',
     (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
   );
-  final lastExit = c.readOrNull(
-    map,
-    path,
-    'lastExit',
-    (v, p) => _readLastExit(c, v, p),
-  );
   if (c.problems.length != start) return null;
   return TunnelStatus(
     name: name!,
     state: state!,
     restarts: restarts!,
-    lastExit: lastExit,
   );
 }
