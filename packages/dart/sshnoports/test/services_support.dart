@@ -478,8 +478,8 @@ class PackageRoot {
   /// Whether the real `date` is used.
   final bool realDate;
 
-  /// The install note under this root.
-  String get note => path.join(dir.path, 'var', 'lib', 'noports', 'installed');
+  /// The install note under this root, at the path atsc reads.
+  String get note => '${dir.path}$defaultInstallNotePath';
 
   /// Sets what `date -u +%Y-%m-%dT%H:%M:%SZ` prints; null makes it fail.
   set now(String? time) {

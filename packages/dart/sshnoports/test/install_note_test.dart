@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/install_note.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
@@ -129,6 +130,29 @@ void main() {
           ['installed'],
           reason: 'no temporary file is left');
     }, testOn: '!windows');
+
+    test('when the package is installed, then the note is the one file at the '
+        'path atsc reads', () {
+      final PackageRoot root = PackageRoot();
+
+      root.change(PackageFormat.deb, PackageChange.install,
+          at: '2026-12-09T11:30:00Z');
+
+      final List<String> files = [
+        for (final FileSystemEntity e in root.dir.listSync(recursive: true))
+          if (e is File &&
+              !e.path.startsWith(path.join(root.dir.path, 'bin')) &&
+              path.basename(e.path) != 'now')
+            e.path,
+      ];
+      expect(files, ['${root.dir.path}$defaultInstallNotePath']);
+      expect(readInstallTime(files.single), DateTime.utc(2026, 12, 9, 11, 30));
+    }, testOn: '!windows');
+
+    test('when the production host is made, then its install time comes from '
+        'the reader of the path the package writes', () {
+      expect(ServicesHost().installedAt, same(readInstallTime));
+    });
 
     test('when it runs with the real date, then the note is a time atsc reads',
         () {
