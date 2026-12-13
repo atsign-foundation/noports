@@ -16,27 +16,40 @@ const String _description =
     'NoPorts policy service: makes authorization decisions for NoPorts'
     ' daemons which delegate access control to a policy atSign.';
 
-/// The cache [load] gives, or, when a stored rule could not be read, writes
-/// why to [err] (stderr by default) and exits with status 1 through
-/// [exitWith] before anything is served.
+/// The cache [load] gives, after writing to [err] (stderr by default) each
+/// stored rule it will not load, or, when a stored rule could not be read,
+/// writes why to [err] and exits with status 1 through [exitWith] before
+/// anything is served.
 Future<NppCache> loadRulesOrExit(
   Future<NppLoad> Function() load, {
   IOSink? err,
   Never Function(int code) exitWith = exit,
 }) async {
+  final NppLoad loaded;
   try {
-    return (await load()).cache;
+    loaded = await load();
   } on NppRulesUnreadableException catch (e) {
     (err ?? stderr)
       ..writeln(
         'npp did not start: it could not read these stored rules. If the'
         ' reason is a key not yet conveyed to this keyfile, run'
         ' "at_activate conveyor" on a keyfile of this Atsign that holds it,'
-        ' then start npp again.',
+        ' or start npp on such a keyfile; then start npp again.',
       )
       ..writeln(e);
     exitWith(1);
   }
+  if (loaded.notLoaded.isNotEmpty) {
+    final IOSink out = err ?? stderr;
+    out.writeln(
+      'npp started without these stored rules, which will not load as they'
+      ' are:',
+    );
+    for (final NppRuleNotLoaded rule in loaded.notLoaded) {
+      out.writeln(rule);
+    }
+  }
+  return loaded.cache;
 }
 
 /// Runs npp with the command-line arguments [args].
