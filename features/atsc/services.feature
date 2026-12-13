@@ -34,7 +34,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
-    And NoPorts v6.0.0 or later is installed on it
+    And NoPorts v6.0.1 or later is installed on it
 
   # What a configuration does
 
