@@ -93,7 +93,7 @@ jobs:
         if: ${{ always() }}
         run: |
           # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-          zip -r tmp_e2e_all_artifacts.zip /tmp/e2e_all -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+          zip -r tmp_e2e_all_artifacts.zip /tmp/e2e_all -x '*.atKeys' '*.atKeys.*'
 
       - name: Upload /tmp/e2e_all as artifact
         if: ${{ always() }}
@@ -179,7 +179,7 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_core_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_core_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_core_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
@@ -311,7 +311,7 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_policy_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_policy_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_policy_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
@@ -385,7 +385,7 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_revocation_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_revocation_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_revocation_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
@@ -488,7 +488,7 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_relay_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_relay_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_relay_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
