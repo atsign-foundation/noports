@@ -38,7 +38,7 @@ If you run a policy service, an events receiver or your own relays, read the
 | If you have | Do this first |
 |---|---|
 | A Dart daemon older than v5.18.0, on an Atsign your clients also use | Upgrade it to v5.18.2 or later before any v6 client runs on that Atsign. It can stay on v5 for now. |
-| A C daemon (including OpenWrt) or an Arduino daemon | Keep a v5 client for those devices. A v6 client can't reach them yet. |
+| A C daemon (including OpenWrt) at c1.2.1 or older, or a PlatformIO (Arduino) daemon at a1.2.3 or older | Upgrade the daemon, or keep a v5 client for those devices. A v6 client can't reach them. Newer versions of both work with a v6 client. |
 | A device named `policy`, `logging`, `relays`, `profiles`, `heartbeat`, `session_mutexes`, `cached_pks`, `policy_v2` or `__rpcs`, or a name that starts with `__` or contains a `.` | Sessions to it will keep using the encryption v5 uses. If you want them to use post-quantum encryption, enrol the device again under another name. |
 | The same keyfile copied to several machines | Give each machine its own enrolment. Otherwise, after the first machine starts v6, copy its keyfile over the other copies. |
 | A program running in a container | Mount the directory that holds the keyfile, read-write. A v6 program saves new keys to its keyfile while it runs, and a keyfile mounted as a single file stops a v6 daemon from starting. |
@@ -133,7 +133,8 @@ post-quantum key. Only `sshnp` and `npt` tell you each time they use the
 older encryption, and a daemon or relay says nothing when a v5 program
 reaches it, so check that every program is on v6 rather than waiting to be
 told. (NoPorts v7 makes this the
-default.)
+default.) A client started this way can't reach a C or PlatformIO daemon at
+any version.
 
 A daemon installed from a package takes its options from
 `/etc/noports/sshnpd.yaml`, not a command line. Take a copy of the file, then
