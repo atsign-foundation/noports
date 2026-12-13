@@ -112,5 +112,6 @@ runtime:
   # you leave this turned on.
   verbose: true
 
-  # Allowed by default: send with legacy encryption to a peer with no post-quantum key; false refuses.
+  # Allowed by default: send with legacy encryption to a peer with no
+  # post-quantum key; false refuses.
   # allow-legacy-encryption: false
