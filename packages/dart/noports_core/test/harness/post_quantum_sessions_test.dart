@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart' show ApkamSigning;
+import 'package:at_telemetry/at_telemetry.dart'
+    show AtTelemetryNotificationExporter;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/admin.dart'
@@ -288,6 +290,7 @@ void main() {
     AtClient atClient,
     ServerSocket echo, {
     String daemonAtSign = daemon,
+    String device = pump,
     String relayNamespace = Srvd.namespace,
     List<LogRecord>? records,
   }) async {
@@ -295,6 +298,7 @@ void main() {
       atClient,
       echo,
       daemonAtSign: daemonAtSign,
+      device: device,
       relayNamespace: relayNamespace,
       records: records,
     );
@@ -858,6 +862,38 @@ void main() {
       expect(
         wentLegacyLines(records),
         contains(wentLegacy('Device "$logging" on $daemon', reason: reason)),
+      );
+    }, timeout: long);
+
+    test('14b. A v6 client reaches a daemon whose device name cannot carry a'
+        ' post-quantum key', () async {
+      const logging = 'logging';
+      final harness = NoPortsHarness.create();
+      final echo = await startEchoServer();
+      await v6Relay(harness);
+      await v6Daemon(
+        harness,
+        echo: echo,
+        device: logging,
+        narrowly: false,
+        flag: true,
+      );
+      kidsAt(harness, daemon, 'sshnp');
+      expect(
+        harness.server[daemon].recordAt('public:__nskey.$logging.sshnp$daemon'),
+        isNull,
+        reason: '@d publishes no key at "$logging.sshnp"',
+      );
+      final alice = await v6Client(harness, flag: true);
+      final records = logsFromStart();
+
+      await sessionOpens(alice, echo, device: logging, records: records);
+
+      legacy(sent(harness, client, daemon, 'ping', device: logging).first);
+      expect(
+        wentLegacyLines(records),
+        hasLength(1),
+        reason: 'the client says the session went legacy',
       );
     }, timeout: long);
 
@@ -2489,6 +2525,38 @@ void main() {
 
       legacy(sentEvents().single);
       expect(wentLegacyLines(records), isEmpty);
+    }, timeout: long);
+
+    test('A relay that allows legacy sends telemetry to a collector with no'
+        ' post-quantum key with legacy encryption', () async {
+      final harness = servicesHarness();
+      final srvd = await harness.startRelay(
+        enrollment: enroll(harness, relay, 'relay', {
+          Srvd.namespace: 'rw',
+          Srvd.sshnpNamespace: 'rw',
+          AtTelemetryNotificationExporter.namespace: 'rw',
+        }),
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: true),
+      );
+      final telemetry = SrvdImpl.relayTelemetryFor(
+        atClient: srvd.atClient,
+        collector: events,
+        version: 'srvd 9.9.9',
+      );
+
+      telemetry.start();
+      addTearDown(telemetry.stop);
+      List<FakeNotification> batches() => [
+        for (final n in harness.server[events].received)
+          if (n.from == relay && n.key.contains('logs.at_telemetry')) n,
+      ];
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (batches().isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+
+      expect(batches(), isNotEmpty, reason: 'the collector was sent batches');
+      batches().forEach(legacy);
     }, timeout: long);
 
     test('26. A v6 policy service answers a v5 daemon with legacy encryption',
