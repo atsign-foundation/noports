@@ -289,7 +289,7 @@ Future<bool> _revocationTests(
     NoPortsVersion version,
     String suffix,
     String flags, {
-    bool allowLegacyEncryption = true,
+    bool strict = false,
   }) async {
     final DockerImage image = images.firstWhere(
       (i) => i.language == version.language && i.tag == version.version,
@@ -302,9 +302,6 @@ Future<bool> _revocationTests(
     );
     final String keysInContainer =
         '$containerKeysDirectory/${path.basename(keys.path)}';
-    final List<String> legacyEncryption = allowLegacyEncryption
-        ? legacyEncryptionArgs(version)
-        : const [];
     final DockerInstance container = await runDockerInstance(
       dockerImage: image,
       testRunId: testRunId,
@@ -316,7 +313,7 @@ Future<bool> _revocationTests(
         'sudo service ssh start && /usr/local/bin/sshnpd'
             ' -a ${params.daemonAtsign} -m ${params.clientAtsign}'
             ' -k $keysInContainer --root-domain ${params.rootDomain}'
-            ' -d $deviceName -v $flags ${legacyEncryption.join(' ')}',
+            ' -d $deviceName -v $flags${strict ? ' $noAllowLegacyEncryptionOption' : ''}',
       ],
       volumeMappings: [keyfileVolume(keys)],
       additionalDockerArgs: addHostArgs,
@@ -350,7 +347,7 @@ Future<bool> _revocationTests(
     current,
     'nf',
     '',
-    allowLegacyEncryption: false,
+    strict: true,
   );
   for (final _Daemon d in daemons.values) {
     if (!await _waitForLog(() => d.log, daemonReadyLine(d.version), 60)) {
@@ -386,7 +383,6 @@ Future<bool> _revocationTests(
     '--signing-key-check-secs',
     '$_keyCheckSecs',
     '-v',
-    ...legacyEncryptionArgs(current),
   ];
   transcript.command(srvdBinary.file.path, srvdArgs);
   final Process srvd = await Process.start(srvdBinary.file.path, srvdArgs);
@@ -501,7 +497,7 @@ Future<bool> _revocationTests(
         context,
         tag: 'dc_$l',
         npt: nptFor(client),
-        nptArgs: legacyEncryptionArgs(client),
+        nptArgs: const [],
         deviceName: daemon.deviceName,
         revoked: enrollments['rv_$l']!,
         kept: enrollments['kp_$l']!,
@@ -518,7 +514,7 @@ Future<bool> _revocationTests(
         context,
         tag: 'rq_$l',
         signedNpt: nptFor(client),
-        signedNptArgs: legacyEncryptionArgs(client),
+        signedNptArgs: const [],
         deviceName: daemons['rq_$l']!.deviceName,
         signed: enrollments['sg_$l']!,
         unsigned: enrollments['us_$l']!,
@@ -548,7 +544,7 @@ Future<bool> _revocationTests(
       context,
       tag: 'rc',
       npt: context.npt,
-      nptArgs: legacyEncryptionArgs(current),
+      nptArgs: const [],
       deviceName: daemons['rc']!.deviceName,
       revoked: enrollments['rv_relay']!,
       kept: enrollments['kp_relay']!,

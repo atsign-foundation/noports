@@ -25,7 +25,7 @@ for typeAndVersion in $daemonVersions; do
     # the keys file is in the docker daemon
     # e.g. /atsign/.atsign/keys/@12alpaca.e2e_all.client_2064e58.atKeys
     keysFile="/atsign/.atsign/keys/$daemonAtSign.$apkamApp.$apkamDev".atKeys # NEW
-    extraFlags="-k $keysFile $(getLegacyEncryptionFlag "$typeAndVersion")"
+    extraFlags="-k $keysFile"
   else
     extraFlags=""
   fi

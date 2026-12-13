@@ -48,11 +48,9 @@ class CoreTestsContext {
     legacy: legacyApkamKeys[clientAtsign]!,
   );
 
-  /// The `-k` a client of [clientVersion] is given, with the options that let
-  /// it reach peers with no post-quantum key.
+  /// The `-k` a client of [clientVersion] is given.
   List<String> clientKeysArgs(NoPortsVersion clientVersion) => [
     '-k',
     clientKeysFile(clientVersion).path,
-    ...legacyEncryptionArgs(clientVersion),
   ];
 }
