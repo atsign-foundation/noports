@@ -95,6 +95,14 @@ its command line alone leaves its tunnels allowing legacy.
   that user, then restart the running tunnels with
   `sudo systemctl restart 'npt@*.service'`. It refuses a user name that is
   not of letters, digits, `_` and `-`.
+- `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
+  the time the package was last installed, upgraded or reinstalled, in UTC, to
+  `/var/lib/noports/installed`, and deletes the file when the package is
+  removed (not when it is upgraded). Only root can change it. `atsc services
+  apply` puts that time, and the NoPorts version, in the status. An endpoint
+  with no such file, such as one not installed from a package, reports the
+  version and no install time. A run that overlaps an upgrade can report the
+  old version beside the new time; the next run reports both right.
 - The rule needs polkit 0.106 or later, which the package recommends. On an
   endpoint without it, every service is reported `failing`, and the log says
   "not permitted to manage units".
@@ -131,8 +139,8 @@ sudo -u <user> atsc services apply --file tunnels.json
 ```
 
 To see the configuration in force, the configuration schemas this version
-reads, and what each service was doing at the last run, with no network, as
-any user:
+reads, the NoPorts version and when it was installed, and what each service
+was doing at the last run, with no network, as any user:
 
 ```sh
 atsc services status
