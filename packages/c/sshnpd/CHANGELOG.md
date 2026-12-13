@@ -5,6 +5,11 @@
   does one with no enrollment signature: the session opens, and isn't ended
   when the client's enrollment is revoked. With
   `--require-enrollment-signature` it refuses them
+- build(deps): bump atsdk to at_c v0.4.5: a line from the atServer is capped
+  at 10,240,000 bytes (settable at build time) instead of being read until
+  memory runs out; a read that fails part-way through a line closes its
+  connection, so later commands don't read stale replies; an atKeys file
+  with a null field is read, not crashed on (at_c#745, at_c#747)
 
 ## 1.2.1
 
