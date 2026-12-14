@@ -12,11 +12,14 @@ if(NOT atsdk_FOUND)
     FetchContent_Declare(
       atsdk
       GIT_REPOSITORY https://github.com/atsign-foundation/at_c.git
-      # commit for v0.4.5 release: reads cap a line at 10240000 bytes
-      # instead of reading until memory runs out, and a failed read closes
-      # its connection so later commands don't read stale replies
-      # (at_c#745) on top of v0.4.4
-      GIT_TAG 63c45868b2f4cb1135436c7cdbc0f5acb37ca84c
+      # FIXME before merging: this is a branch of at_c holding at_c#750 and
+      # at_c#751 on top of v0.4.5, neither yet merged. Replace with the
+      # commit of the at_c release that has them once it is tagged.
+      # at_c#750: a TLS write that fails for good returns its error instead
+      # of being tried again for ever. at_c#751: a read that times out after
+      # only the atServer's prompt has not started a line, so a monitor
+      # waiting for its first notification stays open
+      GIT_TAG ed34bb1de91d7344eef1d00147e232cd7c5b262c
     )
   endif()
   FetchContent_MakeAvailable(atsdk)
