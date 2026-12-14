@@ -1,4 +1,4 @@
-// NOTE: runs at_client_cli 1.1.0's own command functions, several of which
+// NOTE: runs at_client_cli 1.2.0's own command functions, several of which
 // it marks visible for testing; a later at_client_cli may change them.
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 library;
@@ -185,6 +185,8 @@ Future<int> runAtActivate(
     );
     return 1;
   } catch (e) {
+    final runAgain = auth_cli.reportRunAgain(e);
+    if (runAgain != null) return runAgain;
     stderr.writeln('\n\n${chalk.bold(chalk.brightRed('ERROR: $name'))} : $e');
     stderr.writeln('\nPlease try again or contact support@atsign.com');
     return 1;
@@ -669,6 +671,7 @@ Future<void> _enroll(
       ' "enroll" command',
     );
   }
+  final approvalTimeout = AuthCliArgs.approvalTimeoutIn(ar);
   final settings = settingsFor();
   final namespaces = <String, String>{};
   for (final item
@@ -694,6 +697,7 @@ Future<void> _enroll(
     namespaces: namespaces,
     apkamKeysExpiry: parseExpiry(ar[AuthCliArgs.argNameExpiry] ?? '0ms'),
     maxRetries: int.parse(ar[AuthCliArgs.argNameMaxRetries]),
+    approvalTimeout: approvalTimeout,
     signingAlgo: settings.preference.posture.authenticationKeyAlgorithm,
     keyExchangeMode: AuthCliArgs.keyExchangeIn(ar),
   );

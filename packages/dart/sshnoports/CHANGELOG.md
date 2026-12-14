@@ -33,6 +33,14 @@
 * feat: the status that atsc services apply writes, and atsc services status
   shows, says which NoPorts version is installed and when it was last
   installed or upgraded
+* feat: at_activate enroll --approval-timeout <duration> stops waiting for
+  approval after that long
+* feat: at_activate enroll exits 75 when running it again will carry on: the
+  approval limit passed, or the atServer could not be reached
+* feat: at_activate enroll run again on a keyfile already enrolled for the
+  same app, device and namespaces confirms it and exits 0
+* feat: the copy of a v5 keyfile that v6 leaves beside it is named .pre-pq; a
+  keyfile that already has a .pre-v1 copy keeps it
 
 * fix: srvd no longer logs an error and a stack trace for a notification
   that is not one of its requests; it logs one warning saying why it left
@@ -50,7 +58,7 @@
   collector has no post-quantum key to seal to
 * fix: when sshnp cannot read a device's username record it says whether the
   record was missing or unreadable, and why
-* build: at_client 4.4.0
+* build: at_client 4.5.0, at_auth 4.2.0, at_chops 3.9.0 and at_client_cli 1.2.0
 
 ## v6.0.0
 

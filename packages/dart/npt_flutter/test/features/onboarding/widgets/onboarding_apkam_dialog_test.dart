@@ -1259,6 +1259,7 @@ class _Pending extends Fake implements PendingEnrollment {
     required AtClientStorage storage,
     Duration? retryInterval,
     int? maxRetries,
+    Duration? approvalTimeout,
     Duration? connectBudget,
   }) {
     if (cancels > 0) return Future.error(_cancelled());

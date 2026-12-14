@@ -1,12 +1,14 @@
 /// Catalogue: features/post_quantum/post_quantum.feature
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_auth/at_auth.dart' show CryptographicMaterialRole;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:at_client_cli/src/commands/auth_cli.dart' as auth_cli;
+import 'package:at_lookup/at_lookup_io.dart' show AtAuthenticator;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/commands.dart';
@@ -27,12 +29,19 @@ const String carol = '@carol';
 const String passcode = 'ABC123';
 const String cramSecret = 'carols-cram-secret';
 const Timeout long = Timeout(Duration(seconds: 90));
+const String _optionsReason =
+    'at_activate runs its own _enroll and _onboard in place of'
+    ' at_client_cli\'s, so an option at_client_cli adds to either does'
+    ' nothing until the wrapper\'s own function passes it through; read'
+    ' at_client_cli\'s enroll or onboard for the new option, pass it, then'
+    ' add its name here';
 const List<String> mlKemOnly = [SecretSharingAlgos.mlKem1024];
 
 /// at_activate's enroller settings, connecting to [server] and keeping the
-/// client's store in memory.
+/// client's store in memory; every connection is refused while [refusing]
+/// answers true.
 class _OnFake extends auth_cli.EnrollerSettings {
-  _OnFake(auth_cli.EnrollerSettings settings, this.server)
+  _OnFake(auth_cli.EnrollerSettings settings, this.server, this.refusing)
     : super(
         settings.preference..rootDomain = 'fake.atserver.test',
         atKeysFilePath: settings.atKeysFilePath,
@@ -42,9 +51,26 @@ class _OnFake extends auth_cli.EnrollerSettings {
       );
 
   final FakeAtServer server;
+  final bool Function() refusing;
 
   @override
-  AtLookUpFactory get lookUps => server.lookUps;
+  AtLookUpFactory get lookUps =>
+      ({
+        required String atSign,
+        required AtRootDomain rootDomain,
+        required AtAuthenticator? authenticator,
+        SecondaryAddressFinder? secondaryAddressFinder,
+      }) {
+        if (refusing()) {
+          throw SecondaryConnectException('Connection refused by $atSign');
+        }
+        return server.lookUps(
+          atSign: atSign,
+          rootDomain: rootDomain,
+          authenticator: authenticator,
+          secondaryAddressFinder: secondaryAddressFinder,
+        );
+      };
 
   @override
   SecondaryAddressFinder get secondaryAddressFinder => server.addressFinder;
@@ -210,12 +236,17 @@ void main() {
   /// The clients at_activate and issue-keys opened to approve with.
   final List<AtClient> opened = [];
 
+  /// Whether the connections at_activate's enrolling commands open are
+  /// refused, as when the atServer cannot be reached.
+  var atServerDown = false;
+
   /// The preferences at_activate's `onboard` and `enroll` and
   /// `noports activate` ran under.
   final List<AtClientPreference> enrolledUnder = [];
 
   setUp(() async {
     enrolledUnder.clear();
+    atServerDown = false;
     harness = NoPortsHarness.create(atSigns: {alice, bob});
     fake = harness.server[alice]..passcodes.add(passcode);
     keyfile = path.join(harness.home.path, 'new_key.atKeys');
@@ -293,7 +324,7 @@ void main() {
       openClient: openOnFake,
       settings: (settings) {
         enrolledUnder.add(settings.preference);
-        return _OnFake(settings, harness.server);
+        return _OnFake(settings, harness.server, () => atServerDown);
       },
     ),
     stdin: () => _Typed(typed),
@@ -1140,5 +1171,247 @@ void main() {
       errors.text.toString(),
       contains('The --keys option is mandatory for the "enroll" command'),
     );
+  }, timeout: long);
+  group('at_activate enroll gives its approval wait a limit and answers 75'
+      ' where it can be run again', () {
+    /// The arguments of `at_activate enroll` into [keyfile], with [options].
+    List<String> enrollArgs(List<String> options) => [
+      'enroll',
+      '-a',
+      alice,
+      '-k',
+      keyfile,
+      '-s',
+      passcode,
+      '-p',
+      'noports',
+      '-d',
+      'pump',
+      '-n',
+      'sshnp:rw',
+      ...options,
+    ];
+
+    /// Leaves each request undecided, except that it is denied after
+    /// [giveUpAfter], so a wait that was given no limit ends in the test's
+    /// own words instead of the test's timeout.
+    Future<void> Function(FakeEnrollment) undecided({
+      Duration giveUpAfter = const Duration(seconds: 25),
+    }) => (request) async {
+      final denying = Timer(giveUpAfter, () => request.status = 'denied');
+      addTearDown(denying.cancel);
+    };
+
+    test('Given an approval limit that is not a duration above zero,'
+        ' when at_activate enroll runs, then it is refused as at_client_cli'
+        ' refuses it, and no request is sent', () async {
+      for (final value in ['bogus', '0s']) {
+        final filed = decidingWith(deny);
+        final errors = _Written();
+        final code = await atActivate(
+          enrollArgs(['--approval-timeout', value]),
+          errors: errors,
+        );
+        expect(code, 1, reason: value);
+        expect(
+          errors.text.toString(),
+          contains(
+            'Argument error for command enroll: --approval-timeout must be a'
+            ' duration above zero such as 5m or 300s',
+          ),
+          reason: value,
+        );
+        expect(filed(), isNull, reason: '$value: nothing was sent');
+      }
+    }, timeout: long);
+
+    test('Given an approval limit of 1500ms and a request nobody decides,'
+        ' when at_activate enroll runs, then it stops waiting at that limit,'
+        ' exits 75, says to run it again, and the request stays pending in'
+        ' the keyfile', () async {
+      final filed = decidingWith(undecided());
+      final errors = _Written();
+      final code = await atActivate(
+        enrollArgs(['--approval-timeout', '1500ms']),
+        errors: errors,
+      );
+      final said = errors.text.toString();
+      expect(code, 75, reason: said);
+      expect(said, isNot(contains('ERROR: enroll')));
+      expect(filed(), isNotNull);
+      expect(
+        said,
+        contains(
+          'No approval of enrollment ${filed()!.id} of $alice was seen within'
+          ' 1s,500ms.',
+        ),
+      );
+      expect(
+        said,
+        contains('Run the same command again to go on waiting for it.'),
+      );
+      final held = await FileAtKeysIo(filePath: (_) => keyfile).read(alice);
+      expect(held.pendingEnrollmentIds, contains(filed()!.id));
+    }, timeout: long);
+
+    test('Given a request nobody decides and an atServer that refuses the'
+        ' connection the wait opens, when at_activate enroll waits, then it'
+        ' exits 75 saying the atServer could not be reached', () async {
+      decidingWith((request) async {
+        await undecided()(request);
+        atServerDown = true;
+      });
+      final errors = _Written();
+      final code = await atActivate(enrollArgs([]), errors: errors);
+      final said = errors.text.toString();
+      expect(code, 75, reason: said);
+      expect(
+        said,
+        contains('The atServer of $alice could not be reached while waiting'),
+      );
+      expect(
+        said,
+        contains('Run the same command again to go on waiting for it.'),
+      );
+    }, timeout: long);
+
+    test('Given a run an approval limit ended with 75, when the request is'
+        ' approved and the same command runs again, then it resumes that'
+        ' request, sends no second one, and exits 0', () async {
+      var requests = 0;
+      FakeEnrollment? filed;
+      fake.onEnrollmentRequest = (request) async {
+        requests++;
+        filed = request;
+        await undecided()(request);
+      };
+      expect(
+        await atActivate(enrollArgs(['--approval-timeout', '1s'])),
+        75,
+        reason: 'the limit ended the first run',
+      );
+      expect(requests, 1);
+
+      expect(
+        await atActivate([
+          'approve',
+          '-a',
+          alice,
+          '-k',
+          approverKeyfile,
+          '-i',
+          filed!.id,
+        ]),
+        0,
+      );
+      final errors = _Written();
+      final code = await atActivate(
+        enrollArgs(['--approval-timeout', '1m']),
+        errors: errors,
+      );
+      expect(code, 0, reason: errors.text.toString());
+      expect(
+        errors.text.toString(),
+        contains('Resuming enrollment ${filed!.id}'),
+      );
+      expect(requests, 1, reason: 'the second run sent no request of its own');
+      expect(
+        fake.enrollments.values
+            .where(
+              (e) => e.appName == 'noports' && e.retrofitPredecessor == null,
+            )
+            .map((e) => e.id),
+        [filed!.id],
+        reason: 'one request was filed across both runs',
+      );
+    }, timeout: long);
+
+    test('Given a keyfile whose enrollment completed and an atServer that'
+        ' cannot be reached, when at_activate enroll runs again, then it'
+        ' exits 75 saying to run it again, and when the atServer answers'
+        ' again it exits 0', () async {
+      decidingWith(
+        (request) async => await atActivate([
+          'approve',
+          '-a',
+          alice,
+          '-k',
+          approverKeyfile,
+          '-i',
+          request.id,
+        ]),
+      );
+      expect(await atActivate(enrollArgs([])), 0, reason: 'first enrollment');
+
+      atServerDown = true;
+      final errors = _Written();
+      final code = await atActivate(enrollArgs([]), errors: errors);
+      final said = errors.text.toString();
+      expect(code, 75, reason: said);
+      expect(said, contains('could not be reached to confirm enrollment'));
+      expect(said, contains('Run the same command again.'));
+
+      atServerDown = false;
+      expect(await atActivate(enrollArgs([])), 0, reason: 'run again');
+    }, timeout: long);
+
+    test('Given a request the manager denies, when at_activate enroll runs,'
+        ' then it still exits 1 with its error report', () async {
+      decidingWith(deny);
+      final errors = _Written();
+      final code = await atActivate(enrollArgs([]), errors: errors);
+      final said = errors.text.toString();
+      expect(code, 1, reason: said);
+      expect(said, contains('ERROR: enroll'));
+      expect(said, isNot(contains('Run the same command again')));
+    }, timeout: long);
+  });
+
+  test('Given at_client_cli\'s parsers as at_activate registers them, when the'
+      ' options of enroll and onboard are listed, then they are the ones'
+      ' at_activate\'s own _enroll and _onboard pass through', () async {
+    expect(await atActivate(['--help']), 0);
+    List<String> optionsOf(String command) =>
+        auth_cli.aca.parser.commands[command]!.options.keys.toList()..sort();
+    expect(optionsOf('enroll'), [
+      'app',
+      'approval-timeout',
+      'atsign',
+      'cramkey',
+      'debug',
+      'device',
+      'expiry',
+      'help',
+      'kems',
+      'key-exchange',
+      'keys',
+      'max-retries',
+      'mca',
+      'namespaces',
+      'passPhrase',
+      'passcode',
+      'posture',
+      'registrarUrl',
+      'root-server',
+      'verbose',
+    ], reason: _optionsReason);
+    expect(optionsOf('onboard'), [
+      'allow-bad-registrar-certs',
+      'atsign',
+      'cramkey',
+      'debug',
+      'help',
+      'kems',
+      'keys',
+      'max-retries',
+      'mca',
+      'passPhrase',
+      'posture',
+      'registrarUrl',
+      'root-server',
+      'verbose',
+      'version',
+      'yes',
+    ], reason: _optionsReason);
   }, timeout: long);
 }
