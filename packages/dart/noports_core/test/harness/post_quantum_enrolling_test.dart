@@ -1269,6 +1269,57 @@ void main() {
       );
     }, timeout: long);
 
+    test('Given a run an approval limit ended with 75, when the request is'
+        ' approved and the same command runs again, then it resumes that'
+        ' request, sends no second one, and exits 0', () async {
+      var requests = 0;
+      FakeEnrollment? filed;
+      fake.onEnrollmentRequest = (request) async {
+        requests++;
+        filed = request;
+        await undecided()(request);
+      };
+      expect(
+        await atActivate(enrollArgs(['--approval-timeout', '1s'])),
+        75,
+        reason: 'the limit ended the first run',
+      );
+      expect(requests, 1);
+
+      expect(
+        await atActivate([
+          'approve',
+          '-a',
+          alice,
+          '-k',
+          approverKeyfile,
+          '-i',
+          filed!.id,
+        ]),
+        0,
+      );
+      final errors = _Written();
+      final code = await atActivate(
+        enrollArgs(['--approval-timeout', '1m']),
+        errors: errors,
+      );
+      expect(code, 0, reason: errors.text.toString());
+      expect(
+        errors.text.toString(),
+        contains('Resuming enrollment ${filed!.id}'),
+      );
+      expect(requests, 1, reason: 'the second run sent no request of its own');
+      expect(
+        fake.enrollments.values
+            .where(
+              (e) => e.appName == 'noports' && e.retrofitPredecessor == null,
+            )
+            .map((e) => e.id),
+        [filed!.id],
+        reason: 'one request was filed across both runs',
+      );
+    }, timeout: long);
+
     test('Given a keyfile whose enrollment completed and an atServer that'
         ' cannot be reached, when at_activate enroll runs again, then it'
         ' exits 75 saying to run it again, and when the atServer answers'
