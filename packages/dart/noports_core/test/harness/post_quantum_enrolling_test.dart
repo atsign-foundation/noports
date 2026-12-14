@@ -29,6 +29,12 @@ const String carol = '@carol';
 const String passcode = 'ABC123';
 const String cramSecret = 'carols-cram-secret';
 const Timeout long = Timeout(Duration(seconds: 90));
+const String _optionsReason =
+    'at_activate runs its own _enroll and _onboard in place of'
+    ' at_client_cli\'s, so an option at_client_cli adds to either does'
+    ' nothing until the wrapper\'s own function passes it through; read'
+    ' at_client_cli\'s enroll or onboard for the new option, pass it, then'
+    ' add its name here';
 const List<String> mlKemOnly = [SecretSharingAlgos.mlKem1024];
 
 /// at_activate's enroller settings, connecting to [server] and keeping the
@@ -1360,4 +1366,52 @@ void main() {
       expect(said, isNot(contains('Run the same command again')));
     }, timeout: long);
   });
+
+  test('Given at_client_cli\'s parsers as at_activate registers them, when the'
+      ' options of enroll and onboard are listed, then they are the ones'
+      ' at_activate\'s own _enroll and _onboard pass through', () async {
+    expect(await atActivate(['--help']), 0);
+    List<String> optionsOf(String command) =>
+        auth_cli.aca.parser.commands[command]!.options.keys.toList()..sort();
+    expect(optionsOf('enroll'), [
+      'app',
+      'approval-timeout',
+      'atsign',
+      'cramkey',
+      'debug',
+      'device',
+      'expiry',
+      'help',
+      'kems',
+      'key-exchange',
+      'keys',
+      'max-retries',
+      'mca',
+      'namespaces',
+      'passPhrase',
+      'passcode',
+      'posture',
+      'registrarUrl',
+      'root-server',
+      'verbose',
+    ], reason: _optionsReason);
+    expect(optionsOf('onboard'), [
+      'allow-bad-registrar-certs',
+      'atsign',
+      'cramkey',
+      'debug',
+      'help',
+      'kems',
+      'keys',
+      'max-retries',
+      'mca',
+      'passPhrase',
+      'posture',
+      'registrarUrl',
+      'root-server',
+      'verbose',
+      'version',
+      'yes',
+    ], reason: _optionsReason);
+  }, timeout: long);
 }
