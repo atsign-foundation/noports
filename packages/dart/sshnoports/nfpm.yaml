@@ -70,6 +70,10 @@ contents:
     dst: /usr/lib/noports/set-services-user.sh
     file_info:
       mode: 0755
+  - src: ./bundles/shell/systemd.nfpm/install-note.sh
+    dst: /usr/lib/noports/install-note.sh
+    file_info:
+      mode: 0755
   - dst: /var/lib/noports/services
     type: dir
     file_info:

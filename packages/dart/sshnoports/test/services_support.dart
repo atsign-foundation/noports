@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/install_note.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
@@ -22,6 +23,12 @@ const DaemonSettings endpoint1 = DaemonSettings(
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
 );
+
+/// The package version the fakes report, one no release has.
+const String testPackageVersion = '9.8.7-test.1+build.5';
+
+/// The install time the fakes report until a test changes it.
+final DateTime testInstalledAt = DateTime.utc(2026, 12, 9, 11, 30);
 
 /// One systemd unit as the fake holds it.
 class FakeUnit {
@@ -247,6 +254,9 @@ class Endpoint {
   final FakeClock clock = FakeClock();
   DaemonSettings Function() settings = () => endpoint1;
 
+  /// When the package was installed, as the next run finds it.
+  DateTime? installedAt = testInstalledAt;
+
   /// A reconciler over this endpoint's fakes.
   Reconciler reconciler() => Reconciler(
         services: services,
@@ -254,6 +264,8 @@ class Endpoint {
         state: state,
         clock: clock,
         settings: settings,
+        packageVersion: testPackageVersion,
+        installedAt: () => installedAt,
       );
 
   /// Runs `atsc services apply` once, with [file] as `--file` gives it, and
@@ -338,6 +350,9 @@ class DiskEndpoint {
 
   String get state => path.join(dir.path, 'state');
 
+  /// Where this endpoint's install note is, when the package wrote one.
+  late String installNote = path.join(dir.path, 'installed');
+
   /// Writes the settings file, with [passPhrase] when given.
   void writeSettings(String? passPhrase) =>
       File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
@@ -387,6 +402,7 @@ class DiskEndpoint {
         records: (_) => records,
         npt: (args) async => nptRuns.add(args),
         root: root,
+        installedAt: () => readInstallTime(installNote),
         out: out,
         err: err,
       );
@@ -394,3 +410,143 @@ class DiskEndpoint {
 
 /// A root check that says the process is not root.
 bool? notRoot() => false;
+
+/// The package formats that run the maintainer scripts.
+enum PackageFormat { deb, rpm }
+
+/// What a package manager does to an installed package.
+enum PackageChange { install, upgrade, reinstall, remove }
+
+/// The maintainer scripts [format] runs for [change], in the order it runs
+/// them, each with the arguments it gives: deb runs the old package's prerm
+/// before the new postinst, and rpm runs the new postinstall before the old
+/// package's preremove.
+List<(String, List<String>)> maintainerSteps(
+  PackageFormat format,
+  PackageChange change,
+) =>
+    switch ((format, change)) {
+      (PackageFormat.deb, PackageChange.install) => [
+          ('postinstall.sh', ['configure']),
+        ],
+      (PackageFormat.deb, PackageChange.upgrade || PackageChange.reinstall) => [
+          ('preremove.sh', ['upgrade', '6.0.0']),
+          ('postinstall.sh', ['configure', '6.0.0']),
+        ],
+      (PackageFormat.deb, PackageChange.remove) => [
+          ('preremove.sh', ['remove']),
+        ],
+      (PackageFormat.rpm, PackageChange.install) => [
+          ('postinstall.sh', ['1']),
+        ],
+      (PackageFormat.rpm, PackageChange.upgrade || PackageChange.reinstall) => [
+          ('postinstall.sh', ['2']),
+          ('preremove.sh', ['1']),
+        ],
+      (PackageFormat.rpm, PackageChange.remove) => [
+          ('preremove.sh', ['0']),
+        ],
+    };
+
+/// The directory the package's scripts are shipped from.
+final String packageScripts =
+    path.absolute(path.join('bundles', 'shell', 'systemd.nfpm'));
+
+/// A scratch root in which the package's own lines that keep the install
+/// note run, as root's package manager runs them, with a `date` that says
+/// what the test tells it.
+class PackageRoot {
+  final Directory dir = Directory.systemTemp.createTempSync('package_root');
+
+  /// Creates the root with `/var/lib/noports` in it. With [realDate] the real
+  /// `date` is used.
+  PackageRoot({this.realDate = false}) {
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Directory(path.dirname(note)).createSync(recursive: true);
+    Directory(path.join(dir.path, 'bin')).createSync();
+    File(path.join(dir.path, 'bin', 'date'))
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        '[ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ] || '
+        '{ echo "date: unexpected arguments: \$*" >&2; exit 2; }\n'
+        'cat "${path.join(dir.path, 'now')}"\n',
+      )
+      ..createSync();
+    Process.runSync('chmod', ['755', path.join(dir.path, 'bin', 'date')]);
+  }
+
+  /// Whether the real `date` is used.
+  final bool realDate;
+
+  /// The install note under this root, at the path atsc reads.
+  String get note => '${dir.path}$defaultInstallNotePath';
+
+  /// Sets what `date -u +%Y-%m-%dT%H:%M:%SZ` prints; null makes it fail.
+  set now(String? time) {
+    final File file = File(path.join(dir.path, 'now'));
+    if (time == null) {
+      if (file.existsSync()) file.deleteSync();
+    } else {
+      file.writeAsStringSync('$time\n');
+    }
+  }
+
+  /// The statement in [script] that runs the install note's script, as
+  /// shipped, with the package's directory for its files.
+  String shippedLine(String script) {
+    final List<String> lines =
+        File(path.join(packageScripts, script)).readAsLinesSync();
+    final int first =
+        lines.indexWhere((String l) => l.contains('install-note.sh'));
+    expect(first, isNonNegative, reason: script);
+    expect(
+      lines.where((String l) => l.contains('install-note.sh')),
+      hasLength(1),
+      reason: script,
+    );
+    final List<String> statement = [lines[first]];
+    while (statement.last.trimRight().endsWith('||')) {
+      statement.add(lines[first + statement.length]);
+    }
+    return statement.join('\n').replaceAll('/usr/lib/noports', packageScripts);
+  }
+
+  /// Runs the shipped line of [script] as the package manager does with
+  /// [args], optionally after [umask].
+  ProcessResult run(String script, List<String> args, {String? umask}) =>
+      Process.runSync(
+        'sh',
+        [
+          '-c',
+          '${umask == null ? '' : 'umask $umask; '}${shippedLine(script)}',
+          'sh',
+          ...args,
+        ],
+        environment: {
+          'NOPORTS_ROOT': dir.path,
+          if (!realDate)
+            'PATH': '${path.join(dir.path, 'bin')}:'
+                '${Platform.environment['PATH']}',
+        },
+      );
+
+  /// Sets the clock to [at], then runs what [format] runs for [change]; every
+  /// script must succeed.
+  void change(PackageFormat format, PackageChange change, {String? at}) {
+    if (at != null) now = at;
+    for (final (String script, List<String> args)
+        in maintainerSteps(format, change)) {
+      final ProcessResult result = run(script, args);
+      expect(
+        result.exitCode,
+        0,
+        reason: '$format $change $script $args: ${result.stdout}'
+            '${result.stderr}',
+      );
+    }
+  }
+
+  /// The text of the install note, or null when there is none.
+  String? get noteText =>
+      File(note).existsSync() ? File(note).readAsStringSync() : null;
+}

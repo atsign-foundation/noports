@@ -14,6 +14,7 @@ import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
+import 'package:sshnoports/src/version.dart' as binaries;
 import 'package:test/test.dart';
 
 import 'services_support.dart';
@@ -279,6 +280,8 @@ void main() {
         'schema': 1,
         'at': '2026-12-09T12:00:00.000Z',
         'readsSchemas': [1],
+        'packageVersion': testPackageVersion,
+        'packageInstalledAt': '2026-12-09T11:30:00.000Z',
         'running': null,
         'turnedDown': null,
       });
@@ -550,6 +553,8 @@ void main() {
         state: endpoint.state,
         clock: endpoint.clock,
         settings: () => endpoint1,
+        packageVersion: testPackageVersion,
+        installedAt: () => testInstalledAt,
       );
 
       final ApplyResult result = await reconciler.apply();
@@ -658,6 +663,8 @@ void main() {
         'schema': 1,
         'at': '2026-12-09T12:05:00.000Z',
         'readsSchemas': [1],
+        'packageVersion': testPackageVersion,
+        'packageInstalledAt': '2026-12-09T11:30:00.000Z',
         'running': {
           'version': 4,
           'from': 'atserver',
@@ -718,6 +725,143 @@ void main() {
       });
     });
 
+    test('Every run reports which NoPorts version is installed', () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.status['packageVersion'], testPackageVersion);
+      expect(jsonDecode(endpoint.records.written.last)['packageVersion'],
+          testPackageVersion);
+
+      final DiskEndpoint disk = DiskEndpoint();
+      final String config = disk.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      expect(jsonDecode(disk.records.written.last)['packageVersion'],
+          binaries.packageVersion,
+          reason: 'the version atsc is built with');
+    });
+
+    test('The status says when NoPorts was last installed or upgraded',
+        () async {
+      for (final PackageFormat format in PackageFormat.values) {
+        final PackageRoot root = PackageRoot();
+        final DiskEndpoint disk = DiskEndpoint()..installNote = root.note;
+        root.change(format, PackageChange.install, at: '2026-12-09T11:30:00Z');
+        final String config = disk.write('tunnels.json', version4());
+
+        expect(await runServices(['apply', '--file', config], disk.host()), 0,
+            reason: '$format ${disk.err}');
+
+        expect(jsonDecode(disk.records.written.last)['packageInstalledAt'],
+            '2026-12-09T11:30:00.000Z',
+            reason: '$format');
+      }
+
+      final PackageRoot real = PackageRoot(realDate: true);
+      final DiskEndpoint disk = DiskEndpoint()..installNote = real.note;
+      final DateTime before = DateTime.now().toUtc();
+      real.change(PackageFormat.deb, PackageChange.install);
+      final DateTime after = DateTime.now().toUtc();
+      final String config = disk.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+          reason: '${disk.err}');
+      final DateTime installed = DateTime.parse(
+          jsonDecode(disk.records.written.last)['packageInstalledAt']);
+      expect(
+          installed.isBefore(before.subtract(const Duration(seconds: 1))) ||
+              installed.isAfter(after),
+          isFalse,
+          reason: '$installed is not between $before and $after');
+    });
+
+    test('An upgrade or a reinstall moves the install time', () async {
+      for (final PackageFormat format in PackageFormat.values) {
+        for (final PackageChange change in [
+          PackageChange.upgrade,
+          PackageChange.reinstall,
+        ]) {
+          final PackageRoot root = PackageRoot();
+          final DiskEndpoint disk = DiskEndpoint()..installNote = root.note;
+          final String config = disk.write('tunnels.json', version4());
+          Future<Object?> installedAt() async {
+            expect(
+                await runServices(['apply', '--file', config], disk.host()), 0,
+                reason: '${disk.err}');
+            return jsonDecode(disk.records.written.last)['packageInstalledAt'];
+          }
+
+          root.change(format, PackageChange.install, at: '2026-12-09T11:30:00Z');
+          expect(await installedAt(), '2026-12-09T11:30:00.000Z',
+              reason: '$format $change before');
+
+          root.change(format, change, at: '2026-12-10T08:15:30Z');
+
+          expect(await installedAt(), '2026-12-10T08:15:30.000Z',
+              reason: '$format $change');
+        }
+      }
+    });
+
+    test(
+        'An endpoint with no note of its install reports the version and no '
+        'install time', () async {
+      for (final String? note in [
+        null,
+        '',
+        '\n',
+        'yesterday\n',
+        '2026-12-09T11:30:00+00:00\n',
+        '2026-02-30T00:00:00Z\n',
+        '2026-12-09T11:30:00Z extra\n',
+        '\n2026-12-09T11:30:00Z\n',
+        '${'2026-12-09T11:30:00Z'.padRight(200)}\n',
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint();
+        if (note != null) File(disk.installNote).writeAsStringSync(note);
+        final String config = disk.write('tunnels.json', version4());
+
+        expect(await runServices(['apply', '--file', config], disk.host()), 0,
+            reason: '${jsonEncode(note)} ${disk.err}');
+
+        final Map status = jsonDecode(disk.records.written.last);
+        expect(status['packageVersion'], binaries.packageVersion,
+            reason: jsonEncode(note));
+        expect(status, contains('packageInstalledAt'), reason: jsonEncode(note));
+        expect(status['packageInstalledAt'], isNull, reason: jsonEncode(note));
+      }
+    });
+
+    test(
+        'The version and install time are reported when no configuration is '
+        'running', () async {
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.status['running'], isNull);
+      for (final Map status in [
+        endpoint.status,
+        jsonDecode(endpoint.records.written.single),
+      ]) {
+        expect(status['packageVersion'], testPackageVersion);
+        expect(status['packageInstalledAt'], '2026-12-09T11:30:00.000Z');
+      }
+    });
+
+    test('Removing NoPorts removes the note of its install', () {
+      for (final PackageFormat format in PackageFormat.values) {
+        final PackageRoot root = PackageRoot();
+        root.change(format, PackageChange.install, at: '2026-12-09T11:30:00Z');
+        expect(root.noteText, '2026-12-09T11:30:00Z\n', reason: '$format');
+
+        root.change(format, PackageChange.remove);
+
+        expect(File(root.note).existsSync(), isFalse, reason: '$format');
+      }
+    });
+
     test('Anyone on the endpoint can see what should run and what does',
         () async {
       await endpoint.running(configText(
@@ -738,6 +882,8 @@ void main() {
         "Configuration: version 5, from the endpoint's atServer",
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',
+        'NoPorts: version $testPackageVersion, '
+            'installed 2026-12-09T11:30:00.000Z',
         'sshnpd           asked on   state running  restarts 0',
         'tunnel mqtt      asked on   state failing  restarts 3',
         'tunnel database  asked on   state running  restarts 0',

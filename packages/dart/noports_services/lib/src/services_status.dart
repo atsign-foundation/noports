@@ -134,6 +134,14 @@ final class ServicesStatus {
   /// The configuration schemas the endpoint reads, lowest first.
   final List<int> readsSchemas;
 
+  /// The version of the NoPorts package installed on the endpoint, as the
+  /// endpoint reports it.
+  final String packageVersion;
+
+  /// When the NoPorts package was last installed, upgraded or reinstalled, in
+  /// UTC; null when the endpoint does not know.
+  final DateTime? packageInstalledAt;
+
   /// The configuration in force with the state of its daemon and tunnels;
   /// null when none has been accepted yet.
   final RunningConfig? running;
@@ -141,18 +149,23 @@ final class ServicesStatus {
   /// The configuration read this run and refused; null once one is accepted.
   final TurnedDown? turnedDown;
 
-  /// Creates a status; [readsSchemas] is copied and [at] is converted to UTC.
+  /// Creates a status; [readsSchemas] is copied, and [at] and
+  /// [packageInstalledAt] are converted to UTC.
   ServicesStatus({
     this.schema = 1,
     required DateTime at,
     required List<int> readsSchemas,
+    required this.packageVersion,
+    required DateTime? packageInstalledAt,
     this.running,
     this.turnedDown,
   }) : at = at.toUtc(),
-       readsSchemas = List.unmodifiable(readsSchemas);
+       readsSchemas = List.unmodifiable(readsSchemas),
+       packageInstalledAt = packageInstalledAt?.toUtc();
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
-  /// field, a wrong type, an unknown enum value, an over-long reason or more
+  /// field (`packageInstalledAt` must be present, though it may be null), a
+  /// wrong type, an unknown enum value, an over-long reason or more
   /// than [maxStatusTunnels] tunnels is a problem. It never throws on bad
   /// input. The size limit of [maxRecordBytes] applies to the bytes of [json]
   /// as given, whitespace included. A JSON key given twice takes its last
@@ -195,6 +208,8 @@ final class ServicesStatus {
     'schema': schema,
     'at': at.toIso8601String(),
     'readsSchemas': readsSchemas,
+    'packageVersion': packageVersion,
+    'packageInstalledAt': packageInstalledAt?.toIso8601String(),
     'running': running?._toJson(),
     'turnedDown': turnedDown?._toJson(),
   };
@@ -220,6 +235,13 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     'readsSchemas',
     (v, p) => _readSchemas(c, v, p),
   );
+  final packageVersion = c.read(root, '', 'packageVersion', c.packageVersion);
+  final packageInstalledAt = c.readOrNull(
+    root,
+    '',
+    'packageInstalledAt',
+    c.timestamp,
+  );
   final running = c.readOrNull(
     root,
     '',
@@ -237,6 +259,8 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     schema: schema!,
     at: at!,
     readsSchemas: readsSchemas!,
+    packageVersion: packageVersion!,
+    packageInstalledAt: packageInstalledAt,
     running: running,
     turnedDown: turnedDown,
   );

@@ -9,12 +9,14 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/install_note.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
+import 'package:sshnoports/src/version.dart' as binaries;
 
 /// What `atsc services` works on: the daemon's settings file, the state
 /// directory, systemd and the atServer. Only a test replaces them.
@@ -43,6 +45,12 @@ final class ServicesHost {
   /// Whether this process runs as root, or null when it cannot tell.
   final bool? Function() root;
 
+  /// The version of the NoPorts package this program belongs to.
+  final String packageVersion;
+
+  /// When the NoPorts package was last installed, or null when not known.
+  final DateTime? Function() installedAt;
+
   /// Creates a host.
   ServicesHost({
     this.settingsPath = defaultDaemonSettingsPath,
@@ -51,6 +59,8 @@ final class ServicesHost {
     this.records = _atServerRecords,
     this.npt = _npt,
     this.root = runningAsRoot,
+    this.packageVersion = binaries.packageVersion,
+    this.installedAt = readInstallTime,
     StringSink? out,
     StringSink? err,
   })  : out = out ?? stdout,
@@ -189,6 +199,8 @@ final class _Apply extends _ServicesCommand {
         state: FileStateDir(host.stateDir),
         clock: const SystemClock(),
         settings: () => readDaemonSettings(host.settingsPath),
+        packageVersion: host.packageVersion,
+        installedAt: host.installedAt,
       ).apply(file: file);
       if (result.error != null) host.err.writeln(result.error);
       if (result.ran) host.out.write(await describe());
