@@ -81,8 +81,8 @@ itself. The conveyor also tells you straight away if its keyfile doesn't have
 the access it needs.
 
 Running `at_activate list` from v6 counts as that keyfile's first v6 start. It
-prints `Upgrading <path>`, rewrites the keyfile, and leaves `.pre-v1` and
-`.bak` copies beside it. Do it when you're ready to start the conveyor, not
+prints `Upgrading <path>`, rewrites the keyfile, and leaves `.pre-pq` and
+`.bak` copies beside it (v6.0.0 named the first copy `.pre-v1`). Do it when you're ready to start the conveyor, not
 before.
 
 If a client on the Atsign went to v6 before the conveyor started, start the
@@ -176,8 +176,9 @@ There's always a way back to a v5 device: use a v5 client on its own keyfile.
 
 To put a program back on v5:
 
-- For the Atsign's original keys, restore the `<keyfile>.pre-v1` copy that
-  v6 leaves beside it, then start the v5 program.
+- For the Atsign's original keys, restore the `<keyfile>.pre-pq` copy that
+  v6 leaves beside it (`<keyfile>.pre-v1` if v6.0.0 made it), then start the
+  v5 program.
 - For any other keyfile, enrol it again with `--posture legacy`. Its old
   enrolment was replaced on the first v6 start and can't be restored.
 
