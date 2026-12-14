@@ -62,6 +62,7 @@
   Server when the window regains focus, and keep what they showed if a read
   fails.
 - FIX: Policy logs take a heartbeat's device name from its key.
+- BUILD: at_client 4.5.0, at_auth 4.2.0, at_chops 3.9.0 and at_client_cli 1.2.0
 
 ## 1.9.6+33
 
