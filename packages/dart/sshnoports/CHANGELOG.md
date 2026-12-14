@@ -39,6 +39,8 @@
   the notification alone
 * fix: on Linux and macOS, sshnpd and npt collect each srv they started once
   it ends
+* fix: npt exits 0 on SIGTERM and 130 on Ctrl-C, where it exited 1, so systemd
+  records a stopped npt unit as stopped and not failed
 * fix: the warning for a keyfile without a post-quantum private key says to
   start a program that shares the key, such as `at_activate conveyor`, then
   restart
