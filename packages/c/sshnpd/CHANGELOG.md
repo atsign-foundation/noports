@@ -1,3 +1,15 @@
+## 1.2.3
+
+- fix: sshnpd no longer uses a whole core, deaf to Ctrl-C, after its worker
+  connection to the atServer is reset. The atsdk tried a write that had
+  failed for good again and again without end; the write now fails, and the
+  daemon reconnects (at_c#750)
+- fix: sshnpd's monitor stays connected once it has been reconnected. From
+  at_c v0.4.5 a monitor that got no notification within its first read
+  timeout was closed again, so after one reconnect the daemon reconnected
+  round after round, backing off to 30 seconds, and heard requests for only
+  about 3 seconds in each round (at_c#751)
+
 ## 1.2.2
 
 - fix: sshnpd accepts session requests from NoPorts v6 clients. It can't
