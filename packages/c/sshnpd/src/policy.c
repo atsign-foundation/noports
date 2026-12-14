@@ -3,6 +3,7 @@
 #include "sshnpd/policy_limits.h"
 #include "sshnpd/sshnpd.h"
 #include <atclient/atkey.h>
+#include <atclient/constants.h>
 #include <atclient/json.h>
 #include <atclient/notify.h>
 #include <atlogger/atlogger.h>
@@ -343,7 +344,15 @@ int policy_run_check(const policy_check_io *io, const sshnpd_params *params, con
     const char *from = NULL;
     const char *key = NULL;
     const char *value = NULL;
-    if (io->read(io->ctx, wait, &from, &key, &value) != 0) {
+    const int read_result = io->read(io->ctx, wait, &from, &key, &value);
+    if (read_result < 0) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
+                   "The monitor connection closed while waiting for policy service %s - denying %s\n", params->policy,
+                   client_atsign);
+      policy_decision_free(decision);
+      return 0; // fail closed now; every further read would fail at once
+    }
+    if (read_result != 0) {
       continue; // let the deadline decide; the main loop repairs the monitor
     }
     char resp_type[16] = "";
@@ -418,6 +427,13 @@ static int monitor_read(void *ctx, int64_t timeout_ms, const char **from, const 
   const int read = atclient_monitor_read(io->monitor, io->worker, &io->message, NULL);
   atclient_monitor_set_read_timeout(io->monitor, MONITOR_READ_TIMEOUT_MS);
   if (read != 0) {
+    // The atsdk closes the monitor connection after a failed read, except a
+    // line dropped as too long: once closed, every read fails at once, so
+    // waiting on would spin until the deadline. A failure past the read
+    // (parse, decrypt) leaves the connection up, and the wait goes on.
+    if (io->message.type == ATCLIENT_MONITOR_ERROR_READ && read != ATCLIENT_ERR_LINE_TOO_LONG) {
+      return -1; // the monitor connection is gone; the main loop repairs it
+    }
     return 1; // let the deadline decide; the main loop repairs the monitor
   }
   return policy_monitor_notification(&io->message, from, key, value) ? 0 : 1;
