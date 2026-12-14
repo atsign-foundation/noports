@@ -40,7 +40,8 @@ typedef struct {
   // Sends the NPAAuthCheckRequest req_id under the key the check asks as; 0 when sent
   int (*send)(void *ctx, int64_t req_id);
   // Waits at most timeout_ms for a notification; 0 when one came, its sender,
-  // key and decrypted value staying valid until the next read
+  // key and decrypted value staying valid until the next read; negative when
+  // the monitor connection is gone, so no later read of it can succeed
   int (*read)(void *ctx, int64_t timeout_ms, const char **from, const char **key, const char **value);
   int64_t (*now_ms)(void);
   int64_t (*new_req_id)(void);
@@ -63,8 +64,8 @@ bool policy_monitor_notification(const atclient_monitor_message *message, const 
  * Asks once, as policy_ask_atkey names it. The first success, nack or error
  * from the policy service for the ask's request id decides; an ack restarts
  * the wait. Fails closed: with no decision POLICY_WAIT_MS after the last
- * progress, or POLICY_WAIT_CAP_MS after the ask, the decision is
- * unauthorized. Each read waits the time left, at least POLICY_READ_MIN_MS
+ * progress, POLICY_WAIT_CAP_MS after the ask, or as soon as a read says the
+ * monitor connection is gone, the decision is unauthorized. Each read waits the time left, at least POLICY_READ_MIN_MS
  * and at most MONITOR_READ_TIMEOUT_MS, so a check can end up to
  * POLICY_READ_MIN_MS after its limit.
  *
