@@ -94,10 +94,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client_cli
-      sha256: d8f0ba6d0c4d703430b4fce789994ac6e0206a2acc146b1dee07fde3fbf9d48e
+      sha256: "1b99daffcc1c80b1fb31782ea9e398823ec463260113ee9e1408828c7b3f5801"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.0"
+    version: "1.2.0"
   at_commons:
     dependency: "direct main"
     description:
