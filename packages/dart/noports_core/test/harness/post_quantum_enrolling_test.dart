@@ -1247,18 +1247,15 @@ void main() {
       expect(held.pendingEnrollmentIds, contains(filed()!.id));
     }, timeout: long);
 
-    test('Given a request nobody decides and an atServer that stops answering,'
-        ' when at_activate enroll waits under an approval limit, then it'
+    test('Given a request nobody decides and an atServer that refuses the'
+        ' connection the wait opens, when at_activate enroll waits, then it'
         ' exits 75 saying the atServer could not be reached', () async {
       decidingWith((request) async {
         await undecided()(request);
         atServerDown = true;
       });
       final errors = _Written();
-      final code = await atActivate(
-        enrollArgs(['--approval-timeout', '1s']),
-        errors: errors,
-      );
+      final code = await atActivate(enrollArgs([]), errors: errors);
       final said = errors.text.toString();
       expect(code, 75, reason: said);
       expect(
