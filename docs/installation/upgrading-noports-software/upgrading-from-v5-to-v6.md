@@ -1,8 +1,5 @@
 # Upgrading from v5 to v6
 
-> Draft for v6.0.1. This page isn't listed in the published docs yet. Lines
-> marked *(to confirm)* are still being tested and are collected at the end.
-
 ## What changes in v6
 
 NoPorts v6 uses post-quantum encryption and authentication. A v5 program
@@ -38,8 +35,9 @@ If you run a policy service, an events receiver or your own relays, read the
 | If you have | Do this first |
 |---|---|
 | A Dart daemon older than v5.18.0, on an Atsign your clients also use | Upgrade it to v5.18.2 or later before any v6 client runs on that Atsign. It can stay on v5 for now. |
-| A C daemon (including OpenWrt) or an Arduino daemon | Keep a v5 client for those devices. A v6 client can't reach them yet. |
+| A C daemon (including OpenWrt) at c1.2.1 or older, or a PlatformIO (Arduino) daemon at a1.2.3 or older | Upgrade the daemon, or keep a v5 client for those devices. A v6 client can't reach them. Newer versions of both work with a v6 client. |
 | A device named `policy`, `logging`, `relays`, `profiles`, `heartbeat`, `session_mutexes`, `cached_pks`, `policy_v2` or `__rpcs`, or a name that starts with `__` or contains a `.` | Sessions to it will keep using the encryption v5 uses. If you want them to use post-quantum encryption, enrol the device again under another name. |
+| A self-hosted atServer | Upgrade it to [p3.22.0](https://github.com/atsign-foundation/at_server/releases/tag/p3.22.0) or later. |
 | The same keyfile copied to several machines | Give each machine its own enrolment. Otherwise, after the first machine starts v6, copy its keyfile over the other copies. |
 | A program running in a container | Mount the directory that holds the keyfile, read-write. A v6 program saves new keys to its keyfile while it runs, and a keyfile mounted as a single file stops a v6 daemon from starting. |
 | A v5 client you plan to keep using | Give it its own keyfile. Don't share one keyfile between a v5 and a v6 program. |
@@ -69,9 +67,6 @@ once. Don't run anything else on the original keys while it runs.
 - Most often they are the file `~/.atsign/keys/@your_atsign_key.atKeys` on the
   machine where you activated the Atsign. That's where `at_activate` looks when
   you don't give it `-k`.
-- If you activated the Atsign in the NoPorts desktop app, the app holds them.
-  Export them to a file from the app, and give that file to the conveyor with
-  `-k`.
 - If you kept a backup of your keys when you activated, that backup is a copy
   of them.
 
@@ -133,7 +128,8 @@ post-quantum key. Only `sshnp` and `npt` tell you each time they use the
 older encryption, and a daemon or relay says nothing when a v5 program
 reaches it, so check that every program is on v6 rather than waiting to be
 told. (NoPorts v7 makes this the
-default.)
+default.) A client started this way can't reach a C or PlatformIO daemon at
+any version.
 
 A daemon installed from a package takes its options from
 `/etc/noports/sshnpd.yaml`, not a command line. Take a copy of the file, then
@@ -184,21 +180,8 @@ To put a program back on v5:
   v6 leaves beside it, then start the v5 program.
 - For any other keyfile, enrol it again with `--posture legacy`. Its old
   enrolment was replaced on the first v6 start and can't be restored.
-  *(to confirm)*
 
 ## What was tested
 
 v6 was tested with v5.13.0, v5.15.2, v5.17.0, v5.18.0, v5.18.1, v5.18.2 and
 v5.20.0. Nothing older than v5.13.0 was tested.
-
-## Still to confirm
-
-These are being tested before v6.0.1. The guide will be updated with the
-results.
-
-- Atsign's relays are on a version that v6 programs can use.
-- The oldest atServer version a self-hosted atServer can run.
-- A v5 client on a keyfile that a v6 program has used has been tested with
-  v5.20.0 only.
-- Going back to v5 on a keyfile that isn't the original keys.
-- Exporting the original keys from the desktop app for the conveyor.
