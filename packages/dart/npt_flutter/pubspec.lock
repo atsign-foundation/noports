@@ -93,10 +93,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client_flutter
-      sha256: cb5c38f6505b15cd92b7425ae74e1ba3e9faa5439fe3e6098445041404c42af2
+      sha256: "04dbd6d4987ead0d9e430703cacc6673652f377299cbc316b7d6fcceaf32984d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.1.0"
+    version: "2.2.0"
   at_commons:
     dependency: transitive
     description:
@@ -141,10 +141,10 @@ packages:
     dependency: transitive
     description:
       name: at_utils
-      sha256: "0c1d288c7d0a59e9548f3ea551dbfab2bf365e528d9479dc3e5be8095eddcd7d"
+      sha256: "87c28f062017010a346bd44083afc845ef620c6dae0e6027bbe8f4fa04e73cb8"
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.0"
+    version: "4.0.1"
   better_cryptography:
     dependency: transitive
     description:
@@ -465,14 +465,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.3.12"
-  encrypt:
-    dependency: transitive
-    description:
-      name: encrypt
-      sha256: "62d9aa4670cc2a8798bab89b39fc71b6dfbacf615de6cf5001fb39f7e4a996a2"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.3"
   equatable:
     dependency: "direct main"
     description:
