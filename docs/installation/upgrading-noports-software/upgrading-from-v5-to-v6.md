@@ -81,9 +81,9 @@ itself. The conveyor also tells you straight away if its keyfile doesn't have
 the access it needs.
 
 Running `at_activate list` from v6 counts as that keyfile's first v6 start. It
-prints `Upgrading <path>`, rewrites the keyfile, and leaves `.pre-pq` and
-`.bak` copies beside it (v6.0.0 named the first copy `.pre-v1`). Do it when you're ready to start the conveyor, not
-before.
+prints `Upgrading <path>`, rewrites the keyfile, and leaves `.pre-pq` and `.bak`
+copies beside it (v6.0.0 named the first copy `.pre-v1`). Do it when you're
+ready to start the conveyor, not before.
 
 If a client on the Atsign went to v6 before the conveyor started, start the
 conveyor anyway, then run a v6 client once on the keyfile that went first.
