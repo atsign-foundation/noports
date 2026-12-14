@@ -81,31 +81,27 @@ class SshnpdParams {
     Future<void> Function()? doctorCallback,
   }) async {
     // Arg check
+    final ParsedArgs parsedArgs;
+    try {
+      parsedArgs = SshnpdOption.parseArgs(args);
+    } on FormatException catch (e) {
+      throw ArgumentError(e.message);
+    }
     final Configuration c = Configuration<SshnpdOption>.resolveNoExcept(
       options: SshnpdOption.values,
-      args: args,
+      parsedArgs: parsedArgs,
       configBroker: SshnpdConfigBroker(),
     );
 
-    // NOTE: after a parse error every value read throws, so the error is
-    // thrown in its place.
-    bool flag(SshnpdOption<bool> option) {
-      try {
-        return c.value(option);
-      } on StateError {
-        throw ArgumentError(c.errors.first);
-      }
-    }
-
-    if (flag(SshnpdOption.version)) {
+    if (c.value(SshnpdOption.version)) {
       versionCallback?.call();
     }
 
-    if (flag(SshnpdOption.help)) {
+    if (c.value(SshnpdOption.help)) {
       helpCallback?.call();
     }
 
-    if (flag(SshnpdOption.doctor)) {
+    if (c.value(SshnpdOption.doctor)) {
       await doctorCallback?.call();
     }
 

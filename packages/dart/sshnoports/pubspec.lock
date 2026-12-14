@@ -226,6 +226,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.0"
+  characters:
+    dependency: transitive
+    description:
+      name: characters
+      sha256: faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.4.1"
   charcode:
     dependency: transitive
     description:
@@ -294,10 +302,10 @@ packages:
     dependency: "direct main"
     description:
       name: config
-      sha256: "7ab448e904baf3991878881be208b4298b2c1737852529238340dc780c575bda"
+      sha256: "744090d5ecb042e428068b50d6b337a736e3d3466434ab801c5a818cda7dc302"
       url: "https://pub.dev"
     source: hosted
-    version: "0.8.4"
+    version: "1.0.0"
   convert:
     dependency: transitive
     description:

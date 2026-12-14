@@ -76,7 +76,7 @@ DaemonSettings readDaemonSettings(String path) {
   try {
     c = Configuration<SshnpdOption>.resolveNoExcept(
       options: SshnpdOption.values,
-      args: ['--config', path],
+      parsedArgs: SshnpdOption.parseArgs(['--config', path]),
       env: const {},
       configBroker: SshnpdConfigBroker(),
     );
