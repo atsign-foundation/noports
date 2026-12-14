@@ -15,6 +15,7 @@ class _FakeProfileBloc extends Fake implements ProfileBloc {
   final String uuid;
 
   ProfileState _state;
+  bool holdLoad = false;
   final StreamController<ProfileState> _controller =
       StreamController<ProfileState>.broadcast();
   final List<ProfileEvent> events = <ProfileEvent>[];
@@ -47,6 +48,7 @@ class _FakeProfileBloc extends Fake implements ProfileBloc {
     events.add(event);
     if (event is ProfileLoadEvent) {
       _moveTo(ProfileLoading(uuid));
+      if (holdLoad) return;
       scheduleMicrotask(() => _moveTo(ProfileLoaded(uuid, profile: _profile)));
     } else if (event is ProfileStartEvent) {
       _moveTo(ProfileStarting(uuid, profile: _profile));
@@ -263,6 +265,21 @@ void main() {
       expect(queue.isWaiting(uuid), isFalse);
     });
 
+    testWidgets('a click while another view loads it starts it once loaded', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final bloc = cache.getProfileBloc(uuid) as _FakeProfileBloc;
+      bloc._state = ProfileLoading(uuid);
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      bloc._moveTo(ProfileLoaded(uuid, profile: bloc._profile));
+      await settle(tester);
+
+      expect(bloc.events.whereType<ProfileStartEvent>(), hasLength(1));
+      expect(bloc.state, isA<ProfileStarted>());
+    });
+
     testWidgets('a second click while it waits cancels the start', (
       tester,
     ) async {
@@ -282,6 +299,46 @@ void main() {
       first._moveTo(ProfileLoaded('first', profile: first._profile));
       await settle(tester);
       final bloc = cache.blocs[uuid]!;
+      expect(bloc.events, isEmpty);
+    });
+
+    testWidgets('a second click while it loads cancels the start', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final bloc = cache.getProfileBloc(uuid) as _FakeProfileBloc;
+      bloc.holdLoad = true;
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      await settle(tester);
+      expect(bloc.state, isA<ProfileLoading>());
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      bloc._moveTo(ProfileLoaded(uuid, profile: bloc._profile));
+      await settle(tester);
+
+      expect(bloc.events.whereType<ProfileStartEvent>(), isEmpty);
+      expect(queue.isWaiting(uuid), isFalse);
+    });
+
+    testWidgets('a click once it has loaded while waiting cancels the start', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      cache.getProfileBloc('first');
+      queue.add(['first']);
+      final first = cache.blocs['first']!;
+      first._state = ProfileLoading('first');
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      final bloc = cache.blocs[uuid]!;
+      bloc._state = ProfileLoaded(uuid, profile: bloc._profile);
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      expect(queue.isWaiting(uuid), isFalse);
+
+      first._moveTo(ProfileLoaded('first', profile: first._profile));
+      await settle(tester);
       expect(bloc.events, isEmpty);
     });
   });
