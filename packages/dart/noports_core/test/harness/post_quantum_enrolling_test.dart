@@ -1231,6 +1231,7 @@ void main() {
       );
       final said = errors.text.toString();
       expect(code, 75, reason: said);
+      expect(said, isNot(contains('ERROR: enroll')));
       expect(filed(), isNotNull);
       expect(
         said,
