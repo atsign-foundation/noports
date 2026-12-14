@@ -22,6 +22,8 @@ Feature: An endpoint runs the tunnels its configuration lists
     scenario marked @interim.)
   - The status is stored on the endpoint's own atServer, as the record
     services_status.endpoint_1.sshnp@endpoint_1.
+  - The NoPorts package notes when it was installed, upgraded or reinstalled in
+    the file /var/lib/noports/installed, which only root can change.
 
   Races: only one run works at a time, so two runs can never mix their changes.
   Replay: only the endpoint's own atServer could hand back an old
@@ -31,6 +33,17 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
+
+  Races (version and install time): a run that overlaps an upgrade can report
+  the new value of one beside the old value of the other; the first run after
+  the upgrade has finished reports both right.
+  Replay (version and install time): only the endpoint's own atServer could
+  hand back an old status, and we do not design against that.
+  Forgery and impersonation: the status is the endpoint's own record, written
+  with its own keys, so the version and install time are what the endpoint
+  says about itself. Whoever could change them already controls the endpoint.
+  DoS: the version is at most 64 characters. Only root can write the install
+  file, and root already controls the endpoint.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
@@ -230,6 +243,44 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs twice, 5 minutes apart
     Then the second status says "mqtt" is failing
     And it says how many times "mqtt" restarted
+
+  Scenario: Every run reports which NoPorts version is installed
+    When atsc services apply runs and can reach @endpoint_1's atServer
+    Then the status gives the version of the NoPorts package that atsc is part of
+
+  Scenario: The status says when NoPorts was last installed or upgraded
+    Given NoPorts was installed on the endpoint from its deb or rpm package
+    When atsc services apply runs
+    Then the status gives the time the package was installed
+
+  Scenario Outline: An upgrade or a reinstall moves the install time
+    Given the status gives the time NoPorts was installed from its <package> package
+    When the package is <changed>, and atsc services apply next runs
+    Then the status gives the time of that change
+
+    Examples:
+      | package | changed     |
+      | deb     | upgraded    |
+      | deb     | reinstalled |
+      | rpm     | upgraded    |
+      | rpm     | reinstalled |
+
+  Scenario: An endpoint with no note of its install reports the version and no install time
+    Given /var/lib/noports/installed is missing, or does not hold a time
+    When atsc services apply runs
+    Then the status gives the version of NoPorts
+    And it says the install time is not known
+
+  Scenario: The version and install time are reported when no configuration is running
+    Given nothing has been stored as @endpoint_1's configuration
+    When atsc services apply runs
+    Then the status says the endpoint has no configuration yet
+    And it gives the version of NoPorts and the time it was installed
+
+  Scenario: Removing NoPorts removes the note of its install
+    Given NoPorts was installed on the endpoint from its deb or rpm package
+    When the package is removed
+    Then /var/lib/noports/installed is gone
 
   Scenario: Anyone on the endpoint can see what should run and what does
     Given the endpoint is running version 5 of its configuration and "mqtt" is failing

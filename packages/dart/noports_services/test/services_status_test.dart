@@ -25,6 +25,8 @@ void main() {
   group('Given a valid status', () {
     const wire =
         '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
+        '"packageVersion":"6.0.1",'
+        '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
         '"running":{"version":5,"from":"atserver",'
         '"sshnpd":{"state":"running","restarts":0},'
         '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
@@ -35,6 +37,8 @@ void main() {
       expect(s.schema, 1);
       expect(s.at, DateTime.utc(2026, 12, 9, 12));
       expect(s.readsSchemas, [1]);
+      expect(s.packageVersion, '6.0.1');
+      expect(s.packageInstalledAt, DateTime.utc(2026, 12, 9, 11, 30));
       expect(s.running!.version, 5);
       expect(s.running!.from, ConfigSource.atserver);
       expect(s.turnedDown, isNull);
@@ -324,6 +328,8 @@ void main() {
       final s = ServicesStatus(
         at: DateTime.utc(2026, 12, 9, 12).toLocal(),
         readsSchemas: const [1],
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
       );
       expect(s.at.isUtc, isTrue);
       expect(s.toJson()['at'], '2026-12-09T12:00:00.000Z');
@@ -387,6 +393,7 @@ void main() {
       () {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":"x"},"turnedDown":null}',
@@ -408,6 +415,7 @@ void main() {
       () {
         final r = ServicesStatus.parse(
           '{"schema":"1","at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":null,"turnedDown":null}',
         );
         expect(r.problems.map((p) => p.code), [ConfigProblemCode.wrongType]);
@@ -418,6 +426,7 @@ void main() {
       expectRefused(
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":null,"turnedDown":{"version":0,"reason":"no"}}',
         ),
         'turnedDown.version',
@@ -428,6 +437,7 @@ void main() {
       expectRefused(
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":[{"name":"mqtt","state":"off","restarts":-1}]},'
@@ -462,6 +472,7 @@ void main() {
       expectRefused(
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648}]},'
@@ -475,6 +486,7 @@ void main() {
       test('when restarts is $big, then it is refused as too large', () {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1","packageInstalledAt":null,'
           '"running":{"version":5,"from":"file",'
           '"sshnpd":{"state":"off","restarts":$big},'
           '"tunnels":[]},"turnedDown":null}',
@@ -577,12 +589,22 @@ void main() {
       });
     }
     test('when it is built empty, then check refuses it', () {
-      final s = ServicesStatus(at: DateTime.utc(2026), readsSchemas: const []);
+      final s = ServicesStatus(
+        at: DateTime.utc(2026),
+        readsSchemas: const [],
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
+      );
       expect(s.check().map((p) => p.code), [ConfigProblemCode.wrongCount]);
     });
     test('when it is built from a list, then the list is copied', () {
       final schemas = [1];
-      final s = ServicesStatus(at: DateTime.utc(2026), readsSchemas: schemas);
+      final s = ServicesStatus(
+        at: DateTime.utc(2026),
+        readsSchemas: schemas,
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
+      );
       schemas.add(2);
       expect(s.readsSchemas, [1]);
       expect(() => s.readsSchemas.add(3), throwsUnsupportedError);
@@ -592,8 +614,9 @@ void main() {
   group('Given a schema of the wrong type in a status', () {
     test('when a sibling is also wrong, then both are reported', () {
       final r = ServicesStatus.parse(
-        '{"schema":"1","at":"nope","readsSchemas":[1],"running":null,'
-        '"turnedDown":null}',
+        '{"schema":"1","at":"nope","readsSchemas":[1],'
+        '"packageVersion":"6.0.1","packageInstalledAt":null,'
+        '"running":null,"turnedDown":null}',
       );
       expectRefused(r, 'schema', ConfigProblemCode.wrongType);
       expectRefused(r, 'at', ConfigProblemCode.invalidTimestamp);
@@ -652,6 +675,8 @@ void main() {
       final s = ServicesStatus(
         at: DateTime.utc(2026, 12, 9),
         readsSchemas: const [1],
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
         turnedDown: TurnedDown(reason: 'x' * 900),
       );
       expect(s.check(), isEmpty);
@@ -661,6 +686,8 @@ void main() {
       final s = ServicesStatus(
         at: DateTime.utc(2026, 12, 9),
         readsSchemas: const [1],
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
         turnedDown: TurnedDown(reason: ''),
       );
       expect(s.check(), [
@@ -668,6 +695,138 @@ void main() {
             .having((p) => p.path, 'path', 'turnedDown.reason')
             .having((p) => p.code, 'code', ConfigProblemCode.wrongLength),
       ]);
+    });
+  });
+
+  group('Given a status with no NoPorts version, or with no install time '
+      'field', () {
+    test('when it is read, then it is refused, naming the missing field', () {
+      for (final key in ['packageVersion', 'packageInstalledAt']) {
+        final r = parseStatus(remove: [key]);
+        expectRefused(r, key, ConfigProblemCode.missingField);
+        expect(r.problems, hasLength(1), reason: key);
+        expect(r.problems.single.message, contains(key));
+      }
+    });
+  });
+
+  group('Given a status whose install time is null', () {
+    test('when it is read, then it is read, with no install time', () {
+      final r = parseStatus(set: {'packageInstalledAt': null});
+      expectAccepted(r);
+      expect(r.parsed.packageInstalledAt, isNull);
+      expect(r.parsed.packageVersion, '6.0.1');
+      expect(r.parsed.toJson()['packageInstalledAt'], isNull);
+      expect(r.parsed.toJson().containsKey('packageInstalledAt'), isTrue);
+    });
+  });
+
+  group('Given a status whose NoPorts version is empty, longer than 64 '
+      'characters, or holds a character outside 0-9 A-Z a-z . + -', () {
+    test('when it is read, then it is refused', () {
+      for (final (bad, code) in [
+        ('', ConfigProblemCode.wrongLength),
+        ('a' * 65, ConfigProblemCode.wrongLength),
+        ('6.0.1 ', ConfigProblemCode.invalidPackageVersion),
+        ('6.0.1\n', ConfigProblemCode.invalidPackageVersion),
+        ('6 0.1', ConfigProblemCode.invalidPackageVersion),
+        ('6.0.1_1', ConfigProblemCode.invalidPackageVersion),
+        ('6.0.1/', ConfigProblemCode.invalidPackageVersion),
+        ('<b>6</b>', ConfigProblemCode.invalidPackageVersion),
+        ('\u0000', ConfigProblemCode.invalidPackageVersion),
+        ('v\u0663', ConfigProblemCode.invalidPackageVersion),
+      ]) {
+        expectRefused(
+          parseStatus(set: {'packageVersion': bad}),
+          'packageVersion',
+          code,
+        );
+      }
+    });
+    test('when it is not a string, then it is refused', () {
+      expectRefused(
+        parseStatus(set: {'packageVersion': 6}),
+        'packageVersion',
+        ConfigProblemCode.wrongType,
+      );
+      expectRefused(
+        parseStatus(set: {'packageVersion': null}),
+        'packageVersion',
+        ConfigProblemCode.wrongType,
+      );
+    });
+  });
+
+  group('Given a NoPorts version of 1 to 64 characters from 0-9 A-Z a-z . + -',
+      () {
+    test('when it is read, then it is accepted and kept', () {
+      for (final ok in ['6.0.1', '6.0.1-rc.1+build.5', 'a', 'A' * 64, '0']) {
+        final r = parseStatus(set: {'packageVersion': ok});
+        expectAccepted(r);
+        expect(r.parsed.packageVersion, ok);
+      }
+    });
+  });
+
+  group('Given a status written before the two fields existed, read by a '
+      'reader that has them', () {
+    test('when it is read, then it is refused', () {
+      final r = ServicesStatus.parse(
+        '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
+        '"running":null,"turnedDown":null}',
+      );
+      expect(r.isValid, isFalse);
+      expect(r.problems.map((p) => p.path), [
+        'packageVersion',
+        'packageInstalledAt',
+      ]);
+      expect(r.problems.map((p) => p.code), [
+        ConfigProblemCode.missingField,
+        ConfigProblemCode.missingField,
+      ]);
+    });
+  });
+
+  group('Given the packageInstalledAt field', () {
+    test('when it is a UTC time, then it is kept in UTC', () {
+      final r = parseStatus(set: {'packageInstalledAt': '2026-12-09T11:30:00Z'});
+      expect(r.parsed.packageInstalledAt, DateTime.utc(2026, 12, 9, 11, 30));
+      expect(
+        r.parsed.toJson()['packageInstalledAt'],
+        '2026-12-09T11:30:00.000Z',
+      );
+    });
+    test('when it is built from a local time, then it is stored in UTC', () {
+      final s = ServicesStatus(
+        at: DateTime.utc(2026, 12, 9, 12),
+        readsSchemas: const [1],
+        packageVersion: '6.0.1',
+        packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30).toLocal(),
+      );
+      expect(s.packageInstalledAt!.isUtc, isTrue);
+      expect(s.toJson()['packageInstalledAt'], '2026-12-09T11:30:00.000Z');
+    });
+    for (final bad in [
+      '2026-12-09T11:30:00+00:00',
+      '2026-12-09T11:30:00',
+      '2026-02-30T00:00:00Z',
+      'yesterday',
+      '',
+    ]) {
+      test('when it is ${jsonEncode(bad)}, then it is refused', () {
+        expectRefused(
+          parseStatus(set: {'packageInstalledAt': bad}),
+          'packageInstalledAt',
+          ConfigProblemCode.invalidTimestamp,
+        );
+      });
+    }
+    test('when it is a number, then it is refused', () {
+      expectRefused(
+        parseStatus(set: {'packageInstalledAt': 1}),
+        'packageInstalledAt',
+        ConfigProblemCode.wrongType,
+      );
     });
   });
 
@@ -745,6 +904,8 @@ void main() {
       final status = ServicesStatus(
         at: DateTime.utc(2026, 12, 9),
         readsSchemas: const [1],
+        packageVersion: '6.0.1',
+        packageInstalledAt: null,
         running: RunningConfig(
           version: 5,
           from: ConfigSource.atserver,

@@ -50,6 +50,8 @@ final class Reconciler {
   final StateDir _state;
   final Clock _clock;
   final DaemonSettings Function() _settings;
+  final String _packageVersion;
+  final DateTime? Function() _installedAt;
   final Duration _lockWait;
   final Duration _lockPoll;
   final AtSignLogger _logger = AtSignLogger('atsc services');
@@ -57,13 +59,17 @@ final class Reconciler {
 
   /// Creates a reconciler. [settings] reads the daemon's settings file and
   /// throws [SettingsException] when it cannot. A run waits at most
-  /// [lockWait] for another run to finish, checking every [lockPoll].
+  /// [lockWait] for another run to finish, checking every [lockPoll]. Each
+  /// status reports [packageVersion], and the time [installedAt] gives, or
+  /// null when it gives none.
   Reconciler({
     required ServiceManager services,
     required RecordStore records,
     required StateDir state,
     required Clock clock,
     required DaemonSettings Function() settings,
+    required String packageVersion,
+    required DateTime? Function() installedAt,
     Duration lockWait = defaultLockWait,
     Duration lockPoll = const Duration(milliseconds: 250),
   })  : _services = services,
@@ -71,6 +77,8 @@ final class Reconciler {
         _state = state,
         _clock = clock,
         _settings = settings,
+        _packageVersion = packageVersion,
+        _installedAt = installedAt,
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
@@ -155,13 +163,16 @@ final class Reconciler {
         _warn('The configuration record could not be read: $reason');
     }
 
+    final DateTime? installedAt = _installedAt();
     final ServicesStatus status = inForce == null
         ? ServicesStatus(
             at: _clock.now(),
             readsSchemas: _readsSchemas,
+            packageVersion: _packageVersion,
+            packageInstalledAt: installedAt,
             turnedDown: turnedDown,
           )
-        : await _converge(settings, inForce, turnedDown);
+        : await _converge(settings, inForce, turnedDown, installedAt);
 
     if (fetch is! AtServerUnreachable) {
       try {
@@ -192,6 +203,7 @@ final class Reconciler {
     DaemonSettings settings,
     SavedConfig inForce,
     TurnedDown? turnedDown,
+    DateTime? installedAt,
   ) async {
     final ServicesConfig config = inForce.config;
     final Map<String, _Action> actions = {};
@@ -308,6 +320,8 @@ final class Reconciler {
     return ServicesStatus(
       at: _clock.now(),
       readsSchemas: _readsSchemas,
+      packageVersion: _packageVersion,
+      packageInstalledAt: installedAt,
       running: RunningConfig(
         version: config.version,
         from: inForce.from,

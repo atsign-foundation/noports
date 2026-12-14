@@ -143,6 +143,32 @@ void main() {
       expect(endpoint.events.first, 'write applied.json');
     });
 
+    test('reads the install time once in a run, whatever status it writes',
+        () async {
+      for (final bool configured in [false, true]) {
+        final Endpoint endpoint = Endpoint();
+        endpoint.records.fetch =
+            configured ? ConfigText(version4()) : const NoConfigRecord();
+        int reads = 0;
+        final Reconciler reconciler = Reconciler(
+          services: endpoint.services,
+          records: endpoint.records,
+          state: endpoint.state,
+          clock: endpoint.clock,
+          settings: () => endpoint1,
+          packageVersion: testPackageVersion,
+          installedAt: () {
+            reads++;
+            return testInstalledAt;
+          },
+        );
+
+        await reconciler.apply();
+
+        expect(reads, 1, reason: 'configured: $configured');
+      }
+    });
+
     test('takes the restart count after a restart it issued as the baseline',
         () async {
       final Endpoint endpoint = Endpoint();
@@ -1327,6 +1353,8 @@ void main() {
           records: (_) => records,
           npt: (args) async => nptRuns.add(args),
           root: () => false,
+          packageVersion: testPackageVersion,
+          installedAt: () => null,
           out: out,
           err: err,
         );
@@ -1402,6 +1430,7 @@ void main() {
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3, from a file on the endpoint',
         'Reads configuration schemas: 1',
+        'NoPorts: version $testPackageVersion, install time not known',
         'sshnpd       state starting  restarts 0',
         'tunnel mqtt  state starting  restarts 0',
         '',

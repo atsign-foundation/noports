@@ -19,3 +19,5 @@ if [ -d /run/systemd/system ]; then
         ;;
     esac
 fi
+
+/usr/lib/noports/install-note.sh preremove "$1" || true

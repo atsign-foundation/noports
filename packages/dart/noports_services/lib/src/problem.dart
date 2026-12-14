@@ -39,6 +39,9 @@ enum ConfigProblemCode {
   /// A value is not an RFC 3339 UTC timestamp.
   invalidTimestamp,
 
+  /// A package version holds a character outside `0-9 A-Z a-z . + -`.
+  invalidPackageVersion,
+
   /// The schema number is not one this package reads.
   unsupportedSchema,
 

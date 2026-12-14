@@ -71,6 +71,8 @@ Map<String, Object?> statusMap({
     'schema': 1,
     'at': '2026-12-09T12:00:00Z',
     'readsSchemas': [1],
+    'packageVersion': '6.0.1',
+    'packageInstalledAt': '2026-12-09T11:30:00Z',
     'running': running,
     'turnedDown': null,
   };

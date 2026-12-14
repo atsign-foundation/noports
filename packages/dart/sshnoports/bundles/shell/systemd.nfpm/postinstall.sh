@@ -7,6 +7,9 @@ user=$(sed -n 's/^[[:space:]]*User[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\
 /usr/lib/noports/set-services-user.sh "$user" ||
     echo "atsc services apply cannot manage units until set-services-user.sh names a user"
 
+/usr/lib/noports/install-note.sh postinstall "$1" ||
+    echo "the time of this install could not be written to /var/lib/noports/installed"
+
 # Check if systemd is running (PID 1 is systemd)
 if [ -d /run/systemd/system ]; then
     echo "Systemd detected. Configuring sshnpd service..."

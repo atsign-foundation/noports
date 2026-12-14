@@ -22,5 +22,8 @@ const int maxReadsSchemas = 16;
 /// The most characters a turned-down reason may hold.
 const int maxReasonCharacters = 500;
 
+/// The most characters a NoPorts package version may hold.
+const int maxPackageVersionCharacters = 64;
+
 /// The largest configuration version.
 const int maxVersion = 2147483647;
