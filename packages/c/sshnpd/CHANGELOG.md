@@ -10,6 +10,10 @@
   memory runs out; a read that fails part-way through a line closes its
   connection, so later commands don't read stale replies; an atKeys file
   with a null field is read, not crashed on (at_c#745, at_c#747)
+- fix: a policy check whose monitor connection closes mid-wait denies at
+  once. It used to keep reading the closed connection, an error logged every
+  time round, until its wait ran out; at_c v0.4.5 closes the monitor after
+  any failed read, which made that spin easier to reach
 
 ## 1.2.1
 

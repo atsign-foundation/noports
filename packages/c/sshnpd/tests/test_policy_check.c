@@ -42,6 +42,7 @@ typedef struct {
   int64_t now;
   int64_t next_req_id;
   int fail_send;
+  int die_at_read;
   int sends;
   int64_t sent_ids[MAX_SENDS];
   char sent_keys[MAX_SENDS][128];
@@ -85,6 +86,9 @@ static int fake_read(void *ctx, int64_t timeout_ms, const char **from, const cha
   }
   if (fake.timeouts_len < MAX_TIMEOUTS) {
     fake.timeouts[fake.timeouts_len++] = (int)timeout_ms;
+  }
+  if (fake.die_at_read != 0 && fake.reads == fake.die_at_read) {
+    return -1; // the monitor connection is gone: no wait, no answer
   }
   if (fake.answers_read < fake.answers_len && fake.answers[fake.answers_read].at_ms <= fake.now + timeout_ms) {
     answer *a = &fake.answers[fake.answers_read++];
@@ -329,6 +333,24 @@ static void test_answers_under_its_own_namespace(void) {
                             sizeof(others) / sizeof(others[0])),
         "when the policy Atsign answers a check under a namespace other than the one it asked in, "
                         "then the answer decides nothing");
+}
+
+static void test_dead_monitor_denies_at_once(void) {
+  fake_init();
+  fake.die_at_read = 2;
+  check_outcome dead = run_check("pump");
+  check(dead.result == 0 && !dead.authorized && fake.reads == 2 && fake.now == MONITOR_READ_TIMEOUT_MS &&
+            logged("WARN", "The monitor connection closed while waiting for policy service @p - denying @c"),
+        "when a read says the monitor connection is gone, then the check denies at once");
+
+  fake_init();
+  fake_answer(2000, "@p", "ack", "", FIRST_REQ_ID, "ack", false);
+  fake.die_at_read = 3;
+  check_outcome acked = run_check("pump");
+  check(acked.result == 0 && !acked.authorized && fake.reads == 3 && fake.now == 2000 + MONITOR_READ_TIMEOUT_MS &&
+            logged("INFO", "Policy service @p acknowledged the auth check for @c") &&
+            logged("WARN", "The monitor connection closed while waiting for policy service @p - denying @c"),
+        "when the monitor connection goes after an acknowledgement, then the check still denies at once");
 }
 
 static void test_ack_restarts_the_wait(void) {
@@ -650,6 +672,7 @@ int main(void) {
   test_wide_whatever_the_enrollment();
   test_answers_to_its_own_id();
   test_answers_under_its_own_namespace();
+  test_dead_monitor_denies_at_once();
   test_ack_restarts_the_wait();
   test_wide_ask_refused();
   test_hint_only_where_the_dart_daemon_helps();

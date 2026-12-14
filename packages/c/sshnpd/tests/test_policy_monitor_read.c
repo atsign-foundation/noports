@@ -291,6 +291,12 @@ int main(void) {
   check(done && srv.now == POLICY_WAIT_MS && waits_are(waits, 3) && monitor_waits(MONITOR_READ_TIMEOUT_MS),
         "when a check's last read of the monitor fails, then the monitor waits MONITOR_READ_TIMEOUT_MS again");
 
+  const event dead[] = {{.at_ms = 2500, .reset = true}};
+  const int one_wait[] = {5000};
+  done = run_check(dead, 1);
+  check(done && srv.now == 2500 && waits_are(one_wait, 1) && monitor_waits(MONITOR_READ_TIMEOUT_MS),
+        "when the monitor connection drops mid-check, then the check denies at once, not at its deadline");
+
   atclient_free(&check_worker);
   atclient_free(&check_monitor);
   atclient_atkeys_free(&atkeys);
