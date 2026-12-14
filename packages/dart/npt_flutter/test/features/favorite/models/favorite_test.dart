@@ -1,7 +1,67 @@
+import 'dart:async';
+
 import 'package:at_client_flutter/at_client_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:npt_flutter/app.dart';
 import 'package:npt_flutter/features/favorite/models/favorite.dart';
-import 'package:npt_flutter/features/profile/models/profile.dart';
+import 'package:npt_flutter/features/profile/profile.dart';
+
+class _FakeProfileBloc extends Fake implements ProfileBloc {
+  _FakeProfileBloc(this.uuid) : _state = ProfileInitial(uuid);
+
+  @override
+  final String uuid;
+
+  ProfileState _state;
+  final StreamController<ProfileState> _controller =
+      StreamController<ProfileState>.broadcast();
+  final List<ProfileEvent> events = <ProfileEvent>[];
+
+  @override
+  ProfileState get state => _state;
+
+  @override
+  Stream<ProfileState> get stream => _controller.stream;
+
+  @override
+  bool get isClosed => false;
+
+  Profile get _profile => Profile(
+    uuid,
+    displayName: uuid,
+    sshnpdAtsign: '@device'.toAtsign(),
+    deviceName: 'device',
+    remotePort: 22,
+    localPort: 2222,
+  );
+
+  void _moveTo(ProfileState state) {
+    _state = state;
+    _controller.add(state);
+  }
+
+  @override
+  void add(ProfileEvent event) {
+    events.add(event);
+    if (event is ProfileLoadEvent) {
+      _moveTo(ProfileLoading(uuid));
+      scheduleMicrotask(() => _moveTo(ProfileLoaded(uuid, profile: _profile)));
+    } else if (event is ProfileStartEvent) {
+      _moveTo(ProfileStarting(uuid, profile: _profile));
+      scheduleMicrotask(() => _moveTo(ProfileStarted(uuid, profile: _profile)));
+    }
+  }
+}
+
+class _FakeProfileCache extends Fake implements ProfileCacheCubit {
+  final Map<String, _FakeProfileBloc> blocs = <String, _FakeProfileBloc>{};
+
+  @override
+  ProfileBloc getProfileBloc(String uuid) =>
+      blocs.putIfAbsent(uuid, () => _FakeProfileBloc(uuid));
+}
 
 void main() {
   group('FavoriteType', () {
@@ -151,6 +211,78 @@ void main() {
 
       expect(json.containsKey('type'), isTrue);
       expect(json['type'], equals('profile'));
+    });
+  });
+
+  group('FavoriteProfile.toggle on a connection not loaded yet (#3227)', () {
+    const uuid = 'folded-away';
+    late _FakeProfileCache cache;
+    late ProfileStartQueueCubit queue;
+
+    Future<void> pumpApp(WidgetTester tester) async {
+      cache = _FakeProfileCache();
+      queue = ProfileStartQueueCubit(cache);
+      addTearDown(() async {
+        queue.clear();
+        await queue.close();
+      });
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider<LogsCubit>(create: (_) => LogsCubit()),
+            BlocProvider<EnableLoggingCubit>(
+              create: (_) => EnableLoggingCubit(),
+            ),
+            RepositoryProvider<ProfileCacheCubit>.value(value: cache),
+            BlocProvider<ProfileStartQueueCubit>.value(value: queue),
+          ],
+          child: MaterialApp(
+            navigatorKey: App.navState,
+            home: const SizedBox.shrink(),
+          ),
+        ),
+      );
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+    }
+
+    testWidgets('loads it, then starts it', (tester) async {
+      await pumpApp(tester);
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      await settle(tester);
+
+      final bloc = cache.blocs[uuid]!;
+      expect(bloc.events.whereType<ProfileLoadEvent>(), hasLength(1));
+      expect(bloc.events.whereType<ProfileStartEvent>(), hasLength(1));
+      expect(bloc.state, isA<ProfileStarted>());
+      expect(queue.isWaiting(uuid), isFalse);
+    });
+
+    testWidgets('a second click while it waits cancels the start', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      cache.getProfileBloc('first');
+      queue.add(['first']);
+      final first = cache.blocs['first']!;
+      first.events.clear();
+      first._state = ProfileLoading('first');
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      expect(queue.isWaiting(uuid), isTrue);
+
+      const FavoriteProfile(uuid: uuid).toggle();
+      expect(queue.isWaiting(uuid), isFalse);
+
+      first._moveTo(ProfileLoaded('first', profile: first._profile));
+      await settle(tester);
+      final bloc = cache.blocs[uuid]!;
+      expect(bloc.events, isEmpty);
     });
   });
 }
