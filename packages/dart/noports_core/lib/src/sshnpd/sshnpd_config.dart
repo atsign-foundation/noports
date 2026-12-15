@@ -460,14 +460,81 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
   final ConfigOptionBase<V> option;
 
   static ArgParser get argParser {
-    final parser = ArgParser(
-      usageLineLength: stdout.hasTerminal ? stdout.terminalColumns : null,
+    final receiver = _ArgParserReceiver(
+      ArgParser(
+        usageLineLength: stdout.hasTerminal ? stdout.terminalColumns : null,
+      ),
     );
-    values.prepareForParsing(parser);
-    return parser;
+    addOptionsToReceiver(values, receiver);
+    return receiver.parser;
   }
 
   static String get usage => argParser.usage;
+
+  /// Parses [args] as sshnpd's command line.
+  ///
+  /// Throws [FormatException] when [args] names an unknown option or leaves
+  /// one without its value.
+  static ParsedArgs parseArgs(Iterable<String> args) =>
+      legacyParsedArgs(values, args, allowTrailingOptions: true);
+}
+
+class _ArgParserReceiver implements OptionReceiver {
+  final ArgParser parser;
+
+  _ArgParserReceiver(this.parser);
+
+  @override
+  void addSeparator(String separator) => parser.addSeparator(separator);
+
+  @override
+  void addOption(OptionDefinition definition) {
+    final ConfigOptionBase option = definition.option;
+    final String name = option.argName!;
+    switch (option) {
+      case FlagOption():
+        parser.addFlag(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          defaultsTo: option.defaultValue(),
+          negatable: option.negatable,
+          hideNegatedUsage: option.hideNegatedUsage,
+          hide: option.hide,
+          aliases: option.argAliases ?? const [],
+        );
+      case MultiOption():
+        parser.addMultiOption(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          valueHelp: option.valueHelpString(),
+          allowed: option.allowedElementValues?.map(
+            option.multiParser.elementParser.format,
+          ),
+          allowedHelp: option.allowedHelp,
+          defaultsTo: option.defaultValue()?.map(
+            option.multiParser.elementParser.format,
+          ),
+          hide: option.hide,
+          splitCommas: option.multiParser.separator == ',',
+          aliases: option.argAliases ?? const [],
+        );
+      default:
+        parser.addOption(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          valueHelp: option.valueHelpString(),
+          allowed: option.allowedValues?.map(option.valueParser.format),
+          allowedHelp: option.allowedHelp,
+          defaultsTo: option.defaultValueString(),
+          mandatory: option.mandatory,
+          hide: option.hide,
+          aliases: option.argAliases ?? const [],
+        );
+    }
+  }
 }
 
 class SshnpdConfigBroker implements ConfigurationBroker {
