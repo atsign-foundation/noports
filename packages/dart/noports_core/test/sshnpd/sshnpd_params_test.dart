@@ -268,6 +268,62 @@ void main() {
         ),
       );
     });
+
+    test('when an option it does not have is given beside --version, then the'
+        ' error names that option', () async {
+      await expectLater(
+        () => SshnpdParams.fromArgs(['--no-such-option', '--version']),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('--no-such-option'),
+          ),
+        ),
+      );
+    });
+
+    test('when a short option has its value attached, then it takes the value',
+        () async {
+      final p = await SshnpdParams.fromArgs(['-a@daemon', '-m@bob', '-ddev1']);
+      expect(p.deviceAtsign, '@daemon');
+      expect(p.managerAtsigns, ['@bob']);
+      expect(p.device, 'dev1');
+    });
+
+    test('when a flag is given twice, then it is on', () async {
+      final p = await SshnpdParams.fromArgs(
+        '-a @daemon -m @bob -v -v'.split(' '),
+      );
+      expect(p.verbose, isTrue);
+    });
+
+    test('when a flag is given and then negated, then it is off', () async {
+      final p = await SshnpdParams.fromArgs(
+        '-a @daemon -m @bob -v --no-verbose'.split(' '),
+      );
+      expect(p.verbose, isFalse);
+    });
+
+    test('when the command line ends in --, then the options before it are'
+        ' taken', () async {
+      final p = await SshnpdParams.fromArgs('-a @daemon -m @bob --'.split(' '));
+      expect(p.deviceAtsign, '@daemon');
+    });
+
+    test('when a word that is no option comes before the options, then the'
+        ' error names that word', () async {
+      await expectLater(
+        () => SshnpdParams.fromArgs('stray -a @daemon -m @bob'.split(' ')),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains("'stray'"),
+          ),
+        ),
+      );
+    });
   });
   group('--ssh-client', () {
     Future<SshnpdParams> parsed(List<String> args, String yaml) async {
