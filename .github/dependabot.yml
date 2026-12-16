@@ -62,6 +62,13 @@ updates:
     ignore:
       # NOTE at_lookup 3.7.0 needs at_client 4.0.0
       - dependency-name: "at_lookup"
+      # NOTE npt_flutter has not moved to these packages' rewrites
+      - dependency-name: "pin_code_fields"
+        versions: [">=9.0.0"]
+      - dependency-name: "tray_manager"
+        versions: [">=0.6.0"]
+      - dependency-name: "window_manager"
+        versions: [">=0.5.0"]
     groups:
       pub:
         patterns:
