@@ -159,17 +159,17 @@ Each run also needs its own `--test-run-id` and Atsigns.
 
 ## NoPorts v6 beside releases
 
-The packs run this checkout's Dart build, which is NoPorts v6, beside released
-programs and the C daemon:
+The packs run NoPorts v6 programs, which are this checkout's Dart build and
+Dart releases from v6.0.0, beside v5 releases and the C daemon:
 
-- Every program of the Dart build allows legacy encryption by default, so it
-  reaches peers with no post-quantum key, and is given no option for it; a
-  test that needs a strict program gives it `--no-allow-legacy-encryption`.
+- Every v6 program allows legacy encryption by default, so it reaches peers
+  with no post-quantum key, and is given no option for it; a test that needs a
+  strict program gives the Dart build `--no-allow-legacy-encryption`.
   Releases are never given either option.
 - A v6 program rewrites the keyfile it reads, so no keyfile is read by both a
-  v6 program and a release. Each Atsign that both run as gets a second
-  enrollment, `<which>_legacy`, made at the legacy posture, for releases and
-  the C daemon.
+  v6 program and a v5 release or the C daemon. Each Atsign that both run as
+  gets a second enrollment, `<which>_legacy`, made at the legacy posture, for
+  v5 releases and the C daemon.
 - `at_activate` approves, denies and revokes with
   `<atSign>.at_activate.atKeys`, a copy of the Atsign's keyfile in the run
   directory, and `start_srvd.sh` runs the relay on a copy in its directory, so
@@ -178,11 +178,12 @@ programs and the C daemon:
   mounted at `/atsign/.atsign/keys`, since a v6 program replaces its keyfile
   by renaming a new one over it.
 - A C daemon verifies RSA-2048 enrollment signatures only. The C daemon built
-  from this checkout opens a v6 client's session without checking its
-  ML-DSA-65 signature, and does not end it when the client's enrollment is
-  revoked; a released C daemon refuses it. So a v6 client is paired with
-  `c:current` but not with a released C daemon, and a released client stands
-  in for it where a C daemon must check the signature (the revocation pack).
+  from this checkout, and each C release from c1.2.2, opens a v6 client's
+  session without checking its ML-DSA-65 signature, and does not end it when
+  the client's enrollment is revoked; an earlier C release refuses it. So a
+  v6 client is paired with `c:current` and C releases from c1.2.2 but not with
+  an earlier one, and a v5 release's client stands in for it where a C daemon
+  must check the signature (the revocation pack).
 
 `tests/tools/ve/setup_ve.sh` takes `VIRTUALENV_BASE_PORT` (the atDirectory
 moves there and the atServers to the ports after it), and `VE_IMAGE`;

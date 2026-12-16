@@ -210,9 +210,10 @@ jobs:
             shard: d-v5.20.0
           - daemon_versions: "d:current"
             shard: d-current
-          - daemon_versions: "c:c1.2.1"
-            shard: released-client-c-c1.2.1
+          - daemon_versions: "c:released"
+            shard: released-client-c-released
             released_client: true
+            released_c_daemon: true
           - daemon_versions: "c:current"
             shard: c-current
           - daemon_versions: "d:current"
@@ -240,6 +241,25 @@ jobs:
           fi
           echo "client_versions=d:$tag" >> "$GITHUB_OUTPUT"
           echo "Released client: $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve the highest released c daemon
+        id: released_c
+        if: ${{ matrix.released_c_daemon }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: atsign-foundation/noports
+        run: |
+          set -euo pipefail
+          # NOTE a c release's source tarball is uploaded minutes after it is published
+          tag=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            '[.[] | . as $r | select($r.draft == false and $r.prerelease == false and ($r.tag_name | test("^c[0-9]+\\.[0-9]+\\.[0-9]+$")) and any($r.assets[]; .name == "csshnpd-\($r.tag_name).tar.gz"))] | sort_by(.tag_name | ltrimstr("c") | split(".") | map(tonumber)) | last | .tag_name // ""')
+          if [[ ! "$tag" =~ ^c[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no full c release with its source tarball among the newest 100 releases of $REPO"
+            exit 1
+          fi
+          echo "daemon_versions=c:$tag" >> "$GITHUB_OUTPUT"
+          echo "Released C daemon: $tag" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -279,6 +299,7 @@ jobs:
       - name: Run npe2e policy_tests
         env:
           CLIENT_VERSIONS: ${{ steps.released.outputs.client_versions || 'd:current' }}
+          DAEMON_VERSIONS: ${{ steps.released_c.outputs.daemon_versions || matrix.daemon_versions }}
         run: |
           dart run tests/npe2e/bin/policy_tests.dart \
             --client-atsign "@denise" \
@@ -290,7 +311,7 @@ jobs:
             --base-directory "$LOGS_DIR" \
             --test-run-id "$TEST_RUN_ID" \
             --test-timeout-seconds 480 \
-            --daemon-versions "${{ matrix.daemon_versions }}" \
+            --daemon-versions "$DAEMON_VERSIONS" \
             --client-versions "$CLIENT_VERSIONS" \
             --batch-size 2
 
