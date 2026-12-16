@@ -289,14 +289,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.3"
-  cnativeapi:
-    dependency: transitive
-    description:
-      name: cnativeapi
-      sha256: "7b613385dc74dac10025854848317b8eff61b933e407d2f2dd9cad9e0a43e879"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.6.3"
   code_assets:
     dependency: transitive
     description:
@@ -385,14 +377,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.9.0"
-  cupertino_ui:
-    dependency: transitive
-    description:
-      name: cupertino_ui
-      sha256: "97e193a476a8aae209594f9378dfffe4912ab9a4fe9616a8caacdcb788a8133f"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.8"
   dart_style:
     dependency: transitive
     description:
@@ -820,14 +804,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
-  material_ui:
+  menu_base:
     dependency: transitive
     description:
-      name: material_ui
-      sha256: "78e38fa3f51c5210da9f4880a5ced6104286d03bec9852bc36339f204e80c626"
+      name: menu_base
+      sha256: "820368014a171bd1241030278e6c2617354f492f5c703d7b7d4570a6b8b84405"
       url: "https://pub.dev"
     source: hosted
-    version: "1.14.0"
+    version: "0.1.1"
   meta:
     dependency: "direct main"
     description:
@@ -876,30 +860,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.0"
-  native_toolchain_c:
-    dependency: transitive
-    description:
-      name: native_toolchain_c
-      sha256: "120b6fc66acd8a5ddeaeb1e59b78836bb3ec9919bd9d9dfb1e2401985710c2c0"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.19.6"
-  nativeapi:
-    dependency: transitive
-    description:
-      name: nativeapi
-      sha256: "0b27c3f31b3e41ba4e2d5484df5e7c5fc53f5e4836698d2643a3e41edd851b04"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.6.3"
-  nativeapi_flutter:
-    dependency: transitive
-    description:
-      name: nativeapi_flutter
-      sha256: "6d2ffc61d0ccd02dd8f569954e1558ecd3287296baa39eb599fdb287e898fa34"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.6.3"
   nested:
     dependency: transitive
     description:
@@ -1056,10 +1016,10 @@ packages:
     dependency: "direct main"
     description:
       name: pin_code_fields
-      sha256: b3f621c982a46fafb881030c5b711d635b56c263c476f5eeaf8c84891afe22b0
+      sha256: "4c0db7fbc889e622e7c71ea54b9ee624bb70c7365b532abea0271b17ea75b729"
       url: "https://pub.dev"
     source: hosted
-    version: "10.1.2"
+    version: "8.0.1"
   pinenacl:
     dependency: transitive
     description:
@@ -1172,6 +1132,46 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.1"
+  screen_retriever:
+    dependency: transitive
+    description:
+      name: screen_retriever
+      sha256: ace919117a7520c13a50a6259e60c4a0d4cbe98809468792a91b5c5adada2aa6
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.2"
+  screen_retriever_linux:
+    dependency: transitive
+    description:
+      name: screen_retriever_linux
+      sha256: "7b52006a5ceae1f3d5af7f77188c3290d6e7d8ded16d99809bea84967c65c257"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.2"
+  screen_retriever_macos:
+    dependency: transitive
+    description:
+      name: screen_retriever_macos
+      sha256: a1489b99cce597c45a54b9aae1cd94c8d4705353b7e0bb2457a6e4de44e0ad8a
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.2"
+  screen_retriever_platform_interface:
+    dependency: transitive
+    description:
+      name: screen_retriever_platform_interface
+      sha256: "94a5535277510a63184ca178ce12a1449bc0b38618879aa1c18bf57369c5064a"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.2"
+  screen_retriever_windows:
+    dependency: transitive
+    description:
+      name: screen_retriever_windows
+      sha256: dafc6922b0bfbf1d48cf3ccbf519b4fff47bdcb820da1728ea6db675fecc9324
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.2"
   shelf:
     dependency: transitive
     description:
@@ -1204,6 +1204,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.0"
+  shortid:
+    dependency: transitive
+    description:
+      name: shortid
+      sha256: d0b40e3dbb50497dad107e19c54ca7de0d1a274eb9b4404991e443dadb9ebedb
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.2"
   sky_engine:
     dependency: transitive
     description: flutter
@@ -1357,10 +1365,10 @@ packages:
     dependency: "direct main"
     description:
       name: tray_manager
-      sha256: "56bb3987195cf1c9dfabe6db82da64d5a03cf6324a2a347b79d5052447fd53a7"
+      sha256: "1a659b08baa6e9b91ef8ce16eda37740de398be1c4cf322b8a1ddfef25c68c5a"
       url: "https://pub.dev"
     source: hosted
-    version: "0.9.2"
+    version: "0.5.3"
   typed_data:
     dependency: transitive
     description:
@@ -1573,10 +1581,10 @@ packages:
     dependency: "direct main"
     description:
       name: window_manager
-      sha256: e4e36bbe1b57afe04220c9cfe2c92d85004a47763ae0b6695b7a93ddb055f9b6
+      sha256: "732896e1416297c63c9e3fb95aea72d0355f61390263982a47fd519169dc5059"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.2"
+    version: "0.4.3"
   xdg_directories:
     dependency: transitive
     description:
@@ -1618,5 +1626,5 @@ packages:
     source: hosted
     version: "0.2.4"
 sdks:
-  dart: ">=3.13.0-0 <4.0.0"
-  flutter: ">=3.38.4"
+  dart: ">=3.14.0 <4.0.0"
+  flutter: ">=3.41.0"

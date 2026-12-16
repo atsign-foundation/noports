@@ -61,15 +61,15 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.4
   phosphor_flutter: ^2.1.0
-  pin_code_fields: ^10.1.2
+  pin_code_fields: ^8.0.1
   socket_connector: ^2.8.1
   super_tooltip: ^2.1.0
-  tray_manager: ^0.9.2
+  tray_manager: ^0.5.1
   url_launcher: ^6.3.3
   uuid: ^4.0.0
   version: ^3.0.2
   visibility_detector: ^0.4.0+2
-  window_manager: ^0.7.2
+  window_manager: ^0.4.2
   yaml: ^3.1.4
   yaml_writer: ^2.0.0
 
