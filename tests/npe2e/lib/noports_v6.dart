@@ -8,20 +8,42 @@ import 'package:npe2e/noports_version.dart';
 /// no post-quantum key.
 const String noAllowLegacyEncryptionOption = '--no-allow-legacy-encryption';
 
-/// Whether a program of [version] is this checkout's Dart build, the only
-/// NoPorts v6 program the harness runs.
+/// The first Dart release that is a NoPorts v6 program.
+final NoPortsVersion firstV6Release = NoPortsVersion(
+  language: Language.dart,
+  version: 'v6.0.0',
+);
+
+/// The first C daemon release that opens a session whose ML-DSA-65 signature
+/// it cannot check, rather than refusing it.
+final NoPortsVersion firstCDaemonForV6 = NoPortsVersion(
+  language: Language.c,
+  version: 'c1.2.2',
+);
+
+final RegExp _releaseTag = RegExp(r'^[vc]\d+\.\d+\.\d+$');
+
+/// Whether [version] is this checkout's build or a release at or after
+/// [first]; any other build, such as `trunk` or a commit, counts as older.
+bool _isAtLeast(NoPortsVersion version, NoPortsVersion first) =>
+    version.version == 'current' ||
+    (_releaseTag.hasMatch(version.version) &&
+        versionIsAtLeast(version, first));
+
+/// Whether a program of [version] is a NoPorts v6 program: this checkout's
+/// Dart build, or a Dart release from [firstV6Release] on.
 bool runsNoPortsV6(NoPortsVersion version) =>
-    version.language == Language.dart && version.version == 'current';
+    version.language == Language.dart && _isAtLeast(version, firstV6Release);
 
 /// Whether a client of [client] can open a session to a daemon of [daemon]
 /// run without `--require-enrollment-signature`. A v6 client signs its
-/// requests with ML-DSA-65: the C daemon built from this checkout cannot
-/// check that signature and opens the session unwatched, and any other C
+/// requests with ML-DSA-65: a C daemon from [firstCDaemonForV6] on cannot
+/// check that signature and opens the session unwatched, and any earlier C
 /// daemon refuses it.
 bool clientReachesDaemon(NoPortsVersion client, NoPortsVersion daemon) =>
     !(runsNoPortsV6(client) &&
         daemon.language == Language.c &&
-        daemon.version != 'current');
+        !_isAtLeast(daemon, firstCDaemonForV6));
 
 /// Whether a daemon of [daemon] verifies the enrollment signature on a
 /// request from a client of [client], so it ends the session once the
@@ -34,8 +56,8 @@ bool daemonVerifiesEnrollmentSignature(
 ) => !(runsNoPortsV6(client) && daemon.language == Language.c);
 
 /// The keyfile a program of [version] reads: [v6], an enrollment at the
-/// post-quantum posture, for a v6 build; [legacy], an enrollment at the
-/// legacy posture, for a release or a C daemon.
+/// post-quantum posture, for a v6 program; [legacy], an enrollment at the
+/// legacy posture, for an earlier release or a C daemon.
 ///
 /// One keyfile is never read by both: a v6 program's first start rewrites the
 /// keyfile, which the C daemon then cannot parse, and every later client of
