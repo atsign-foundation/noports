@@ -2,7 +2,7 @@ import 'package:args/args.dart';
 
 const String defaultRelayClientVersions = 'd:current';
 const String defaultRelayDaemonVersions = 'd:current';
-const String defaultSelfRelayVersions = 'd:v5.10.0,d:current';
+const String defaultSelfRelayVersions = 'd:v5.20.0,d:current';
 
 class RelayTestsParams {
   static final ArgParser argParser = _createArgParser();
