@@ -26,11 +26,6 @@ const String _metadataSshTest = 'sshTest';
 // 3.
 //     a. Run against a daemon with the `-s` flag
 //     b. Verify it succeeds
-// - Client: Dart (current) | Daemon: Dart (current)
-// - Client: Dart (current) | Daemon: C (current)
-// - Client: Dart (current) | Daemon: Dart v5.9.4
-// - Client: Dart (current) | Daemon: Dart v5.11.2
-// - Client: Dart (current) | Daemon: Dart v5.13.0
 List<Future<CoreTestResult> Function()> run001MinusSFlagTests({
   required final CoreTestsContext context,
   required final List<NoPortsVersion> daemonVersions,

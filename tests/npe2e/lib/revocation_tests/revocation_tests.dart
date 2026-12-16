@@ -411,7 +411,7 @@ Future<bool> _revocationTests(
     srvdLog: srvdLog,
   );
   ClientBinary nptFor(NoPortsVersion v) =>
-      runsNoPortsV6(v) ? context.npt : context.releasedNpt;
+      v == current ? context.npt : context.releasedNpt;
 
   final List<(String, bool)> results = [];
   results.add((

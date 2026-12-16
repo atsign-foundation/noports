@@ -68,7 +68,7 @@ dart run tests/npe2e/bin/relay_tests.dart \
     --client-atsign "@chris" \
     --daemon-atsign "@gareth" \
     --bootstrap-relay "@relay1" \
-    --self-relay-atsigns "@gary,@relay2,@policy2,@cloudvm1,@colin,@barbara" \
+    --self-relay-atsigns "@policy2,@cloudvm1,@colin,@barbara" \
     --production-relay-atsigns "@curtly,@denise" \
     --production-relay-digest "<digest resolve_builds printed>" \
     --released-version "<release resolve_builds printed>" \
@@ -76,9 +76,9 @@ dart run tests/npe2e/bin/relay_tests.dart \
     --pq-daemon-atsign "@jeremy" \
     --root-domain "vip.ve.atsign.zone" \
     --base-directory "npe2e_relay_tests" \
-    --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
-    --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-    --self-relay-versions "d:v5.10.0,d:v5.20.0,d:current" \
+    --client-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+    --daemon-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+    --self-relay-versions "d:v5.20.0,d:current" \
     --batch-size 5
 ```
 

@@ -24,17 +24,34 @@ void main() {
     language: Language.c,
     version: 'current',
   );
-
-  test(
-    'a release and a C daemon read the legacy keyfile, a v6 build its own',
-    () {
-      final File v6 = File('v6.atKeys');
-      final File legacy = File('legacy.atKeys');
-      expect(keyfileFor(branch, v6: v6, legacy: legacy), v6);
-      expect(keyfileFor(release, v6: v6, legacy: legacy), legacy);
-      expect(keyfileFor(branchC, v6: v6, legacy: legacy), legacy);
-    },
+  final NoPortsVersion v6Release = NoPortsVersion(
+    language: Language.dart,
+    version: 'v6.0.1',
   );
+
+  test('a v5 release and a C daemon read the legacy keyfile, the branch '
+      'build and a v6 release the v6 one', () {
+    final File v6 = File('v6.atKeys');
+    final File legacy = File('legacy.atKeys');
+    expect(keyfileFor(branch, v6: v6, legacy: legacy), v6);
+    expect(keyfileFor(release, v6: v6, legacy: legacy), legacy);
+    expect(keyfileFor(branchC, v6: v6, legacy: legacy), legacy);
+    expect(keyfileFor(v6Release, v6: v6, legacy: legacy), v6);
+    for (final String v in ['d:v6.0.0', 'd:v6.1.0', 'd:v7.0.0']) {
+      expect(
+        runsNoPortsV6(NoPortsVersion.fromLanguageVersionString(v)),
+        isTrue,
+        reason: v,
+      );
+    }
+    for (final String v in ['d:v5.20.0', 'd:trunk', 'd:3015269a', 'c:c6.0.0']) {
+      expect(
+        runsNoPortsV6(NoPortsVersion.fromLanguageVersionString(v)),
+        isFalse,
+        reason: v,
+      );
+    }
+  });
 
   test(
     'a relay before v5.20.0 refuses a v6 program\'s relay authentication',
@@ -59,18 +76,30 @@ void main() {
     'c:c1.2.1',
   );
 
-  test('a v6 client reaches every Dart daemon and the branch C daemon, '
-      'and no other C daemon', () {
+  test('a v6 client reaches every Dart daemon, the branch C daemon and a C '
+      'release from c1.2.2, and no earlier C daemon', () {
     expect(clientReachesDaemon(branch, release), isTrue);
     expect(clientReachesDaemon(branch, branch), isTrue);
     expect(clientReachesDaemon(branch, branchC), isTrue);
     expect(clientReachesDaemon(release, branchC), isTrue);
     expect(clientReachesDaemon(release, releasedC), isTrue);
-    expect(
-      clientReachesDaemon(branch, releasedC),
-      isFalse,
-      reason: 'a released C daemon refuses an ML-DSA-65 signature',
-    );
+    for (final NoPortsVersion client in [branch, v6Release]) {
+      expect(
+        clientReachesDaemon(client, releasedC),
+        isFalse,
+        reason: 'c1.2.1 refuses an ML-DSA-65 signature',
+      );
+      for (final String v in ['c:c1.2.2', 'c:c1.2.3', 'c:c1.3.0']) {
+        expect(
+          clientReachesDaemon(
+            client,
+            NoPortsVersion.fromLanguageVersionString(v),
+          ),
+          isTrue,
+          reason: '$v opens a session it cannot check',
+        );
+      }
+    }
     for (final String v in ['c:trunk', 'c:c3015269a']) {
       expect(
         clientReachesDaemon(
@@ -90,6 +119,8 @@ void main() {
     expect(daemonVerifiesEnrollmentSignature(release, releasedC), isTrue);
     expect(daemonVerifiesEnrollmentSignature(branch, branchC), isFalse);
     expect(daemonVerifiesEnrollmentSignature(branch, releasedC), isFalse);
+    expect(daemonVerifiesEnrollmentSignature(v6Release, branchC), isFalse);
+    expect(daemonVerifiesEnrollmentSignature(v6Release, release), isTrue);
   });
 
   test('the packs name their v6-client-to-C-daemon cases by their '

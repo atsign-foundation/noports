@@ -105,7 +105,7 @@ case "$executionType" in
 esac
 
 # Let's put together the sshnp command we will execute
-sshnpCommand="$baseSshnpCommand -s ${additionalSshnpFlags} "
+sshnpCommand="$baseSshnpCommand -s ${extraFlags} ${additionalSshnpFlags} "
 
 # We will capture daemon log from now until end of test
 outputDir=$(getOutputDir)
