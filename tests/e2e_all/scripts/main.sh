@@ -48,8 +48,8 @@ atDirectoryPort=64
 testsToRun="all"
 
 # defaultDaemonVersions="c:current"
-defaultDaemonVersions="d:current c:current d:5.9.4 d:5.11.2 d:5.13.0"
-defaultClientVersions="d:current d:5.9.4 d:5.11.2 d:5.13.0"
+defaultDaemonVersions="d:current c:current d:5.9.4 d:5.13.0 d:5.18.2 d:5.20.0"
+defaultClientVersions="d:current d:5.13.0 d:5.18.2 d:5.20.0 d:6.0.1"
 
 daemonVersions=$defaultDaemonVersions
 clientVersions=$defaultClientVersions

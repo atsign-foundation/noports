@@ -93,8 +93,8 @@ logInfo
 logInfo "Doing APKAM enrollment for $daemonAtSign daemon"
 enroll "$daemonAtSign" daemon || exit 1
 
-# NOTE: releases and C daemons read a keyfile enrolled at the legacy posture,
-# and no keyfile is read by both them and a v6 program
+# NOTE: v5 releases and C daemons read a keyfile enrolled at the legacy
+# posture, and no keyfile is read by both them and a v6 program
 logInfo
 logInfo "Doing legacy APKAM enrollment for $clientAtSign client"
 enroll "$clientAtSign" client_legacy legacy || exit 1

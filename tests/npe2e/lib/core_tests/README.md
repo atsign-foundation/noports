@@ -17,6 +17,12 @@ dart run tests/npe2e/bin/core_tests.dart \
 
 ## List of Tests
 
+Each test below says which (client, daemon) pairs it runs in terms of the
+client and daemon lists the pack is given (`--client-versions` and
+`--daemon-versions`), not of any particular release. `clientReachesDaemon`
+(`noports_v6.dart`) rules out a v6 client against a C daemon older than the
+first one that can open its sessions.
+
 ### 001_minus_s_flag
 
 1. Generates a new ssh key
@@ -27,11 +33,10 @@ dart run tests/npe2e/bin/core_tests.dart \
     a. Run against a daemon with the `-s` flag
     b. Verify it succeeds
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: C (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs once per daemon in the daemon list, Dart or C. The client is the current
+Dart `sshnp`; if `clientReachesDaemon` says it cannot reach that daemon, the
+newest Dart client in the client list that is not a v6 program is used, and the
+daemon is skipped when there is none.
 
 ### minus_r_flag
 
@@ -39,13 +44,12 @@ dart run tests/npe2e/bin/core_tests.dart \
 2. Run sshnp with `-h` invalid and `-r` valid (expect to pass)
 3. Run sshnp with `-h` valid and `-r` invalid (expect to fail)
 
-`-r`/`--host`/`-h` precedence is a client-side-only feature, so (matching the
-legacy e2e_all `minus_r_flag` test) this runs the FULL cross-product of every
-Dart client (>= v5.2.0) against every Dart daemon. C daemons are skipped. With
-the default versions:
-
-- Client: Dart {current, v5.9.4, v5.11.2, v5.13.0}
-  x Daemon: Dart {current, v5.9.4, v5.11.2, v5.13.0}
+`-r`/`--host`/`-h` precedence is a client-side-only feature, so C daemons are
+skipped. Every other (client, daemon) pair from the two lists runs when at
+least one side is `current`: each released client with the current daemon,
+the current client with each released daemon, and current with current. A
+pair of two released versions does not run. Dart clients older than v5.2.0,
+where `-r` was added, and pairs `clientReachesDaemon` rules out are skipped.
 
 ### minus_u_flag
 
@@ -54,29 +58,25 @@ the default versions:
 2. Run sshnp without `-u <username>` talking to device daemon which does
    have `-u` flag enabled (expect to pass)
 
-- Client: Dart (current) | Daemon: Dart (current)
+Runs only the current Dart client against the current Dart daemon, so it runs
+only when both lists contain `d:current`.
 
 ### npt_to_port_22
 
 1. Run npt to device daemon on port 22, then use ssh (expect to pass)
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: C (current)
-- Client: Dart v5.9.4 | Daemon: C (current)
-- Client: Dart v5.11.2 | Daemon: C (current)
-- Client: Dart v5.13.0 | Daemon: C (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`: each released client with the current daemon, the current client
+with each released daemon, and current with current. The daemon may be Dart
+or C. A pair of two released versions does not run, and a pair
+`clientReachesDaemon` rules out is skipped.
 
 ### npt_to_port_22_no_encrypt_traffic
 
 1. Run npt with `--no-encrypt-rvd-traffic` then ssh (expect to pass)
 
-- Client: Dart (current) | Daemon: Dart (current)
+Runs only the current Dart client against the current Dart daemon; it does not
+read the client or daemon lists.
 
 ### v4_dart_inline
 
@@ -93,13 +93,10 @@ v4 protocol lacks advanced features; does not support:
     b. Protocol version: v4
     c. Connection mode: inline
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`, with a Dart daemon only: C daemons are skipped. A client older than
+v5.1.0 is skipped, as is a pair `clientReachesDaemon` rules out. A pair of two
+released versions does not run.
 
 ### v4_openssh_print
 
@@ -108,13 +105,10 @@ v4 protocol lacks advanced features; does not support:
     b. Protocol Version: v4
     c. Connection Mode: print `-x`
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`, with a Dart daemon only: C daemons are skipped. A client older than
+v5.1.0 is skipped, as is a pair `clientReachesDaemon` rules out. A pair of two
+released versions does not run.
 
 ### v5_dart_inline
 
@@ -123,17 +117,10 @@ v4 protocol lacks advanced features; does not support:
     b. Protocol Version: v5
     c. Connection mode: inline
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: C (current)
-- Client: Dart v5.9.4 | Daemon: C (current)
-- Client: Dart v5.11.2 | Daemon: C (current)
-- Client: Dart v5.13.0 | Daemon: C (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`. The daemon may be Dart or C. A client or daemon older than v5.0.0
+is skipped, as is a pair `clientReachesDaemon` rules out. A pair of two
+released versions does not run.
 
 ### v5_openssh_inline
 
@@ -142,17 +129,10 @@ Configuration:
     b. Protocol Version: v5
     c. Connection mode: `inline`
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: C (current)
-- Client: Dart v5.9.4 | Daemon: C (current)
-- Client: Dart v5.11.2 | Daemon: C (current)
-- Client: Dart v5.13.0 | Daemon: C (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`. The daemon may be Dart or C. A client or daemon older than v5.0.0
+is skipped, as is a pair `clientReachesDaemon` rules out. A pair of two
+released versions does not run.
 
 ### v5_openssh_print
 
@@ -161,17 +141,11 @@ Configuration:
     b. Protocol version: v5
     c. Connection mode: print `-x`
 
-- Client: Dart (current) | Daemon: Dart (current)
-- Client: Dart v5.9.4 | Daemon: Dart (current)
-- Client: Dart v5.11.2 | Daemon: Dart (current)
-- Client: Dart v5.13.0 | Daemon: Dart (current)
-- Client: Dart (current) | Daemon: C (current)
-- Client: Dart v5.9.4 | Daemon: C (current)
-- Client: Dart v5.11.2 | Daemon: C (current)
-- Client: Dart v5.13.0 | Daemon: C (current)
-- Client: Dart (current) | Daemon: Dart v5.9.4
-- Client: Dart (current) | Daemon: Dart v5.11.2
-- Client: Dart (current) | Daemon: Dart v5.13.0
+Runs every (client, daemon) pair from the two lists when at least one side is
+`current`. The daemon may be Dart or C. A client or daemon older than v5.0.0
+is skipped, as is a client from v5.0.0 up to but not including v5.1.0, and a
+pair `clientReachesDaemon` rules out. A pair of two released versions does not
+run.
 
 ## General Form of a Test
 

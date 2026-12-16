@@ -40,14 +40,14 @@ getApkamKeysFile() {
   echo "$keysDir"/"$atSign"."$apkamApp"."$apkamDev".atKeys
 }
 
-# Whether $1, a <type>:<version>, is this checkout's Dart build, the only
-# NoPorts v6 program the tests run
+# Whether $1, a <type>:<version>, is a NoPorts v6 program: this checkout's
+# Dart build, or a Dart release from 6.0.0 on
 runsNoPortsV6() {
-  [ "$1" = "d:current" ]
+  [[ "$1" == d:* ]] && [[ $(versionIsAtLeast "$1" "d:6.0.0") == "true" ]]
 }
 
 # The enrollment a client or daemon of version $2 reads: $1 ("client" or
-# "daemon") for a v6 build, "${1}_legacy" for a release or a C daemon
+# "daemon") for a v6 program, "${1}_legacy" for a v5 release or a C daemon
 getApkamWhich() {
   if runsNoPortsV6 "$2"; then
     echo "$1"
