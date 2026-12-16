@@ -37,17 +37,6 @@ String nptToPort22CaseName(
 // 1. Execute npt command to create a tunnel to remote port 22
 // 2. Capture the local port returned by npt
 // 3. Execute SSH connection to localhost on the local port, verify succeeds
-// - Client: Dart (current) | Daemon: Dart (current)
-// - Client: Dart v5.9.4 | Daemon: Dart (current)
-// - Client: Dart v5.11.2 | Daemon: Dart (current)
-// - Client: Dart v5.13.0 | Daemon: Dart (current)
-// - Client: Dart (current) | Daemon: C (current)
-// - Client: Dart v5.9.4 | Daemon: C (current)
-// - Client: Dart v5.11.2 | Daemon: C (current)
-// - Client: Dart v5.13.0 | Daemon: C (current)
-// - Client: Dart (current) | Daemon: Dart v5.9.4
-// - Client: Dart (current) | Daemon: Dart v5.11.2
-// - Client: Dart (current) | Daemon: Dart v5.13.0
 List<Future<CoreTestResult> Function()> runNptToPort22Tests({
   required final CoreTestsContext context,
   required final List<NoPortsVersion> clientVersions,

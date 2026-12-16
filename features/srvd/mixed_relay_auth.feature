@@ -30,7 +30,6 @@ Feature: srvd verifies each side of a tunnel in the relay auth mode that side sp
 
     Examples:
       | daemon                     |
-      | Dart v5.11.2               |
       | Dart v5.13.0               |
       | Dart built from the branch |
       | C built from the branch    |

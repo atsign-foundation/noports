@@ -159,17 +159,17 @@ Each run also needs its own `--test-run-id` and Atsigns.
 
 ## NoPorts v6 beside releases
 
-The packs run this checkout's Dart build, which is NoPorts v6, beside released
-programs and the C daemon:
+The packs run NoPorts v6 programs, which are this checkout's Dart build and
+Dart releases from v6.0.0, beside v5 releases and the C daemon:
 
-- Every program of the Dart build allows legacy encryption by default, so it
-  reaches peers with no post-quantum key, and is given no option for it; a
-  test that needs a strict program gives it `--no-allow-legacy-encryption`.
+- Every v6 program allows legacy encryption by default, so it reaches peers
+  with no post-quantum key, and is given no option for it; a test that needs a
+  strict program gives the Dart build `--no-allow-legacy-encryption`.
   Releases are never given either option.
 - A v6 program rewrites the keyfile it reads, so no keyfile is read by both a
-  v6 program and a release. Each Atsign that both run as gets a second
-  enrollment, `<which>_legacy`, made at the legacy posture, for releases and
-  the C daemon.
+  v6 program and a v5 release or the C daemon. Each Atsign that both run as
+  gets a second enrollment, `<which>_legacy`, made at the legacy posture, for
+  v5 releases and the C daemon.
 - `at_activate` approves, denies and revokes with
   `<atSign>.at_activate.atKeys`, a copy of the Atsign's keyfile in the run
   directory, and `start_srvd.sh` runs the relay on a copy in its directory, so
@@ -178,16 +178,36 @@ programs and the C daemon:
   mounted at `/atsign/.atsign/keys`, since a v6 program replaces its keyfile
   by renaming a new one over it.
 - A C daemon verifies RSA-2048 enrollment signatures only. The C daemon built
-  from this checkout opens a v6 client's session without checking its
-  ML-DSA-65 signature, and does not end it when the client's enrollment is
-  revoked; a released C daemon refuses it. So a v6 client is paired with
-  `c:current` but not with a released C daemon, and a released client stands
-  in for it where a C daemon must check the signature (the revocation pack).
+  from this checkout, and each C release from c1.2.2, opens a v6 client's
+  session without checking its ML-DSA-65 signature, and does not end it when
+  the client's enrollment is revoked; an earlier C release refuses it. So a
+  v6 client is paired with `c:current` and C releases from c1.2.2 but not with
+  an earlier one, and a v5 release's client stands in for it where a C daemon
+  must check the signature (the revocation pack).
 
 `tests/tools/ve/setup_ve.sh` takes `VIRTUALENV_BASE_PORT` (the atDirectory
 moves there and the atServers to the ports after it), and `VE_IMAGE`;
-`start_srvd.sh` takes `VE_SRVD_DIR`. Core's v5.9.4 and v5.11.2 programs cannot
-use an atDirectory with a port, so core needs the VE on port 64.
+`start_srvd.sh` takes `VE_SRVD_DIR`. Core's v5.9.4 daemon cannot use an
+atDirectory with a port, so core needs the VE on port 64.
+
+## Which releases the packs run
+
+Each pack runs its programs from this checkout against a fixed set of Dart
+releases, and the released-client jobs add the newest full `v` release. From
+v6 on, the set pins each major version's first and last full release; for v5
+it pins the releases the upgrade and relay-auth docs name as boundaries. The
+newest release needs no pin. Each pin and why it is there:
+
+| Release | Why |
+|---|---|
+| v5.9.4 | A daemon from before v5.10.0, which speaks legacy relay auth only (core and the shell harness, as a daemon) |
+| v5.13.0 | The oldest release v6 was tested with, and a client that sends `payload` relay auth by default |
+| v5.18.2 | The oldest Dart daemon that may share an Atsign with v6 clients, and a client that sends `payload` with a key |
+| v5.20.0 | The last v5 release, the oldest relay a v6 program may use, and a client that sends `relayAuthModes` |
+| v6.0.1 | The first full v6 release, so each later v6 build meets it |
+
+Some packs pin other releases for a case of their own, such as the revocation
+pack's unsigned client (v5.17.0) and the policy pack's `npp_atserver` (v5.13.0).
 
 ## Shared keys on a fresh VE
 
@@ -221,8 +241,8 @@ run `tests/tools/ve/teardown_ve.sh` first.
 | `--unauthorized-atsign` | (required) | An Atsign whose atKeys are present but which no daemon lists as a manager, for the rejection tests |
 | `--root-domain` | (required) | atDirectory host[:port], port 64 when omitted; e.g. `vip.ve.atsign.zone` for the VE |
 | `--base-directory` | `npe2e_core_tests` | Where run artefacts (binaries, keys, logs) are written |
-| `--client-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current` | Comma-separated `language:version` |
-| `--daemon-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current` | Comma-separated `language:version` |
+| `--client-versions` | `d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current` | Comma-separated `language:version` |
+| `--daemon-versions` | `d:v5.9.4,d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current,c:current` | Comma-separated `language:version` |
 | `--batch-size` | `4` | Tests run concurrently per batch |
 | `--max-retries` | `3` | Retries for a failing test; relay cells through the production relay get none |
 | `--test-timeout-seconds` | `300` | Per-test timeout before fail/retry |
