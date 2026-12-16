@@ -66,7 +66,7 @@ dependencies:
   super_tooltip: ^2.1.0
   tray_manager: ^0.5.1
   url_launcher: ^6.3.3
-  uuid: ^4.0.0
+  uuid: ^4.7.0
   version: ^3.0.2
   visibility_detector: ^0.4.0+2
   window_manager: ^0.4.2
