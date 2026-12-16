@@ -187,8 +187,27 @@ Dart releases from v6.0.0, beside v5 releases and the C daemon:
 
 `tests/tools/ve/setup_ve.sh` takes `VIRTUALENV_BASE_PORT` (the atDirectory
 moves there and the atServers to the ports after it), and `VE_IMAGE`;
-`start_srvd.sh` takes `VE_SRVD_DIR`. Core's v5.9.4 and v5.11.2 programs cannot
-use an atDirectory with a port, so core needs the VE on port 64.
+`start_srvd.sh` takes `VE_SRVD_DIR`. Core's v5.9.4 daemon cannot use an
+atDirectory with a port, so core needs the VE on port 64.
+
+## Which releases the packs run
+
+Each pack runs its programs from this checkout against a fixed set of Dart
+releases, and the released-client jobs add the newest full `v` release. From
+v6 on, the set pins each major version's first and last full release; for v5
+it pins the releases the upgrade and relay-auth docs name as boundaries. The
+newest release needs no pin. Each pin and why it is there:
+
+| Release | Why |
+|---|---|
+| v5.9.4 | A daemon from before v5.10.0, which speaks legacy relay auth only (core and the shell harness, as a daemon) |
+| v5.13.0 | The oldest release v6 was tested with, and a client that sends `payload` relay auth by default |
+| v5.18.2 | The oldest Dart daemon that may share an Atsign with v6 clients, and a client that sends `payload` with a key |
+| v5.20.0 | The last v5 release, the oldest relay a v6 program may use, and a client that sends `relayAuthModes` |
+| v6.0.1 | The first full v6 release, so each later v6 build meets it |
+
+Some packs pin other releases for a case of their own, such as the revocation
+pack's unsigned client (v5.17.0) and the policy pack's `npp_atserver` (v5.13.0).
 
 ## Shared keys on a fresh VE
 
@@ -222,8 +241,8 @@ run `tests/tools/ve/teardown_ve.sh` first.
 | `--unauthorized-atsign` | (required) | An Atsign whose atKeys are present but which no daemon lists as a manager, for the rejection tests |
 | `--root-domain` | (required) | atDirectory host[:port], port 64 when omitted; e.g. `vip.ve.atsign.zone` for the VE |
 | `--base-directory` | `npe2e_core_tests` | Where run artefacts (binaries, keys, logs) are written |
-| `--client-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current` | Comma-separated `language:version` |
-| `--daemon-versions` | `d:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current` | Comma-separated `language:version` |
+| `--client-versions` | `d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current` | Comma-separated `language:version` |
+| `--daemon-versions` | `d:v5.9.4,d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current,c:current` | Comma-separated `language:version` |
 | `--batch-size` | `4` | Tests run concurrently per batch |
 | `--max-retries` | `3` | Retries for a failing test; relay cells through the production relay get none |
 | `--test-timeout-seconds` | `300` | Per-test timeout before fail/retry |

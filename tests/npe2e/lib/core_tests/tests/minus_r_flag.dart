@@ -22,14 +22,6 @@ const String testName = 'minus_r_flag';
 // 1. Run sshnp with `--host` (expect to pass)
 // 2. Run sshnp with `-h` invalid and `-r` valid (expect to pass)
 // 3. Run sshnp with `-h` valid and `-r` invalid (expect to fail)
-//
-// - Client: Dart (current) | Daemon: Dart (current)
-// - Client: Dart v5.9.4 | Daemon: Dart (current)
-// - Client: Dart v5.11.2 | Daemon: Dart (current)
-// - Client: Dart v5.13.0 | Daemon: Dart (current)
-// - Client: Dart (current) | Daemon: Dart v5.9.4
-// - Client: Dart (current) | Daemon: Dart v5.11.2
-// - Client: Dart (current) | Daemon: Dart v5.13.0
 List<Future<CoreTestResult> Function()> runMinusRFlagTests({
   required final CoreTestsContext context,
   required final List<NoPortsVersion> clientVersions,

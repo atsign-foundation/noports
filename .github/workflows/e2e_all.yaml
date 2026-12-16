@@ -208,6 +208,8 @@ jobs:
             shard: d-v5.18.2
           - daemon_versions: "d:v5.20.0"
             shard: d-v5.20.0
+          - daemon_versions: "d:v6.0.1"
+            shard: d-v6.0.1
           - daemon_versions: "d:current"
             shard: d-current
           - daemon_versions: "c:released"
@@ -478,7 +480,7 @@ jobs:
             --client-atsign "@chris" \
             --daemon-atsign "@gareth" \
             --bootstrap-relay "@relay1" \
-            --self-relay-atsigns "@gary,@relay2,@policy2,@cloudvm1,@colin,@barbara" \
+            --self-relay-atsigns "@policy2,@cloudvm1,@colin,@barbara" \
             --production-relay-atsigns "@curtly,@denise" \
             --production-relay-digest "${{ steps.resolve.outputs.production_relay_digest }}" \
             --released-version "${{ steps.resolve.outputs.released_version }}" \
@@ -486,9 +488,9 @@ jobs:
             --pq-daemon-atsign "@jeremy" \
             --root-domain "vip.ve.atsign.zone" \
             --base-directory "$LOGS_DIR" \
-            --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --self-relay-versions "d:v5.10.0,d:v5.20.0,d:current" \
+            --client-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+            --daemon-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+            --self-relay-versions "d:v5.20.0,d:current" \
             --test-run-id "$TEST_RUN_ID" \
             --batch-size 3
 

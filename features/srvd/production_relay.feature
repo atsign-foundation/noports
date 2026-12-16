@@ -7,7 +7,7 @@
 #   released X        X from the `v` release GitHub marks Latest when the job
 #                     starts
 #   earlier X         X from an earlier release that the relay pack's version
-#                     lists name: v5.13.0 and v5.14.13 today
+#                     lists name: v5.13.0, v5.20.0 and v6.0.1 today
 #   default auth      the client is given no --relay-auth-mode flag
 #   pqActive keys     keys enrolled with `at_activate enroll --posture pqActive`;
 #                     the keyfile holds an ML-DSA-65 client data signing key and
@@ -154,8 +154,8 @@ Feature: Sessions through the production relay and through the branch relay
 
   # 7 and 8 restate four of the five cases the relay pack runs today, for each
   # earlier release in its lists. The fifth case is scenario 9. The pack also
-  # runs earlier relays (v5.10.0 and v5.14.13) with branch programs; those are
-  # not restated here.
+  # runs an earlier relay (v5.20.0) with branch programs; that is not restated
+  # here.
 
   # 7
   Scenario Outline: An earlier client and an earlier daemon open a session through the branch relay (<mode>)

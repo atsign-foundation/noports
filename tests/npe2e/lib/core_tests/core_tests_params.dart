@@ -1,9 +1,10 @@
 import 'package:args/args.dart';
 
 // Default version strings
-const String defaultClientVersions = 'd:v5.9.4,d:v5.11.2,d:v5.13.0,d:current';
+const String defaultClientVersions =
+    'd:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current';
 const String defaultDaemonVersions =
-    'd:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current';
+    'd:v5.9.4,d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current,c:current';
 
 // Usage
 // E2EAllV2Params params = E2EAllV2Params.fromArgs(args);

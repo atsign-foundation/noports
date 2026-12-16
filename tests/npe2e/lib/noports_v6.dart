@@ -27,8 +27,7 @@ final RegExp _releaseTag = RegExp(r'^[vc]\d+\.\d+\.\d+$');
 /// [first]; any other build, such as `trunk` or a commit, counts as older.
 bool _isAtLeast(NoPortsVersion version, NoPortsVersion first) =>
     version.version == 'current' ||
-    (_releaseTag.hasMatch(version.version) &&
-        versionIsAtLeast(version, first));
+    (_releaseTag.hasMatch(version.version) && versionIsAtLeast(version, first));
 
 /// Whether a program of [version] is a NoPorts v6 program: this checkout's
 /// Dart build, or a Dart release from [firstV6Release] on.
