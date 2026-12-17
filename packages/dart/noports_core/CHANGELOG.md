@@ -17,7 +17,7 @@
   `loggingAtsign` to `eventLoggingAtsign`; removed `daemonAtsigns`,
   `getLocallyCachedPK` (use `getRemotePK`) and the channels' cached key
   members
-- **BREAKING CHANGE** build: at_client 4.5.0 and at_client_cli 1.2
+- **BREAKING CHANGE** build: at_client 4.5.1 and at_client_cli 1.2.1
 - feat: `PostQuantumOptions` sets the post-quantum key types and whether a
   program works with programs not yet upgraded
 - feat: new libraries `commands.dart`, `npp.dart` and `events.dart`
@@ -40,6 +40,8 @@
   notification that is not one of its requests
 - fix: `resolveRemoteUsername` tells a missing username record from an
   unreadable one
+- fix: requires at_chops 3.10.0 or later, so pqcrypto is 0.5.0 or later
+  (GHSA-j349-8cv6-8r5w, GHSA-r683-c652-7385)
 - build: socket_connector 2.8.1
 
 # 6.9.0

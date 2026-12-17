@@ -2,6 +2,11 @@
 
 <!-- pyml disable md034-->
 
+## v6.0.2
+
+* fix: built with pqcrypto 0.5.0 (at_chops 3.10.1, at_client 4.5.1), which
+  fixes GHSA-j349-8cv6-8r5w and GHSA-r683-c652-7385
+
 ## v6.0.1
 
 * feat: (experimental, Linux and macOS) npt tunnels can use unix sockets:
