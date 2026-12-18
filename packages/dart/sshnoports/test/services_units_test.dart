@@ -828,6 +828,33 @@ void main() {
       }
     });
 
+    test('a read whose connection drops or times out is unreachable, as '
+        'at_client throws it', () async {
+      for (final AtClientException error in [
+        droppedConnection(),
+        ...timedOutReads(),
+      ]) {
+        expect(error.runtimeType, AtClientException, reason: '$error');
+        get(() async => throw error);
+
+        expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
+            reason: '${error.originalError}');
+      }
+    });
+
+    test('a refusal by the atServer is a read that failed, as at_client '
+        'throws it', () async {
+      get(() async => throw refusedByAtServer());
+
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.missingKey, 'missingKey', isFalse)
+            .having((f) => f.reason, 'reason',
+                contains('not authorised for this key')),
+      );
+    });
+
     test('waits defaultRecordTimeout to open, to read and to write', () async {
       Future<List<Duration>> timersStartedBy(
         Future<Object?> Function() body,
@@ -960,6 +987,35 @@ void main() {
           store().writeStatus(endpoint1, '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isTrue)),
+        );
+      });
+
+      test('and says when the connection dropped or timed out, as at_client '
+          'throws it', () async {
+        for (final AtClientException error in [
+          droppedConnection(),
+          ...timedOutReads(),
+        ]) {
+          put(() async => throw error);
+
+          await expectLater(
+            store().writeStatus(endpoint1, '{}'),
+            throwsA(isA<StatusNotWritten>()
+                .having((e) => e.unreachable, 'unreachable', isTrue)),
+            reason: '${error.originalError}',
+          );
+        }
+      });
+
+      test('and says a refusal by the atServer is not unreachable', () async {
+        put(() async => throw refusedByAtServer());
+
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message',
+                  contains('not authorised for this key'))),
         );
       });
 

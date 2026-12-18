@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_lookup/at_lookup.dart'
+    show AtLookUpException, AtLookUpExceptionUtil;
 import 'package:mocktail/mocktail.dart' show Fake;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
@@ -115,6 +117,38 @@ class FakeServiceManager implements ServiceManager {
     return UnitState(activeState: u.activeState, restarts: u.restarts);
   }
 }
+
+/// What at_client's `get` and `put` throw when the lookup under them throws
+/// [lookup]: the exception its code stands for, with [lookup] as its original
+/// error, rebuilt as a bare [AtClientException].
+AtClientException thrownByClient(AtLookUpException lookup) =>
+    AtExceptionManager.createException(
+      AtExceptionUtils.get(lookup.errorCode, lookup.errorMessage)
+        ..originalError = lookup,
+    );
+
+/// The lookup exception at_lookup throws for [failure] during a verb.
+AtLookUpException lookupFailedWith(Exception failure) => AtLookUpException(
+      AtLookUpExceptionUtil.getErrorCode(failure),
+      failure.toString(),
+      cause: failure,
+    );
+
+/// What at_client throws for a connection that dropped during a read.
+AtClientException droppedConnection() =>
+    thrownByClient(lookupFailedWith(ConnectionInvalidException('closed')));
+
+/// What at_client throws for a read that timed out, as an
+/// [AtTimeoutException] and as at_lookup's reply-less "Request timed out".
+List<AtClientException> timedOutReads() => [
+      thrownByClient(lookupFailedWith(AtTimeoutException('no reply'))),
+      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
+    ];
+
+/// What at_client throws for an atServer's AT0009 reply.
+AtClientException refusedByAtServer() => thrownByClient(
+      AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
+    );
 
 /// A [RecordStore] in memory.
 class FakeRecordStore implements RecordStore {

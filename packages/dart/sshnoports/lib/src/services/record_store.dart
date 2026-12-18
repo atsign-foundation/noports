@@ -93,14 +93,7 @@ AtKey statusRecordKey(DaemonSettings settings) => AtKey()
   ..namespace = _statusNamespace(settings)
   ..sharedBy = settings.atsign;
 
-bool _unreachable(Object e) =>
-    e is SocketException ||
-    e is TimeoutException ||
-    e is AtTimeoutException ||
-    e is ConnectionInvalidException ||
-    e is SecondaryServerConnectivityException ||
-    e is RootServerConnectivityException ||
-    e is SecondaryNotFoundException;
+bool _unreachable(Object e) => e is SocketException || isTransportFailure(e);
 
 /// Opens a client for the endpoint [settings] describe.
 typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);

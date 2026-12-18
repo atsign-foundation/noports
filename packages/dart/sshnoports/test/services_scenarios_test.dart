@@ -548,6 +548,47 @@ void main() {
     });
   });
 
+  group('Configurations that cannot be read, as at_client throws them', () {
+    test(
+        'When the atServer cannot be reached, the endpoint carries on as it '
+        'was', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      final int actions = endpoint.services.actions.length;
+
+      for (final AtClientException error in [
+        droppedConnection(),
+        ...timedOutReads(),
+      ]) {
+        atServer.getFails = error;
+
+        final ApplyResult result = await endpoint.apply();
+
+        expect(result.exitCode, 0, reason: '${error.originalError}');
+        expect(endpoint.services.actions, hasLength(actions));
+        expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+        expect(atServer.stored, isNot(contains(_statusKey)));
+        expect(endpoint.status, isNot(contains('configUnreadable')));
+      }
+    });
+
+    test(
+        'A configuration that cannot be read for another reason is reported '
+        'without the reason', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getFails = refusedByAtServer();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(remoteStatus()['configUnreadable'], 'other');
+      expect(atServer.stored[_statusKey],
+          isNot(contains('not authorised for this key')));
+    });
+  });
+
   group('Configurations that are turned down', () {
     test(
         'A configuration with something the endpoint does not understand is '
