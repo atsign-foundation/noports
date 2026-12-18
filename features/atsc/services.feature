@@ -164,7 +164,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a configuration is stored as services_config.endpoint_1.sshnp@endpoint_1
     And nothing is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
     When atsc services apply runs
-    Then the endpoint is left as an endpoint with no configuration yet
+    Then the endpoint runs as an endpoint with no configuration yet
 
   @forgery
   Scenario: An endpoint cannot change or delete its own configuration
@@ -189,10 +189,10 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then the endpoint is running version 5
 
-  Scenario: An endpoint with no configuration yet is left as it is
+  Scenario: An endpoint with no configuration yet runs the daemon and no tunnels
     Given nothing has been stored as @endpoint_1's configuration
     When atsc services apply runs
-    Then nothing is started or stopped
+    Then sshnpd is running and no tunnel is running
     And the status says the endpoint has no configuration yet
     And the status says nothing about a configuration that could not be read
 
