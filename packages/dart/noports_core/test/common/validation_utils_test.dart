@@ -192,7 +192,9 @@ void main() {
       }
     });
 
-    test('rejects a name that is too long, upper case or has a disallowed character', () {
+    test(
+        'rejects a name that is too long, upper case or has a disallowed '
+        'character', () {
       for (final name in [
         'a' * 37,
         'ab!',
