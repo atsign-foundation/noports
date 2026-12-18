@@ -168,6 +168,14 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
       | has no User= line   |
       | does not exist      |
 
+  Scenario: Naming the services user lets that user read the daemon's settings
+    Given /etc/noports/sshnpd.yaml is owned by root, has a group that is not npsvc's primary group, and is readable by that group and not by others
+    When root runs "/usr/lib/noports/set-services-user.sh npsvc"
+    Then /etc/noports/sshnpd.yaml has npsvc's primary group, and the same owner and mode
+    And the script prints one line saying so
+    And once restarted, sshnpd runs as npsvc and can read /etc/noports/sshnpd.yaml
+    And a /etc/noports/sshnpd.yaml that everyone can read is left as it is
+
   Scenario Outline: An upgrade leaves a configured daemon enabled and running the new version
     Given a configured host with sshnpd enabled and running from the <format> package of <old>
     When the package manager upgrades NoPorts to a newer <format> package
