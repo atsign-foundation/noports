@@ -52,7 +52,11 @@ The endpoint's enrollment holds
 `sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`
 and nothing on `atsc`, `fleet.atsc`, `dev.fleet.atsc`, `ctl.fleet.atsc` or `*`,
 so it can read its configuration and write its status, and no other device on
-the Atsign can read or write either. An endpoint managed this way must not
+the Atsign can read or write either. Control Center publishes the first namespace
+keys of `<device>.dev.fleet.atsc` and `<device>.ctl.fleet.atsc` before it
+approves the device; the endpoint seals its status to the key at
+`<device>.ctl.fleet.atsc`, writes no status when none is published there, and
+never writes it under legacy encryption. An endpoint managed this way must not
 enroll with `--key-exchange legacy` or `--posture legacy`: it would then never
 be given the key to its configuration.
 

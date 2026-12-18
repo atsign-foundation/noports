@@ -7,8 +7,10 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_utils/at_logger.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
@@ -1107,6 +1109,70 @@ void main() {
         expect(journal.messages, [contains('The status was not written')],
             reason: why);
       }
+    });
+
+    test('The endpoint never writes its status under legacy encryption',
+        () async {
+      final DaemonSettings allowsLegacy = DaemonSettings(
+        atsign: endpoint1.atsign,
+        device: endpoint1.device,
+        keysFile: endpoint1.keysFile,
+        passPhrase: null,
+        rootServer: endpoint1.rootServer,
+        allowLegacyEncryption: true,
+        kems: endpoint1.kems,
+      );
+      final List<PostQuantumOptions> opened = [];
+      atServer
+        ..stored[_configKey] = version4()
+        ..putFails = NamespaceKeyUnavailableException(
+            '@endpoint_1', 'endpoint_1.ctl.fleet.atsc');
+      endpoint.settings = () => allowsLegacy;
+      endpoint.store = AtServerRecordStore(
+        storagePath: '/unused',
+        opener: clientOpener(
+          '/unused',
+          create: ({
+            required String atsign,
+            required String atKeysFilePath,
+            String? passPhrase,
+            required AtServiceFactory atServiceFactory,
+            required String storagePath,
+            required String namespace,
+            required String appName,
+            required PostQuantumOptions postQuantum,
+            String rootDomain = 'unset',
+            Duration onlineBudget = Duration.zero,
+          }) async {
+            opened.add(postQuantum);
+            return atServer;
+          },
+        ),
+      );
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(opened, hasLength(1));
+      expect(
+        CryptoRuntime.mayFallBackToLegacy(cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'root.atsign.org',
+          appName: 'atsc.services',
+          postQuantum: opened.single,
+        )),
+        isFalse,
+        reason: 'the client opens unable to fall back to legacy encryption',
+      );
+      expect(atServer.stored.keys, [_configKey], reason: 'no status written');
+      expect(atServer.putOptions, isEmpty);
+      const String says = 'The status was not written: there is no key at '
+          'endpoint_1.ctl.fleet.atsc, and Control Center publishes it when it '
+          'approves the device';
+      expect(endpoint.status['problems'], [says]);
+      expect(journal.messages, [says]);
+      expect(result.exitCode, 0);
     });
 
     test('Each service is in one of four states', () async {

@@ -75,10 +75,12 @@ Feature: An endpoint runs the tunnels its configuration lists
   DoS (key housekeeping): the wait is bounded at 30 seconds, so a stalled
   atServer delays a run by at most that.
   Races (keys): the daemon and atsc services share the keys file. Control
-  Center publishes the namespace keys of the configuration and status
-  records before it approves the device, so neither program publishes them.
-  When atsc services finds no key for its status it writes none and says so;
-  it never writes its status under legacy encryption. atsc services no
+  Center publishes the first namespace keys of the configuration and status
+  records before it approves the device, so both programs find them already
+  published; a later key, after a revocation or a year, may be made by the
+  device. When atsc services finds no key for its status it writes none
+  and says so; it never writes its status under legacy encryption, whatever
+  the daemon's allow-legacy-encryption setting says. atsc services no
   longer stops part way through its key housekeeping, unless the 30 second
   bound runs out.
 

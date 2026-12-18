@@ -71,7 +71,9 @@ abstract interface class RecordStore {
   Future<ConfigFetch> readConfig(DaemonSettings settings);
 
   /// Writes [text] as the status record of the endpoint [settings]
-  /// describe; throws [StatusNotWritten] when it is not written.
+  /// describe, sealed to the namespace key published at
+  /// `<device>.ctl.fleet.atsc`; throws [StatusNotWritten] when it is not
+  /// written, and never writes it under legacy encryption.
   Future<void> writeStatus(DaemonSettings settings, String text);
 
   /// Releases what the store holds open.
@@ -139,9 +141,17 @@ typedef ClientCreator = Future<AtClient> Function({
   Duration onlineBudget,
 });
 
+/// The post-quantum options the `atsc services` client opens with: the
+/// daemon's KEMs, and never legacy encryption, whatever the daemon's
+/// `allow-legacy-encryption` says, because its only write is sealed to the
+/// status namespace's key.
+PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) =>
+    PostQuantumOptions(allowLegacyEncryption: false, kems: settings.kems);
+
 /// The opener of [AtServerRecordStore]: a client of the endpoint's Atsign,
-/// with the daemon's keys, atDirectory and post-quantum options, keeping its
-/// files under [storagePath], made by [create].
+/// with the daemon's keys, atDirectory and KEMs, and with legacy encryption
+/// off ([recordStorePostQuantum]), keeping its files under [storagePath],
+/// made by [create].
 ClientOpener clientOpener(
   String storagePath, {
   ClientCreator create = createAtClientCli,
@@ -154,7 +164,7 @@ ClientOpener clientOpener(
           storagePath: storagePath,
           namespace: DefaultArgs.namespace,
           appName: 'atsc.services',
-          postQuantum: settings.postQuantum,
+          postQuantum: recordStorePostQuantum(settings),
           atServiceFactory: ServiceFactoryWithNoOpSyncService(),
         );
 
@@ -240,6 +250,12 @@ final class AtServerRecordStore implements RecordStore {
               ..sealToNamespace = _statusNamespace(settings.device),
           )
           .timeout(_timeout);
+    } on NamespaceKeyUnavailableException {
+      throw StatusNotWritten(
+        'there is no key at ${_statusNamespace(settings.device)}, and Control'
+        ' Center publishes it when it approves the device',
+        unreachable: false,
+      );
     } catch (e) {
       throw StatusNotWritten('$e', unreachable: _unreachable(e));
     }

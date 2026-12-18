@@ -8,6 +8,7 @@ import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
@@ -815,8 +816,8 @@ void main() {
         )).thenAnswer((_) => answer());
 
     test(
-        "opens its client with the daemon's Atsign, keys, atDirectory, KEMs "
-        'and legacy encryption setting', () async {
+        "opens its client with the daemon's Atsign, keys, atDirectory and "
+        'KEMs, and with legacy encryption off', () async {
       final Map<String, Object?> opened = {};
       final ClientOpener open = clientOpener(
         '/state/storage',
@@ -868,8 +869,58 @@ void main() {
         'appName': 'atsc.services',
         'rootDomain': 'vip.ve.atsign.zone',
         'kems': ['x-wing', 'ml-kem-1024'],
-        'allowLegacyEncryption': true,
+        'allowLegacyEncryption': false,
       });
+    });
+
+    test(
+        'Given the daemon allows legacy encryption, when the client opens, '
+        'then it cannot fall back to legacy encryption', () async {
+      final List<PostQuantumOptions> opened = [];
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.add(postQuantum);
+          return client;
+        },
+      );
+
+      for (final bool allowed in [true, false]) {
+        await open(DaemonSettings(
+          atsign: '@endpoint_1',
+          device: 'endpoint_1',
+          keysFile: '/k/e.atKeys',
+          passPhrase: null,
+          rootServer: 'vip.ve.atsign.zone',
+          allowLegacyEncryption: allowed,
+          kems: const ['ml-kem-1024', 'x-wing'],
+        ));
+      }
+
+      expect(opened, hasLength(2));
+      for (final PostQuantumOptions options in opened) {
+        final AtClientPreference preference = cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'vip.ve.atsign.zone',
+          appName: 'atsc.services',
+          postQuantum: options,
+        );
+        expect(CryptoRuntime.mayFallBackToLegacy(preference), isFalse);
+        expect(preference.posture.writesPqByDefault, isTrue);
+        expect(preference.keyEstablishmentAlgorithms,
+            ['ml-kem-1024', 'x-wing']);
+      }
     });
 
     test('reads the configuration record remotely', () async {
@@ -1165,6 +1216,24 @@ void main() {
           store().writeStatus(endpoint1, '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isTrue)),
+        );
+      });
+
+      test(
+          'and says there is no key at the status namespace, and that Control '
+          'Center publishes it, when the endpoint finds none', () async {
+        put(() async => throw NamespaceKeyUnavailableException(
+            '@endpoint_1', 'endpoint_1.ctl.fleet.atsc'));
+
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having(
+                  (e) => e.message,
+                  'message',
+                  'there is no key at endpoint_1.ctl.fleet.atsc, and Control '
+                      'Center publishes it when it approves the device')),
         );
       });
 

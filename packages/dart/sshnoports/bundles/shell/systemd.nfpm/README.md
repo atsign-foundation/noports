@@ -110,6 +110,14 @@ status says so (see below). An enrollment without the status grant cannot
 write its status: `atsc services apply` logs a warning, still runs the
 configuration, and exits 0, and `atsc services status` shows the problem.
 
+Control Center publishes the first namespace keys of `<device>.dev.fleet.atsc` and
+`<device>.ctl.fleet.atsc` before it approves the device. The status is sealed
+to the key at `<device>.ctl.fleet.atsc`, and `atsc services` never writes it
+under legacy encryption, whatever `allow-legacy-encryption` says. When there
+is no key at that namespace, `atsc services apply` writes no status and logs a
+warning saying so and that Control Center publishes the key when it approves
+the device; it still runs the configuration and exits 0.
+
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads
 nothing else, so a daemon made strict with `--no-allow-legacy-encryption` on

@@ -27,7 +27,8 @@ final class DaemonSettings {
   /// The atDirectory address.
   final String rootServer;
 
-  /// Whether the daemon may send with legacy encryption.
+  /// Whether the daemon, and the tunnels `atsc services` runs, may send with
+  /// legacy encryption. `atsc services` itself never does.
   final bool allowLegacyEncryption;
 
   /// The KEMs the daemon mints and seals to, preferred first, as at_client
