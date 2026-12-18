@@ -536,6 +536,7 @@ void runSuite(Posture posture, String envAtsign) {
     late Records e;
     final Map<String, String> baseline = {};
     String? statusWritten;
+    bool statusAbsent = false;
 
     /// The namespaces Control Center publishes the keys of before it approves
     /// a device: the device's configuration and status.
@@ -555,6 +556,61 @@ void runSuite(Posture posture, String envAtsign) {
       final o = await raw(m, 'manager', 'llookup:all:$name');
       expect(o.threw, isFalse, reason: 'the manager cannot read $name: $o');
       return '${o.result}';
+    }
+
+    void requireStatusTest() {
+      if (run.pq ? statusWritten == null : !statusAbsent) {
+        fail('no status outcome was recorded by the test before');
+      }
+    }
+
+    Future<void> expectNoStatusStored(AtClient m, Records r) async {
+      final meta = await raw(m, 'manager', 'llookup:meta:${r.statusName}');
+      expect(meta.threw, isTrue, reason: 'a status was written: $meta');
+      expect('${meta.error}', contains('does not exist'));
+    }
+
+    /// Runs `atsc services apply` for [d], whose status namespace has no
+    /// published key, and expects exit 0, no status written, no key minted
+    /// and no wait for one.
+    Future<void> expectApplyWritesNoStatus(Device d) async {
+      final Records l = Records(run, d);
+      final List<String> nskeys = [
+        for (final ns in [l.status.namespace, l.config.namespace])
+          'public:__nskey.$ns${run.atsign}',
+      ];
+      Future<List<Outcome>> published() => run.asManager((m) async => [
+            for (final key in nskeys) await raw(m, 'manager', 'llookup:$key'),
+          ]);
+      for (final o in await published()) {
+        expect(o.threw, isTrue, reason: 'a key is published: $o');
+      }
+
+      final String settings = '${run.dir}/${d.name}.sshnpd.yaml';
+      File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
+          '  keys: ${d.keysFile}\n  root: ${run.rootServer}\n'
+          'device:\n  name: ${d.name}\naccess:\n  managers:\n'
+          '    - "${_env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy'}"\n');
+      final String state = '${run.dir}/${d.name}-state';
+      Directory(state).createSync(recursive: true);
+
+      final Stopwatch took = Stopwatch()..start();
+      final int code = await runApply(run, d, settings, state);
+      took.stop();
+      live('no-key endpoint apply took ${took.elapsedMilliseconds} ms');
+      final String local = File('$state/status.json').readAsStringSync();
+      live('no-key endpoint local status: ${_one(local).clip(600)}');
+
+      expect(code, 0);
+      expect(took.elapsed, lessThan(const Duration(seconds: 20)),
+          reason: 'apply waited for a key: ${took.elapsed}');
+      expect(local, contains('there is no key at ${l.status.namespace}'),
+          reason: 'the local status does not say the key is missing');
+      expect(local, isNot(contains('could not be reached')));
+      for (final o in await published()) {
+        expect(o.threw, isTrue, reason: 'the endpoint minted a key: $o');
+      }
+      await run.asManager((m) => expectNoStatusStored(m, l));
     }
 
     setUpAll(() async {
@@ -692,6 +748,18 @@ void runSuite(Posture posture, String envAtsign) {
 
     test('The status is written where only this endpoint can write it',
         () async {
+      if (!run.pq) {
+        await expectApplyWritesNoStatus(endpoint);
+        await run.asManager((m) async {
+          final old = await raw(m, 'manager',
+              'llookup:services_status.${endpoint.name}.sshnp${run.atsign}');
+          expect(old.threw, isTrue, reason: 'something is at the earlier name');
+          expect('${old.error}', contains('does not exist'),
+              reason: 'the earlier name failed for another reason');
+        });
+        statusAbsent = true;
+        return;
+      }
       final String text = _statusValue('endpoint');
       await run.asDevice(endpoint, (_, store) async {
         final w = await attempt('endpoint writeStatus',
@@ -719,9 +787,7 @@ void runSuite(Posture posture, String envAtsign) {
     test(
         'Control Center can read the first status a new endpoint writes,'
         ' without the endpoint online', () async {
-      if (statusWritten == null) {
-        fail('no status was written by the test before');
-      }
+      requireStatusTest();
       expect(AtClientImpl.liveClientsFor(run.atsign), isEmpty);
       await run.asManager((m) async {
         final v = await attempt('manager get ${e.statusName}',
@@ -730,12 +796,18 @@ void runSuite(Posture posture, String envAtsign) {
           expect(v.threw, isFalse);
           expect((v.result as AtValue).value, statusWritten);
         } else {
-          expect(v.errorText, contains('CryptoProviderNotRegistered'),
-              reason: 'a manager at the legacy posture reads no sealed status');
+          expect(v.threw, isTrue,
+              reason: 'a status the legacy endpoint never wrote was read: $v');
+          await expectNoStatusStored(m, e);
         }
         final listing = scanned(await raw(m, 'manager', 'scan'));
         live('manager scan: ${listing.length} keys');
-        expect(listing, containsAll([e.configName, e.statusName]));
+        expect(listing, contains(e.configName));
+        if (run.pq) {
+          expect(listing, contains(e.statusName));
+        } else {
+          expect(listing, isNot(contains(e.statusName)));
+        }
       });
     });
 
@@ -871,9 +943,7 @@ void runSuite(Posture posture, String envAtsign) {
         test(
             'Another device on the same Atsign cannot change this endpoint\'s'
             ' status', () async {
-          if (statusWritten == null) {
-            fail('no status was written by the test before');
-          }
+          requireStatusTest();
           await run.asDevice(sibling(), (c, store) async {
             await expectRefusedAll(
                 c,
@@ -883,16 +953,18 @@ void runSuite(Posture posture, String envAtsign) {
                     run.settingsFor(endpoint), '{"forged":true}'));
           });
           await run.asManager((m) async {
-            expect(await stored(m, e.statusName), baseline['status']);
+            if (run.pq) {
+              expect(await stored(m, e.statusName), baseline['status']);
+            } else {
+              await expectNoStatusStored(m, e);
+            }
           });
         });
 
         test(
             'Another device on the same Atsign cannot read this endpoint\'s'
             ' status', () async {
-          if (statusWritten == null) {
-            fail('no status was written by the test before');
-          }
+          requireStatusTest();
           await run.asDevice(sibling(), (c, _) async {
             final get = await attempt('sibling get ${e.statusName}',
                 () => c.get(e.status, getRequestOptions: _remoteGet));
@@ -967,6 +1039,13 @@ void runSuite(Posture posture, String envAtsign) {
           expect('${status.error}', contains('does not exist'));
         });
       });
+    });
+
+    group('atsc services apply on an endpoint with no key at its status'
+        ' namespace',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      test('writes no status, mints no key and does not wait for one',
+          () => expectApplyWritesNoStatus(fallback!));
     });
 
     group('the store as atsc services opens it',
@@ -1062,21 +1141,30 @@ void runSuite(Posture posture, String envAtsign) {
 
     test('controls: the enrollments allowed each refused operation succeed',
         () async {
-      if (statusWritten == null) {
-        fail('no status was written by the test before');
-      }
+      requireStatusTest();
       await run.asDevice(endpoint, (c, store) async {
         final w = await attempt(
             'control: endpoint writeStatus again',
             () => store.writeStatus(
                 run.settingsFor(endpoint), _statusValue('again')));
-        expect(w.threw, isFalse);
         final get = await attempt('control: endpoint get its status',
             () => c.get(e.status, getRequestOptions: _remoteGet));
-        expect(get.threw, isFalse);
+        if (run.pq) {
+          expect(w.threw, isFalse);
+          expect(get.threw, isFalse);
+        } else {
+          expect(
+              w.error,
+              isA<StatusNotWritten>()
+                  .having((x) => x.unreachable, 'unreachable', isFalse));
+          expect(get.threw, isTrue,
+              reason: 'a status the legacy endpoint never wrote was read:'
+                  ' $get');
+        }
         for (final cmd in [
-          'llookup:${e.statusName}',
+          if (run.pq) 'llookup:${e.statusName}',
           'update:${e.statusName} control-by-endpoint',
+          if (!run.pq) 'llookup:${e.statusName}',
           'delete:${e.statusName}',
         ]) {
           final o = await raw(c, 'control: endpoint', cmd);
