@@ -97,9 +97,9 @@ stage() {
     yaml-byte) echo "# np-pkgtest" >>"$s/bundles/core/config/sshnpd.yaml" ;;
     override-byte) printf '\n# np-pkgtest\n' >>"$b/sshnpd.service.d/override.conf" ;;
     mut-sameuser) sed -i.orig 's/^if \[ "\$(id -u "\$current" .*; then$/if true; then/' "$b/set-services-user.sh" ;;
-    mut-noreadtest) perl -i -pe 's/^if \[ -f "\$settings" \] && ! can_read "\$settings"; then$/if false; then/' "$b/set-services-user.sh" ;;
-    mut-writefirst) perl -0 -i -pe 's/(if \[ -f "\$settings" \] && ! can_read .*?\nfi\n)\n(for unit in .*?\ndone\n)/$2\n$1/s' "$b/set-services-user.sh" ;;
-    mut-chgrp) perl -0 -i -pe 's/(if \[ -z "\$root" \] && \[ -d \/run\/systemd\/system \])/if [ -f "\$settings" ] && [ -n "\$(find -H "\$settings" ! -perm -004 ! -group "\$group")" ]; then\n  chgrp "\$group" "\$settings"\nfi\n\n$1/' "$b/set-services-user.sh" ;;
+    mut-nohint) sed -i.orig '/systemctl status sshnpd/d' "$b/set-services-user.sh" ;;
+    mut-hintalways) perl -0 -i -pe 's/(  echo "\$0: restart sshnpd[^\n]*\n)fi\n/fi\n$1/' "$b/set-services-user.sh" ;;
+    mut-chgrp) perl -0 -i -pe 's/(if \[ -z "\$root" \] && \[ -d \/run\/systemd\/system \])/settings=\$root\/etc\/noports\/sshnpd.yaml\nif [ -f "\$settings" ] && [ -n "\$(find -H "\$settings" ! -perm -004 ! -group "\$group")" ]; then\n  chgrp "\$group" "\$settings"\nfi\n\n$1/' "$b/set-services-user.sh" ;;
     mut-order) perl -0 -i -pe 's/(    secure_config_file\n)(    \/usr\/lib\/noports\/set-services-user\.sh "\$user" \|\| true\n)/$2$1/' "$s/bundles/universal.sh" ;;
     mut-reset) sed -i.orig '/systemctl reset-failed sshnpd.service/d' "$b/preremove.sh" ;;
     mut-timer) sed -i.orig '/systemctl stop sshnpd-retry.timer/d' "$b/preremove.sh" ;;
@@ -648,7 +648,8 @@ s23() {
 s16() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   yaml configured
-  local y=/etc/noports/sshnpd.yaml o=/etc/systemd/system/sshnpd.service.d/override.conf out rc before after reloads
+  local y=/etc/noports/sshnpd.yaml o=/etc/systemd/system/sshnpd.service.d/override.conf f out rc before after reloads
+  local script=/usr/lib/noports/set-services-user.sh
   # NOTE the file as universal.sh leaves it for an installing user npone
   x chown root:npone "$y" && x chmod 640 "$y" || fail "given: chown"
   x systemctl restart sshnpd.service
@@ -656,45 +657,31 @@ s16() {
   want "given: runs as, and its settings" "$(probe mainuser) $(probe settings)" "npone readable"
   x useradd -m npsvc || fail "given: useradd"
   want_cmd "given: npsvc cannot read the file" not x runuser -u npsvc -- test -r "$y"
-  before=$(snapshot; x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
+  before=$(x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
+  out=$(x "$script" npone 2>&1)
+  want "exit status for the account the override already names, by uid" $? 0
+  want "lines printed for it" "$(echo "$out" | grep -c .)" 0
+  want "sshnpd's User= after it" "$(xs "grep '^User=' $o")" User=1000
   reloads=$(daemon_reloads)
-  out=$(x /usr/lib/noports/set-services-user.sh npsvc 2>&1)
+  out=$(x "$script" npsvc 2>&1)
   rc=$?
   echo "$out" >"$JOBDIR/ssu.out"
-  want_cmd "exit status $rc is not 0" test "$rc" -ne 0
+  want "exit status" "$rc" 0
   want "lines printed" "$(echo "$out" | grep -c .)" 1
-  want "the line" "$out" "/usr/lib/noports/set-services-user.sh: npsvc cannot read $y; to let npsvc's group read it, run: chgrp npsvc $y && chmod g+r $y"
-  after=$(snapshot; x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
-  echo "$before" >"$JOBDIR/snapshot-before.txt"
-  echo "$after" >"$JOBDIR/snapshot-after.txt"
-  want_cmd "no file changed ($(echo "$before" | wc -l | tr -d ' ') entries compared)" test "$before" = "$after"
-  want "systemd's reloads during the refusal" "$(($(daemon_reloads) - reloads))" 0
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" User=1000
-  x sh -c "${out#*run: }" || fail "the printed command failed"
-  reloads=$(daemon_reloads)
-  out=$(x /usr/lib/noports/set-services-user.sh npsvc 2>&1)
-  want "exit status after the printed command" $? 0
-  want "lines printed after it" "$(echo "$out" | grep -c .)" 0
+  want "the line" "$out" "$script: restart sshnpd to run it as npsvc, then check it with: systemctl status sshnpd"
+  for f in $OVERRIDES; do
+    want "User= in $f" "$(xs "grep '^User=' $f")" User=npsvc
+  done
+  after=$(x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
+  want_cmd "the settings file keeps its content, owner, group, mode, inode and times ($(echo "$before" | wc -l | tr -d ' ') lines compared)" test "$before" = "$after"
   want_cmd "the script ran to its end: systemd reloaded" test "$(($(daemon_reloads) - reloads))" -ge 1
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" User=npsvc
+  out=$(x "$script" npsvc 2>&1)
+  want "exit status when the override already names npsvc, by name" $? 0
+  want "lines printed for it" "$(echo "$out" | grep -c .)" 0
   x systemctl restart sshnpd.service
   probe wait-state sshnpd.service SubState running 10
-  want "after a restart, runs as, and its settings" "$(probe mainuser) $(probe settings)" "npsvc readable"
-  # a file the user reads through another of its groups, and one everyone reads
-  x usermod -aG npone npsvc && x chgrp npone "$y" && x chmod 640 "$y" || fail "given: usermod"
-  want_cmd "given: npsvc reads it through npone" x runuser -u npsvc -- test -r "$y"
-  x /usr/lib/noports/set-services-user.sh npsvc >"$JOBDIR/ssu-group.out" 2>&1
-  want "exit status for a file read through another group" $? 0
-  want "its owner, group and mode" "$(x stat -c '%U:%G %a' "$y")" "root:npone 640"
-  x chgrp root "$y" && x chmod 644 "$y"
-  x /usr/lib/noports/set-services-user.sh npsvc >"$JOBDIR/ssu-world.out" 2>&1
-  want "exit status for a file everyone reads" $? 0
-  want "its owner, group and mode after it" "$(x stat -c '%U:%G %a' "$y")" "root:root 644"
-  # the settings file absent
-  x rm "$y"
-  x /usr/lib/noports/set-services-user.sh npsvc >"$JOBDIR/ssu-absent.out" 2>&1
-  want "exit status for an absent file" $? 0
-  want "lines printed for it" "$(grep -c . "$JOBDIR/ssu-absent.out")" 0
+  want "after a restart, runs as" "$(probe mainuser)" npsvc
+  meas "its settings: $(probe settings)"
 }
 
 s17() {
@@ -763,20 +750,23 @@ apath() {
   meas "npt@: $(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")"
 }
 
-# refup: a reinstall, and an upgrade, over a settings file the user the
-# override names cannot read; the package manager succeeds and prints the line
+# refup: a reinstall, and an upgrade, over a settings file only root can read,
+# on a host whose override names the user npone; the package manager succeeds,
+# prints no restart line and leaves the file as it was
 refup() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   yaml configured
-  local y=/etc/noports/sshnpd.yaml line="/usr/lib/noports/set-services-user.sh: npone cannot read /etc/noports/sshnpd.yaml; to let npone's group read it, run: chgrp npone /etc/noports/sshnpd.yaml && chmod g+r /etc/noports/sshnpd.yaml"
+  local y=/etc/noports/sshnpd.yaml before
   x chown root:root "$y" && x chmod 600 "$y" || fail "given: chmod"
+  before=$(x sh -c "sha256sum $y; stat -c '%U:%G %a' $y")
   pm reinstall "$BASE"
   pm_ok $?
-  want_cmd "the reinstall prints the line" has_line "$PMOUT" "$line"
+  want "lines of the reinstall's output that are the script's" "$(printed "$PMOUT" | grep -c 'systemctl status sshnpd')" 0
   pm upgrade "$NEXT"
   pm_ok $?
-  want_cmd "the upgrade prints the line" has_line "$PMOUT" "$line"
-  meas "printed: $(printed "$PMOUT" | grep -m1 'cannot read')"
+  want "lines of the upgrade's output that are the script's" "$(printed "$PMOUT" | grep -c 'systemctl status sshnpd')" 0
+  want_cmd "the settings file keeps its content, owner, group and mode" test "$(x sh -c "sha256sum $y; stat -c '%U:%G %a' $y")" = "$before"
+  want "sshnpd's User=" "$(xs "grep '^User=' /etc/systemd/system/sshnpd.service.d/override.conf")" User=1000
 }
 
 # confup: an upgrade to a package whose shipped sshnpd override differs, after
@@ -1035,7 +1025,7 @@ job() {
   n=${n#0}
   case "$SID" in
   apath) t="universal.sh's apt or dnf path, after the package's install on a host with a uid 1000, names an installing user who is not uid 1000 (a check, not a scenario)" ;;
-  refup) t="a reinstall and an upgrade over a settings file that sshnpd's user cannot read print the script's line and succeed (a check, not a scenario)" ;;
+  refup) t="a reinstall and an upgrade over a settings file that sshnpd's user cannot read succeed, leave it alone and print no restart line (a check, not a scenario)" ;;
   confup) t="after an install on a host with a uid 1000, an upgrade to a package whose shipped sshnpd override differs asks nothing about it (a check, not a scenario)" ;;
   rerun) t="universal.sh run again over its own install, whose daemon failed with status 78, once the daemon can run; the daemon later exits and cannot start (a check, not a scenario)" ;;
   *) t=$(title "$n") ;;
@@ -1158,7 +1148,7 @@ cmd_tarball() {
 # timer, as universal.sh does when it installs from the release tarball.
 cmd_mutants() {
   local m img list=()
-  for m in mut-reset mut-timer mut-start mut-posttrans mut-notimer mut-sameuser mut-noreadtest mut-writefirst mut-chgrp mut-order; do
+  for m in mut-reset mut-timer mut-start mut-posttrans mut-notimer mut-sameuser mut-nohint mut-hintalways mut-chgrp mut-order; do
     stage "$m-7.0.0" tree 7.0.0 "$m" && stage "$m-7.0.1" tree 7.0.1 "$m" || return 1
   done
   stage mut-sameuser-7.0.3 tree 7.0.3 "mut-sameuser override-byte" || return 1
@@ -1170,7 +1160,7 @@ cmd_mutants() {
     list+=(mut-timer "$img" s23 running-exits-1-when-stopped)
     list+=(mut-notimer "$img" s01 names-no-atsign)
     list+=(mut-sameuser "$img" s10 - mut-sameuser "$img" apath np.user mut-sameuser "$img" confup -)
-    list+=(mut-noreadtest "$img" s16 - mut-writefirst "$img" s16 - mut-chgrp "$img" s16 - mut-order "$img" s17 -)
+    list+=(mut-nohint "$img" s16 - mut-hintalways "$img" s16 - mut-hintalways "$img" refup - mut-chgrp "$img" s16 - mut-order "$img" s17 -)
   done
   run_jobs fast "${list[@]}"
 }

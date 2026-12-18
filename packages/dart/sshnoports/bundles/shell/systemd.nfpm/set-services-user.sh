@@ -4,9 +4,10 @@
 # the tunnels, and the owner of the state directory /var/lib/noports/services
 # and everything in it. It replaces only the User= line of sshnpd's
 # override.conf, and leaves it as it is when it already names <user>'s
-# account, by name or uid; it refuses, changing nothing, when that file has
-# no User= line, or when /etc/noports/sshnpd.yaml exists and <user> cannot
-# read it. It does not restart sshnpd. Run as root.
+# account, by name or uid, and refuses, changing nothing, when that file has
+# no User= line. When it changes that line it prints one line saying to
+# restart sshnpd and check it. It does not restart sshnpd and does not touch
+# /etc/noports/sshnpd.yaml. Run as root.
 # NOPORTS_ROOT, when set, is the directory the paths are written under, and
 # systemd is then not reloaded.
 set -e
@@ -36,20 +37,6 @@ if ! grep -q "$user_line" "$daemon"; then
   exit 1
 fi
 
-settings="$root/etc/noports/sshnpd.yaml"
-# NOTE only root can run setpriv as another user
-can_read() {
-  if [ "$(id -u "$name")" = "$(id -u)" ]; then
-    test -r "$1"
-  else
-    setpriv --reuid "$name" --regid "$(id -g "$name")" --init-groups test -r "$1"
-  fi
-}
-if [ -f "$settings" ] && ! can_read "$settings"; then
-  echo "$0: $name cannot read $settings; to let $name's group read it, run: chgrp $group $settings && chmod g+r $settings" >&2
-  exit 1
-fi
-
 for unit in npt@ atsc-apply; do
   dir="$root/etc/systemd/system/$unit.service.d"
   mkdir -p "$dir"
@@ -61,6 +48,7 @@ if [ "$(id -u "$current" 2>/dev/null)" != "$(id -u "$name")" ]; then
   cp -p "$daemon" "$daemon.tmp"
   sed "s/$user_line.*/User=$name/" "$daemon" >"$daemon.tmp"
   mv "$daemon.tmp" "$daemon"
+  echo "$0: restart sshnpd to run it as $name, then check it with: systemctl status sshnpd"
 fi
 
 rules="$root/etc/polkit-1/rules.d/50-noports-services.rules"

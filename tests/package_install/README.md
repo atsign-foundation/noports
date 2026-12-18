@@ -94,10 +94,11 @@ feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
   one it takes (`npsvc`); `sshnpd`'s override must then name that user.
   `confup` upgrades to a package whose shipped `sshnpd` override differs
   (7.0.3), and the package manager must ask nothing about it. `confup` does
-  not run on `v601`. `refup` reinstalls and upgrades over a settings file the
-  user `sshnpd`'s override names cannot read; the package manager must
-  succeed and print the script's refusal line. `refup` does not run on
-  `v601`.
+  not run on `v601`. `refup` reinstalls and upgrades over a settings file
+  only root can read, with the user `sshnpd`'s override names unable to read
+  it; the package manager must succeed, print no restart line from
+  `set-services-user.sh`, and leave the file and the override as they were.
+  `refup` does not run on `v601`.
 
 The `tarball` arms pair a `universal.sh` with an archive assembled as
 `.github/workflows/multibuild.yaml` assembles the Linux release archive (the

@@ -117,14 +117,17 @@ its command line alone leaves its tunnels allowing legacy.
   units, and nothing else, and gives that user, with their primary group,
   the state directory and everything in it. It reloads systemd and restarts
   nothing: restart the daemon and the running tunnels with
-  `sudo systemctl restart sshnpd 'npt@*.service'`. The install runs it with
-  the `User=` of `sshnpd.service` when that user exists; the package ships
-  `User=1000`, so on a host with a uid 1000 that account is the user, and
-  `sshnpd`'s `override.conf` keeps `User=1000`. It refuses a user name that is
-  not of letters, digits, `_` and `-`, and refuses, changing no file, when
-  sshnpd's `override.conf` does not exist or has no `User=` line, or when
-  `/etc/noports/sshnpd.yaml` exists and `<user>` cannot read it, printing a
-  `chgrp` and `chmod` command that let the user's group read it.
+  `sudo systemctl restart sshnpd 'npt@*.service'`. When it changes the
+  `User=` line of `sshnpd`'s `override.conf`, it prints one line saying to
+  restart `sshnpd` and check it with `systemctl status sshnpd`; it prints
+  nothing when that line already names `<user>`'s account. It does not touch
+  `/etc/noports/sshnpd.yaml`, so `<user>` must be able to read that file, as
+  `universal.sh` arranges for the user it installs for. The install runs it
+  with the `User=` of `sshnpd.service` when that user exists; the package
+  ships `User=1000`, so on a host with a uid 1000 that account is the user,
+  and `sshnpd`'s `override.conf` keeps `User=1000`. It refuses a user name
+  that is not of letters, digits, `_` and `-`, and refuses, changing no file,
+  when sshnpd's `override.conf` does not exist or has no `User=` line.
 - `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
   the time the package was last installed, upgraded or reinstalled (a
   `dpkg-reconfigure` also moves it), in UTC, to
