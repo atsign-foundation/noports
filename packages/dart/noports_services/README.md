@@ -189,9 +189,14 @@ before one has been accepted, or when the endpoint has lost its saved copy
 and cannot get a usable one from the atServer. While it is null the status
 holds no daemon state and no tunnels. When the atServer holds no
 configuration and none is saved, the run stops any tunnels and starts
-`sshnpd` if it is down; in the other cases tunnels started under an earlier
-configuration may still be loaded on the endpoint, and the next run that has
-a configuration stops any it does not list.
+`sshnpd` if it is down. Whenever no configuration is in force the run stops
+every tunnel, including when the atServer could not be reached or the record
+could not be read and none is saved; it starts `sshnpd`, if it is down, only
+when the atServer holds no configuration record for the device (a record that
+is turned down is one). To keep `sshnpd` stopped on an endpoint, store a
+configuration for it with `sshnpd` off, or stop `atsc services apply` from
+running, for example by disabling `atsc-apply.timer`; stopping `sshnpd` by
+hand lasts only until the next run.
 
 | Field | Rule |
 |---|---|

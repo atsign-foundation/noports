@@ -70,10 +70,20 @@ starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then writes a status. This managed mode is installed by
 the deb and rpm packages only, for now.
 
-When the atServer holds no configuration for this endpoint and none is saved,
-the run stops any tunnels and starts `sshnpd` if it is not running, and logs
-why. It never starts `sshnpd` when the atServer could not be reached or the
-record could not be read.
+Whenever no configuration is in force, the run stops every tunnel. That
+includes when the atServer could not be reached or the record could not be
+read and none is saved. It starts `sshnpd`, if it is not running, and logs why,
+only when the atServer holds no configuration record for this endpoint and
+none is saved; it never starts it when the atServer could not be reached, the
+record could not be read, or a configuration is in force that has `sshnpd`
+off.
+
+To keep `sshnpd` stopped on an endpoint with no configuration, store a
+configuration for it with `sshnpd` off, or stop `atsc services apply` from
+running with `sudo systemctl disable --now atsc-apply.timer`. A
+`systemctl stop sshnpd` by hand lasts only until the next run while the timer
+is enabled. `sshnpd.service` stays enabled, so it also starts at boot until
+you run `sudo systemctl disable sshnpd`.
 
 `atsc services records` prints the names of the records this NoPorts reads and
 writes, one line per record as `<role> <key>`, with `<device>` and `<atsign>`
