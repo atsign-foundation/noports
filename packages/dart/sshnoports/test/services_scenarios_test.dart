@@ -357,20 +357,29 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(atServer.asked, [_configKey]);
-      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.status['running'], isNull);
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(remoteStatus()['running'], isNull);
       expect(remoteStatus(), isNot(contains('configUnreadable')));
     });
 
-    test('An endpoint with no configuration yet is left as it is', () async {
+    test(
+        'An endpoint with no configuration yet runs the daemon and no '
+        'tunnels', () async {
       endpoint.records.fetch = const NoConfigRecord();
 
       final ApplyResult result = await endpoint.apply();
 
       expect(result.exitCode, 0);
-      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(
+        endpoint.services.units.entries.where((e) =>
+            e.key != sshnpdUnit && e.value.activeState == 'active'),
+        isEmpty,
+      );
       expect(endpoint.status['running'], isNull);
       expect(jsonDecode(endpoint.records.written.single), {
         'schema': 1,
@@ -501,13 +510,51 @@ void main() {
     });
 
     test(
-        'A machine enrolled as another device leaves a daemon alone when the '
-        "earlier device's configuration did not switch it off", () async {
+        'With no configuration saved or stored, the daemon runs whatever an '
+        "earlier device's configuration said", () async {
       endpoint.settings = () => pump;
       await endpoint.running(configText(version: 2));
       endpoint.services.unit(sshnpdUnit).activeState = 'inactive';
       endpoint.settings = () => valve;
       endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+    });
+
+    test(
+        'The run says why it starts the daemon when no configuration is in '
+        'force', () async {
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(
+        journal.messages,
+        contains('No configuration is in force for ${endpoint.settings().device}, '
+            'so sshnpd runs'),
+      );
+    });
+
+    test(
+        'The daemon is not started when the atServer cannot be reached and '
+        'nothing is saved', () async {
+      endpoint.records.fetch = const AtServerUnreachable('no route to host');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+    });
+
+    test(
+        'The daemon is not started when the configuration record cannot be '
+        'read and nothing is saved', () async {
+      endpoint.records.fetch = const RecordReadFailed('cannot decrypt');
 
       await endpoint.apply();
 

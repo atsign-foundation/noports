@@ -70,6 +70,11 @@ starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then writes a status. This managed mode is installed by
 the deb and rpm packages only, for now.
 
+When the atServer holds no configuration for this endpoint and none is saved,
+the run stops any tunnels and starts `sshnpd` if it is not running, and logs
+why. It never starts `sshnpd` when the atServer could not be reached or the
+record could not be read.
+
 `atsc services records` prints the names of the records this NoPorts reads and
 writes, one line per record as `<role> <key>`, with `<device>` and `<atsign>`
 left as placeholders; it reads no settings file and needs no network:

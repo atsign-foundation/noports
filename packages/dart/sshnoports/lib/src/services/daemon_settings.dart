@@ -77,8 +77,9 @@ String _defaultKeysFile(String path, String atsign) {
 
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it.
 ///
-/// Throws [SettingsException] when the file cannot be read or names no Atsign
-/// or no device.
+/// Throws [SettingsException] when the file does not exist or cannot be read,
+/// names no valid Atsign, names no device or an invalid one, lists a KEM that
+/// is not valid, or names no keys file when the home directory is not known.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');

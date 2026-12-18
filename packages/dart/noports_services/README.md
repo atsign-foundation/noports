@@ -187,9 +187,11 @@ It prints one line like this, shown here wrapped:
 `running` is null whenever no configuration is in force on the endpoint:
 before one has been accepted, or when the endpoint has lost its saved copy
 and cannot get a usable one from the atServer. While it is null the status
-holds no daemon state and no tunnels, though tunnels started under an earlier
-configuration may still be loaded on the endpoint; the next run that has a
-configuration stops any it does not list.
+holds no daemon state and no tunnels. When the atServer holds no
+configuration and none is saved, the run stops any tunnels and starts
+`sshnpd` if it is down; in the other cases tunnels started under an earlier
+configuration may still be loaded on the endpoint, and the next run that has
+a configuration stops any it does not list.
 
 | Field | Rule |
 |---|---|

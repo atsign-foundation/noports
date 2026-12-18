@@ -135,14 +135,13 @@ final class Reconciler {
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
-    SavedConfig? removed;
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
     } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
-      removed = saved;
+      final bool namesIdentity = saved.namesIdentity;
       saved = null;
-      _warn(removed.namesIdentity
+      _warn(namesIdentity
           ? '$appliedFile is for another Atsign or device; it is removed'
           : '$appliedFile names no Atsign or device, so NoPorts 6.0.1 or'
               ' earlier wrote it; it is removed, and the endpoint must be'
@@ -189,7 +188,7 @@ final class Reconciler {
 
     if (inForce == null) {
       await _stopTunnels();
-      if (removed != null && !removed.config.sshnpd) await _startDaemon();
+      if (fetch is NoConfigRecord) await _startDaemon(settings);
     }
 
     final DateTime? installedAt = _installedAt();
@@ -353,8 +352,10 @@ final class Reconciler {
     );
   }
 
-  Future<void> _startDaemon() async {
+  Future<void> _startDaemon(DaemonSettings settings) async {
     if ((await _show(sshnpdUnit)).isUp) return;
+    _logger.warning('No configuration is in force for ${settings.device}, so'
+        ' sshnpd runs');
     try {
       await _services.start(sshnpdUnit);
     } on UnitActionException catch (e) {
