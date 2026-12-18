@@ -10,8 +10,8 @@ import 'package:path/path.dart' as path;
 
 const String sshnpDeviceNameRegex = r'[a-z0-9_][a-z0-9_\-]{1,35}';
 const String invalidDeviceNameMsg =
-    'Device name must only contain alphanumeric characters, "-", or "_"'
-    'and may not start with "-". Maximum length of 36 characters.';
+    'Device name must be 2 to 36 characters, only alphanumeric characters,'
+    ' "-" or "_", and may not start with "-".';
 const String deviceNameFormatHelp =
     'Alphanumeric characters, "-" or "_" allowed, max length 36.'
     ' First character cannot be "-".';
