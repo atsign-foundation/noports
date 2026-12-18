@@ -22,6 +22,9 @@ final class SavedConfig {
   /// Creates a saved configuration.
   const SavedConfig(this.config, this.from, {this.atsign, this.device});
 
+  /// Whether the saved text names both an Atsign and a device.
+  bool get namesIdentity => atsign != null && device != null;
+
   /// Whether this was applied under the Atsign and device [settings] name.
   bool isFor(DaemonSettings settings) =>
       atsign == settings.atsign && device == settings.device;

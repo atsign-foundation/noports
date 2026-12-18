@@ -1410,7 +1410,38 @@ void main() {
       expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
       expect(endpoint.status['running'], isNull);
       expect(endpoint.status['problems'].toString(),
-          contains('is for another device or names none'));
+          allOf(
+            contains('applied.json names no Atsign or device, so NoPorts 6.0.1'
+                ' or earlier wrote it; it is removed, and the endpoint must be'
+                ' created again'),
+            isNot(contains('another')),
+          ));
+    });
+
+    test(
+        'given a saved file for another Atsign or device, when apply runs, '
+        'then the warning says it is for another and not that 6.0.1 wrote it',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.settings = () => const DaemonSettings(
+            atsign: '@endpoint_1',
+            device: 'other_device',
+            keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+            passPhrase: null,
+            rootServer: 'root.atsign.org',
+            allowLegacyEncryption: false,
+            kems: ['ml-kem-1024', 'x-wing'],
+          );
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(
+        endpoint.status['problems'],
+        ['applied.json is for another Atsign or device; it is removed'],
+      );
     });
 
     test(

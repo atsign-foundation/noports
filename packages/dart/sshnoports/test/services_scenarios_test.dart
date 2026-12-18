@@ -455,6 +455,97 @@ void main() {
       );
     });
 
+    test('A machine enrolled as another device runs the daemon again',
+        () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['running'], isNull);
+      expect(
+        describeServices(
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+          settings: valve,
+        ),
+        contains('Configuration: none yet\n'),
+      );
+
+      endpoint.events.clear();
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+    });
+
+    test(
+        "A machine enrolled as another device does not start the daemon its "
+        'own configuration switches off', () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = ConfigText(configText(version: 3, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      expect(endpoint.inForce, {'version': 3, 'from': 'atserver'});
+    });
+
+    test(
+        'A machine enrolled as another device leaves a daemon alone when the '
+        "earlier device's configuration did not switch it off", () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(version: 2));
+      endpoint.services.unit(sshnpdUnit).activeState = 'inactive';
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+    });
+
+    test(
+        'A machine enrolled as another device does not start a daemon that '
+        'is already running', () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+    });
+
+    test(
+        'A daemon that cannot be started after a device change is reported '
+        'and the run goes on', () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = const NoConfigRecord();
+      endpoint.services.failing.add(sshnpdUnit);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.status['problems'].toString(), contains(sshnpdUnit));
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      expect(endpoint.status['running'], isNull);
+    });
+
     test(
         "A tunnel does not start from another device's saved configuration",
         () async {

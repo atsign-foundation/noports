@@ -135,12 +135,18 @@ final class Reconciler {
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
+    SavedConfig? removed;
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
     } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
+      removed = saved;
       saved = null;
-      _warn('$appliedFile is for another device or names none; it is removed');
+      _warn(removed.namesIdentity
+          ? '$appliedFile is for another Atsign or device; it is removed'
+          : '$appliedFile names no Atsign or device, so NoPorts 6.0.1 or'
+              ' earlier wrote it; it is removed, and the endpoint must be'
+              ' created again');
     }
 
     final ConfigFetch fetch = file != null
@@ -181,7 +187,10 @@ final class Reconciler {
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
 
-    if (inForce == null) await _stopTunnels();
+    if (inForce == null) {
+      await _stopTunnels();
+      if (removed != null && !removed.config.sshnpd) await _startDaemon();
+    }
 
     final DateTime? installedAt = _installedAt();
     final ServicesStatus status = inForce == null
@@ -342,6 +351,15 @@ final class Reconciler {
       turnedDown: turnedDown,
       configUnreadable: configUnreadable,
     );
+  }
+
+  Future<void> _startDaemon() async {
+    if ((await _show(sshnpdUnit)).isUp) return;
+    try {
+      await _services.start(sshnpdUnit);
+    } on UnitActionException catch (e) {
+      _warn('$sshnpdUnit: $e');
+    }
   }
 
   Future<void> _stopTunnels() async {
