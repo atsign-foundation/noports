@@ -62,9 +62,9 @@ String snakifyDeviceName(String deviceName) {
   return deviceName.toLowerCase().replaceAll(RegExp(r'\s+'), '_');
 }
 
-/// Returns false if the device name does not match [sshnpDeviceNameRegex]
+/// Whether [test] is not, in full, a device name [sshnpDeviceNameRegex] allows.
 bool invalidDeviceName(String test) {
-  return RegExp(sshnpDeviceNameRegex).allMatches(test).first.group(0) != test;
+  return !RegExp('^$sshnpDeviceNameRegex\$').hasMatch(test);
 }
 
 /// The labels a device may not be named, since keys named for it would sit
