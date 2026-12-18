@@ -67,8 +67,23 @@ journalctl -u srvd -f
 `atsc services apply` reads this endpoint's configuration from its own
 atServer, from the record `config.<device>.dev.fleet.atsc@<atsign>`, and
 starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then writes a status. This managed mode comes with
-NoPorts v6.0.1 and is installed by the deb and rpm packages only, for now.
+`npt@<name>` unit, then writes a status. This managed mode is installed by
+the deb and rpm packages only, for now.
+
+`atsc services records` prints the names of the records this NoPorts reads and
+writes, one line per record as `<role> <key>`, with `<device>` and `<atsign>`
+left as placeholders; it reads no settings file and needs no network:
+
+```text
+config config.<device>.dev.fleet.atsc@<atsign>
+status status.<device>.ctl.fleet.atsc@<atsign>
+```
+
+Each line names a record this NoPorts reads or writes, a role word is stable,
+and lines may be added, so a script should match each line it depends on
+exactly. A service that manages endpoints should run it and check those lines
+before it enrolls an endpoint: an installed NoPorts that uses other record
+names, or lacks the command, would never read the endpoint's configuration.
 
 It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and

@@ -56,6 +56,20 @@ the Atsign can read or write either. An endpoint managed this way must not
 enroll with `--key-exchange legacy` or `--posture legacy`: it would then never
 be given the key to its configuration.
 
+`atsc services records` on an endpoint prints one line per record NoPorts reads
+or writes, as `<role> <key>` with `<device>` and `<atsign>` left as
+placeholders:
+
+```text
+config config.<device>.dev.fleet.atsc@<atsign>
+status status.<device>.ctl.fleet.atsc@<atsign>
+```
+
+A role word is stable and lines may be added, so an installer matches each line
+it depends on exactly, and checks them before it enrolls an endpoint: a NoPorts
+that uses other names, or has no such command, would never read the
+endpoint's configuration.
+
 ## How the records change
 
 The rules inside a schema never change: a record that one release accepts

@@ -379,6 +379,39 @@ void main() {
         'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
   });
 
+  test(
+      'each printed record line, with a real device and Atsign in the '
+      'placeholders, is the key the reconciler uses', () {
+    const DaemonSettings owner = DaemonSettings(
+      atsign: '@owner_7',
+      device: 'device_3',
+      keysFile: '/k/owner_7.atKeys',
+      passPhrase: null,
+      rootServer: 'root.atsign.org',
+      allowLegacyEncryption: false,
+      kems: [],
+    );
+    final Map<String, String> usedKeys = {
+      'config': configRecordKey(owner).toString(),
+      'status': statusRecordKey(owner).toString(),
+    };
+
+    final Map<String, String> printed = {
+      for (final String line in recordLines())
+        line.split(' ').first: line
+            .split(' ')
+            .last
+            .replaceAll(devicePlaceholder, owner.device)
+            .replaceAll(atsignPlaceholder, owner.atsign.substring(1)),
+    };
+
+    expect(printed, usedKeys);
+    expect(usedKeys, {
+      'config': 'config.device_3.dev.fleet.atsc@owner_7',
+      'status': 'status.device_3.ctl.fleet.atsc@owner_7',
+    }, reason: 'AtKey.toString drops the leading @ of the Atsign');
+  });
+
   group('FileStateDir', () {
     test('replaces a file whole: a reader of the old file still reads it',
         () async {
@@ -1571,6 +1604,41 @@ void main() {
       expect(await runServices(['apply'], host()), 1);
 
       expect('$err', 'apply failed: Bad state: the record store broke\n');
+    });
+
+    test('records prints one line per record, and needs nothing on the host',
+        () async {
+      File(path.join(scratch.path, 'sshnpd.yaml')).deleteSync();
+      Directory(path.join(scratch.path, 'state')).deleteSync();
+
+      expect(await runServices(['records'], host()), 0, reason: '$err');
+
+      expect('$out', 'config config.<device>.dev.fleet.atsc@<atsign>\n'
+          'status status.<device>.ctl.fleet.atsc@<atsign>\n');
+      expect('$err', isEmpty);
+      expect(calls, isEmpty);
+      expect(records.reads, 0);
+      expect(Directory(path.join(scratch.path, 'state')).existsSync(), isFalse);
+    });
+
+    test('records takes no arguments', () async {
+      expect(await runServices(['records', 'extra'], host()), 1);
+      expect(await runServices(['records', '--file', 'x'], host()), 1);
+      expect('$out', isEmpty);
+    });
+
+    test('the help of services and of records states what a line promises',
+        () async {
+      expect(await runServices(['--help'], host()), 0);
+      expect('$out', contains('  records '));
+      expect('$out', contains('lines may be added'));
+      out.clear();
+
+      expect(await runServices(['records', '--help'], host()), 0);
+
+      expect('$out', contains('Prints one line, "<role> <key>"'));
+      expect('$out', contains('A role word is stable'));
+      expect('$out', contains('match each line it depends on exactly'));
     });
 
     test('--help lists the subcommands and the exit codes', () async {

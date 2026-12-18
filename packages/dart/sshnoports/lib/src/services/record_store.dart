@@ -78,20 +78,47 @@ abstract interface class RecordStore {
   Future<void> close();
 }
 
-/// The configuration record of the endpoint [settings] describe.
-AtKey configRecordKey(DaemonSettings settings) => AtKey()
+AtKey _configKey(String device, String atsign) => AtKey()
   ..key = 'config'
-  ..namespace = '${settings.device}.dev.fleet.atsc'
-  ..sharedBy = settings.atsign;
+  ..namespace = '$device.dev.fleet.atsc'
+  ..sharedBy = atsign;
 
-String _statusNamespace(DaemonSettings settings) =>
-    '${settings.device}.ctl.fleet.atsc';
+String _statusNamespace(String device) => '$device.ctl.fleet.atsc';
+
+AtKey _statusKey(String device, String atsign) => AtKey()
+  ..key = 'status'
+  ..namespace = _statusNamespace(device)
+  ..sharedBy = atsign;
+
+/// The records NoPorts reads or writes, by the word for each one's role, as
+/// the key of the record of a device on an Atsign.
+final Map<String, AtKey Function(String device, String atsign)>
+    recordKeysByRole = {
+  'config': _configKey,
+  'status': _statusKey,
+};
+
+/// The configuration record of the endpoint [settings] describe.
+AtKey configRecordKey(DaemonSettings settings) =>
+    _configKey(settings.device, settings.atsign);
 
 /// The status record of the endpoint [settings] describe.
-AtKey statusRecordKey(DaemonSettings settings) => AtKey()
-  ..key = 'status'
-  ..namespace = _statusNamespace(settings)
-  ..sharedBy = settings.atsign;
+AtKey statusRecordKey(DaemonSettings settings) =>
+    _statusKey(settings.device, settings.atsign);
+
+/// The device placeholder in the lines of [recordLines].
+const String devicePlaceholder = '<device>';
+
+/// The Atsign placeholder in the lines of [recordLines].
+const String atsignPlaceholder = '<atsign>';
+
+/// One line, `<role> <key>`, for each record NoPorts reads or writes, with
+/// [devicePlaceholder] and [atsignPlaceholder] for the device and Atsign.
+List<String> recordLines() => [
+      for (final MapEntry<String, AtKey Function(String, String)> record
+          in recordKeysByRole.entries)
+        '${record.key} ${record.value(devicePlaceholder, atsignPlaceholder)}',
+    ];
 
 bool _unreachable(Object e) => e is SocketException || isTransportFailure(e);
 
@@ -191,7 +218,7 @@ final class AtServerRecordStore implements RecordStore {
             putRequestOptions: PutRequestOptions()
               ..shouldEncrypt = true
               ..useRemoteAtServer = true
-              ..sealToNamespace = _statusNamespace(settings),
+              ..sealToNamespace = _statusNamespace(settings.device),
           )
           .timeout(_timeout);
     } catch (e) {

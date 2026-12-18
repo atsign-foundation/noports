@@ -104,6 +104,7 @@ final class _Runner extends CommandRunner<int> {
           "Runs the services an endpoint's configuration lists.",
         ) {
     addCommand(_Apply(host));
+    addCommand(_Records(host));
     addCommand(_Status(host));
     addCommand(_Tunnel(host));
   }
@@ -214,6 +215,29 @@ final class _Apply extends _ServicesCommand {
     } finally {
       await records.close();
     }
+  }
+}
+
+final class _Records extends _ServicesCommand {
+  _Records(super.host);
+
+  @override
+  final String name = 'records';
+
+  @override
+  final String description = 'Prints one line, "<role> <key>", for each record'
+      ' this NoPorts reads or writes, with <device> and <atsign> left as'
+      ' placeholders; it reads no settings and needs no network. A role word is'
+      ' stable and lines may be added, so a script should match each line it'
+      ' depends on exactly.';
+
+  @override
+  Future<int> run() async {
+    rest(0);
+    for (final String line in recordLines()) {
+      host.out.writeln(line);
+    }
+    return 0;
   }
 }
 

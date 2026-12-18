@@ -68,9 +68,13 @@ Feature: An endpoint runs the tunnels its configuration lists
   "Forgery and impersonation" above, can already write any of it; the field
   gives them nothing new.
 
+  Forgery and impersonation (record names): atsc services records prints
+  what the NoPorts installed on the endpoint uses; whoever could make it
+  print other names already controls the endpoint.
+
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
-    And NoPorts v6.0.1 or later is installed on it
+    And NoPorts is installed on it, and atsc services records lists the record names these scenarios use
 
   # What a configuration does
 
@@ -405,3 +409,11 @@ Feature: An endpoint runs the tunnels its configuration lists
     When someone runs atsc services status
     Then it shows the version and each service's state beside what the configuration asks for
     And it works with no network
+
+  # Record names
+
+  Scenario: atsc services records names the two records without the endpoint's settings
+    Given the settings file has been removed
+    When someone who is not root runs atsc services records
+    Then it prints the two lines "config config.<device>.dev.fleet.atsc@<atsign>" and "status status.<device>.ctl.fleet.atsc@<atsign>", and nothing else
+    And it exits 0 without reading the settings file, opening a client, reaching the network or touching the state directory

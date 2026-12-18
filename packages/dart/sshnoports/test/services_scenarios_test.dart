@@ -1196,4 +1196,40 @@ void main() {
       ]);
     });
   });
+
+  group('Record names', () {
+    test(
+        "atsc services records names the two records without the endpoint's "
+        'settings', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('records');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final StringBuffer out = StringBuffer();
+      final StringBuffer err = StringBuffer();
+      final String settings = path.join(dir.path, 'sshnpd.yaml');
+      final String state = path.join(dir.path, 'state');
+      Never untouched() => throw StateError('records must not use this');
+      final ServicesHost host = ServicesHost(
+        settingsPath: settings,
+        stateDir: state,
+        services: SystemctlServiceManager(run: (exe, args) => untouched()),
+        records: (_) => untouched(),
+        npt: (args) => untouched(),
+        root: () => null,
+        installedAt: untouched,
+        out: out,
+        err: err,
+      );
+
+      final int code = await runServices(['records'], host);
+
+      expect(code, 0, reason: '$err');
+      expect('$out', [
+        'config config.<device>.dev.fleet.atsc@<atsign>',
+        'status status.<device>.ctl.fleet.atsc@<atsign>',
+        '',
+      ].join('\n'));
+      expect('$err', isEmpty);
+      expect(dir.listSync(), isEmpty);
+    });
+  });
 }
