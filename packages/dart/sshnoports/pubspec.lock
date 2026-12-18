@@ -62,10 +62,10 @@ packages:
     dependency: "direct dev"
     description:
       name: at_auth
-      sha256: "5d2d92c7dd30ccf434ace51dccd4b80fa621d7c62a25295a832ca68aa15bc38c"
+      sha256: a2fb50972d6aa88a7d0080baa631ab81e3d85fe23d85a32258816d5e9ecb62e2
       url: "https://pub.dev"
     source: hosted
-    version: "4.2.0"
+    version: "4.2.1"
   at_base2e15:
     dependency: transitive
     description:
@@ -94,10 +94,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client_cli
-      sha256: "1b99daffcc1c80b1fb31782ea9e398823ec463260113ee9e1408828c7b3f5801"
+      sha256: "15a0fd5ece049af434fb1e98e5a1f149688e2f5f13b81e97b806e16626af0f2a"
       url: "https://pub.dev"
     source: hosted
-    version: "1.2.0"
+    version: "1.2.1"
   at_commons:
     dependency: "direct main"
     description:

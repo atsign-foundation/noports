@@ -38,7 +38,7 @@ If you run a policy service, an events receiver or your own relays, read the
 | A C daemon (including OpenWrt) at c1.2.1 or older, or a PlatformIO (Arduino) daemon at a1.2.3 or older | Upgrade the daemon, or keep a v5 client for those devices. A v6 client can't reach them. Newer versions of both work with a v6 client. |
 | A device named `policy`, `logging`, `relays`, `profiles`, `heartbeat`, `session_mutexes`, `cached_pks`, `policy_v2` or `__rpcs`, or a name that starts with `__` or contains a `.` | Sessions to it will keep using the encryption v5 uses. If you want them to use post-quantum encryption, enrol the device again under another name. |
 | A self-hosted atServer | Upgrade it to [p3.22.0](https://github.com/atsign-foundation/at_server/releases/tag/p3.22.0) or later. |
-| The same keyfile copied to several machines | Give each machine its own enrolment. Otherwise, after the first machine starts v6, copy its keyfile over the other copies. |
+| The same keyfile copied to several machines | Give each machine its own enrolment. Otherwise, after the first machine starts v6, copy its keyfile over the other copies, but never over a C or Arduino daemon's keyfile: give that daemon its own enrolment with `--posture legacy`. |
 | A program running in a container | Mount the directory that holds the keyfile, read-write. A v6 program saves new keys to its keyfile while it runs, and a keyfile mounted as a single file stops a v6 daemon from starting. |
 | A v5 client you plan to keep using | Give it its own keyfile. Don't share one keyfile between a v5 and a v6 program. |
 | A client keyfile you enrolled by hand with fewer namespaces than `sshnp` and `sshrvd` | Enrol it again with access to both. A v6 client needs them. |
@@ -83,7 +83,9 @@ the access it needs.
 Running `at_activate list` from v6 counts as that keyfile's first v6 start. It
 prints `Upgrading <path>`, rewrites the keyfile, and leaves `.pre-pq` and `.bak`
 copies beside it (an earlier version named the first copy `.pre-v1`). Do it
-when you're ready to start the conveyor, not before.
+when you're ready to start the conveyor, not before. On a C or Arduino
+daemon's keyfile, run it only with `--posture legacy` (see
+[New keyfiles during the upgrade](#new-keyfiles-during-the-upgrade)).
 
 If a client on the Atsign went to v6 before the conveyor started, start the
 conveyor anyway, then run a v6 client once on the keyfile that went first.
@@ -116,7 +118,10 @@ it.
 
 While any v5 program still runs on an Atsign, enrol new keyfiles for that
 Atsign with `--posture legacy`. The same goes for any keyfile for a C or
-Arduino daemon.
+Arduino daemon, and for every other `at_activate` command you run on such a
+keyfile: without `--posture legacy`, `at_activate` enrols the keyfile again
+with post-quantum keys and revokes the daemon's enrolment, and the daemon
+can then no longer authenticate.
 
 ## Refusing the older encryption
 
