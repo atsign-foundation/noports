@@ -115,17 +115,16 @@ its command line alone leaves its tunnels allowing legacy.
   `/etc/polkit-1/rules.d/50-noports-services.rules`, which lets that user
   start, stop, restart and reset-failed `sshnpd.service` and the `npt@`
   units, and nothing else, and gives that user, with their primary group,
-  the state directory and everything in it. When `/etc/noports/sshnpd.yaml`
-  is not readable by everyone, it gives the file that user's primary group,
-  keeping its owner and mode, so that `sshnpd` can read it, and says so. It
-  reloads systemd and restarts nothing: restart the daemon and the running
-  tunnels with `sudo systemctl restart sshnpd 'npt@*.service'`. The install
-  runs it with the `User=` of `sshnpd.service` when that user exists; the
-  package ships `User=1000`, so on a host with a uid 1000 that account is the
-  user, and `sshnpd`'s `override.conf` keeps `User=1000`. It
-  refuses a user name that is not of letters, digits, `_` and `-`, and
-  refuses, changing no file, when sshnpd's `override.conf` does not exist or
-  has no `User=` line.
+  the state directory and everything in it. It reloads systemd and restarts
+  nothing: restart the daemon and the running tunnels with
+  `sudo systemctl restart sshnpd 'npt@*.service'`. The install runs it with
+  the `User=` of `sshnpd.service` when that user exists; the package ships
+  `User=1000`, so on a host with a uid 1000 that account is the user, and
+  `sshnpd`'s `override.conf` keeps `User=1000`. It refuses a user name that is
+  not of letters, digits, `_` and `-`, and refuses, changing no file, when
+  sshnpd's `override.conf` does not exist or has no `User=` line, or when
+  `/etc/noports/sshnpd.yaml` exists and `<user>` cannot read it, printing a
+  `chgrp` and `chmod` command that let the user's group read it.
 - `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
   the time the package was last installed, upgraded or reinstalled (a
   `dpkg-reconfigure` also moves it), in UTC, to

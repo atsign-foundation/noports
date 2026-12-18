@@ -5,9 +5,8 @@
 # and everything in it. It replaces only the User= line of sshnpd's
 # override.conf, and leaves it as it is when it already names <user>'s
 # account, by name or uid; it refuses, changing nothing, when that file has
-# no User= line. When /etc/noports/sshnpd.yaml is not readable by everyone, it
-# gives the file <user>'s primary group. It does not restart sshnpd. Run as
-# root.
+# no User= line, or when /etc/noports/sshnpd.yaml exists and <user> cannot
+# read it. It does not restart sshnpd. Run as root.
 # NOPORTS_ROOT, when set, is the directory the paths are written under, and
 # systemd is then not reloaded.
 set -e
@@ -37,6 +36,20 @@ if ! grep -q "$user_line" "$daemon"; then
   exit 1
 fi
 
+settings="$root/etc/noports/sshnpd.yaml"
+# NOTE only root can run setpriv as another user
+can_read() {
+  if [ "$(id -u "$name")" = "$(id -u)" ]; then
+    test -r "$1"
+  else
+    setpriv --reuid "$name" --regid "$(id -g "$name")" --init-groups test -r "$1"
+  fi
+}
+if [ -f "$settings" ] && ! can_read "$settings"; then
+  echo "$0: $name cannot read $settings; to let $name's group read it, run: chgrp $group $settings && chmod g+r $settings" >&2
+  exit 1
+fi
+
 for unit in npt@ atsc-apply; do
   dir="$root/etc/systemd/system/$unit.service.d"
   mkdir -p "$dir"
@@ -62,12 +75,6 @@ chown "$name:$group" "$state"
 # NOTE only directories and files with one link change owner, and no link is followed
 find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$name:$group" {} +
 chmod 755 "$state"
-
-settings="$root/etc/noports/sshnpd.yaml"
-if [ -f "$settings" ] && [ -n "$(find -H "$settings" ! -perm -004 ! -group "$group")" ]; then
-  chgrp "$group" "$settings"
-  echo "$0: $settings now has the group $group, so that $name can read it"
-fi
 
 if [ -z "$root" ] && [ -d /run/systemd/system ]; then
   systemctl daemon-reload

@@ -1270,6 +1270,8 @@ customize_systemd_user() {
   done
   # The npt@ tunnels, atsc-apply and their polkit rule run as sshnpd's user
   if [ -x /usr/lib/noports/set-services-user.sh ]; then
+    # NOTE the script refuses a user who cannot read the settings file, so the file has the user's group first
+    secure_config_file
     /usr/lib/noports/set-services-user.sh "$user" || true
   fi
 }

@@ -44,14 +44,14 @@ or a part of it, in this order the first time:
 | `full` | runs the first scenario once per image with the shipped 5-minute timer, and waits it out (about 12 minutes); once `tarballs` has run, also the `universal.sh` retry scenario on the first image |
 | `shapes` | runs the installed `postinstall` against shapes of `/etc/noports/sshnpd.yaml` and prints which make the install say the daemon is not configured |
 | `detector` | shows the check for a configuration file question catching a real one |
-| `mutants` | takes single lines out of the fix and shows that the scenario each is for fails |
+| `mutants` | takes single lines out of the fix, or moves them, and shows that the scenario each is for fails |
 | `real` | compiles `atsc` from this tree in a Dart container, packages it with the `sshnpd` launcher, and runs it under systemd for the cases that fail before any connection |
 | `tarballs` | builds release-shaped archives under `$OUT/tarballs` and the `universal.sh` variants the `tarball` arms use |
 | `tarball` | runs the two `universal.sh` scenarios: `universal.sh --local <archive>` installs sshnpd as root, as a device on systemd |
 
 Settings, as environment variables: `OUT` (where packages, logs and results
 go), `JOBS` (containers at once, default 8), `IMAGES`, `ARMS`, `ONLY` (a
-regular expression over the scenario ids `s01` to `s22`, in the order of the
+regular expression over the scenario ids `s01` to `s25`, in the order of the
 feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
 (the compiled `atsc` the `treal` arm packs, by default the one `real` built).
 
@@ -85,16 +85,19 @@ feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
   restart loop, the install's messages and upgrades must fail there.
 - The upgrade scenarios from "6.0.1 or earlier" install the `v601` 6.0.1
   package, then upgrade to the arm's newer package.
-- `mutants` builds packages with one line of the fix taken out and runs the
-  scenario that line is for, each of which must fail.
+- `mutants` builds packages with one line of the fix taken out or moved and
+  runs the scenario that line is for, each of which must fail.
 - Two checks run beside the scenarios on a host with a uid 1000. `apath`
-  runs `customize_systemd_user`, taken from this tree's `universal.sh`, after
+  runs `customize_systemd_user`, taken from the arm's `universal.sh`, after
   the package's install, as `universal.sh`'s apt and dnf paths do, for an
   installing user whose name `set-services-user.sh` refuses (`np.user`) and
   one it takes (`npsvc`); `sshnpd`'s override must then name that user.
   `confup` upgrades to a package whose shipped `sshnpd` override differs
   (7.0.3), and the package manager must ask nothing about it. `confup` does
-  not run on `v601`.
+  not run on `v601`. `refup` reinstalls and upgrades over a settings file the
+  user `sshnpd`'s override names cannot read; the package manager must
+  succeed and print the script's refusal line. `refup` does not run on
+  `v601`.
 
 The `tarball` arms pair a `universal.sh` with an archive assembled as
 `.github/workflows/multibuild.yaml` assembles the Linux release archive (the

@@ -1697,8 +1697,9 @@ void main() {
     }
   }, testOn: '!windows');
 
-  test('Naming the services user lets that user read the daemon\'s settings',
-      () {
+  test(
+      'Naming a services user who cannot read the daemon\'s settings is '
+      'refused', () {
     final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
     final String group = '${Process.runSync('id', ['-gn']).stdout}'.trim();
     final String? another = '${Process.runSync('id', ['-Gn']).stdout}'
@@ -1706,52 +1707,105 @@ void main() {
         .split(RegExp(r'\s+'))
         .where((g) => g != group)
         .firstOrNull;
-    if (another == null) {
-      markTestSkipped('$me is in no group but $group');
-      return;
-    }
     final String script =
         path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
-    String owners(String file) => '${Process.runSync('stat', [
-          if (Platform.isMacOS) '-f%Su:%Sg' else '-c%U:%G',
-          file
-        ]).stdout}'
-        .trim();
-    (ProcessResult, String) run(String name, int mode) {
-      final String root = path.join(scratch.path, name);
+    if ('${Process.runSync('id', ['-u']).stdout}'.trim() == '0') {
+      markTestSkipped('root can read every file');
+      return;
+    }
+
+    File host(String root, {String? mode, String? settingsGroup}) {
       File(path.join(
           root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
         ..createSync(recursive: true)
         ..writeAsStringSync('[Service]\nUser=nobody\n');
-      final String settings = path.join(root, 'etc/noports/sshnpd.yaml');
-      File(settings)
-        ..createSync(recursive: true)
-        ..writeAsStringSync('atsign:\n');
-      expect(Process.runSync('chgrp', [another, settings]).exitCode, 0);
-      expect(Process.runSync('chmod', [mode.toRadixString(8), settings])
-          .exitCode, 0);
-      final ProcessResult result = Process.runSync(
-        'sh',
-        [script, me],
-        environment: {'NOPORTS_ROOT': root},
-      );
-      expect(result.exitCode, 0, reason: '${result.stderr}');
-      return (result, settings);
+      final File settings = File(path.join(root, 'etc/noports/sshnpd.yaml'));
+      if (mode != null) {
+        settings
+          ..createSync(recursive: true)
+          ..writeAsStringSync('atsign:\n');
+        if (settingsGroup != null) {
+          expect(Process.runSync('chgrp', [settingsGroup, settings.path])
+              .exitCode, 0);
+        }
+        expect(Process.runSync('chmod', [mode, settings.path]).exitCode, 0);
+      }
+      return settings;
     }
 
-    final (ProcessResult private, String privateFile) = run('private', 0x1a0);
-    expect(owners(privateFile), '$me:$group');
-    expect(FileStat.statSync(privateFile).mode & 0x1ff, 0x1a0);
+    ProcessResult run(String root) => Process.runSync(
+          'sh',
+          [script, me],
+          environment: {'NOPORTS_ROOT': root},
+        );
+
+    Map<String, String> tree(String root) => {
+          for (final FileSystemEntity entity
+              in Directory(root).listSync(recursive: true, followLinks: false))
+            path.relative(entity.path, from: root): [
+              entity.statSync().type,
+              entity.statSync().modeString(),
+              entity.statSync().modified.microsecondsSinceEpoch,
+              if (entity is File && entity.statSync().mode & 0x100 != 0)
+                entity.readAsStringSync(),
+            ].join(' '),
+        };
+
+    final String refusedRoot = path.join(scratch.path, 'refused');
+    final File unreadable = host(refusedRoot, mode: '000');
+    final Map<String, String> before = tree(refusedRoot);
+    expect(before.keys, contains('etc/noports/sshnpd.yaml'));
+
+    final ProcessResult refused = run(refusedRoot);
+
+    expect(refused.exitCode, isNot(0), reason: '${refused.stderr}');
+    expect('${refused.stdout}', isEmpty);
     expect(
-      '${private.stdout}'.split('\n').where((l) => l.contains(privateFile)),
-      ['$script: $privateFile now has the group $group, so that $me can read'
-          ' it'],
+      '${refused.stderr}'.trimRight().split('\n'),
+      [
+        '$script: $me cannot read ${unreadable.path}; '
+            'to let $me\'s group read it, run: '
+            'chgrp $group ${unreadable.path} && chmod g+r ${unreadable.path}',
+      ],
+    );
+    expect(tree(refusedRoot), before);
+    expect(
+      Directory(path.join(refusedRoot, 'etc/systemd/system/npt@.service.d'))
+          .existsSync(),
+      isFalse,
     );
 
-    final (ProcessResult open, String openFile) = run('open', 0x1a4);
-    expect(owners(openFile), '$me:$another');
-    expect(FileStat.statSync(openFile).mode & 0x1ff, 0x1a4);
-    expect('${open.stdout}', isNot(contains('sshnpd.yaml')));
+    final String readableRoot = path.join(scratch.path, 'readable');
+    host(readableRoot, mode: '600');
+    final ProcessResult readable = run(readableRoot);
+    expect(readable.exitCode, 0, reason: '${readable.stderr}');
+    expect(
+      File(path.join(
+              readableRoot, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+          .readAsStringSync(),
+      '[Service]\nUser=$me\n',
+    );
+
+    final String absentRoot = path.join(scratch.path, 'absent');
+    host(absentRoot);
+    final ProcessResult absent = run(absentRoot);
+    expect(absent.exitCode, 0, reason: '${absent.stderr}');
+
+    if (another != null) {
+      final String otherRoot = path.join(scratch.path, 'other-group');
+      final File owned = host(otherRoot, mode: '600', settingsGroup: another);
+      final ProcessResult kept = run(otherRoot);
+      expect(kept.exitCode, 0, reason: '${kept.stderr}');
+      expect(
+        '${Process.runSync('stat', [
+              if (Platform.isMacOS) '-f%Su:%Sg' else '-c%U:%G',
+              owned.path
+            ]).stdout}'
+            .trim(),
+        '$me:$another',
+        reason: 'a file the user can read keeps its group',
+      );
+    }
   }, testOn: '!windows');
 
   test(
