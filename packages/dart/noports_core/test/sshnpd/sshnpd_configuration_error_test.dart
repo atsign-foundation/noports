@@ -77,6 +77,33 @@ void main() {
       );
     });
 
+    test('when --permit-open holds a rule that can never permit, then it is'
+        ' refused as configuration', () async {
+      for (final String rule in [
+        'ftp://host:21',
+        'unix:/run/a/../b',
+        'unix:/run/*',
+      ]) {
+        await expectLater(
+          resolve('', [
+            ...['-a', '@daemon', '-m', '@bob'],
+            ...['--permit-open', 'host:22,$rule'],
+          ]),
+          refusedAsConfiguration('Invalid --permit-open entry'),
+          reason: rule,
+        );
+      }
+    });
+
+    test('when --permit-open holds only valid rules, then it resolves',
+        () async {
+      final SshnpdParams p = await resolve('', [
+        ...['-a', '@daemon', '-m', '@bob'],
+        ...['--permit-open', 'host:22,unix:/run/a.sock'],
+      ]);
+      expect(p.permitOpen, 'host:22,unix:/run/a.sock');
+    });
+
     test('when --kems names no ml-kem-1024, then it is refused as'
         ' configuration', () async {
       await expectLater(

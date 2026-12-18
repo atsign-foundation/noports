@@ -3,6 +3,7 @@ import 'package:config/config.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/types.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_config.dart';
 
@@ -156,6 +157,12 @@ class SshnpdParams {
     permitOpen ??= c.optionalValue(SshnpdOption.policyManager) == null
         ? DefaultSshnpdArgs.permitOpen
         : '*:*';
+    for (final String entry in permitOpen.split(',').map((e) => e.trim())) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw SshnpdConfigurationError('Invalid --permit-open entry $problem');
+      }
+    }
 
     final managers = c
         .optionalValue(SshnpdOption.managers)

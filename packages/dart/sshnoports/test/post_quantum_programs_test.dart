@@ -130,6 +130,18 @@ void main() {
   });
 
   test(
+      'sshnpd given a --permit-open rule that can never permit exits 78 before'
+      ' it authenticates', () async {
+    final result = await run('sshnpd', [
+      ...programs['sshnpd']!,
+      ...['--permit-open', 'ftp://host:21'],
+    ]);
+    final String output = '${result.stdout}${result.stderr}';
+    expect(result.exitCode, 78, reason: output);
+    expect(output, contains('Invalid --permit-open entry'));
+  });
+
+  test(
       'a relay whose post-quantum start-up fails says why, then exits five'
       ' seconds later', () async {
     final File keys = File(path.join(home.path, '@relay_key.atKeys'))
