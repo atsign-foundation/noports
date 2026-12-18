@@ -164,6 +164,9 @@ class SshnpdParams {
       }
     }
 
+    final String rootDomain = c.value(SshnpdOption.rootServer);
+    AtRootDomain.parse(rootDomain);
+
     final managers = c
         .optionalValue(SshnpdOption.managers)
         ?.map((m) => m.toAtsign())
@@ -192,7 +195,7 @@ class SshnpdParams {
               ValueSourceType.defaultValue
           ? null
           : c.value(SshnpdOption.sshClient),
-      rootDomain: c.value(SshnpdOption.rootServer),
+      rootDomain: rootDomain,
       localSshdPort: c.value(SshnpdOption.localSshdPort),
       sshPublicKeyPermissions: normalizedPermissions,
       ephemeralPermissions: c
