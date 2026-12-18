@@ -1576,6 +1576,41 @@ void main() {
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
     });
 
+    test(
+        'given no configuration in force, when a tunnel unit is failed, then '
+        'it is stopped and then cleared', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.unit('npt@x.service').activeState = 'failed';
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(
+        endpoint.events.where((e) => e.endsWith(' npt@x.service')),
+        ['stop npt@x.service', 'reset-failed npt@x.service'],
+      );
+    });
+
+    test(
+        'given no configuration in force, when a failed tunnel unit cannot be '
+        'stopped, then the run says it is still failed and does not clear it',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.unit('npt@x.service').activeState = 'failed';
+      endpoint.services.failingStop.add('npt@x.service');
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.status['problems'], [
+        'npt@x.service is asked off but is still failed, because it could'
+            ' not be stopped: npt@x.service failed to stop',
+      ]);
+      expect(endpoint.events, isNot(contains('reset-failed npt@x.service')));
+    });
+
     test('a start that failed is tried again at the next run', () async {
       final Endpoint endpoint = Endpoint();
       endpoint.services.failing.add('npt@mqtt.service');
