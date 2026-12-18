@@ -85,7 +85,8 @@ final class Reconciler {
   /// Runs once: takes the lock, reads the configuration from [file] when
   /// given or else from the atServer, saves it when it is new and valid,
   /// starts and stops units to match the configuration in force, and
-  /// writes the status.
+  /// writes the status. Closes the record store before it lets the next run
+  /// start.
   Future<ApplyResult> apply({ConfigFile? file}) async {
     if (!await _takeLock()) {
       return ApplyResult._(
@@ -107,7 +108,12 @@ final class Reconciler {
           ? ApplyResult._(1, 'Turned down: ${turnedDown.reason}', ran: true)
           : const ApplyResult._(0, null, ran: true);
     } finally {
-      await _state.unlock();
+      // NOTE the next run opens the same local storage once it has the lock
+      try {
+        await _records.close();
+      } finally {
+        await _state.unlock();
+      }
     }
   }
 

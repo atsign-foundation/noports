@@ -212,8 +212,6 @@ final class _Apply extends _ServicesCommand {
     } catch (e) {
       host.err.writeln('$name failed: $e');
       return 1;
-    } finally {
-      await records.close();
     }
   }
 }

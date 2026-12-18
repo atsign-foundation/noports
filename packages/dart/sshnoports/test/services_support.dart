@@ -201,8 +201,11 @@ class FakeRecordStore implements RecordStore {
     written.add(text);
   }
 
+  /// Called when the store is closed, when set.
+  void Function()? onClose;
+
   @override
-  Future<void> close() async {}
+  Future<void> close() async => onClose?.call();
 }
 
 /// An [AtClient] holding the records of one atServer by the text of their

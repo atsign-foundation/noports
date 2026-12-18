@@ -124,6 +124,28 @@ void main() {
   });
 
   group('Reconciler', () {
+    test('closes the record store while it still holds the run lock',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      final List<bool> heldAtClose = [];
+      endpoint.records.onClose = () => heldAtClose.add(endpoint.state.held);
+
+      await endpoint.apply();
+
+      expect(heldAtClose, [true]);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('releases the run lock when closing the record store fails',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.onClose = () => throw StateError('close failed');
+
+      await expectLater(endpoint.reconciler().apply(), throwsStateError);
+
+      expect(endpoint.state.held, isFalse);
+    });
+
     test('saves a new configuration before it touches any unit', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
