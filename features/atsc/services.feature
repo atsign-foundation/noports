@@ -204,6 +204,20 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then everything version 4 lists is running
 
+  Scenario: A machine enrolled as another device does not run the earlier device's configuration
+    Given an endpoint that applied version 2 of the configuration of device "pump" on @endpoint_1,
+      with its tunnel "echo" running
+    And its settings now name device "valve" on @endpoint_2, which has no configuration record
+    When atsc services apply runs
+    Then it stops the tunnel "echo"
+    And the status it writes for "valve" names no configuration
+    And atsc services status prints "Configuration: none yet"
+
+  Scenario: A tunnel does not start from another device's saved configuration
+    Given the same endpoint, before atsc services apply has run
+    When the tunnel "echo" restarts
+    Then it does not start, and says the saved configuration is another device's
+
   # Interim, for demos only: lets the team try an endpoint by hand before
   # Control Center can publish a configuration. It goes away once publishing
   # from Control Center is in place.
