@@ -1196,7 +1196,7 @@ void main() {
 
     test(
         'a failed unit asked off that cannot be stopped is reported failing,'
-        ' saying its retries are not ended', () async {
+        ' saying it is still failed', () async {
       final Endpoint endpoint = Endpoint();
       endpoint.services.unit('sshnpd.service').activeState = 'failed';
       endpoint.services.failingStop.add('sshnpd.service');
@@ -1206,7 +1206,7 @@ void main() {
 
       expect(endpoint.daemonStatus['state'], 'failing');
       expect(endpoint.status['problems'], [
-        'sshnpd.service is asked off but its retries are not ended, because it'
+        'sshnpd.service is asked off but is still failed, because it'
             ' could not be stopped: sshnpd.service failed to stop',
       ]);
       expect(endpoint.events, isNot(contains('reset-failed sshnpd.service')));

@@ -234,7 +234,7 @@ final class Reconciler {
         await _services.stop(unit);
       } on UnitActionException catch (e) {
         final String still =
-            failed ? 'its retries are not ended' : 'is still running';
+            failed ? 'is still failed' : 'is still running';
         _warn('$unit is asked off but $still, because it could'
             ' not be stopped: $e');
         actions[unit] = _Action.failed;
