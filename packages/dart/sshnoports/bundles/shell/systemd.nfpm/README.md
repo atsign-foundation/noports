@@ -215,8 +215,11 @@ after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again.
 
 The tunnels are started only by `atsc services apply`; do not enable the
-`npt@` units. A tunnel that cannot be set up, or whose session ends, exits,
-and systemd starts it again 3 seconds later. To view a tunnel's logs, and
+`npt@` units. A tunnel whose session ends, or that cannot be set up, exits,
+and systemd starts it again 3 seconds later. A tunnel the saved configuration
+does not let it run (none saved, another device's, no such tunnel, or switched
+off) exits 78 and systemd leaves it `failed` until the next
+`atsc services apply` that wants it starts it. To view a tunnel's logs, and
 those of the runs of `atsc services apply`:
 
 ```sh
@@ -251,6 +254,8 @@ journalctl -u atsc-apply
   services are in, a configuration on the atServer turned down included. It
   exits 1 only when it could not run, or when a configuration given with
   `--file` was turned down.
+- `atsc services tunnel` exits 78 when the saved configuration gives it no
+  tunnel to run, and 1 when it could not run for any other reason.
 - Removing the package leaves the polkit rule in
   `/etc/polkit-1/rules.d/50-noports-services.rules` and the state directory,
   which holds the Atsign's local files and each tunnel's arguments, without

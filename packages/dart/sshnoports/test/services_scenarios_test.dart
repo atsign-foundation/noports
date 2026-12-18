@@ -463,11 +463,73 @@ void main() {
       final DiskEndpoint disk = DiskEndpoint();
       File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
 
-      expect(await runServices(['tunnel', 'echo'], disk.host()), 1);
+      expect(await runServices(['tunnel', 'echo'], disk.host()),
+          tunnelRefusedExitCode);
 
       expect('${disk.err}', contains("another device's"));
       expect(disk.nptRuns, isEmpty);
       expect(disk.keptFiles, isNot(contains('npt@echo.args')));
+    });
+
+    test('A tunnel atsc services refuses to run waits for the next apply',
+        () async {
+      final Endpoint other = Endpoint()..settings = () => pump;
+      await other.running(configText(version: 2, tunnels: [tunnel('ssh')]));
+      final String anothers = other.state.files[appliedFile]!;
+      final String unit = File(path.join(
+        packageScripts,
+        'npt@.service',
+      )).readAsStringSync();
+
+      expect(unit, contains('\nRestartPreventExitStatus=78\n'));
+      expect(unit, contains('\nRestart=always\n'));
+
+      for (final (String refusal, String? saved, String text) in [
+        ('no saved configuration', null, 'no saved configuration'),
+        ("another device's", anothers, "another device's"),
+        (
+          'lists no tunnel "ssh"',
+          configText(version: 3, tunnels: [tunnel('mqtt')]),
+          'lists no tunnel "ssh"',
+        ),
+        (
+          'has "ssh" switched off',
+          configText(version: 3, tunnels: [tunnel('ssh', on: false)]),
+          'switched off',
+        ),
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint();
+        if (saved != null && saved != anothers) {
+          expect(
+              await runServices(
+                  ['apply', '--file', disk.write('tunnels.json', saved)],
+                  disk.host()),
+              0,
+              reason: '$refusal: ${disk.err}');
+          disk.err.clear();
+        } else if (saved != null) {
+          File(path.join(disk.state, appliedFile)).writeAsStringSync(saved);
+        }
+
+        expect(await runServices(['tunnel', 'ssh'], disk.host()), 78,
+            reason: refusal);
+
+        expect(tunnelRefusedExitCode, 78);
+        expect('${disk.err}', contains(text), reason: refusal);
+        expect(disk.nptRuns, isEmpty, reason: refusal);
+      }
+
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.unit('npt@ssh.service').activeState = 'failed';
+      endpoint.records.fetch = ConfigText(configText(
+        version: 4,
+        tunnels: [tunnel('ssh')],
+      ));
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start npt@ssh.service']);
+      expect(endpoint.services.unit('npt@ssh.service').activeState, 'active');
     });
 
     test(

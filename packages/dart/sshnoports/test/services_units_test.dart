@@ -1900,7 +1900,8 @@ void main() {
       expect(jsonDecode(record.readAsStringSync()), nptRuns.single);
 
       err.clear();
-      expect(await runServices(['tunnel', 'printer'], host()), 1);
+      expect(await runServices(['tunnel', 'printer'], host()),
+          tunnelRefusedExitCode);
       expect('$err', contains('lists no tunnel "printer"'));
       expect(nptRuns, hasLength(1));
     }, testOn: '!windows');

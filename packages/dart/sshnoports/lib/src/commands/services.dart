@@ -75,6 +75,10 @@ Future<void> _npt(List<String> args) {
   return npt.main(args);
 }
 
+/// The exit code of `atsc services tunnel` when the configuration in force
+/// gives it no tunnel to run, which the `npt@` unit does not restart on.
+const int tunnelRefusedExitCode = 78;
+
 /// Runs `atsc services` with [args] on [host], and answers the exit code.
 Future<int> runServices(List<String> args, ServicesHost host) async {
   try {
@@ -309,7 +313,7 @@ final class _Tunnel extends _ServicesCommand {
       return 1;
     } on TunnelException catch (e) {
       host.err.writeln(e.message);
-      return 1;
+      return tunnelRefusedExitCode;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;
