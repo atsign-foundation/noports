@@ -74,11 +74,13 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   DoS (key housekeeping): the wait is bounded at 30 seconds, so a stalled
   atServer delays a run by at most that.
-  Races (keys): the daemon and atsc services share the keys file. Each
-  publishes a namespace key under one lock on the atServer; the one that
-  loses adopts the other's key when it is already published, and finds it at
-  its next start when it is not. atsc services no longer stops part way
-  through one, unless the 30 second bound runs out.
+  Races (keys): the daemon and atsc services share the keys file. Control
+  Center publishes the namespace keys of the configuration and status
+  records before it approves the device, so neither program publishes them.
+  When atsc services finds no key for its status it writes none and says so;
+  it never writes its status under legacy encryption. atsc services no
+  longer stops part way through its key housekeeping, unless the 30 second
+  bound runs out.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
@@ -368,6 +370,19 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs for the first time
     And the endpoint then goes offline
     Then Control Center reads that status
+
+  Scenario: The key the endpoint's status is sealed to is the one Control Center published
+    Given Control Center approved the device, having published the namespace key of "<device>.ctl.fleet.atsc"
+    When sshnpd and atsc services apply have each run on the endpoint
+    Then the key published at "<device>.ctl.fleet.atsc" is still the one Control Center published
+    And the endpoint's status is sealed to it
+
+  Scenario: The endpoint never writes its status under legacy encryption
+    Given the endpoint finds no namespace key at "<device>.ctl.fleet.atsc" when it writes its status
+    When atsc services apply runs
+    Then it writes no status
+    And it says there is no key at "<device>.ctl.fleet.atsc", and that Control Center publishes it when it approves the device
+    And it exits 0
 
   Scenario: An endpoint that cannot write its status still runs its configuration
     Given the endpoint's enrollment was approved without endpoint_1.ctl.fleet.atsc
