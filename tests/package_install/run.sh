@@ -245,6 +245,18 @@ yaml() {
     xs "sed -i \"s|^[[:space:]]*#[[:space:]]*- your_atsign_here\$|    - '@bob'|\" $y"
     ;;
   invalid) xs "printf 'invalid: [unclosed\n' >>$y" ;;
+  bad-atsign)
+    yaml configured
+    xs "sed -i \"s|^  atsign:.*|  atsign: 'bad atsign'|\" $y"
+    ;;
+  bad-manager)
+    yaml configured
+    xs "sed -i \"s|^    - '@bob'\$|    - 'bad manager'|\" $y"
+    ;;
+  bad-root)
+    yaml configured
+    xs "sed -i \"s|^  root:.*|  root: 'host:nope'|\" $y"
+    ;;
   noatsign) xs "sed -i \"s|^  atsign:.*|  atsign: |\" $y" ;;
   esac
 }
@@ -1274,7 +1286,7 @@ cmd_real() {
       M="" F=""
       boot && user1000 && pm install real-7.0.0 || { say "real $img: $M"; exit 1; }
       net="network=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$C"), interfaces not down: $(x sh -c 'for i in /sys/class/net/*/operstate; do s=$(cat "$i"); [ "$s" = down ] || printf "%s(%s) " "$(basename "$(dirname "$i")")" "$s"; done')"
-      for shape in shipped atsign invalid keys-missing; do
+      for shape in shipped atsign invalid bad-atsign bad-manager bad-root keys-missing; do
         M="" F=""
         x cp /root/shipped.yaml /etc/noports/sshnpd.yaml 2>/dev/null || x cp /etc/noports/sshnpd.yaml /root/shipped.yaml
         case $shape in
