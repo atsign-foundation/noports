@@ -8,5 +8,6 @@ Type=simple
 ExecStart=/usr/bin/atsc services tunnel %i
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=78
 NoNewPrivileges=yes
 PrivateTmp=yes

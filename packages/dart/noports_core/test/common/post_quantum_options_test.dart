@@ -161,6 +161,21 @@ void main() {
       expect(CryptoRuntime.mayFallBackToLegacy(preference), isFalse);
     });
 
+    test('the preference seeds namespace keys unless the options say not', () {
+      expect(parsed([]).preference().seedNamespaceKeys, isTrue);
+      expect(
+        PostQuantumOptions(allowLegacyEncryption: false).preference()
+            .seedNamespaceKeys,
+        isTrue,
+      );
+      final preference = PostQuantumOptions(
+        allowLegacyEncryption: false,
+        seedNamespaceKeys: false,
+      ).preference();
+      expect(preference.seedNamespaceKeys, isFalse);
+      expect(preference.posture, same(PqPosture.pqActive));
+    });
+
     test('by default, the preference is pqActive allowing legacy, with the'
         ' legacy fallback on', () {
       final preference = parsed([]).preference();

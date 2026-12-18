@@ -19,8 +19,9 @@ final class TunnelException implements Exception {
 /// The npt arguments of the tunnel [name] in the saved configuration
 /// [appliedText], for the endpoint [settings] describe.
 ///
-/// Throws [TunnelException] when there is no saved configuration, it lists
-/// no such tunnel, or the tunnel is switched off.
+/// Throws [TunnelException] when there is no saved configuration, it was
+/// applied under another Atsign or device, it lists no such tunnel, or the
+/// tunnel is switched off.
 List<String> tunnelNptArgs({
   required String? appliedText,
   required DaemonSettings settings,
@@ -31,6 +32,12 @@ List<String> tunnelNptArgs({
   if (saved == null) {
     throw const TunnelException(
       'There is no saved configuration: run atsc services apply first',
+    );
+  }
+  if (!saved.isFor(settings)) {
+    throw const TunnelException(
+      "The saved configuration is another device's or names no device: run"
+      ' atsc services apply',
     );
   }
   final TunnelConfig? tunnel =

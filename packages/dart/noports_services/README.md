@@ -9,7 +9,8 @@ network or Atsign client access.
 - `ServicesStatus`: what the endpoint reports back: the configuration schemas
   it reads, the version of the NoPorts package installed and when it was
   installed, the configuration version in force with the state of the daemon
-  and each tunnel, and a configuration that was turned down.
+  and each tunnel, a configuration that was turned down, and whether the
+  stored configuration could not be read.
 
 Both read from JSON text with `parse`, which on the Dart VM and in native
 builds never throws on bad input (it is not tested compiled to JavaScript) and
@@ -38,6 +39,41 @@ A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
 the rest. The text `parse` is given is at most 256 KiB.
 
+## Where the records are stored
+
+Both live on the endpoint's own atServer, as self keys of its Atsign:
+
+- the configuration is `config.<device>.dev.fleet.atsc@<atsign>`, written by
+  the management service;
+- the status is `status.<device>.ctl.fleet.atsc@<atsign>`, written by the
+  endpoint.
+
+The endpoint's enrollment holds
+`sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`
+and nothing on `atsc`, `fleet.atsc`, `dev.fleet.atsc`, `ctl.fleet.atsc` or `*`,
+so it can read its configuration and write its status, and no other device on
+the Atsign can read or write either. Control Center publishes the first namespace
+keys of `<device>.dev.fleet.atsc` and `<device>.ctl.fleet.atsc` before it
+approves the device; the endpoint seals its status to the key at
+`<device>.ctl.fleet.atsc`, writes no status when none is published there, and
+never writes it under legacy encryption. An endpoint managed this way must not
+enroll with `--key-exchange legacy` or `--posture legacy`: it would then never
+be given the key to its configuration.
+
+`atsc services records` on an endpoint prints one line per record NoPorts reads
+or writes, as `<role> <key>` with `<device>` and `<atsign>` left as
+placeholders:
+
+```text
+config config.<device>.dev.fleet.atsc@<atsign>
+status status.<device>.ctl.fleet.atsc@<atsign>
+```
+
+A role word is stable and lines may be added, so an installer matches each line
+it depends on exactly, and checks them before it enrolls an endpoint: a NoPorts
+that uses other names, or has no such command, would never read the
+endpoint's configuration.
+
 ## How the records change
 
 The rules inside a schema never change: a record that one release accepts
@@ -53,7 +89,9 @@ A status may gain fields within status schema 1, and a reader ignores fields
 it does not know. `packageVersion` and `packageInstalledAt` are required from
 the first release that writes a status, so a reader refuses a status without
 them; `packageInstalledAt` may hold null, for an install time that is not
-known. A new value of an existing status field, such as a new `state`, is not a
+known. `configUnreadable` is optional: a writer leaves the key out when it has
+nothing to say, and a reader takes a status without the key, or with null, as
+one with none. A new value of an existing status field, such as a new `state`, is not a
 new field: a reader refuses the whole status when a field holds a value it
 does not know.
 
@@ -117,6 +155,7 @@ void main() {
     readsSchemas: supportedSchemas.toList()..sort(),
     packageVersion: '6.0.1',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
+    configUnreadable: null,
     running: RunningConfig(
       version: 5,
       from: ConfigSource.atserver,
@@ -148,9 +187,16 @@ It prints one line like this, shown here wrapped:
 `running` is null whenever no configuration is in force on the endpoint:
 before one has been accepted, or when the endpoint has lost its saved copy
 and cannot get a usable one from the atServer. While it is null the status
-holds no daemon state and no tunnels, though tunnels started under an earlier
-configuration may still be loaded on the endpoint; the next run that has a
-configuration stops any it does not list.
+holds no daemon state and no tunnels. When the atServer holds no
+configuration and none is saved, the run stops any tunnels and starts
+`sshnpd` if it is down. Whenever no configuration is in force the run stops
+every tunnel, including when the atServer could not be reached or the record
+could not be read and none is saved; it starts `sshnpd`, if it is down, only
+when the atServer holds no configuration record for the device (a record that
+is turned down is one). To keep `sshnpd` stopped on an endpoint, store a
+configuration for it with `sshnpd` off, or stop `atsc services apply` from
+running, for example by disabling `atsc-apply.timer`; stopping `sshnpd` by
+hand lasts only until the next run.
 
 | Field | Rule |
 |---|---|
@@ -161,6 +207,7 @@ configuration stops any it does not list.
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
 | `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
+| `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
 | `tunnels` | up to 64; names listed once each |

@@ -178,6 +178,37 @@ void main() {
     });
   });
 
+  group('invalidDeviceName', () {
+    test('accepts names of 2 to 36 allowed characters', () {
+      for (final name in ['ab', 'a_', '_a', '0-', 'a' * 36, 'a_b-c9']) {
+        expect(invalidDeviceName(name), isFalse, reason: name);
+      }
+    });
+
+    test('reports, rather than throws on, a name the pattern cannot match',
+        () {
+      for (final name in ['a', '', '-', '!', '#!', ' ']) {
+        expect(invalidDeviceName(name), isTrue, reason: '"$name"');
+      }
+    });
+
+    test(
+        'rejects a name that is too long, upper case or has a disallowed '
+        'character', () {
+      for (final name in [
+        'a' * 37,
+        'ab!',
+        '!ab',
+        'a.b',
+        'ab\n',
+        'AB',
+        '-ab',
+      ]) {
+        expect(invalidDeviceName(name), isTrue, reason: '"$name"');
+      }
+    });
+  });
+
   group('reservedDeviceNameRule', () {
     test(
       'the label list is the one scenario 29 of the device grants spec names',

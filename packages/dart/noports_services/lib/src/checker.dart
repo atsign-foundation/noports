@@ -89,6 +89,14 @@ final class Checker {
     return map[key] == null ? null : reader(map[key], at);
   }
 
+  /// Like [readOrNull], but a missing key reads as null too.
+  T? readOptional<T>(
+    Map<String, Object?> map,
+    String path,
+    String key,
+    T? Function(Object?, String) reader,
+  ) => map[key] == null ? null : reader(map[key], join(path, key));
+
   /// Reads a JSON object.
   Map<String, Object?>? object(Object? v, String path) {
     if (v is Map<String, Object?>) return v;
