@@ -42,8 +42,8 @@ const String scenario12 =
     "12 A daemon whose enrollment cannot write its device's lock declines the "
     'session';
 const String scenario29 =
-    '29 A daemon whose device name enrolling refuses never names a key or a '
-    'lock for its device';
+    '29 A daemon whose device name cannot name a namespace of its own never '
+    'names a key or a lock for its device';
 const String scenario30 =
     '30 Two wide daemons for one device, one on an older release, handle a '
     'session once';
@@ -62,7 +62,8 @@ const String cDaemonNarrowHint =
     'This daemon uses only the key names every device shares. A device whose '
     'enrollment has access only to its own namespaces needs the Dart daemon.';
 
-/// A device name enrolling refuses, so its daemon names keys as today's do.
+/// A device name that cannot name a namespace of its own, so its daemon names
+/// keys as today's do.
 const String reservedDeviceName = 'policy';
 
 /// The release before this one whose policy service (16) and client (33) the
