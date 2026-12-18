@@ -26,6 +26,26 @@ const String _earlierConfigKey = 'services_config.endpoint_1.sshnp@endpoint_1';
 const String _statusKey = 'status.endpoint_1.ctl.fleet.atsc@endpoint_1';
 const String _earlierStatusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
 
+const DaemonSettings pump = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'pump',
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
+const DaemonSettings valve = DaemonSettings(
+  atsign: '@endpoint_2',
+  device: 'valve',
+  keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
 void main() {
   late Endpoint endpoint;
   late StoredRecordsClient atServer;
@@ -218,7 +238,8 @@ void main() {
       expect(endpoint.services.actions, ['restart npt@mqtt.service']);
       expect(
         endpoint.state.files[appliedFile],
-        '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}',
+        '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '"config":${jsonEncode(jsonDecode(version4()))}}',
       );
       expect(endpoint.state.files['npt@mqtt.args'], args);
 
@@ -390,6 +411,64 @@ void main() {
     });
 
     test(
+        "A machine enrolled as another device does not run the earlier device's "
+        'configuration', () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(
+        version: 2,
+        tunnels: [tunnel('echo')],
+      ));
+      expect(endpoint.services.unit('npt@echo.service').activeState, 'active');
+      expect(endpoint.state.files, contains('npt@echo.args'));
+      endpoint.settings = () => valve;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, ['stop npt@echo.service']);
+      expect(endpoint.services.unit('npt@echo.service').activeState, 'inactive');
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.state.files, isNot(contains('npt@echo.args')));
+      expect(endpoint.status['running'], isNull);
+      expect(jsonDecode(endpoint.records.written.last)['running'], isNull);
+      expect(
+        describeServices(
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+          settings: valve,
+        ),
+        contains('Configuration: none yet\n'),
+      );
+    });
+
+    test(
+        "A tunnel does not start from another device's saved configuration",
+        () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(
+        version: 2,
+        tunnels: [tunnel('echo')],
+      ));
+      final String applied = endpoint.state.files[appliedFile]!;
+
+      expect(
+        () => tunnelNptArgs(appliedText: applied, settings: valve, name: 'echo'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains("another device's"))),
+      );
+
+      final DiskEndpoint disk = DiskEndpoint();
+      File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
+
+      expect(await runServices(['tunnel', 'echo'], disk.host()), 1);
+
+      expect('${disk.err}', contains("another device's"));
+      expect(disk.nptRuns, isEmpty);
+      expect(disk.keptFiles, isNot(contains('npt@echo.args')));
+    });
+
+    test(
         'For demos, a configuration can be applied once from a file on the '
         'endpoint', () async {
       endpoint.records.fetch = const NoConfigRecord();
@@ -475,6 +554,7 @@ void main() {
       expect(endpoint.status['problems'].toString(), contains(reason));
       expect(
         describeServices(
+          settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
@@ -482,6 +562,7 @@ void main() {
       );
       expect(
         describeServices(
+          settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
@@ -1016,6 +1097,7 @@ void main() {
         );
         expect(
           describeServices(
+            settings: endpoint1,
             appliedText: unwritable.state.files[appliedFile],
             statusText: unwritable.state.files[statusFile],
           ),
@@ -1224,6 +1306,7 @@ void main() {
       await endpoint.apply();
 
       final String shown = describeServices(
+        settings: endpoint1,
         appliedText: endpoint.state.files[appliedFile],
         statusText: endpoint.state.files[statusFile],
       );

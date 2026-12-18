@@ -90,7 +90,8 @@ void main() {
 
   group('tunnel <name>', () {
     final String saved =
-        '{"from":"atserver","config":${configText(version: 4, tunnels: [
+        '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '"config":${configText(version: 4, tunnels: [
           tunnel('mqtt'),
           tunnel('database', on: false, localPort: 15432),
         ])}}';
@@ -1232,7 +1233,8 @@ void main() {
         tunnels: [tunnel('database', localPort: 15432, to: '@hub_2')],
       );
       endpoint.state.files[appliedFile] =
-          '{"from":"atserver","config":${jsonEncode(jsonDecode(v5))}}';
+          '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+          '"config":${jsonEncode(jsonDecode(v5))}}';
       endpoint.records.fetch = ConfigText(v5);
 
       await endpoint.apply();
@@ -1257,6 +1259,104 @@ void main() {
       expect(endpoint.services.actions, ['stop npt@database.service']);
       expect(endpoint.status['problems'],
           contains('applied.json could not be read; it is ignored'));
+    });
+
+    test(
+        'given a saved file with no identity, when apply runs with no '
+        'configuration to read, then the file is removed and the tunnels '
+        'stop', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[appliedFile] =
+          '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}';
+      endpoint.records.fetch = const AtServerUnreachable('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.status['problems'].toString(),
+          contains('is for another device or names none'));
+    });
+
+    test(
+        'given a saved file with no identity, when status is printed or a '
+        'tunnel restarts, then the file counts as absent', () {
+      final String old =
+          '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}';
+
+      expect(
+        describeServices(appliedText: old, settings: endpoint1),
+        contains('Configuration: none yet\n'),
+      );
+      expect(
+        () => tunnelNptArgs(appliedText: old, settings: endpoint1, name: 'mqtt'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains("another device's"))),
+      );
+    });
+
+    test(
+        'given a saved file for this device, when the network is down at a '
+        'restart, then it runs the last configuration and keeps the file',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String applied = endpoint.state.files[appliedFile]!;
+      endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+      endpoint.records.fetch = const AtServerUnreachable('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start npt@mqtt.service']);
+      expect(endpoint.state.files[appliedFile], applied);
+      expect(endpoint.events, isNot(contains('write applied.json')));
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+    });
+
+    test(
+        'given a changed device name, when its own record arrives, then the '
+        'file is saved under the new device and unchanged tunnels are not '
+        'restarted', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String args = endpoint.state.files['npt@mqtt.args']!;
+      endpoint.settings = () => DaemonSettings(
+            atsign: endpoint1.atsign,
+            device: 'renamed',
+            keysFile: endpoint1.keysFile,
+            passPhrase: null,
+            rootServer: endpoint1.rootServer,
+            allowLegacyEncryption: endpoint1.allowLegacyEncryption,
+            kems: endpoint1.kems,
+          );
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.events, contains('write applied.json'));
+      expect(endpoint.applied['device'], 'renamed');
+      expect(endpoint.applied['atsign'], '@endpoint_1');
+      expect(endpoint.state.files['npt@mqtt.args'], args);
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+    });
+
+    test(
+        'given no configuration in force, when a tunnel has an args file and '
+        'no unit loaded, then its args file is removed and the daemon is '
+        'left alone', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.state.files['npt@orphan.args'] = '[]';
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains('npt@orphan.args')));
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
     });
 
     test('a start that failed is tried again at the next run', () async {
@@ -1482,6 +1582,7 @@ void main() {
       expect(problems.first, hasLength(maxProblemLength));
       expect(
         describeServices(
+          settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
@@ -1562,6 +1663,7 @@ void main() {
       expect(endpoint.records.written, hasLength(written + 1));
       expect(
         describeServices(
+          settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
@@ -1587,6 +1689,7 @@ void main() {
           startsWith('tunnels.json: '));
       expect(
         describeServices(
+          settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
@@ -1597,7 +1700,10 @@ void main() {
     test(
         'a status that is not JSON is shown as one that could not be read',
         () {
-      final String shown = describeServices(statusText: 'not json');
+      final String shown = describeServices(
+        statusText: 'not json',
+        settings: endpoint1,
+      );
 
       expect(shown, contains('Status: the last one could not be read'));
     });

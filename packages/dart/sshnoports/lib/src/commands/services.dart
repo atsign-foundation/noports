@@ -147,9 +147,16 @@ abstract class _ServicesCommand extends Command<int> {
     } on FileSystemException {
       applied = null;
     }
+    DaemonSettings? settings;
+    try {
+      settings = readDaemonSettings(host.settingsPath);
+    } on SettingsException {
+      settings = null;
+    }
     return describeServices(
       appliedText: applied,
       statusText: await state.read(statusFile),
+      settings: settings,
     );
   }
 }

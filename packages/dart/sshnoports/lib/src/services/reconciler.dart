@@ -133,10 +133,14 @@ final class Reconciler {
 
   Future<TurnedDown?> _run(DaemonSettings settings, ConfigFile? file) async {
     final String? savedText = await _state.read(appliedFile);
-    final SavedConfig? saved =
+    SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
+    } else if (saved != null && !saved.isFor(settings)) {
+      await _state.delete(appliedFile);
+      saved = null;
+      _warn('$appliedFile is for another device or names none; it is removed');
     }
 
     final ConfigFetch fetch = file != null
@@ -151,7 +155,12 @@ final class Reconciler {
             file != null ? ConfigSource.file : ConfigSource.atserver;
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
-            inForce = SavedConfig(value, from);
+            inForce = SavedConfig(
+              value,
+              from,
+              atsign: settings.atsign,
+              device: settings.device,
+            );
             if (inForce != saved) {
               await _state.write(appliedFile, inForce.encode());
             }
@@ -171,6 +180,8 @@ final class Reconciler {
         configUnreadable =
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
+
+    if (inForce == null) await _stopTunnels();
 
     final DateTime? installedAt = _installedAt();
     final ServicesStatus status = inForce == null
@@ -242,23 +253,7 @@ final class Reconciler {
     }
 
     Future<void> stop(String unit, UnitState state) async {
-      if (state.isUp) {
-        try {
-          await _services.stop(unit);
-        } on UnitActionException catch (e) {
-          _warn('$unit is asked off but is still running, because it could'
-              ' not be stopped: $e');
-          actions[unit] = _Action.failed;
-          return;
-        }
-      } else if (state.activeState != 'failed') {
-        return;
-      }
-      try {
-        await _services.resetFailed(unit);
-      } on UnitActionException catch (e) {
-        _warn('$unit: $e');
-      }
+      if (!await _stopUnit(unit, state)) actions[unit] = _Action.failed;
     }
 
     final UnitState daemon = await _show(sshnpdUnit);
@@ -273,8 +268,7 @@ final class Reconciler {
         if (t.on) t.name: nptArgs(t, settings),
     };
     final Set<String> names = {
-      ...await _tunnelsLoaded(),
-      ...await _tunnelsStarted(),
+      ...await _knownTunnels(),
       for (final TunnelConfig t in config.tunnels) t.name,
     };
     for (final String name in names) {
@@ -348,6 +342,39 @@ final class Reconciler {
       turnedDown: turnedDown,
       configUnreadable: configUnreadable,
     );
+  }
+
+  Future<void> _stopTunnels() async {
+    for (final String name in await _knownTunnels()) {
+      final String unit = tunnelUnit(name);
+      await _state.delete(startedFile(name));
+      await _stopUnit(unit, await _show(unit));
+    }
+  }
+
+  Future<Set<String>> _knownTunnels() async =>
+      {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
+
+  /// Stops [unit] and clears its failed state; false when it is up and could
+  /// not be stopped.
+  Future<bool> _stopUnit(String unit, UnitState state) async {
+    if (state.isUp) {
+      try {
+        await _services.stop(unit);
+      } on UnitActionException catch (e) {
+        _warn('$unit is asked off but is still running, because it could'
+            ' not be stopped: $e');
+        return false;
+      }
+    } else if (state.activeState != 'failed') {
+      return true;
+    }
+    try {
+      await _services.resetFailed(unit);
+    } on UnitActionException catch (e) {
+      _warn('$unit: $e');
+    }
+    return true;
   }
 
   Future<String?> _startedWith(String name) async {
