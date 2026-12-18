@@ -535,8 +535,8 @@ void main() {
 
       expect(
         journal.messages,
-        contains('No configuration is in force for ${endpoint.settings().device}, '
-            'so sshnpd runs'),
+        contains('No configuration is in force for '
+            '${endpoint.settings().device}, so apply starts sshnpd'),
       );
     });
 
@@ -560,6 +560,59 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+    });
+
+    test(
+        'With the configuration record deleted on the atServer, the daemon a '
+        "saved configuration switches off is not started", () async {
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      endpoint.services.unit(sshnpdUnit).activeState = 'inactive';
+      endpoint.events.clear();
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      expect(endpoint.inForce, {'version': 2, 'from': 'atserver'});
+    });
+
+    test(
+        'A first configuration that is turned down leaves the daemon as it '
+        'is', () async {
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        extra: {'priority': 'high'},
+      ));
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      expect(endpoint.inForce, isNull);
+      expect((endpoint.status['turnedDown'] as Map)['version'], 5);
+    });
+
+    test(
+        'A saved file from NoPorts 6.0.1 is removed with its warning, and '
+        'the daemon starts when the atServer holds no configuration',
+        () async {
+      await endpoint.running(configText(version: 2, sshnpd: false));
+      endpoint.state.files[appliedFile] = '{"from":"atserver","config":'
+          '${jsonEncode(jsonDecode(configText(version: 2, sshnpd: false)))}}';
+      endpoint.events.clear();
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(
+        endpoint.status['problems'].toString(),
+        allOf(contains('so NoPorts 6.0.1 or earlier wrote it; it is removed'),
+            isNot(contains('another'))),
+      );
     });
 
     test(

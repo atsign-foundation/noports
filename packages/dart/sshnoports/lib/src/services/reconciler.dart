@@ -355,7 +355,7 @@ final class Reconciler {
   Future<void> _startDaemon(DaemonSettings settings) async {
     if ((await _show(sshnpdUnit)).isUp) return;
     _logger.warning('No configuration is in force for ${settings.device}, so'
-        ' sshnpd runs');
+        ' apply starts sshnpd');
     try {
       await _services.start(sshnpdUnit);
     } on UnitActionException catch (e) {
