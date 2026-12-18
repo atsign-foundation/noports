@@ -1026,24 +1026,34 @@ void main() {
     test('close stops at once a client that has no post-quantum start-up, '
         'whether the client is not an AtClientImpl or has no bootstrap',
         () async {
-      get(() async => AtValue()..value = '{"x":1}');
-      when(() => client.stop()).thenAnswer((_) async {});
-      final AtServerRecordStore real = AtServerRecordStore(
+      final StoredRecordsClient notImpl = StoredRecordsClient();
+      final AtServerRecordStore plain = AtServerRecordStore(
         storagePath: scratch.path,
-        opener: (settings) async => client,
+        opener: (settings) async => notImpl,
       );
-      await real.readConfig(endpoint1);
+      await plain.readConfig(endpoint1);
 
-      expect(await timersStartedBy(real.close), isEmpty,
+      expect(await timersStartedBy(plain.close), isEmpty,
           reason: 'a client that is not an AtClientImpl');
-      verify(() => client.stop()).called(1);
+      expect(notImpl.events, ['stop']);
 
-      final AtServerRecordStore bare = store();
+      final _MockAtClientImpl impl = _MockAtClientImpl();
+      when(() => impl.pqBootstrap).thenReturn(null);
+      when(() => impl.get(
+            any(),
+            getRequestOptions: any(named: 'getRequestOptions'),
+          )).thenAnswer((_) async => AtValue()..value = '{"x":1}');
+      when(() => impl.stop()).thenAnswer((_) async {});
+      final AtServerRecordStore bare = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) async => impl,
+      );
       await bare.readConfig(endpoint1);
 
       expect(await timersStartedBy(bare.close), isEmpty,
-          reason: 'no bootstrap');
-      verify(() => client.stop()).called(1);
+          reason: 'an AtClientImpl with no bootstrap');
+      verify(() => impl.pqBootstrap).called(1);
+      verify(() => impl.stop()).called(1);
     });
 
     test('close after an open that failed has nothing to wait for or stop',
@@ -1915,3 +1925,5 @@ void main() {
 }
 
 class _MockAtClient extends Mock implements AtClient {}
+
+class _MockAtClientImpl extends Mock implements AtClientImpl {}

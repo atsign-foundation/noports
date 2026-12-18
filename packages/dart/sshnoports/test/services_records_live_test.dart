@@ -1,11 +1,14 @@
 @Timeout(Duration(minutes: 15))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -112,6 +115,30 @@ Map<String, dynamic> appMetadataOf(Outcome meta) {
   return app is Map ? app.cast<String, dynamic>() : <String, dynamic>{};
 }
 
+/// Hands each record to [_next], keeping a copy, for the loggers made while
+/// it is [AtSignLogger.defaultLoggingHandler].
+final class LogTee implements LoggingHandler {
+  final LoggingHandler _next;
+  final List<LogRecord> records = [];
+  LogTee(this._next);
+
+  @override
+  void call(LogRecord record) {
+    records.add(record);
+    _next(record);
+  }
+}
+
+/// What one store's close found: whether the client's start-up was still
+/// running when close was called and had completed when it returned, how
+/// the start-up ended, and the lines saying it was stopped.
+typedef StoreClosed = ({
+  bool pending,
+  bool completeOnClose,
+  PqStartupEnd end,
+  List<String> stopped,
+});
+
 GetRequestOptions get _remoteGet =>
     GetRequestOptions()..useRemoteAtServer = true;
 PutRequestOptions get _remotePut =>
@@ -144,6 +171,7 @@ final class Run {
   String get rootServer => '${root.rootDomain}:${root.rootPort}';
   String get managerKeys => '$dir/manager.atKeys';
   bool get pq => posture == Posture.pqActive;
+  String storageOf(Device d) => '$dir/storage/${d.name}';
 
   AtLookUpFactory get lookUps => secureSocketLookUps();
   SecondaryAddressFinder get finder =>
@@ -211,7 +239,7 @@ final class Run {
   /// [clientOpener] cannot give. [seed] false opens it with namespace-key
   /// seeding off, otherwise as [createAtClientCli] does.
   Future<AtClient> openDevice(Device d, {bool seed = true}) async {
-    final String storage = '$dir/storage/${d.name}';
+    final String storage = storageOf(d);
     if (pq && seed) return clientOpener(storage)(settingsFor(d));
     for (final live in AtClientImpl.liveClientsFor(atsign)) {
       await live.stop();
@@ -241,15 +269,24 @@ final class Run {
     live('$who: post-quantum start-up complete');
   }
 
-  /// Opens [d], runs [body] with its client, and stops the client.
-  Future<T> asDevice<T>(Device d, Future<T> Function(AtClient c) body,
+  /// Opens [d], runs [body] with its client and a store holding that
+  /// client, then closes the store, and stops the client if the store never
+  /// took it.
+  Future<T> asDevice<T>(
+      Device d, Future<T> Function(AtClient c, AtServerRecordStore store) body,
       {bool seed = true}) async {
     final AtClient c = await openDevice(d, seed: seed);
     live('${d.name} opened as enrollment ${c.enrollmentId}');
+    final AtServerRecordStore store =
+        AtServerRecordStore(storagePath: storageOf(d), opener: (_) async => c);
     try {
-      return await body(c);
+      return await body(c, store);
     } finally {
-      await c.stop();
+      try {
+        await store.close();
+      } finally {
+        await c.stop();
+      }
     }
   }
 
@@ -290,7 +327,9 @@ final class Run {
   /// Enrolls [d] with the manager's passcode, approves it as the manager,
   /// and completes its keys, minting first each namespace in [mintFirst].
   Future<void> enroll(Device d,
-      {List<String> mintFirst = const [], bool seed = true}) async {
+      {List<String> mintFirst = const [],
+      bool seed = true,
+      EnrollmentKeyExchangeMode? keyExchange}) async {
     final AtClientPreference pref = devicePreference(d, seed: seed);
     final PendingEnrollment pending = await asManager((m) async {
       for (final ns in mintFirst) {
@@ -307,6 +346,7 @@ final class Run {
         namespaces: d.grants,
         keys: FileAtKeysIo(filePath: (_) => d.keysFile),
         preference: pref,
+        keyExchangeMode: keyExchange,
         lookUps: lookUps,
         secondaryAddressFinder: finder,
       );
@@ -390,6 +430,8 @@ void runSuite(Posture posture, String envAtsign) {
     late Device ownPair;
     late Device wide;
     Device? fallback;
+    Device? housekeeping;
+    Device? unkeyed;
     late Records e;
     final Map<String, String> baseline = {};
     String? statusWritten;
@@ -456,6 +498,17 @@ void runSuite(Posture posture, String envAtsign) {
         fallback = Device(lName, keysOf(lName), pairGrants(lName));
         live('endpoint opened with seeding off: $lName');
         await run.enroll(fallback!, seed: false);
+        final String hName = uuidV4();
+        housekeeping = Device(hName, keysOf(hName), pairGrants(hName));
+        live('endpoint whose store is opened and closed as atsc services'
+            ' does: $hName');
+        await run.enroll(housekeeping!, mintFirst: ['$hName.dev.fleet.atsc']);
+        final String uName = uuidV4();
+        unkeyed = Device(uName, keysOf(uName), pairGrants(uName));
+        live('endpoint enrolled with legacy key exchange: $uName');
+        await run.enroll(unkeyed!,
+            mintFirst: ['$uName.dev.fleet.atsc'],
+            keyExchange: EnrollmentKeyExchangeMode.legacy);
       }
       e = Records(run, endpoint);
 
@@ -473,6 +526,15 @@ void runSuite(Posture posture, String envAtsign) {
                 putRequestOptions: _remotePut
                   ..sealToNamespace = run.pq ? own.config.namespace : null));
         expect(put2.result, isTrue);
+        for (final Device d in [housekeeping, unkeyed].nonNulls) {
+          final r = Records(run, d);
+          final put = await attempt(
+              'manager put ${r.configName}',
+              () => m.put(r.config, _configValue,
+                  putRequestOptions: _remotePut
+                    ..sealToNamespace = r.config.namespace));
+          expect(put.result, isTrue);
+        }
         baseline['config'] = await stored(m, e.configName);
         live('config baseline: ${baseline['config']!.clip(300)}');
       });
@@ -481,9 +543,7 @@ void runSuite(Posture posture, String envAtsign) {
     test(
         'The endpoint reads its configuration from the record its enrollment'
         ' can only read', () async {
-      await run.asDevice(endpoint, (c) async {
-        final store = AtServerRecordStore(
-            storagePath: '${run.dir}/unused', opener: (_) async => c);
+      await run.asDevice(endpoint, (c, store) async {
         final ConfigFetch f = await store.readConfig(run.settingsFor(endpoint));
         live('endpoint readConfig: ${f.runtimeType}'
             '${f is ConfigText ? ' ${f.text}' : f is RecordReadFailed ? ' ${f.reason}' : ''}');
@@ -499,7 +559,7 @@ void runSuite(Posture posture, String envAtsign) {
     });
 
     test('An endpoint cannot change or delete its own configuration', () async {
-      await run.asDevice(endpoint, (c) async {
+      await run.asDevice(endpoint, (c, _) async {
         final put = await attempt(
             'endpoint put ${e.configName}',
             () => c.put(e.config, '{"forged":true}',
@@ -530,12 +590,11 @@ void runSuite(Posture posture, String envAtsign) {
     test('The status is written where only this endpoint can write it',
         () async {
       final String text = _statusValue('endpoint');
-      await run.asDevice(endpoint, (c) async {
-        final store = AtServerRecordStore(
-            storagePath: '${run.dir}/unused', opener: (_) async => c);
+      await run.asDevice(endpoint, (c, store) async {
         if (run.pq) {
-          await attempt('endpoint writeStatus',
+          final w = await attempt('endpoint writeStatus',
               () => store.writeStatus(run.settingsFor(endpoint), text));
+          expect(w.threw, isFalse, reason: '$w');
         } else {
           final w = await attempt('endpoint writeStatus (legacy posture)',
               () => store.writeStatus(run.settingsFor(endpoint), text));
@@ -549,7 +608,13 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asManager((m) async {
         final meta = await raw(m, 'manager', 'llookup:meta:${e.statusName}');
         expect(meta.threw, isFalse, reason: 'no status at ${e.statusName}');
-        live('status providerId: ${appMetadataOf(meta)['providerId']}');
+        final app = appMetadataOf(meta);
+        live('status appMetadata providerId: ${app['providerId']},'
+            ' ns: ${app['ns']}');
+        if (run.pq) {
+          expect(app['providerId'], 'at/symmetric/AES/GCM');
+          expect(app['ns'], e.status.namespace);
+        }
         final old = await raw(m, 'manager',
             'llookup:services_status.${endpoint.name}.sshnp${run.atsign}');
         expect(old.threw, isTrue, reason: 'something is at the earlier name');
@@ -585,7 +650,7 @@ void runSuite(Posture posture, String envAtsign) {
         test(
             'Another device on the same Atsign can neither read nor change'
             ' this endpoint\'s configuration', () async {
-          await run.asDevice(sibling(), (c) async {
+          await run.asDevice(sibling(), (c, _) async {
             await expectRefusedAll(
                 c,
                 'sibling',
@@ -611,9 +676,7 @@ void runSuite(Posture posture, String envAtsign) {
           if (statusWritten == null) {
             fail('no status was written by the test before');
           }
-          await run.asDevice(sibling(), (c) async {
-            final store = AtServerRecordStore(
-                storagePath: '${run.dir}/unused', opener: (_) async => c);
+          await run.asDevice(sibling(), (c, store) async {
             await expectRefusedAll(
                 c,
                 'sibling',
@@ -635,7 +698,7 @@ void runSuite(Posture posture, String envAtsign) {
           if (statusWritten == null) {
             fail('no status was written by the test before');
           }
-          await run.asDevice(sibling(), (c) async {
+          await run.asDevice(sibling(), (c, _) async {
             final get = await attempt('sibling get ${e.statusName}',
                 () => c.get(e.status, getRequestOptions: _remoteGet));
             expectClientCallRefused(get, 'sibling get of the status');
@@ -653,7 +716,7 @@ void runSuite(Posture posture, String envAtsign) {
 
         test('a sibling\'s listing shows neither of the endpoint\'s records',
             () async {
-          await run.asDevice(sibling(), (c) async {
+          await run.asDevice(sibling(), (c, _) async {
             final listing = scanned(await raw(c, 'sibling', 'scan'));
             final folded = listing.map((k) => k.toLowerCase()).toList();
             final hits =
@@ -683,15 +746,13 @@ void runSuite(Posture posture, String envAtsign) {
           expect(before.threw, isTrue, reason: 'a key is published: $before');
         });
         final String text = _statusValue('fallback endpoint');
-        await run.asDevice(f, (c) async {
+        await run.asDevice(f, (c, store) async {
           final prefs = c.getPreferences()!;
           live('fallback endpoint preference: posture writesPqByDefault'
               ' ${prefs.posture.writesPqByDefault}, disallowLegacyEncryption'
               ' ${prefs.disallowLegacyEncryption}, allowLegacyCryptoFallback'
               ' ${prefs.allowLegacyCryptoFallback}, seedNamespaceKeys'
               ' ${prefs.seedNamespaceKeys}');
-          final store = AtServerRecordStore(
-              storagePath: '${run.dir}/unused', opener: (_) async => c);
           final w = await attempt('fallback endpoint writeStatus',
               () => store.writeStatus(run.settingsFor(f), text));
           expect(w.threw, isFalse);
@@ -701,8 +762,10 @@ void runSuite(Posture posture, String envAtsign) {
           expect(after.threw, isTrue, reason: 'a key was published: $after');
           final meta = await raw(m, 'manager', 'llookup:meta:${l.statusName}');
           final app = appMetadataOf(meta);
-          live('fallback status appMetadata providerId: ${app['providerId']}');
+          live('fallback status appMetadata providerId: ${app['providerId']},'
+              ' ns: ${app['ns']}');
           expect(app['providerId'], 'legacy');
+          expect(app['ns'], isNull);
           final v = await attempt('manager get ${l.statusName}',
               () => m.get(l.status, getRequestOptions: _remoteGet));
           expect((v.result as AtValue).value, text);
@@ -716,9 +779,7 @@ void runSuite(Posture posture, String envAtsign) {
             () async {
           if (fallbackStatus == null) fail('no legacy status was written');
           final Device s = form == 'wide' ? wide : ownPair;
-          await run.asDevice(s, (c) async {
-            final store = AtServerRecordStore(
-                storagePath: '${run.dir}/unused', opener: (_) async => c);
+          await run.asDevice(s, (c, store) async {
             await expectRefusedAll(
                 c,
                 'sibling',
@@ -735,14 +796,103 @@ void runSuite(Posture posture, String envAtsign) {
       }
     });
 
+    group('the store as atsc services opens it',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      test(
+          'an endpoint whose enrollment does not hold its configuration\'s'
+          ' key reads it as a missing key', () async {
+        final Device u = unkeyed!;
+        await run.asDevice(u, (c, store) async {
+          final ConfigFetch f = await store.readConfig(run.settingsFor(u));
+          live('unkeyed endpoint readConfig: ${f.runtimeType}'
+              '${f is RecordReadFailed ? ' missingKey ${f.missingKey}:'
+                  ' ${_one(f.reason).clip(300)}' : ''}');
+          expect(
+              f,
+              isA<RecordReadFailed>()
+                  .having((r) => r.missingKey, 'missingKey', isTrue));
+        });
+      });
+
+      test('A run lets its Atsign\'s key housekeeping finish before it stops',
+          () async {
+        final Device h = housekeeping!;
+        final DaemonSettings settings = run.settingsFor(h);
+        final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+        final LogTee tee = LogTee(before);
+        AtSignLogger.defaultLoggingHandler = tee;
+        addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+        final String stoppedLine = 'PQ startup for ${run.atsign} was stopped';
+
+        Future<StoreClosed> openReadWriteClose(
+            String arm, AtServerRecordStore store) async {
+          final int from = tee.records.length;
+          final ConfigFetch f = await store.readConfig(settings);
+          final w = await attempt('$arm writeStatus',
+              () => store.writeStatus(settings, _statusValue(arm)));
+          final List<AtClientImpl> clients =
+              AtClientImpl.liveClientsFor(run.atsign);
+          expect(clients, hasLength(1), reason: '$arm: the store\'s client');
+          final bootstrap = clients.single.pqBootstrap!;
+          bool complete = false;
+          unawaited(bootstrap.startupComplete.then((_) => complete = true));
+          await Future<void>.microtask(() {});
+          final bool pending = !complete;
+          await store.close();
+          final bool completeOnClose = complete;
+          final PqStartupReport report = await bootstrap.startupReport
+              .timeout(const Duration(seconds: 90));
+          final List<String> stopped = [
+            for (final LogRecord r in tee.records.skip(from))
+              if (r.message.contains(stoppedLine))
+                '${r.loggerName}: ${_one(r.message).clip(160)}',
+          ];
+          live('$arm: read ${f.runtimeType}; start-up pending when'
+              ' close was called $pending, complete when close returned'
+              ' $completeOnClose, ended ${report.end.name}; stopped lines'
+              ' ${stopped.length}${stopped.isEmpty ? '' : ': ${stopped.first}'}');
+          expect(f, isA<ConfigText>(), reason: '$arm read');
+          expect(w.threw, isFalse, reason: '$arm write: $w');
+          return (
+            pending: pending,
+            completeOnClose: completeOnClose,
+            end: report.end,
+            stopped: stopped,
+          );
+        }
+
+        const int opens = 3;
+        final List<StoreClosed> production = [];
+        final List<StoreClosed> control = [];
+        for (int i = 1; i <= opens; i++) {
+          production.add(await openReadWriteClose('production close $i',
+              AtServerRecordStore(storagePath: run.storageOf(h))));
+          control.add(await openReadWriteClose(
+              'control close $i, no wait',
+              AtServerRecordStore(
+                  storagePath: run.storageOf(h), startUpOf: (_) => null)));
+        }
+
+        for (final p in production) {
+          expect(p.completeOnClose, isTrue,
+              reason: 'close returned before the start-up had completed');
+          expect(p.end, isNot(PqStartupEnd.stopped));
+          expect(p.stopped, isEmpty);
+        }
+        expect(production.where((p) => p.pending), isNotEmpty,
+            reason: 'every start-up had completed before close was called,'
+                ' so no wait was tested');
+        expect(control.where((c) => c.stopped.isNotEmpty), isNotEmpty,
+            reason: 'control: no close without the wait logged the stop');
+      });
+    });
+
     test('controls: the enrollments allowed each refused operation succeed',
         () async {
       if (statusWritten == null) {
         fail('no status was written by the test before');
       }
-      await run.asDevice(endpoint, (c) async {
-        final store = AtServerRecordStore(
-            storagePath: '${run.dir}/unused', opener: (_) async => c);
+      await run.asDevice(endpoint, (c, store) async {
         if (run.pq) {
           final w = await attempt(
               'control: endpoint writeStatus again',

@@ -806,7 +806,7 @@ void main() {
       final r = parseStatus(set: {'configUnreadable': null});
       expectAccepted(r);
       expect(r.parsed.configUnreadable, isNull);
-      expect(r.parsed.encode(), wire.replaceAll('"at":"2026-12-09T12:00:00.000Z"', '"at":"2026-12-09T12:00:00.000Z"'));
+      expect(r.parsed.encode(), wire);
     });
 
     test('when it holds each value, then the status round-trips and the key '

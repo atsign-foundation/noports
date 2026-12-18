@@ -92,8 +92,8 @@ AtKey _statusKey(String device, String atsign) => AtKey()
 
 /// The records NoPorts reads or writes, by the word for each one's role, as
 /// the key of the record of a device on an Atsign.
-final Map<String, AtKey Function(String device, String atsign)>
-    recordKeysByRole = {
+const Map<String, AtKey Function(String device, String atsign)>
+    _recordKeysByRole = {
   'config': _configKey,
   'status': _statusKey,
 };
@@ -116,7 +116,7 @@ const String atsignPlaceholder = '<atsign>';
 /// [devicePlaceholder] and [atsignPlaceholder] for the device and Atsign.
 List<String> recordLines() => [
       for (final MapEntry<String, AtKey Function(String, String)> record
-          in recordKeysByRole.entries)
+          in _recordKeysByRole.entries)
         '${record.key} ${record.value(devicePlaceholder, atsignPlaceholder)}',
     ];
 
