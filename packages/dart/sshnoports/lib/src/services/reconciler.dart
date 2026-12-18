@@ -138,6 +138,7 @@ final class Reconciler {
         : await _records.readConfig(settings);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
+    ConfigUnreadable? configUnreadable;
     switch (fetch) {
       case ConfigText(:final text):
         final ConfigSource from =
@@ -159,8 +160,10 @@ final class Reconciler {
         break;
       case AtServerUnreachable(:final reason):
         _warn('The atServer could not be reached: $reason');
-      case RecordReadFailed(:final reason):
+      case RecordReadFailed(:final reason, :final missingKey):
         _warn('The configuration record could not be read: $reason');
+        configUnreadable =
+            missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
 
     final DateTime? installedAt = _installedAt();
@@ -171,8 +174,15 @@ final class Reconciler {
             packageVersion: _packageVersion,
             packageInstalledAt: installedAt,
             turnedDown: turnedDown,
+            configUnreadable: configUnreadable,
           )
-        : await _converge(settings, inForce, turnedDown, installedAt);
+        : await _converge(
+            settings,
+            inForce,
+            turnedDown,
+            configUnreadable,
+            installedAt,
+          );
 
     if (fetch is! AtServerUnreachable) {
       try {
@@ -203,6 +213,7 @@ final class Reconciler {
     DaemonSettings settings,
     SavedConfig inForce,
     TurnedDown? turnedDown,
+    ConfigUnreadable? configUnreadable,
     DateTime? installedAt,
   ) async {
     final ServicesConfig config = inForce.config;
@@ -329,6 +340,7 @@ final class Reconciler {
         tunnels: tunnels,
       ),
       turnedDown: turnedDown,
+      configUnreadable: configUnreadable,
     );
   }
 

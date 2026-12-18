@@ -9,7 +9,8 @@ network or Atsign client access.
 - `ServicesStatus`: what the endpoint reports back: the configuration schemas
   it reads, the version of the NoPorts package installed and when it was
   installed, the configuration version in force with the state of the daemon
-  and each tunnel, and a configuration that was turned down.
+  and each tunnel, a configuration that was turned down, and whether the
+  stored configuration could not be read.
 
 Both read from JSON text with `parse`, which on the Dart VM and in native
 builds never throws on bad input (it is not tested compiled to JavaScript) and
@@ -53,7 +54,9 @@ A status may gain fields within status schema 1, and a reader ignores fields
 it does not know. `packageVersion` and `packageInstalledAt` are required from
 the first release that writes a status, so a reader refuses a status without
 them; `packageInstalledAt` may hold null, for an install time that is not
-known. A new value of an existing status field, such as a new `state`, is not a
+known. `configUnreadable` is optional: a writer leaves the key out when it has
+nothing to say, and a reader takes a status without the key, or with null, as
+one with none. A new value of an existing status field, such as a new `state`, is not a
 new field: a reader refuses the whole status when a field holds a value it
 does not know.
 
@@ -117,6 +120,7 @@ void main() {
     readsSchemas: supportedSchemas.toList()..sort(),
     packageVersion: '6.0.1',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
+    configUnreadable: null,
     running: RunningConfig(
       version: 5,
       from: ConfigSource.atserver,
@@ -161,6 +165,7 @@ configuration stops any it does not list.
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
 | `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
+| `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
 | `state` | `running`, `starting`, `failing` or `off` |
 | `restarts` | integer, 0 to 2147483647 |
 | `tunnels` | up to 64; names listed once each |

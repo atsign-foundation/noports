@@ -16,10 +16,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     own settings file, /etc/noports/sshnpd.yaml. The configuration cannot
     change that, or any other setting of the daemon.
   - The configuration is stored on the endpoint's own atServer, as the
-    record services_config.endpoint_1.sshnp@endpoint_1. The endpoint keeps a
-    copy of the last one it ran, for when the atServer cannot be reached.
-    (For demos only, one can also be applied by hand from a file: see the
-    scenario marked @interim.)
+    record config.endpoint_1.dev.fleet.atsc@endpoint_1. The endpoint's
+    enrollment can read that record and cannot change it: beside the
+    namespaces NoPorts needs, it is granted endpoint_1.dev.fleet.atsc for
+    reading only. The customer's management service writes it. The endpoint
+    keeps a copy of the last one it ran, for when the atServer cannot be
+    reached. (For demos only, one can also be applied by hand from a file: see
+    the scenario marked @interim.)
   - The status is stored on the endpoint's own atServer, as the record
     services_status.endpoint_1.sshnp@endpoint_1.
   - The NoPorts package notes when it was installed, upgraded or reinstalled in
@@ -28,11 +31,17 @@ Feature: An endpoint runs the tunnels its configuration lists
   Races: only one run works at a time, so two runs can never mix their changes.
   Replay: only the endpoint's own atServer could hand back an old
   configuration, and we do not design against that.
-  DoS: the only writers of the configuration are the customer's management
-  service and the endpoint itself, and both already control the endpoint.
+  DoS: the only writer of the configuration is the customer's management
+  service, which already controls the endpoint.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
+  Forgery (configuration): the endpoint's own keys cannot write or delete its
+  configuration, and neither can another device enrolled on the same Atsign;
+  the atServer refuses both. This holds only while the endpoint's enrollment
+  holds nothing for writing on "atsc", "fleet.atsc" or "*".
+  Impersonation (configuration): another device enrolled on the same Atsign
+  cannot read this endpoint's configuration.
 
   Races (version and install time): a run that overlaps an upgrade can report
   the new value of one beside the old value of the other; the first run after
@@ -44,6 +53,13 @@ Feature: An endpoint runs the tunnels its configuration lists
   says about itself. Whoever could change them already controls the endpoint.
   DoS: the version is at most 64 characters. Only root can write the install
   file, and root already controls the endpoint.
+
+  Could not be read: the status says only whether the endpoint lacked the
+  configuration's key, or could not read it for another reason, never the
+  reason itself, which stays in the local status and the journal. Neither says
+  that waiting will help: some endpoints are never given the key.
+  Forgery (could not be read): whoever can write the status can already write
+  any of it; the field gives them nothing new.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
@@ -116,6 +132,33 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   # Where the configuration comes from
 
+  Scenario: The endpoint reads its configuration from the record its enrollment can only read
+    Given a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+    When atsc services apply runs
+    Then the endpoint runs that configuration
+
+  Scenario: A configuration stored under the earlier name is not read
+    Given a configuration is stored as services_config.endpoint_1.sshnp@endpoint_1
+    And nothing is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+    When atsc services apply runs
+    Then the endpoint is left as an endpoint with no configuration yet
+
+  @forgery
+  Scenario: An endpoint cannot change or delete its own configuration
+    Given the endpoint's enrollment holds endpoint_1.dev.fleet.atsc for reading only
+    And a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+    When a program with the endpoint's keys writes that record, and then deletes it
+    Then @endpoint_1's atServer refuses both
+    And the stored configuration is unchanged
+
+  @forgery @impersonation
+  Scenario: Another device on the same Atsign can neither read nor change this endpoint's configuration
+    Given a second device "endpoint_1b" enrolled on @endpoint_1, granted endpoint_1b.dev.fleet.atsc for reading only
+    And a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+    When a program with the second device's keys reads that record, writes it, and deletes it
+    Then @endpoint_1's atServer refuses all three
+    And the stored configuration is unchanged
+
   Scenario: A new configuration is picked up at the next run
     Given the endpoint is running version 4 of its configuration
     And version 5 has been stored on @endpoint_1's atServer
@@ -127,6 +170,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then nothing is started or stopped
     And the status says the endpoint has no configuration yet
+    And the status says nothing about a configuration that could not be read
 
   Scenario: When the atServer cannot be reached, the endpoint carries on as it was
     Given the endpoint is running version 4 of its configuration
@@ -182,6 +226,39 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then nothing changes
     And the status says the configuration was turned down, and why
+
+  # Configurations that cannot be read
+
+  Scenario: An endpoint that does not hold its configuration's key says so, and keeps running the last one
+    Given the endpoint is running version 4 of its configuration
+    And version 5 has been stored on @endpoint_1's atServer, sealed with a key the endpoint's enrollment does not hold
+    When atsc services apply runs
+    Then nothing changes: everything version 4 lists is still running
+    And the status says version 4 is running
+    And the status says the configuration could not be opened because the endpoint does not hold its key
+
+  Scenario: A new endpoint that does not hold its configuration's key starts nothing, and says why
+    Given the endpoint has never run a configuration
+    And a configuration has been stored on @endpoint_1's atServer, sealed with a key the endpoint's enrollment does not hold
+    When atsc services apply runs
+    Then nothing is started or stopped
+    And the status says no configuration is running
+    And it says the configuration could not be opened because the endpoint does not hold its key
+
+  Scenario: A configuration that cannot be read for another reason is reported without the reason
+    Given the endpoint is running version 4 of its configuration
+    And reading the configuration from @endpoint_1's atServer fails, but not because the endpoint lacks its key or the atServer cannot be reached
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And the status says the configuration could not be read, and does not say why
+    And atsc services status and the journal give the reason
+
+  Scenario: Once the configuration can be read again, the status stops saying it could not
+    Given the last status said the configuration could not be opened because the endpoint does not hold its key
+    And the endpoint's enrollment now holds that key
+    When atsc services apply runs
+    Then the endpoint runs the stored configuration
+    And the status says nothing about a configuration that could not be read
 
   # Runs
 

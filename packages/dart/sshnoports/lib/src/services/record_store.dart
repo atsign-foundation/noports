@@ -42,8 +42,12 @@ final class RecordReadFailed extends ConfigFetch {
   /// What failed.
   final String reason;
 
+  /// Whether the cause was that the endpoint's enrollment does not hold the
+  /// key the record is sealed with.
+  final bool missingKey;
+
   /// Creates the outcome.
-  const RecordReadFailed(this.reason);
+  const RecordReadFailed(this.reason, {this.missingKey = false});
 }
 
 /// The status record was not written.
@@ -75,15 +79,14 @@ abstract interface class RecordStore {
 }
 
 /// The configuration record of the endpoint [settings] describe.
-AtKey configRecordKey(DaemonSettings settings) =>
-    _selfKey('services_config', settings);
+AtKey configRecordKey(DaemonSettings settings) => AtKey()
+  ..key = 'config'
+  ..namespace = '${settings.device}.dev.fleet.atsc'
+  ..sharedBy = settings.atsign;
 
 /// The status record of the endpoint [settings] describe.
-AtKey statusRecordKey(DaemonSettings settings) =>
-    _selfKey('services_status', settings);
-
-AtKey _selfKey(String prefix, DaemonSettings settings) => AtKey()
-  ..key = '$prefix.${settings.device}'
+AtKey statusRecordKey(DaemonSettings settings) => AtKey()
+  ..key = 'services_status.${settings.device}'
   ..namespace = DefaultArgs.namespace
   ..sharedBy = settings.atsign;
 
@@ -173,7 +176,10 @@ final class AtServerRecordStore implements RecordStore {
     } catch (e) {
       return _unreachable(e)
           ? AtServerUnreachable('$e')
-          : RecordReadFailed('$e');
+          : RecordReadFailed(
+              '$e',
+              missingKey: e is NskeyPrivateUnavailableException,
+            );
     }
   }
 

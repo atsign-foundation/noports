@@ -28,6 +28,16 @@ enum ServiceState {
   off,
 }
 
+/// Why an endpoint could not read the configuration stored for it.
+enum ConfigUnreadable {
+  /// The endpoint's enrollment does not hold the key the configuration is
+  /// sealed with. Some endpoints are never given it, so waiting may not help.
+  missingKey,
+
+  /// The read failed for another reason, which the endpoint keeps to itself.
+  other,
+}
+
 /// The configuration an endpoint is running, and the state of what it runs.
 final class RunningConfig {
   /// The version of the configuration in force.
@@ -149,6 +159,10 @@ final class ServicesStatus {
   /// The configuration read this run and refused; null once one is accepted.
   final TurnedDown? turnedDown;
 
+  /// Why this run could not read the stored configuration; null when it read
+  /// it, when none is stored, and when the key is absent from the text.
+  final ConfigUnreadable? configUnreadable;
+
   /// Creates a status; [readsSchemas] is copied, and [at] and
   /// [packageInstalledAt] are converted to UTC.
   ServicesStatus({
@@ -159,12 +173,14 @@ final class ServicesStatus {
     required DateTime? packageInstalledAt,
     this.running,
     this.turnedDown,
+    required this.configUnreadable,
   }) : at = at.toUtc(),
        readsSchemas = List.unmodifiable(readsSchemas),
        packageInstalledAt = packageInstalledAt?.toUtc();
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
-  /// field (`packageInstalledAt` must be present, though it may be null), a
+  /// field (`packageInstalledAt` must be present, though it may be null;
+  /// `configUnreadable` may be absent), a
   /// wrong type, an unknown enum value, an over-long reason or more
   /// than [maxStatusTunnels] tunnels is a problem. It never throws on bad
   /// input. The size limit of [maxRecordBytes] applies to the bytes of [json]
@@ -212,6 +228,7 @@ final class ServicesStatus {
     'packageInstalledAt': packageInstalledAt?.toIso8601String(),
     'running': running?._toJson(),
     'turnedDown': turnedDown?._toJson(),
+    if (configUnreadable != null) 'configUnreadable': configUnreadable!.name,
   };
 }
 
@@ -254,6 +271,12 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     'turnedDown',
     (v, p) => _readTurnedDown(c, v, p),
   );
+  final configUnreadable = c.readOptional(
+    root,
+    '',
+    'configUnreadable',
+    (v, p) => c.enumValue(v, p, ConfigUnreadable.values),
+  );
   if (c.problems.length != start) return null;
   return ServicesStatus(
     schema: schema!,
@@ -263,6 +286,7 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
     packageInstalledAt: packageInstalledAt,
     running: running,
     turnedDown: turnedDown,
+    configUnreadable: configUnreadable,
   );
 }
 

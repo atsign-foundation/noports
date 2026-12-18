@@ -371,10 +371,10 @@ void main() {
     });
   });
 
-  test('the records are the self keys services_config and services_status', () {
+  test('the records are the self keys config and services_status', () {
     // NOTE the record names are a contract with the management service.
     expect(configRecordKey(endpoint1).toString(),
-        'services_config.endpoint_1.sshnp@endpoint_1');
+        'config.endpoint_1.dev.fleet.atsc@endpoint_1');
     expect(statusRecordKey(endpoint1).toString(),
         'services_status.endpoint_1.sshnp@endpoint_1');
   });
@@ -799,7 +799,7 @@ void main() {
             getRequestOptions: captureAny(named: 'getRequestOptions'),
           )).captured;
       expect(captured[0].toString(),
-          'services_config.endpoint_1.sshnp@endpoint_1');
+          'config.endpoint_1.dev.fleet.atsc@endpoint_1');
       expect((captured[1] as GetRequestOptions).useRemoteAtServer, isTrue);
     });
 
@@ -890,6 +890,41 @@ void main() {
         isA<RecordReadFailed>()
             .having((f) => f.reason, 'reason', contains('cannot decrypt')),
       );
+    });
+
+    test('a record sealed with a key the enrollment does not hold is a read '
+        'that failed for want of the key', () async {
+      get(() async => throw NskeyPrivateUnavailableException(
+            '@endpoint_1',
+            'endpoint_1.dev.fleet.atsc',
+            'kid-1',
+            'not conveyed',
+          ));
+
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.missingKey, 'missingKey', isTrue)
+            .having((f) => f.reason, 'reason', contains('not conveyed')),
+      );
+    });
+
+    test('any other failure is not a read that failed for want of the key',
+        () async {
+      for (final Object error in [
+        AtDecryptionException('cannot decrypt'),
+        UnAuthorizedException('not authorised'),
+        AtClientException.message('wrapped'),
+      ]) {
+        get(() async => throw error);
+
+        expect(
+          await store().readConfig(endpoint1),
+          isA<RecordReadFailed>()
+              .having((f) => f.missingKey, 'missingKey', isFalse),
+          reason: '$error',
+        );
+      }
     });
 
     group('writes the status record', () {

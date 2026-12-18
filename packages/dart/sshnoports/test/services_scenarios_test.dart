@@ -5,6 +5,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart' show LogRecord;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -19,10 +22,46 @@ import 'package:test/test.dart';
 
 import 'services_support.dart';
 
+/// A logging handler that keeps the messages it is given.
+class _JournalHandler implements LoggingHandler {
+  final List<String> messages = [];
+
+  @override
+  void call(LogRecord record) => messages.add(record.message);
+}
+
+const String _configKey = 'config.endpoint_1.dev.fleet.atsc@endpoint_1';
+const String _earlierConfigKey = 'services_config.endpoint_1.sshnp@endpoint_1';
+const String _statusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
+
 void main() {
   late Endpoint endpoint;
+  late StoredRecordsClient atServer;
 
-  setUp(() => endpoint = Endpoint());
+  setUp(() {
+    endpoint = Endpoint();
+    atServer = StoredRecordsClient();
+  });
+
+  /// Makes the endpoint read and write its records on [atServer], as it does
+  /// on a real atServer, with the client it opens held by [atServer].
+  void useAtServer() => endpoint.store = AtServerRecordStore(
+        storagePath: '/unused',
+        opener: (settings) async => atServer,
+      );
+
+  /// What the endpoint last wrote as its status record on [atServer].
+  Map<String, Object?> remoteStatus() =>
+      jsonDecode(atServer.stored[_statusKey]!) as Map<String, Object?>;
+
+  /// A read that fails because the enrollment lacks the key the record is
+  /// sealed with.
+  Object lacksTheKey() => NskeyPrivateUnavailableException(
+        '@endpoint_1',
+        'endpoint_1.dev.fleet.atsc',
+        'kid-7',
+        'not conveyed to this enrollment',
+      );
 
   group('What a configuration does', () {
     test('A tunnel that is switched on is opened', () async {
@@ -268,6 +307,37 @@ void main() {
       expect(endpoint.services.actions, ['start npt@database.service']);
     });
 
+    test(
+        'The endpoint reads its configuration from the record its enrollment '
+        'can only read', () async {
+      useAtServer();
+      atServer.stored[_configKey] =
+          configText(version: 3, tunnels: [tunnel('mqtt')]);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.inForce, {'version': 3, 'from': 'atserver'});
+      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
+    });
+
+    test('A configuration stored under the earlier name is not read', () async {
+      useAtServer();
+      atServer.stored[_earlierConfigKey] =
+          configText(version: 3, tunnels: [tunnel('mqtt')]);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(remoteStatus()['running'], isNull);
+      expect(remoteStatus(), isNot(contains('configUnreadable')));
+    });
+
     test('An endpoint with no configuration yet is left as it is', () async {
       endpoint.records.fetch = const NoConfigRecord();
 
@@ -285,6 +355,9 @@ void main() {
         'running': null,
         'turnedDown': null,
       });
+      expect(endpoint.status, isNot(contains('configUnreadable')));
+      expect(jsonDecode(endpoint.records.written.single),
+          isNot(contains('configUnreadable')));
     });
 
     test(
@@ -350,6 +423,127 @@ void main() {
 
       expect(endpoint.inForce, {'version': 6, 'from': 'atserver'});
       expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+    });
+  });
+
+  group('Configurations that cannot be read', () {
+    test(
+        "An endpoint that does not hold its configuration's key says so, and "
+        'keeps running the last one', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getFails = lacksTheKey();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
+      expect((remoteStatus()['running'] as Map)['version'], 4);
+      expect(remoteStatus()['configUnreadable'], 'missingKey');
+      expect(endpoint.status['configUnreadable'], 'missingKey');
+    });
+
+    test(
+        "A new endpoint that does not hold its configuration's key starts "
+        'nothing, and says why', () async {
+      useAtServer();
+      atServer.getFails = lacksTheKey();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.units, isEmpty);
+      expect(remoteStatus()['running'], isNull);
+      expect(remoteStatus()['configUnreadable'], 'missingKey');
+    });
+
+    test(
+        'A configuration that cannot be read for another reason is reported '
+        'without the reason', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      const String reason = 'the atServer said AT0009 for this endpoint';
+      atServer.getFails = UnAuthorizedException(reason);
+      final _JournalHandler journal = _JournalHandler();
+      final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+      AtSignLogger.defaultLoggingHandler = journal;
+      addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(remoteStatus()['configUnreadable'], 'other');
+      expect(atServer.stored[_statusKey], isNot(contains('AT0009')));
+      expect(atServer.stored[_statusKey], isNot(contains('problems')));
+      expect(endpoint.status['problems'].toString(), contains(reason));
+      expect(
+        describeServices(
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains('Problem: The configuration record could not be read:'),
+      );
+      expect(
+        describeServices(
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains(reason),
+      );
+      expect(journal.messages, [contains(reason)]);
+    });
+
+    test(
+        'Once the configuration can be read again, the status stops saying '
+        'it could not', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getFails = lacksTheKey();
+      await endpoint.apply();
+      expect(remoteStatus()['configUnreadable'], 'missingKey');
+      atServer
+        ..getFails = null
+        ..stored[_configKey] = configText(
+          version: 5,
+          tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+        );
+
+      await endpoint.apply();
+
+      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.services.actions, ['start npt@database.service']);
+      expect(remoteStatus(), isNot(contains('configUnreadable')));
+      expect(endpoint.status, isNot(contains('configUnreadable')));
+    });
+
+    test('A configuration given by hand says nothing about a configuration '
+        'that could not be read', () async {
+      useAtServer();
+      atServer.getFails = lacksTheKey();
+
+      await endpoint.apply(
+        file: (path: 'tunnels.json', text: version4()),
+      );
+
+      expect(endpoint.inForce, {'version': 4, 'from': 'file'});
+      expect(remoteStatus(), isNot(contains('configUnreadable')));
+    });
+
+    test('An atServer that cannot be reached writes no status and so says '
+        'nothing about a configuration that could not be read', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getFails = const SocketException('network is down');
+
+      await endpoint.apply();
+
+      expect(atServer.stored, isNot(contains(_statusKey)));
+      expect(endpoint.status, isNot(contains('configUnreadable')));
     });
   });
 

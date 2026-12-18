@@ -65,14 +65,24 @@ journalctl -u srvd -f
 ## atsc services apply and the npt@ tunnels
 
 `atsc services apply` reads this endpoint's configuration from its own
-atServer and starts and stops `sshnpd` and the tunnels it lists, each as an
+atServer, from the record `config.<device>.dev.fleet.atsc@<atsign>`, and
+starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then writes a status. This managed mode comes with
 NoPorts v6.0.1 and is installed by the deb and rpm packages only, for now.
 
 It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and
 `/device/name`. Each endpoint must have an Atsign of its own: devices that
-share an Atsign could write one another's configuration.
+share an Atsign could write one another's status.
+
+The endpoint's enrollment needs `<device>.dev.fleet.atsc:r` beside its usual
+namespaces, for example `-n "sshnp:rw,sshrvd:rw,<device>.dev.fleet.atsc:r"`
+when it is enrolled with `at_activate enroll`, where `<device>` is the
+`/device/name` of `/etc/noports/sshnpd.yaml`. The customer's management
+service writes the record. The enrollment must hold nothing for writing on
+`atsc`, `fleet.atsc` or `*`: with any of them the endpoint can rewrite its own
+configuration. An enrollment without the read grant cannot open the
+configuration, and its status says so (see below).
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads
@@ -188,11 +198,15 @@ journalctl -u atsc-apply
   last configuration applied stays in force.
 - A configuration applied with `--file` is replaced at the next run when the
   endpoint's atServer holds a configuration.
-- The status record on the atServer has no field for why a run could not do
-  something, such as a configuration record that could not be read or a
-  unit that could not be stopped. The reason is in the local status, which
-  `atsc services status` prints, and in the journal. A service asked off
-  that could not be stopped is reported `failing`.
+- The status record on the atServer says only that a configuration record
+  could not be read, in its `configUnreadable` field: `missingKey` when the
+  endpoint's enrollment does not hold the key the configuration is sealed
+  with, `other` for any other failure. It never gives the reason, and neither
+  value says that waiting will help: an endpoint that was never given the key
+  never reads the configuration. Why a configuration could not be read, and
+  why a unit could not be stopped, is in the local status, which `atsc services
+  status` prints, and in the journal. A service asked off that could not be
+  stopped is reported `failing`.
 - `atsc services apply` exits 0 whenever it ran, whatever state the
   services are in, a configuration on the atServer turned down included. It
   exits 1 only when it could not run, or when a configuration given with

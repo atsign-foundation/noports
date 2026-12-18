@@ -21,17 +21,18 @@ ParseResult<ServicesStatus> parseStatus({
   ),
 );
 
+/// A status as NoPorts v6.0.1 writes it, before `configUnreadable` existed.
+const wire =
+    '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
+    '"packageVersion":"6.0.1",'
+    '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
+    '"running":{"version":5,"from":"atserver",'
+    '"sshnpd":{"state":"running","restarts":0},'
+    '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
+    '"turnedDown":null}';
+
 void main() {
   group('Given a valid status', () {
-    const wire =
-        '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
-        '"packageVersion":"6.0.1",'
-        '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
-        '"running":{"version":5,"from":"atserver",'
-        '"sshnpd":{"state":"running","restarts":0},'
-        '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
-        '"turnedDown":null}';
-
     test('when it is parsed, then every field is read', () {
       final s = ServicesStatus.parse(wire).parsed;
       expect(s.schema, 1);
@@ -330,6 +331,7 @@ void main() {
         readsSchemas: const [1],
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
       );
       expect(s.at.isUtc, isTrue);
       expect(s.toJson()['at'], '2026-12-09T12:00:00.000Z');
@@ -594,6 +596,7 @@ void main() {
         readsSchemas: const [],
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
       );
       expect(s.check().map((p) => p.code), [ConfigProblemCode.wrongCount]);
     });
@@ -604,6 +607,7 @@ void main() {
         readsSchemas: schemas,
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
       );
       schemas.add(2);
       expect(s.readsSchemas, [1]);
@@ -677,6 +681,7 @@ void main() {
         readsSchemas: const [1],
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
         turnedDown: TurnedDown(reason: 'x' * 900),
       );
       expect(s.check(), isEmpty);
@@ -688,6 +693,7 @@ void main() {
         readsSchemas: const [1],
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
         turnedDown: TurnedDown(reason: ''),
       );
       expect(s.check(), [
@@ -787,6 +793,68 @@ void main() {
     });
   });
 
+  group('Given the configUnreadable field of a status', () {
+    test('when a status from v6.0.1 has no such key, then it is read as none '
+        'and encodes to the same text', () {
+      final s = ServicesStatus.parse(wire).parsed;
+      expect(s.configUnreadable, isNull);
+      expect(s.encode(), wire);
+      expect(s.toJson().containsKey('configUnreadable'), isFalse);
+    });
+
+    test('when it is null, then it is read as none and not written', () {
+      final r = parseStatus(set: {'configUnreadable': null});
+      expectAccepted(r);
+      expect(r.parsed.configUnreadable, isNull);
+      expect(r.parsed.encode(), wire.replaceAll('"at":"2026-12-09T12:00:00.000Z"', '"at":"2026-12-09T12:00:00.000Z"'));
+    });
+
+    test('when it holds each value, then the status round-trips and the key '
+        'follows turnedDown', () {
+      for (final value in ConfigUnreadable.values) {
+        final built = ServicesStatus.parse(wire).parsed;
+        final s = ServicesStatus(
+          at: built.at,
+          readsSchemas: built.readsSchemas,
+          packageVersion: built.packageVersion,
+          packageInstalledAt: built.packageInstalledAt,
+          running: built.running,
+          configUnreadable: value,
+        );
+        expect(s.check(), isEmpty, reason: value.name);
+        expect(s.toJson().keys.last, 'configUnreadable', reason: value.name);
+        expect(s.toJson()['configUnreadable'], value.name);
+        expect(
+          s.encode(),
+          '${wire.substring(0, wire.length - 1)},'
+          '"configUnreadable":"${value.name}"}',
+        );
+        final back = ServicesStatus.parse(s.encode()).parsed;
+        expect(back.configUnreadable, value);
+        expect(back.encode(), s.encode());
+      }
+    });
+
+    test('when it holds a value this reader does not know, then the whole '
+        'status is refused', () {
+      for (final bad in ['refused', 'Missing_Key', 'MissingKey', '']) {
+        final r = parseStatus(set: {'configUnreadable': bad});
+        expectRefused(r, 'configUnreadable', ConfigProblemCode.unknownValue);
+        expect(r.problems, hasLength(1), reason: bad);
+      }
+    });
+
+    test('when it is not a string, then it is refused', () {
+      for (final bad in [1, true, <Object?>[]]) {
+        expectRefused(
+          parseStatus(set: {'configUnreadable': bad}),
+          'configUnreadable',
+          ConfigProblemCode.wrongType,
+        );
+      }
+    });
+  });
+
   group('Given the packageInstalledAt field', () {
     test('when it is a UTC time, then it is kept in UTC', () {
       final r = parseStatus(set: {'packageInstalledAt': '2026-12-09T11:30:00Z'});
@@ -802,6 +870,7 @@ void main() {
         readsSchemas: const [1],
         packageVersion: '6.0.1',
         packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30).toLocal(),
+        configUnreadable: null,
       );
       expect(s.packageInstalledAt!.isUtc, isTrue);
       expect(s.toJson()['packageInstalledAt'], '2026-12-09T11:30:00.000Z');
@@ -906,6 +975,7 @@ void main() {
         readsSchemas: const [1],
         packageVersion: '6.0.1',
         packageInstalledAt: null,
+        configUnreadable: null,
         running: RunningConfig(
           version: 5,
           from: ConfigSource.atserver,

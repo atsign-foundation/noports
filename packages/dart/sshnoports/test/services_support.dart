@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:mocktail/mocktail.dart' show Fake;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -150,6 +152,41 @@ class FakeRecordStore implements RecordStore {
   Future<void> close() async {}
 }
 
+/// An [AtClient] holding the records of one atServer by the text of their
+/// keys: it answers `get` from [stored], and keeps what `put` writes.
+class StoredRecordsClient extends Fake implements AtClient {
+  /// The records the atServer holds, by key.
+  final Map<String, String> stored = {};
+
+  /// Every key asked for, in order.
+  final List<String> asked = [];
+
+  /// Thrown by every `get`, when set.
+  Object? getFails;
+
+  @override
+  Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
+    asked.add(key.toString());
+    if (getFails case final Object e) throw e;
+    final String? text = stored[key.toString()];
+    if (text == null) throw AtKeyNotFoundException('no such key');
+    return AtValue()..value = text;
+  }
+
+  @override
+  Future<bool> put(
+    AtKey key,
+    dynamic value, {
+    PutRequestOptions? putRequestOptions,
+  }) async {
+    stored[key.toString()] = '$value';
+    return true;
+  }
+
+  @override
+  Future<void> stop() async {}
+}
+
 /// A [StateDir] in memory, logging each write to [events].
 class FakeStateDir implements StateDir {
   final List<String> events;
@@ -257,10 +294,14 @@ class Endpoint {
   /// When the package was installed, as the next run finds it.
   DateTime? installedAt = testInstalledAt;
 
+  /// The store the reconciler reads and writes records with, instead of
+  /// [records], when set.
+  RecordStore? store;
+
   /// A reconciler over this endpoint's fakes.
   Reconciler reconciler() => Reconciler(
         services: services,
-        records: records,
+        records: store ?? records,
         state: state,
         clock: clock,
         settings: settings,
