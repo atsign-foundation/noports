@@ -162,21 +162,40 @@ ClientOpener clientOpener(
 /// record it reads or writes.
 const Duration defaultRecordTimeout = Duration(seconds: 30);
 
+/// How long [AtServerRecordStore.close] waits for the client's post-quantum
+/// start-up to complete before it stops the client anyway.
+const Duration defaultStartUpWait = Duration(seconds: 30);
+
+/// The completion of [client]'s post-quantum start-up, or null when it has
+/// none to wait for.
+typedef StartUpOf = Future<void>? Function(AtClient client);
+
+Future<void>? _startUpOf(AtClient client) =>
+    client is AtClientImpl ? client.pqBootstrap?.startupComplete : null;
+
 /// A [RecordStore] on the endpoint's atServer, read and written remotely,
 /// with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
   final Duration _timeout;
+  final Duration _startUpWait;
+  final StartUpOf _startUpOfClient;
+  final AtSignLogger _logger = AtSignLogger('atsc services');
   AtClient? _client;
 
   /// Creates a store whose client keeps its local files under
-  /// [storagePath], waiting at most [timeout] for each record. Only a test
-  /// gives [opener].
+  /// [storagePath], waiting at most [timeout] for each record and
+  /// [startUpWait] for the client's start-up when it closes. Only a test
+  /// gives [opener], [startUpWait] or [startUpOf].
   AtServerRecordStore({
     required String storagePath,
     Duration timeout = defaultRecordTimeout,
+    Duration startUpWait = defaultStartUpWait,
     ClientOpener? opener,
+    StartUpOf startUpOf = _startUpOf,
   })  : _timeout = timeout,
+        _startUpWait = startUpWait,
+        _startUpOfClient = startUpOf,
         _opener = opener ?? clientOpener(storagePath);
 
   Future<AtClient> _open(DaemonSettings settings) async =>
@@ -234,7 +253,23 @@ final class AtServerRecordStore implements RecordStore {
 
   @override
   Future<void> close() async {
-    await _client?.stop();
+    final AtClient? client = _client;
+    if (client == null) return;
+    await _awaitStartUp(client);
+    await client.stop();
     _client = null;
+  }
+
+  Future<void> _awaitStartUp(AtClient client) async {
+    final Future<void>? startUp = _startUpOfClient(client);
+    if (startUp == null) return;
+    try {
+      await startUp.timeout(_startUpWait);
+    } on TimeoutException {
+      _logger.warning(
+        'The post-quantum start-up of the client had not completed within '
+        '${_startUpWait.inSeconds} seconds; the client was stopped anyway.',
+      );
+    }
   }
 }

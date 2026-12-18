@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_lookup/at_lookup.dart'
     show AtLookUpException, AtLookUpExceptionUtil;
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart' show LogRecord;
 import 'package:mocktail/mocktail.dart' show Fake;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
@@ -150,6 +152,23 @@ AtClientException refusedByAtServer() => thrownByClient(
       AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
     );
 
+/// A logging handler that keeps the messages it is given.
+class JournalHandler implements LoggingHandler {
+  /// The messages, in order.
+  final List<String> messages = [];
+
+  @override
+  void call(LogRecord record) => messages.add(record.message);
+}
+
+/// Makes [handler] the destination of every logger made from now on, until
+/// the test ends.
+void journalTo(JournalHandler handler) {
+  final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+  AtSignLogger.defaultLoggingHandler = handler;
+  addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+}
+
 /// A [RecordStore] in memory.
 class FakeRecordStore implements RecordStore {
   /// What the next read of the configuration record gives.
@@ -204,6 +223,10 @@ class StoredRecordsClient extends Fake implements AtClient {
   /// The options each key was last put with, by key.
   final Map<String, PutRequestOptions?> putOptions = {};
 
+  /// What happened to the client that a test chose to log, with `stop`
+  /// added when the client is stopped.
+  final List<String> events = [];
+
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
@@ -226,7 +249,7 @@ class StoredRecordsClient extends Fake implements AtClient {
   }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => events.add('stop');
 }
 
 /// A [StateDir] in memory, logging each write to [events].
@@ -466,8 +489,13 @@ class DiskEndpoint {
       ];
 
   /// The host for one run of `atsc services`; [root] says whether it runs as
-  /// root, or null when it cannot tell.
-  ServicesHost host({bool? Function() root = notRoot}) => ServicesHost(
+  /// root, or null when it cannot tell, and [records] makes the store the
+  /// run reads and writes with, instead of this endpoint's fake.
+  ServicesHost host({
+    bool? Function() root = notRoot,
+    RecordStore Function(String storagePath)? records,
+  }) =>
+      ServicesHost(
         settingsPath: path.join(dir.path, 'sshnpd.yaml'),
         stateDir: state,
         services: SystemctlServiceManager(run: (exe, args) async {
@@ -482,7 +510,7 @@ class DiskEndpoint {
             '',
           );
         }),
-        records: (_) => records,
+        records: records ?? (_) => this.records,
         npt: (args) async => nptRuns.add(args),
         root: root,
         installedAt: () => readInstallTime(installNote),

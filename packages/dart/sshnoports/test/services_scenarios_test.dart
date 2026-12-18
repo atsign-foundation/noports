@@ -7,7 +7,6 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_utils/at_logger.dart';
-import 'package:logging/logging.dart' show LogRecord;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -21,14 +20,6 @@ import 'package:sshnoports/src/version.dart' as binaries;
 import 'package:test/test.dart';
 
 import 'services_support.dart';
-
-/// A logging handler that keeps the messages it is given.
-class _JournalHandler implements LoggingHandler {
-  final List<String> messages = [];
-
-  @override
-  void call(LogRecord record) => messages.add(record.message);
-}
 
 const String _configKey = 'config.endpoint_1.dev.fleet.atsc@endpoint_1';
 const String _earlierConfigKey = 'services_config.endpoint_1.sshnp@endpoint_1';
@@ -468,7 +459,7 @@ void main() {
       useAtServer();
       const String reason = 'the atServer said AT0009 for this endpoint';
       atServer.getFails = UnAuthorizedException(reason);
-      final _JournalHandler journal = _JournalHandler();
+      final JournalHandler journal = JournalHandler();
       final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
       AtSignLogger.defaultLoggingHandler = journal;
       addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
@@ -747,9 +738,63 @@ void main() {
 
       // NOTE the atServer is asked three times: open, read and write.
       final Duration lockAndAtServerWaits =
-          defaultLockWait + defaultRecordTimeout * 3;
+          defaultLockWait + defaultRecordTimeout * 3 + defaultStartUpWait;
 
       expect(timeout, greaterThan(lockAndAtServerWaits));
+    });
+
+    test(
+        "A run lets its Atsign's key housekeeping finish before it stops",
+        () async {
+      final DiskEndpoint disk = DiskEndpoint();
+      final StoredRecordsClient server = StoredRecordsClient()
+        ..stored[_configKey] = configText(version: 1, sshnpd: false);
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      final Completer<void> housekeeping = Completer<void>();
+      final AtServerRecordStore store = AtServerRecordStore(
+        storagePath: '/unused',
+        opener: (settings) async => server,
+        startUpOf: (client) {
+          Timer(const Duration(milliseconds: 100), () {
+            server.events.add('housekeeping done');
+            housekeeping.complete();
+          });
+          return housekeeping.future;
+        },
+      );
+
+      final int exitCode =
+          await runServices(['apply'], disk.host(records: (_) => store));
+
+      expect(exitCode, 0);
+      expect(server.events, ['housekeeping done', 'stop']);
+      expect(server.stored.keys, contains(_statusKey));
+      expect(journal.messages, isEmpty);
+      expect(defaultStartUpWait, const Duration(seconds: 30));
+    });
+
+    test('A run does not wait more than 30 seconds for the key housekeeping',
+        () async {
+      final DiskEndpoint disk = DiskEndpoint();
+      final StoredRecordsClient server = StoredRecordsClient()
+        ..stored[_configKey] = configText(version: 1, sshnpd: false);
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      final AtServerRecordStore store = AtServerRecordStore(
+        storagePath: '/unused',
+        startUpWait: const Duration(milliseconds: 100),
+        opener: (settings) async => server,
+        startUpOf: (client) => Completer<void>().future,
+      );
+
+      final int exitCode =
+          await runServices(['apply'], disk.host(records: (_) => store));
+
+      expect(exitCode, 0);
+      expect(server.events, ['stop']);
+      expect(journal.messages, [contains('had not completed within')]);
+      expect(defaultStartUpWait, const Duration(seconds: 30));
     });
 
     test('One tunnel that will not start does not stop the others', () async {
@@ -950,7 +995,7 @@ void main() {
           storagePath: '/unused',
           opener: (settings) async => server,
         );
-        final _JournalHandler journal = _JournalHandler();
+        final JournalHandler journal = JournalHandler();
         final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
         AtSignLogger.defaultLoggingHandler = journal;
         addTearDown(() => AtSignLogger.defaultLoggingHandler = before);

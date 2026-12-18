@@ -750,13 +750,41 @@ void main() {
       openError = null;
     });
 
-    AtServerRecordStore store() => AtServerRecordStore(
+    AtServerRecordStore store({
+      Duration startUpWait = defaultStartUpWait,
+      StartUpOf? startUpOf,
+    }) =>
+        AtServerRecordStore(
           storagePath: scratch.path,
+          startUpWait: startUpWait,
+          startUpOf: startUpOf ?? (_) => null,
           opener: (settings) async {
             if (openError != null) throw openError!;
             return client;
           },
         );
+
+    Future<List<Duration>> timersStartedBy(
+      Future<Object?> Function() body,
+    ) async {
+      final List<Duration> waits = [];
+      await runZoned(
+        () => body().then<void>((_) {}, onError: (_) {}),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            waits.add(duration);
+            return parent.createTimer(zone, Duration.zero, callback);
+          },
+        ),
+      );
+      return waits;
+    }
+
+    /// Makes `client.stop()` log `stop` to [events].
+    void logStops(List<String> events) =>
+        when(() => client.stop()).thenAnswer((_) async {
+          events.add('stop');
+        });
 
     void get(Future<AtValue> Function() answer) => when(() => client.get(
           any(),
@@ -889,22 +917,6 @@ void main() {
     });
 
     test('waits defaultRecordTimeout to open, to read and to write', () async {
-      Future<List<Duration>> timersStartedBy(
-        Future<Object?> Function() body,
-      ) async {
-        final List<Duration> waits = [];
-        await runZoned(
-          () => body().then<void>((_) {}, onError: (_) {}),
-          zoneSpecification: ZoneSpecification(
-            createTimer: (self, parent, zone, duration, callback) {
-              waits.add(duration);
-              return parent.createTimer(zone, Duration.zero, callback);
-            },
-          ),
-        );
-        return waits;
-      }
-
       final AtServerRecordStore neverOpens = AtServerRecordStore(
         storagePath: scratch.path,
         opener: (settings) => Completer<AtClient>().future,
@@ -932,6 +944,106 @@ void main() {
         [defaultRecordTimeout],
         reason: 'write',
       );
+    });
+
+    test('close waits for the start-up of its client to complete, and only '
+        'then stops it', () async {
+      final List<String> events = [];
+      logStops(events);
+      get(() async => AtValue()..value = '{"x":1}');
+      final Completer<void> startUp = Completer<void>();
+      final AtServerRecordStore opened = store(startUpOf: (_) => startUp.future);
+      await opened.readConfig(endpoint1);
+
+      final Future<void> closing = opened.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events, isEmpty, reason: 'the start-up has not completed');
+      events.add('start-up complete');
+      startUp.complete();
+      await closing;
+
+      expect(events, ['start-up complete', 'stop']);
+    });
+
+    test('close waits the bound for a start-up that does not complete, then '
+        'stops its client and says so', () async {
+      final List<String> events = [];
+      logStops(events);
+      get(() async => AtValue()..value = '{"x":1}');
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      final AtServerRecordStore opened = store(
+        startUpWait: const Duration(milliseconds: 200),
+        startUpOf: (_) => Completer<void>().future,
+      );
+      await opened.readConfig(endpoint1);
+
+      final Stopwatch waited = Stopwatch()..start();
+      await opened.close();
+      waited.stop();
+
+      expect(waited.elapsed, greaterThanOrEqualTo(
+        const Duration(milliseconds: 190)));
+      expect(events, ['stop']);
+      expect(journal.messages, [contains('had not completed within')]);
+    });
+
+    test('close waits defaultStartUpWait for a start-up, and no other time',
+        () async {
+      get(() async => AtValue()..value = '{"x":1}');
+      when(() => client.stop()).thenAnswer((_) async {});
+      journalTo(JournalHandler());
+      final AtServerRecordStore opened =
+          store(startUpOf: (_) => Completer<void>().future);
+      await opened.readConfig(endpoint1);
+
+      expect(await timersStartedBy(opened.close), [defaultStartUpWait]);
+      expect(defaultStartUpWait, const Duration(seconds: 30));
+    });
+
+    test('close stops at once a client that has no post-quantum start-up, '
+        'whether the client is not an AtClientImpl or has no bootstrap',
+        () async {
+      get(() async => AtValue()..value = '{"x":1}');
+      when(() => client.stop()).thenAnswer((_) async {});
+      final AtServerRecordStore real = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) async => client,
+      );
+      await real.readConfig(endpoint1);
+
+      expect(await timersStartedBy(real.close), isEmpty,
+          reason: 'a client that is not an AtClientImpl');
+      verify(() => client.stop()).called(1);
+
+      final AtServerRecordStore bare = store();
+      await bare.readConfig(endpoint1);
+
+      expect(await timersStartedBy(bare.close), isEmpty,
+          reason: 'no bootstrap');
+      verify(() => client.stop()).called(1);
+    });
+
+    test('close after an open that failed has nothing to wait for or stop',
+        () async {
+      openError = UnAuthenticatedException('the atServer refused it');
+      int asked = 0;
+      final AtServerRecordStore failed = store(startUpOf: (_) {
+        asked++;
+        return Completer<void>().future;
+      });
+      expect(await failed.readConfig(endpoint1), isA<RecordReadFailed>());
+
+      expect(await timersStartedBy(failed.close), isEmpty);
+
+      expect(asked, 0);
+      verifyNever(() => client.stop());
+    });
+
+    test('close with no client opened does nothing', () async {
+      await store().close();
+
+      verifyNever(() => client.stop());
     });
 
     test('any other failure is a read that failed, saying what failed',

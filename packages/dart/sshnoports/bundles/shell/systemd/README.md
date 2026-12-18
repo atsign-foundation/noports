@@ -110,3 +110,9 @@ Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads
 nothing else, so a daemon made strict with `--no-allow-legacy-encryption` on
 its command line alone leaves its tunnels allowing legacy.
+
+`sshnpd` and `atsc services` must be given the same KEM list: both read it from
+`kems` under `runtime` in that file, and they differ only if `sshnpd`'s command
+line or environment is edited to give another. Each program's start-up brings
+the enrollment's keys into line with its own list, so two lists make them
+replace each other's keys at every start.

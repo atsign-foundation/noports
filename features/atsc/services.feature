@@ -72,6 +72,14 @@ Feature: An endpoint runs the tunnels its configuration lists
   what the NoPorts installed on the endpoint uses; whoever could make it
   print other names already controls the endpoint.
 
+  DoS (key housekeeping): the wait is bounded at 30 seconds, so a stalled
+  atServer delays a run by at most that.
+  Races (keys): the daemon and atsc services share the keys file. Each
+  publishes a namespace key under one lock on the atServer; the one that
+  loses adopts the other's key when it is already published, and finds it at
+  its next start when it is not. atsc services no longer stops part way
+  through one, unless the 30 second bound runs out.
+
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
     And NoPorts is installed on it, and atsc services records lists the record names these scenarios use
@@ -287,8 +295,21 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: systemd does not stop a run while it waits for the lock or the atServer
     Given atsc services apply waits its full minute for another run
     And each of its three requests to @endpoint_1's atServer takes its full 30 seconds
+    And its wait for key housekeeping takes its full 30 seconds
     When it runs on its timer
     Then systemd does not stop the run during those waits
+
+  Scenario: A run lets its Atsign's key housekeeping finish before it stops
+    Given the endpoint's configuration has the daemon switched off
+    When atsc services apply runs
+    Then before it stops, it waits at most 30 seconds for the key housekeeping its connection to @endpoint_1's atServer started
+    And the journal does not say that housekeeping was stopped part way
+
+  Scenario: A run does not wait more than 30 seconds for the key housekeeping
+    Given the key housekeeping its connection to @endpoint_1's atServer started is still going after 30 seconds
+    When atsc services apply runs
+    Then it stops its connection after 30 seconds, and exits as it would have
+    And the journal says the housekeeping had not completed
 
   Scenario: One tunnel that will not start does not stop the others
     Given the configuration lists the tunnels "mqtt" and "database"
