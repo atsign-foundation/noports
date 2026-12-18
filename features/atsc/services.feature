@@ -222,6 +222,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     When the tunnel "echo" restarts
     Then it does not start, and says the saved configuration is another device's
 
+  Scenario: A tunnel atsc services refuses to run waits for the next apply
+    Given atsc services tunnel refuses to run the tunnel "ssh": there is no saved configuration, it is another device's, it lists no tunnel "ssh", or it has "ssh" switched off
+    When systemd starts npt@ssh
+    Then atsc services tunnel exits 78 and systemd does not start it again
+    And the next atsc services apply that wants the tunnel "ssh" starts it
+
   # Interim, for demos only: lets the team try an endpoint by hand before
   # Control Center can publish a configuration. It goes away once publishing
   # from Control Center is in place.
