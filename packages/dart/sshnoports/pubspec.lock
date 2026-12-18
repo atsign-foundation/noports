@@ -62,10 +62,10 @@ packages:
     dependency: "direct dev"
     description:
       name: at_auth
-      sha256: "5d2d92c7dd30ccf434ace51dccd4b80fa621d7c62a25295a832ca68aa15bc38c"
+      sha256: a2fb50972d6aa88a7d0080baa631ab81e3d85fe23d85a32258816d5e9ecb62e2
       url: "https://pub.dev"
     source: hosted
-    version: "4.2.0"
+    version: "4.2.1"
   at_base2e15:
     dependency: transitive
     description:
@@ -78,34 +78,34 @@ packages:
     dependency: transitive
     description:
       name: at_chops
-      sha256: d42ea846717136ed918132f8965145f8ea1c8f89724d82f26e8666a2d5dd84a9
+      sha256: "598b448e736cd72283c2fe95c1950223e33408a1c085839146702234cb715c7c"
       url: "https://pub.dev"
     source: hosted
-    version: "3.9.0"
+    version: "3.10.2"
   at_client:
     dependency: "direct main"
     description:
       name: at_client
-      sha256: "6389a625c0ee3c57c1fbf2dedf98f847f5510d48384c6384924a5ad3e652513a"
+      sha256: "87bb22986a55d63e19806d5f2d13f95390e4bd00a4aef44ddd45a4977f5692eb"
       url: "https://pub.dev"
     source: hosted
-    version: "4.5.0"
+    version: "4.5.1"
   at_client_cli:
     dependency: "direct main"
     description:
       name: at_client_cli
-      sha256: "1b99daffcc1c80b1fb31782ea9e398823ec463260113ee9e1408828c7b3f5801"
+      sha256: "15a0fd5ece049af434fb1e98e5a1f149688e2f5f13b81e97b806e16626af0f2a"
       url: "https://pub.dev"
     source: hosted
-    version: "1.2.0"
+    version: "1.2.1"
   at_commons:
     dependency: "direct main"
     description:
       name: at_commons
-      sha256: fccb2b053b4064bc308d1d8d2212e2131c1fe85746ecda10097dc23432afdc12
+      sha256: "0c35053c3856d70572ca45dbcad34bb55864d74a974500dfa5d177d127314048"
       url: "https://pub.dev"
     source: hosted
-    version: "5.26.0"
+    version: "5.27.0"
   at_lookup:
     dependency: transitive
     description:
@@ -146,14 +146,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.0.1"
-  better_cryptography:
-    dependency: transitive
-    description:
-      name: better_cryptography
-      sha256: "67573ef169a3584710038f92e81b75c7790933af782a83ba8f71893496493de3"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.0+1"
   boolean_selector:
     dependency: transitive
     description:
@@ -366,18 +358,18 @@ packages:
     dependency: transitive
     description:
       name: ecdsa
-      sha256: "13b4e01ac140575cf88ef5e5268f92b8dd0a67a26c60a1b74e67d146068dc246"
+      sha256: "2dc8eba134a10b850a510e12d51edfef4c3792d1c8c651909b66b4dddbbef229"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.2"
+    version: "0.2.0"
   elliptic:
     dependency: transitive
     description:
       name: elliptic
-      sha256: "67931d408faa353bdebac9f7a1df0c3f6f828f4e8439cdf084573cd1601a2f4b"
+      sha256: "03a7c29e3b7c952cf4612fec0496188e9ae686bd00195f784568aefc24894d99"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.12"
+    version: "0.4.0"
   ffi:
     dependency: transitive
     description:
@@ -474,14 +466,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.0"
-  js:
-    dependency: transitive
-    description:
-      name: js
-      sha256: f2c445dce49627136094980615a031419f7f3eb393237e4ecd97ac15dea343f3
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.6.7"
   json_annotation:
     dependency: transitive
     description:
@@ -636,10 +620,10 @@ packages:
     dependency: transitive
     description:
       name: pqcrypto
-      sha256: fa8bd7eac5ccb4389f4003715a79b1b601ca9439cb81d1174a1e06da75306b39
+      sha256: "0e39670703f1055d362bfd3e5b91f6ecc09e6acc6ead6992738fdb9a0db8a02c"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.1"
+    version: "0.5.0"
   pub_semver:
     dependency: transitive
     description:

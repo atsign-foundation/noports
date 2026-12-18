@@ -17,7 +17,7 @@ All tunnel traffic is **end-to-end encrypted** (AES-256-CTR) and
 | **ESP32 dev board** | ESP32-WROOM-32 with 4 MB flash (the `esp32dev` environment). Other chips need their own environment in `platformio.ini`. |
 | **PlatformIO** | [Install guide](https://docs.platformio.org/en/latest/core/installation.html) — PlatformIO IDE (VS Code) or CLI |
 | **Two atSigns** | One for the ESP32 ("device"), one for your laptop ("manager"). Get free atSigns at [atsign.com](https://atsign.com) |
-| **Activated atKeys** | Use the [at_activate](https://pub.dev/packages/at_activate) tool or the `at_authenticate` example in this repo to create your `.atKeys` file |
+| **Activated atKeys** | Use the [at_activate](https://pub.dev/packages/at_activate) tool or the `at_authenticate` example in this repo to create your `.atKeys` file. Create it at the legacy posture (NoPorts' `at_activate` takes `--posture legacy`), and give `--posture legacy` to any later `at_activate` command on it: otherwise `at_activate` adds post-quantum keys to the file, which this example has not been tested with |
 | **WiFi network** | 2.4 GHz (ESP32 does not support 5 GHz) |
 | **npt client** | Install on your laptop: `dart pub global activate noports_core` or download from [noports releases](https://github.com/atsign-foundation/noports/releases) |
 
