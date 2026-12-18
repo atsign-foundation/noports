@@ -443,7 +443,7 @@ static void test_uses_shared_names(void) {
                              "policy checks ask under __rpcs.sshnp and reports go as relays.devices.policy.sshnp");
 
   check(predicate && shared && says,
-        "29 A daemon whose device name enrolling refuses never names a key or a lock for its device");
+        "29 A daemon whose device name cannot name a namespace of its own never names a key or a lock for its device");
 }
 
 static void test_reserved_names_match_the_spec(void) {
