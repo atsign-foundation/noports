@@ -27,7 +27,8 @@ final class DaemonSettings {
   /// The atDirectory address.
   final String rootServer;
 
-  /// Whether the daemon may send with legacy encryption.
+  /// Whether the daemon, and the tunnels `atsc services` runs, may send with
+  /// legacy encryption. `atsc services` itself never does.
   final bool allowLegacyEncryption;
 
   /// The KEMs the daemon mints and seals to, preferred first, as at_client
@@ -64,10 +65,21 @@ final class SettingsException implements Exception {
   String toString() => message;
 }
 
+/// Where sshnpd looks for [atsign]'s keys when the file at [path] names none.
+String _defaultKeysFile(String path, String atsign) {
+  final String? home = getHomeDirectory();
+  if (home == null) {
+    throw SettingsException(
+        '$path names no keys file and the home directory is not known');
+  }
+  return getDefaultAtKeysFilePath(home, atsign);
+}
+
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it.
 ///
-/// Throws [SettingsException] when the file cannot be read or names no Atsign
-/// or no device.
+/// Throws [SettingsException] when the file does not exist or cannot be read,
+/// names no valid Atsign, names no device or an invalid one, lists a KEM that
+/// is not valid, or names no keys file when the home directory is not known.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');
@@ -108,7 +120,7 @@ DaemonSettings readDaemonSettings(String path) {
     atsign: atsign,
     device: device,
     keysFile: c.optionalValue(SshnpdOption.keyfile) ??
-        getDefaultAtKeysFilePath(getHomeDirectory(throwIfNull: true)!, atsign),
+        _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
     rootServer: c.value(SshnpdOption.rootServer),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),

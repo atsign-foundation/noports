@@ -60,8 +60,10 @@ from an eFuse that is not readable off-chip.
 Each device has its **own** atSign / enrollment; there is no shared secret. If a
 device is lost, stolen, decommissioned, or sent for RMA, **revoke or rotate its
 enrollment** from the managing atSign app so any keys recovered from its flash
-become useless. This bounds the blast radius of a physical compromise to a
-single device and only until its enrollment is revoked.
+become useless. This bounds the blast radius of a physical compromise to what
+that enrollment can reach, which on an Atsign shared with other devices
+includes their NoPorts records, and only until its enrollment is revoked. Give
+a device an Atsign of its own when it must not reach the others.
 
 Practical guidance:
 

@@ -10,8 +10,8 @@ import 'package:path/path.dart' as path;
 
 const String sshnpDeviceNameRegex = r'[a-z0-9_][a-z0-9_\-]{1,35}';
 const String invalidDeviceNameMsg =
-    'Device name must only contain alphanumeric characters, "-", or "_"'
-    'and may not start with "-". Maximum length of 36 characters.';
+    'Device name must be 2 to 36 characters, only alphanumeric characters,'
+    ' "-" or "_", and may not start with "-".';
 const String deviceNameFormatHelp =
     'Alphanumeric characters, "-" or "_" allowed, max length 36.'
     ' First character cannot be "-".';
@@ -62,9 +62,9 @@ String snakifyDeviceName(String deviceName) {
   return deviceName.toLowerCase().replaceAll(RegExp(r'\s+'), '_');
 }
 
-/// Returns false if the device name does not match [sshnpDeviceNameRegex]
+/// Whether [test] is not, in full, a device name [sshnpDeviceNameRegex] allows.
 bool invalidDeviceName(String test) {
-  return RegExp(sshnpDeviceNameRegex).allMatches(test).first.group(0) != test;
+  return !RegExp('^$sshnpDeviceNameRegex\$').hasMatch(test);
 }
 
 /// The labels a device may not be named, since keys named for it would sit

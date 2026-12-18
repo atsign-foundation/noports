@@ -88,7 +88,8 @@ final class Reconciler {
   /// Runs once: takes the lock, reads the configuration from [file] when
   /// given or else from the atServer, saves it when it is new and valid,
   /// starts and stops units to match the configuration in force, and
-  /// writes the status.
+  /// writes the status. Closes the record store before it lets the next run
+  /// start.
   Future<ApplyResult> apply({ConfigFile? file}) async {
     if (!await _takeLock()) {
       return ApplyResult._(
@@ -110,7 +111,12 @@ final class Reconciler {
           ? ApplyResult._(1, 'Turned down: ${turnedDown.reason}', ran: true)
           : const ApplyResult._(0, null, ran: true);
     } finally {
-      await _state.unlock();
+      // NOTE the next run opens the same local storage once it has the lock
+      try {
+        await _records.close();
+      } finally {
+        await _state.unlock();
+      }
     }
   }
 
@@ -130,10 +136,19 @@ final class Reconciler {
 
   Future<TurnedDown?> _run(DaemonSettings settings, ConfigFile? file) async {
     final String? savedText = await _state.read(appliedFile);
-    final SavedConfig? saved =
+    SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
+    } else if (saved != null && !saved.isFor(settings)) {
+      await _state.delete(appliedFile);
+      final bool namesIdentity = saved.namesIdentity;
+      saved = null;
+      _warn(namesIdentity
+          ? '$appliedFile is for another Atsign or device; it is removed'
+          : '$appliedFile names no Atsign or device, so NoPorts 6.0.1 or'
+              ' earlier wrote it; it is removed, and the endpoint must be'
+              ' created again');
     }
 
     final ConfigFetch fetch = file != null
@@ -141,13 +156,19 @@ final class Reconciler {
         : await _records.readConfig(settings);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
+    ConfigUnreadable? configUnreadable;
     switch (fetch) {
       case ConfigText(:final text):
         final ConfigSource from =
             file != null ? ConfigSource.file : ConfigSource.atserver;
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
-            inForce = SavedConfig(value, from);
+            inForce = SavedConfig(
+              value,
+              from,
+              atsign: settings.atsign,
+              device: settings.device,
+            );
             if (inForce != saved) {
               await _state.write(appliedFile, inForce.encode());
             }
@@ -162,8 +183,15 @@ final class Reconciler {
         break;
       case AtServerUnreachable(:final reason):
         _warn('The atServer could not be reached: $reason');
-      case RecordReadFailed(:final reason):
+      case RecordReadFailed(:final reason, :final missingKey):
         _warn('The configuration record could not be read: $reason');
+        configUnreadable =
+            missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
+    }
+
+    if (inForce == null) {
+      await _stopTunnels();
+      if (fetch is NoConfigRecord) await _startDaemon(settings);
     }
 
     final DateTime? installedAt = _installedAt();
@@ -174,8 +202,15 @@ final class Reconciler {
             packageVersion: _packageVersion,
             packageInstalledAt: installedAt,
             turnedDown: turnedDown,
+            configUnreadable: configUnreadable,
           )
-        : await _converge(settings, inForce, turnedDown, installedAt);
+        : await _converge(
+            settings,
+            inForce,
+            turnedDown,
+            configUnreadable,
+            installedAt,
+          );
 
     if (fetch is! AtServerUnreachable) {
       try {
@@ -206,6 +241,7 @@ final class Reconciler {
     DaemonSettings settings,
     SavedConfig inForce,
     TurnedDown? turnedDown,
+    ConfigUnreadable? configUnreadable,
     DateTime? installedAt,
   ) async {
     final ServicesConfig config = inForce.config;
@@ -228,23 +264,7 @@ final class Reconciler {
     }
 
     Future<void> stop(String unit, UnitState state) async {
-      final bool failed = state.activeState == 'failed';
-      if (!state.isUp && !failed) return;
-      try {
-        await _services.stop(unit);
-      } on UnitActionException catch (e) {
-        final String still =
-            failed ? 'is still failed' : 'is still running';
-        _warn('$unit is asked off but $still, because it could'
-            ' not be stopped: $e');
-        actions[unit] = _Action.failed;
-        return;
-      }
-      try {
-        await _services.resetFailed(unit);
-      } on UnitActionException catch (e) {
-        _warn('$unit: $e');
-      }
+      if (!await _stopUnit(unit, state)) actions[unit] = _Action.failed;
     }
 
     final UnitState daemon = await _show(sshnpdUnit);
@@ -259,8 +279,7 @@ final class Reconciler {
         if (t.on) t.name: nptArgs(t, settings),
     };
     final Set<String> names = {
-      ...await _tunnelsLoaded(),
-      ...await _tunnelsStarted(),
+      ...await _knownTunnels(),
       for (final TunnelConfig t in config.tunnels) t.name,
     };
     for (final String name in names) {
@@ -332,7 +351,51 @@ final class Reconciler {
         tunnels: tunnels,
       ),
       turnedDown: turnedDown,
+      configUnreadable: configUnreadable,
     );
+  }
+
+  Future<void> _startDaemon(DaemonSettings settings) async {
+    if ((await _show(sshnpdUnit)).isUp) return;
+    _logger.warning('No configuration is in force for ${settings.device}, so'
+        ' apply starts sshnpd');
+    try {
+      await _services.start(sshnpdUnit);
+    } on UnitActionException catch (e) {
+      _warn('$sshnpdUnit: $e');
+    }
+  }
+
+  Future<void> _stopTunnels() async {
+    for (final String name in await _knownTunnels()) {
+      final String unit = tunnelUnit(name);
+      await _state.delete(startedFile(name));
+      await _stopUnit(unit, await _show(unit));
+    }
+  }
+
+  Future<Set<String>> _knownTunnels() async =>
+      {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
+
+  /// Stops [unit] and clears its failed state; false when it is up or failed
+  /// and could not be stopped.
+  Future<bool> _stopUnit(String unit, UnitState state) async {
+    final bool failed = state.activeState == 'failed';
+    if (!state.isUp && !failed) return true;
+    try {
+      await _services.stop(unit);
+    } on UnitActionException catch (e) {
+      final String still = failed ? 'is still failed' : 'is still running';
+      _warn('$unit is asked off but $still, because it could'
+          ' not be stopped: $e');
+      return false;
+    }
+    try {
+      await _services.resetFailed(unit);
+    } on UnitActionException catch (e) {
+      _warn('$unit: $e');
+    }
+    return true;
   }
 
   Future<String?> _startedWith(String name) async {

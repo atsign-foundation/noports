@@ -416,8 +416,8 @@ void main() {
       timeout: long,
     );
 
-    test('29 A daemon whose device name enrolling refuses never names a key or'
-        ' a lock for its device', () async {
+    test('29 A daemon whose device name cannot name a namespace of its own'
+        ' never names a key or a lock for its device', () async {
       const device = 'relays';
       final harness = newHarness();
       await startPolicyService(harness);
@@ -478,8 +478,8 @@ void main() {
       expect(
         grantsRequests(harness, narrowGrants),
         0,
-        reason: 'its device name enrolling refuses, so it does not read its'
-            ' grants',
+        reason: 'its device name cannot name a namespace of its own, so it'
+            ' does not read its grants',
       );
       expect(managed.narrow, isFalse);
       await managed.stop();
@@ -584,7 +584,7 @@ void main() {
         ),
         ('an empty list', () => enrollment(harness, {}), false, false),
         (
-          'the three namespaces scenario 1 lists for "harness"',
+          'a narrow enrollment for "harness"',
           () => enrollment(harness, narrowFor(NoPortsHarness.device)),
           true,
           false,
@@ -596,7 +596,7 @@ void main() {
           false,
         ),
         (
-          'the three namespaces scenario 1 would list for "valve"',
+          'a narrow enrollment for "valve"',
           () => enrollment(harness, narrowFor('valve')),
           false,
           false,
@@ -1727,6 +1727,102 @@ void main() {
         ],
         isNotEmpty,
         reason: 'the relay logs events for the session',
+      );
+    }, timeout: long);
+  });
+
+  group('Given a narrow enrollment for "pump" on $daemon, and a device'
+      ' "valve" on it', () {
+    /// An npt from [daemon] to "valve" through [relay] to the echo server at
+    /// [echoPort], using [held].
+    Npt nptTo(NoPortsHarness harness, int echoPort, AtClient held) =>
+        Npt.create(
+          params: NptParams(
+            clientAtSign: daemon,
+            sshnpdAtSign: daemon,
+            srvdAtSign: relay,
+            remoteHost: '127.0.0.1',
+            remotePort: echoPort,
+            device: 'valve',
+            localPort: 0,
+            localHost: '127.0.0.1',
+            inline: true,
+            timeout: const Duration(seconds: 30),
+          ),
+          atClient: held,
+        );
+
+    test('2 A narrow device cannot ask another device for a session', () async {
+      final harness = newHarness();
+      await harness.startRelay();
+      final echo = await startEchoServer();
+      await harness.startDaemon(
+        permitOpen: ['127.0.0.1:${echo.port}'],
+        device: 'valve',
+        managerAtsigns: [daemon],
+        enrollment: enrollment(harness, wide, device: 'valve'),
+      );
+
+      final narrowClient = nptTo(
+        harness,
+        echo.port,
+        await harness.openClient(
+          daemon,
+          namespace: DefaultArgs.namespace,
+          enrollment: enrollment(harness, narrowFor('pump'), device: 'pump'),
+        ),
+      );
+      addTearDown(narrowClient.close);
+      final started = DateTime.now();
+      await expectLater(
+        narrowClient.run(),
+        throwsA(
+          isA<SshnpError>().having(
+            (e) => e.message.toString(),
+            'message',
+            allOf(
+              startsWith(
+                'Could not send its ping to Device "valve" on $daemon: ',
+              ),
+              contains('UnAuthorized client in request'),
+              contains(
+                'is not authorized to notify key: $daemon:ping.valve.sshnp'
+                '$daemon',
+              ),
+            ),
+          ),
+        ),
+        reason: 'the client reports the atServer\'s refusal',
+      );
+      expect(
+        DateTime.now().difference(started),
+        lessThan(const Duration(seconds: 5)),
+        reason: 'it reports the refusal at once',
+      );
+      expect(
+        [
+          for (final n in harness.server[daemon].received)
+            if (n.key.contains('.valve.sshnp')) n.key,
+        ],
+        isEmpty,
+        reason: 'nothing named for "valve" reaches its daemon',
+      );
+
+      final wideClient = nptTo(
+        harness,
+        echo.port,
+        await harness.openClient(
+          daemon,
+          namespace: DefaultArgs.namespace,
+          enrollment: enrollment(harness, wide, device: 'pump_wide'),
+        ),
+      );
+      addTearDown(wideClient.close);
+      expect(
+        await wideClient.run(),
+        isPositive,
+        reason: 'a wide enrollment on the same Atsign asks "valve" for a'
+            ' session',
       );
     }, timeout: long);
   });

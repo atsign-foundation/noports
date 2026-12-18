@@ -239,6 +239,43 @@ void main() {
       verify(() => client.stop()).called(1);
     });
 
+    test('1 A device\'s enrollment asks for all of "sshnp" unless its operator'
+        ' names others', () async {
+      stubResume(null);
+      when(() => flows.enroll(any(),
+          otp: testOtp,
+          app: any(named: 'app'),
+          device: 'pump',
+          namespaces: any(named: 'namespaces'),
+          keys: any(named: 'keys'),
+          preference: any(named: 'preference')))
+          .thenAnswer((_) async => pending);
+      whenDecided(pending).thenAnswer((_) async => client);
+
+      await Activate(
+              flows,
+              ActivateParams(
+                atsign: testAtsign,
+                type: ActivateType.enroll,
+                otp: testOtp,
+                deviceName: 'pump',
+                atKeysFilePath: 'dummy_keys_file',
+                rootDomain: 'root.test.com',
+              ))
+          .enroll();
+
+      final asked = verify(() => flows.enroll(any(),
+              otp: testOtp,
+              app: any(named: 'app'),
+              device: 'pump',
+              namespaces: captureAny(named: 'namespaces'),
+              keys: any(named: 'keys'),
+              preference: any(named: 'preference')))
+          .captured
+          .single as Map<String, String>;
+      expect(asked, {'sshnp': 'rw', 'sshrvd': 'rw', 'noports': 'rw'});
+    });
+
     test('the enrollment it submits and the client it opens name atsc.noports',
         () async {
       stubResume(null);
