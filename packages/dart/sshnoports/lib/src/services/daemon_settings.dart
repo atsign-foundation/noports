@@ -65,6 +65,16 @@ final class SettingsException implements Exception {
   String toString() => message;
 }
 
+/// Where sshnpd looks for [atsign]'s keys when the file at [path] names none.
+String _defaultKeysFile(String path, String atsign) {
+  final String? home = getHomeDirectory();
+  if (home == null) {
+    throw SettingsException(
+        '$path names no keys file and the home directory is not known');
+  }
+  return getDefaultAtKeysFilePath(home, atsign);
+}
+
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it.
 ///
 /// Throws [SettingsException] when the file cannot be read or names no Atsign
@@ -109,7 +119,7 @@ DaemonSettings readDaemonSettings(String path) {
     atsign: atsign,
     device: device,
     keysFile: c.optionalValue(SshnpdOption.keyfile) ??
-        getDefaultAtKeysFilePath(getHomeDirectory(throwIfNull: true)!, atsign),
+        _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
     rootServer: c.value(SshnpdOption.rootServer),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),

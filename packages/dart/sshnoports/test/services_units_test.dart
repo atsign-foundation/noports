@@ -379,6 +379,69 @@ void main() {
       );
     });
 
+    test(
+        'refuses a one-character device name as invalid, and reads a '
+        'two-character one', () {
+      for (final String name in ['a', 'ab']) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: $name\n',
+        );
+        if (name == 'ab') {
+          expect(readDaemonSettings(file).device, 'ab');
+        } else {
+          expect(
+            () => readDaemonSettings(file),
+            throwsA(isA<SettingsException>()
+                .having((e) => e.message, 'message', contains('Device name'))),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('names the keys file sshnpd would use when the file names none', () {
+      final String home = Platform.environment['HOME']!;
+
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.keysFile, startsWith(home));
+      expect(s.keysFile, contains('endpoint_1'));
+    });
+
+    test(
+        'with no home directory, refuses a file that names no keys file and '
+        'reads one that names it', () async {
+      Future<String> readWithoutHome(String yaml) async {
+        final ProcessResult r = await Process.run(
+          Platform.resolvedExecutable,
+          [path.join('test', 'services_settings_without_home.dart'), write(yaml)],
+          environment: {
+            'PUB_CACHE': Platform.environment['PUB_CACHE'] ??
+                path.join(Platform.environment['HOME']!, '.pub-cache'),
+          },
+          includeParentEnvironment: false,
+        );
+        return '${r.stdout}'.trim();
+      }
+
+      expect(
+        await readWithoutHome(
+          'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: endpoint_1\n',
+        ),
+        startsWith('SettingsException: '),
+      );
+      expect(
+        await readWithoutHome(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+        ),
+        'read',
+      );
+    });
+
     test('refuses a file that names no Atsign', () {
       expect(
         () => readDaemonSettings(write('device:\n  name: endpoint_1\n')),
@@ -1883,6 +1946,41 @@ void main() {
         '',
       ]);
     }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
+
+    test(
+        'status, when the settings file cannot be used, shows the status '
+        'without the saved configuration', () async {
+      final File settings = File(path.join(scratch.path, 'sshnpd.yaml'));
+      final String twoCharacters =
+          settings.readAsStringSync().replaceFirst('name: endpoint_1', 'name: ab');
+      settings.writeAsStringSync(twoCharacters);
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+      expect(await runServices(['apply', '--file', file], host()), 0, reason: '$err');
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      final String twoCharacterOut = '$out';
+      expect(twoCharacterOut, startsWith('Configuration: version 3'),
+          reason: 'the control: a two-character device name is read');
+
+      settings.writeAsStringSync(twoCharacters.replaceFirst('name: ab', 'name: a'));
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      final String oneCharacter = '$out';
+
+      settings.writeAsStringSync('not: [valid');
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      expect(oneCharacter, '$out',
+          reason: 'the same as for a settings file that cannot be parsed');
+      expect(oneCharacter, isNot(twoCharacterOut),
+          reason: 'it differs from the status with the saved configuration');
+    }, testOn: '!windows');
 
     test('tunnel runs npt with the saved arguments and records them', () async {
       final String file = path.join(scratch.path, 'tunnels.json');
