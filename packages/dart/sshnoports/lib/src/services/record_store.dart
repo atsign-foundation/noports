@@ -84,10 +84,13 @@ AtKey configRecordKey(DaemonSettings settings) => AtKey()
   ..namespace = '${settings.device}.dev.fleet.atsc'
   ..sharedBy = settings.atsign;
 
+String _statusNamespace(DaemonSettings settings) =>
+    '${settings.device}.ctl.fleet.atsc';
+
 /// The status record of the endpoint [settings] describe.
 AtKey statusRecordKey(DaemonSettings settings) => AtKey()
-  ..key = 'services_status.${settings.device}'
-  ..namespace = DefaultArgs.namespace
+  ..key = 'status'
+  ..namespace = _statusNamespace(settings)
   ..sharedBy = settings.atsign;
 
 bool _unreachable(Object e) =>
@@ -194,7 +197,8 @@ final class AtServerRecordStore implements RecordStore {
             text,
             putRequestOptions: PutRequestOptions()
               ..shouldEncrypt = true
-              ..useRemoteAtServer = true,
+              ..useRemoteAtServer = true
+              ..sealToNamespace = _statusNamespace(settings),
           )
           .timeout(_timeout);
     } catch (e) {

@@ -24,7 +24,10 @@ Feature: An endpoint runs the tunnels its configuration lists
     reached. (For demos only, one can also be applied by hand from a file: see
     the scenario marked @interim.)
   - The status is stored on the endpoint's own atServer, as the record
-    services_status.endpoint_1.sshnp@endpoint_1.
+    status.endpoint_1.ctl.fleet.atsc@endpoint_1. The endpoint's enrollment
+    holds endpoint_1.ctl.fleet.atsc for reading and writing
+    (endpoint_1.ctl.fleet.atsc:rw), and no other device's enrollment on
+    @endpoint_1 can read or write it.
   - The NoPorts package notes when it was installed, upgraded or reinstalled in
     the file /var/lib/noports/installed, which only root can change.
 
@@ -39,7 +42,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery (configuration): the endpoint's own keys cannot write or delete its
   configuration, and neither can another device enrolled on the same Atsign;
   the atServer refuses both. This holds only while the endpoint's enrollment
-  holds nothing for writing on "atsc", "fleet.atsc" or "*".
+  holds nothing for writing on "atsc", "fleet.atsc", "dev.fleet.atsc" or "*".
   Impersonation (configuration): another device enrolled on the same Atsign
   cannot read this endpoint's configuration.
 
@@ -48,9 +51,12 @@ Feature: An endpoint runs the tunnels its configuration lists
   the upgrade has finished reports both right.
   Replay (version and install time): only the endpoint's own atServer could
   hand back an old status, and we do not design against that.
-  Forgery and impersonation: the status is the endpoint's own record, written
-  with its own keys, so the version and install time are what the endpoint
-  says about itself. Whoever could change them already controls the endpoint.
+  Forgery and impersonation: the status can be written only by the
+  endpoint's own enrollment and by enrollments approved for every namespace
+  on @endpoint_1, which already control the endpoint. Another device on the
+  same Atsign cannot write or read it, so it cannot report for this one. This
+  holds only while the endpoint's enrollment holds nothing for writing on
+  "atsc", "fleet.atsc", "ctl.fleet.atsc" or "*".
   DoS: the version is at most 64 characters. Only root can write the install
   file, and root already controls the endpoint.
 
@@ -58,8 +64,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   configuration's key, or could not read it for another reason, never the
   reason itself, which stays in the local status and the journal. Neither says
   that waiting will help: some endpoints are never given the key.
-  Forgery (could not be read): whoever can write the status can already write
-  any of it; the field gives them nothing new.
+  Forgery (could not be read): the writers of the status, named under
+  "Forgery and impersonation" above, can already write any of it; the field
+  gives them nothing new.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
@@ -296,6 +303,39 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then it stops without changing anything, and says it could not tell which user it runs as
 
   # Status
+
+  Scenario: The status is written where only this endpoint can write it
+    When atsc services apply runs
+    Then the status is stored as status.endpoint_1.ctl.fleet.atsc@endpoint_1
+    And nothing is written to services_status.endpoint_1.sshnp@endpoint_1
+
+  Scenario: Another device on the same Atsign cannot change this endpoint's status
+    Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
+    And the endpoint has written its status
+    When endpoint_2 writes to status.endpoint_1.ctl.fleet.atsc@endpoint_1, and then deletes it
+    Then @endpoint_1's atServer refuses both
+    And the status is unchanged
+
+  Scenario: Another device on the same Atsign cannot read this endpoint's status
+    Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
+    And the endpoint has written its status
+    When endpoint_2 reads status.endpoint_1.ctl.fleet.atsc@endpoint_1
+    Then @endpoint_1's atServer refuses it
+    And a listing of @endpoint_1's keys by endpoint_2 does not show the record
+
+  Scenario: Control Center can read the first status a new endpoint writes, without the endpoint online
+    Given the endpoint has just been enrolled through Control Center and has never written a status
+    When atsc services apply runs for the first time
+    And the endpoint then goes offline
+    Then Control Center reads that status
+
+  Scenario: An endpoint that cannot write its status still runs its configuration
+    Given the endpoint's enrollment was approved without endpoint_1.ctl.fleet.atsc
+    And version 4 of its configuration is stored on @endpoint_1's atServer
+    When atsc services apply runs
+    Then the endpoint is running version 4
+    And no status is written on the atServer, under either name
+    And atsc services status and the journal say the status could not be written
 
   Scenario: Every run reports what the endpoint is running
     When atsc services apply runs and can reach @endpoint_1's atServer

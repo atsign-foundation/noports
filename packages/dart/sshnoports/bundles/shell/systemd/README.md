@@ -104,8 +104,7 @@ does not install them.
 Managed mode reads the endpoint's identity (its Atsign, device name and
 keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
 folder does not use: it takes them from its `override.conf`. Each endpoint
-must have an Atsign of its own: devices that share an Atsign could write one
-another's configuration.
+must have an Atsign of its own.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads

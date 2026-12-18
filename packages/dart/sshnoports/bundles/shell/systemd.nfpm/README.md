@@ -72,17 +72,28 @@ NoPorts v6.0.1 and is installed by the deb and rpm packages only, for now.
 
 It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and
-`/device/name`. Each endpoint must have an Atsign of its own: devices that
-share an Atsign could write one another's status.
+`/device/name`. Each endpoint must have an Atsign of its own.
 
-The endpoint's enrollment needs `<device>.dev.fleet.atsc:r` beside its usual
-namespaces, for example `-n "sshnp:rw,sshrvd:rw,<device>.dev.fleet.atsc:r"`
-when it is enrolled with `at_activate enroll`, where `<device>` is the
-`/device/name` of `/etc/noports/sshnpd.yaml`. The customer's management
-service writes the record. The enrollment must hold nothing for writing on
-`atsc`, `fleet.atsc` or `*`: with any of them the endpoint can rewrite its own
-configuration. An enrollment without the read grant cannot open the
-configuration, and its status says so (see below).
+The endpoint's enrollment needs `<device>.dev.fleet.atsc:r` and
+`<device>.ctl.fleet.atsc:rw` beside its usual namespaces. The whole list is
+`sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`,
+for example as `-n "..."` when it is enrolled with `at_activate enroll`, where
+`<device>` is the `/device/name` of `/etc/noports/sshnpd.yaml`. The customer's
+management service writes the configuration record,
+`config.<device>.dev.fleet.atsc@<atsign>`, which the endpoint can only read.
+The endpoint writes its status as the record
+`status.<device>.ctl.fleet.atsc@<atsign>`, which no other device on the Atsign
+can read or write. The enrollment must hold nothing on `atsc`, `fleet.atsc`,
+`dev.fleet.atsc`, `ctl.fleet.atsc` or `*`: a grant on any of them reaches
+beyond this endpoint's own two records, so the isolation between devices would
+not hold.
+
+A managed endpoint must not be enrolled with `--key-exchange legacy` or
+`--posture legacy`: it would then never be given the key to its configuration.
+An enrollment without the read grant cannot open the configuration, and its
+status says so (see below). An enrollment without the status grant cannot
+write its status: `atsc services apply` logs a warning, still runs the
+configuration, and exits 0, and `atsc services status` shows the problem.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads

@@ -32,7 +32,8 @@ class _JournalHandler implements LoggingHandler {
 
 const String _configKey = 'config.endpoint_1.dev.fleet.atsc@endpoint_1';
 const String _earlierConfigKey = 'services_config.endpoint_1.sshnp@endpoint_1';
-const String _statusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
+const String _statusKey = 'status.endpoint_1.ctl.fleet.atsc@endpoint_1';
+const String _earlierStatusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
 
 void main() {
   late Endpoint endpoint;
@@ -869,6 +870,75 @@ void main() {
         },
         'turnedDown': null,
       });
+    });
+
+    test('The status is written where only this endpoint can write it',
+        () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(atServer.stored.keys, unorderedEquals([_configKey, _statusKey]));
+      expect(atServer.stored, isNot(contains(_earlierStatusKey)));
+      expect(atServer.putOptions.keys, [_statusKey]);
+      expect(
+        atServer.putOptions[_statusKey]?.sealToNamespace,
+        'endpoint_1.ctl.fleet.atsc',
+      );
+      expect(remoteStatus()['running'], isNotNull);
+    });
+
+    test(
+        'An endpoint that cannot write its status still runs its '
+        'configuration', () async {
+      final Map<String, Object> refusals = {
+        'the enrollment has no key for the namespace':
+            NamespaceKeyUnavailableException(
+                '@endpoint_1', 'endpoint_1.ctl.fleet.atsc'),
+        'the atServer refuses it': UnAuthorizedException('AT0009'),
+      };
+      for (final MapEntry(key: String why, value: Object refusal)
+          in refusals.entries) {
+        final Endpoint unwritable = Endpoint();
+        final StoredRecordsClient server = StoredRecordsClient()
+          ..stored[_configKey] = version4()
+          ..putFails = refusal;
+        unwritable.store = AtServerRecordStore(
+          storagePath: '/unused',
+          opener: (settings) async => server,
+        );
+        final _JournalHandler journal = _JournalHandler();
+        final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+        AtSignLogger.defaultLoggingHandler = journal;
+        addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+
+        final ApplyResult result = await unwritable.apply();
+        AtSignLogger.defaultLoggingHandler = before;
+
+        expect(result.exitCode, 0, reason: why);
+        expect(unwritable.inForce, {'version': 4, 'from': 'atserver'},
+            reason: why);
+        expect(unwritable.services.actions, contains('start npt@mqtt.service'),
+            reason: why);
+        expect(server.stored.keys, [_configKey], reason: why);
+        expect(
+          unwritable.status['problems'].toString(),
+          contains('The status was not written'),
+          reason: why,
+        );
+        expect(
+          describeServices(
+            appliedText: unwritable.state.files[appliedFile],
+            statusText: unwritable.state.files[statusFile],
+          ),
+          contains('Problem: The status was not written'),
+          reason: why,
+        );
+        expect(journal.messages, [contains('The status was not written')],
+            reason: why);
+      }
     });
 
     test('Each service is in one of four states', () async {

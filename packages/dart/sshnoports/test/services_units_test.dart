@@ -371,12 +371,12 @@ void main() {
     });
   });
 
-  test('the records are the self keys config and services_status', () {
+  test('the records are the self keys config and status', () {
     // NOTE the record names are a contract with the management service.
     expect(configRecordKey(endpoint1).toString(),
         'config.endpoint_1.dev.fleet.atsc@endpoint_1');
     expect(statusRecordKey(endpoint1).toString(),
-        'services_status.endpoint_1.sshnp@endpoint_1');
+        'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
   });
 
   group('FileStateDir', () {
@@ -934,7 +934,8 @@ void main() {
             putRequestOptions: any(named: 'putRequestOptions'),
           )).thenAnswer((_) => answer());
 
-      test('remotely, to services_status', () async {
+      test('remotely, to the endpoint\'s own status namespace, sealed there',
+          () async {
         put(() async => true);
 
         await store().writeStatus(endpoint1, '{}');
@@ -945,8 +946,11 @@ void main() {
               putRequestOptions: captureAny(named: 'putRequestOptions'),
             )).captured;
         expect(captured[0].toString(),
-            'services_status.endpoint_1.sshnp@endpoint_1');
-        expect((captured[1] as PutRequestOptions).useRemoteAtServer, isTrue);
+            'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
+        final PutRequestOptions options = captured[1] as PutRequestOptions;
+        expect(options.useRemoteAtServer, isTrue);
+        expect(options.shouldEncrypt, isTrue);
+        expect(options.sealToNamespace, 'endpoint_1.ctl.fleet.atsc');
       });
 
       test('and says when the atServer could not be reached', () async {

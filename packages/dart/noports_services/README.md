@@ -39,6 +39,23 @@ A configuration is refused whole for an unknown field, a wrong type, a missing
 field or a schema it does not read. A status ignores unknown fields and refuses
 the rest. The text `parse` is given is at most 256 KiB.
 
+## Where the records are stored
+
+Both live on the endpoint's own atServer, as self keys of its Atsign:
+
+- the configuration is `config.<device>.dev.fleet.atsc@<atsign>`, written by
+  the management service;
+- the status is `status.<device>.ctl.fleet.atsc@<atsign>`, written by the
+  endpoint.
+
+The endpoint's enrollment holds
+`sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`
+and nothing on `atsc`, `fleet.atsc`, `dev.fleet.atsc`, `ctl.fleet.atsc` or `*`,
+so it can read its configuration and write its status, and no other device on
+the Atsign can read or write either. An endpoint managed this way must not
+enroll with `--key-exchange legacy` or `--posture legacy`: it would then never
+be given the key to its configuration.
+
 ## How the records change
 
 The rules inside a schema never change: a record that one release accepts

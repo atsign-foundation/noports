@@ -164,6 +164,12 @@ class StoredRecordsClient extends Fake implements AtClient {
   /// Thrown by every `get`, when set.
   Object? getFails;
 
+  /// Thrown by every `put`, when set.
+  Object? putFails;
+
+  /// The options each key was last put with, by key.
+  final Map<String, PutRequestOptions?> putOptions = {};
+
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
@@ -179,6 +185,8 @@ class StoredRecordsClient extends Fake implements AtClient {
     dynamic value, {
     PutRequestOptions? putRequestOptions,
   }) async {
+    if (putFails case final Object e) throw e;
+    putOptions[key.toString()] = putRequestOptions;
     stored[key.toString()] = '$value';
     return true;
   }
