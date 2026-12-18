@@ -96,7 +96,8 @@ void main() {
     }
   });
 
-  /// Checks that each program given `--kems [list]` exits 1 saying [says].
+  /// Checks that each program given `--kems [list]` exits saying [says]: with
+  /// 1, or sshnpd with 78, the status of a daemon whose options do not resolve.
   Future<void> refuses(String list, List<String> says) async {
     final cases = {
       ...programs,
@@ -105,7 +106,8 @@ void main() {
     for (final MapEntry(key: program, value: args) in cases.entries) {
       final result = await run(program, [...args, '--kems', list]);
       final String output = '${result.stdout}${result.stderr}';
-      expect(result.exitCode, 1, reason: '$program: $output');
+      expect(result.exitCode, program == 'sshnpd' ? 78 : 1,
+          reason: '$program: $output');
       for (final String said in says) {
         expect(output, contains(said), reason: program);
       }
