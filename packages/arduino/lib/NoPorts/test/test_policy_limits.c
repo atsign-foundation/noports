@@ -123,7 +123,7 @@ static void test_wait_cap(void) {
         "seconds after first asking");
 }
 
-#define S29 "29 A daemon whose device name enrolling refuses never names a key or a lock for its device"
+#define S29 "29 A daemon whose device name cannot name a namespace of its own never names a key or a lock for its device"
 #define S33 "33 A narrow device whose daemon is a wide daemon is refused by its atServer"
 #define S43 "43 A daemon logs no warning for the policy service's answer to another daemon's check"
 

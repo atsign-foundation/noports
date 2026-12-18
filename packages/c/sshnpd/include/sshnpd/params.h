@@ -61,8 +61,8 @@ extern const char *const sshnpd_reserved_device_names[];
 extern const size_t sshnpd_reserved_device_names_len;
 
 /**
- * @brief Whether device's name is one enrolling refuses as a device's own
- * namespace: true when the name, compared lower-cased, holds a '.', starts
+ * @brief Whether device's name cannot name a namespace of its own: true
+ * when the name, compared lower-cased, holds a '.', starts
  * with "__", or is one of sshnpd_reserved_device_names.
  */
 bool sshnpd_device_uses_shared_names(const char *device);

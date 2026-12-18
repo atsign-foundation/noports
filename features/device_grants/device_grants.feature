@@ -1,9 +1,15 @@
-Feature: A device's enrollment covers only its own keys
-  A new device enrollment asks for access only to namespaces that start with
-  the device's name and a dot, and end with ".sshnp", so it cannot read or
-  write another device's keys. Devices enrolled the old way, with access to
-  all of "sshnp", keep working, and their daemons keep today's key names;
-  from the new release they also take a session lock named for their device
+Feature: Device enrollments: all of "sshnp" by default, a device's own namespaces by choice
+  A device enrollment has access to all of "sshnp" unless its operator
+  chooses otherwise. A device needs that to open a tunnel to another device,
+  because a client names its session request for the device it is asking. So
+  the devices on one Atsign can read and write each other's keys under
+  "sshnp": the Atsign is the trust boundary, and devices that must not trust
+  each other each get an Atsign of their own. An operator can instead enrol a
+  device that runs only a daemon, and never opens a tunnel, for its own
+  namespaces alone: those that start with the device's name and a dot, and
+  end with ".sshnp". Devices enrolled either way keep working together;
+  daemons with access to all of "sshnp" keep today's key names, and from the
+  new release they also take a session lock named for their device
   (scenario 4).
 
   Every key name ends in a namespace, such as "sshnp" or "relays.sshnp", and
@@ -14,26 +20,35 @@ Feature: A device's enrollment covers only its own keys
   In these scenarios "pump" and "valve" are two devices on one device Atsign,
   @d; @c is a client and @r a relay. A "narrow" enrollment has access only to
   namespaces that start with its device's name and a dot, such as
-  "pump.sshnp"; a "wide" one has access to all of "sshnp".
+  "pump.sshnp"; a "wide" one has access to all of "sshnp". The narrow
+  enrollment for "pump" in these scenarios holds "pump.sshnp:rw",
+  "pump.devices.policy.sshnp:rw" and "pump.sessions.relays.sshnp:rw".
+
+  A device name cannot name a namespace of its own when it has a dot in it
+  (such as "a.b"), starts with "__" (such as "__e"), or is one of the labels
+  in the table of scenario 29, such as "policy" or "relays": a narrow
+  enrollment for such a name would cover keys that are not the device's.
 
   A daemon names its keys for its device only when it knows its enrollment
   is narrow; otherwise it uses today's key names. A Dart daemon whose device
-  name enrolling accepts learns its own enrollment's grants when it starts:
-  from its keys when they record them, and otherwise from its atServer
-  (scenarios 36, 37). Without a policy service it writes none of the keys
-  that depend on whether it is narrow. A relay learns the namespaces it
-  serves, and a client that chooses among relays whether it can use
-  "relays.sshnp", the same way (scenarios 19, 20). One that cannot learn its
-  grants does not start (scenarios 37, 44). No daemon, relay or client takes
-  an option or a configuration field that says what its enrollment holds.
+  name can name a namespace of its own learns its own enrollment's grants
+  when it starts: from its keys when they record them, and otherwise from
+  its atServer (scenarios 36, 37). Without a policy service it writes none
+  of the keys that depend on whether it is narrow. A relay learns the
+  namespaces it serves, and a client that chooses among relays whether it
+  can use "relays.sshnp", the same way (scenarios 19, 20). One that cannot
+  learn its grants does not start (scenarios 37, 44). No daemon, relay or
+  client takes an option or a configuration field that says what its
+  enrollment holds.
   The C and Arduino daemons do not yet read theirs, so each is a wide daemon
   whatever its enrollment holds (scenarios 38, 39), and a device enrolled
   narrow needs the Dart daemon. In these scenarios a "narrow daemon" is a
   Dart daemon whose grants show its enrollment narrow for its device, and a
   "wide daemon" is any other. The session lock does not follow this: every
   daemon takes its device's lock first, unless its device has a name that
-  enrolling refuses, and a Dart daemon that takes its device's lock takes
-  the lock every device shares only when its grants let it write it
+  cannot name a namespace of its own, and a Dart daemon that takes its
+  device's lock takes the lock every device shares only when its grants let
+  it write it
   (scenarios 4, 29, 31).
 
   The Dart daemon writes every key these scenarios name. The C daemon takes
@@ -57,10 +72,10 @@ Feature: A device's enrollment covers only its own keys
   - Forgery and impersonation, who can write under a device's name: on @d,
     only an enrollment holding "pump.sshnp", one holding all of "sshnp", or
     the Atsign's primary keys can write a key ending ".pump.sshnp"; the
-    atServer decides it from the writer's enrollment (scenarios 2, 5). A wide
+    atServer decides it from the writer's enrollment (scenario 5). A wide
     enrollment and the primary keys reach every device's keys today, so the
     new names give them nothing. No device can act for another device whose
-    siblings on its Atsign are all enrolled narrow (scenarios 2, 3, 5, 15,
+    siblings on its Atsign are all enrolled narrow (scenarios 2, 5, 15,
     18, 25, 26).
   - Forgery and impersonation, a daemon that misjudges its enrollment: what
     a daemon believes only chooses which names it writes. The atServer
@@ -101,11 +116,14 @@ Feature: A device's enrollment covers only its own keys
     every device has its own name; nothing here enforces it.
   - Impersonation, a replica on an older release: it holds all of "sshnp",
     so it can do what any wide enrollment can, and no more than today.
-  - Impersonation, the names in scenario 29: they are the names enrolling
-    refuses (scenario 3), because a narrow grant for one would cover other
-    keys; "relays.sshnp", for one, is the namespace a relay's enrollment
-    holds. A daemon with such a name never names a key or a lock for its
-    device, whatever its enrollment holds, so it puts nothing under them.
+  - Impersonation, the names in scenario 29: they are the names that cannot
+    name a namespace of their own, because a narrow grant for one would
+    cover other keys; "relays.sshnp", for one, is the namespace a relay's
+    enrollment holds. A daemon with such a name never names a key or a lock
+    for its device, whatever its enrollment holds, so it puts nothing under
+    them. Nothing refuses a narrow enrollment under such a name: whoever
+    approves it already holds the Atsign, and the docs say which names
+    cannot be used.
   - Replay: an answer decides a check only if it names the request id of
     the check's latest ask, as today. An answer naming any other id, such
     as an earlier check's, decides nothing, and a repeated answer is
@@ -135,9 +153,10 @@ Feature: A device's enrollment covers only its own keys
     unanswered check as a refusal for 15 seconds, and the Dart daemon shares
     one check among a client's requests for 15 seconds.
     Nothing bounds how many different Atsigns ask, as today.
-    A Dart daemon whose device name enrolling accepts and a relay learn
-    their grants when they start, and a client that chooses among relays
-    before it measures any. Keys that record them answer with no request.
+    A Dart daemon whose device name can name a namespace of its own and a
+    relay learn their grants when they start, and a client that chooses
+    among relays before it measures any. Keys that record them answer with
+    no request.
     Keys that record none cost one request to the program's own atServer,
     given up after 10 seconds; no other party can cause it and nothing
     repeats it, and a program that gets no answer does not start (scenarios
@@ -182,24 +201,18 @@ Feature: A device's enrollment covers only its own keys
 
   # Enrolling a device
 
-  Scenario: 1 A device's enrollment asks only for its own namespaces
+  Scenario: 1 A device's enrollment asks for all of "sshnp" unless its operator names others
     Given the device name "pump"
     When "noports activate" enrols it as a device
-    Then the enrollment asks for exactly "pump.sshnp:rw",
-      "pump.devices.policy.sshnp:rw" and "pump.sessions.relays.sshnp:rw"
+    Then the enrollment asks for exactly "sshnp:rw", "sshrvd:rw" and
+      "noports:rw"
 
   @impersonation
-  Scenario: 2 issue-keys refuses an enrollment that asks for more than its device's namespaces
-    Given a pending enrollment for device "pump" that asks for "sshnp:rw"
-    When "noports issue-keys" runs for "pump"
-    Then it does not approve it, and names the namespace and access it did
-      not offer
-
-  @forgery @impersonation
-  Scenario: 3 Enrolling refuses a device name that is also a key label, or has a dot in it
-    Given the device name "relays", "policy", "__e" or "a.b"
-    When "noports activate" enrols it as a device
-    Then it refuses, naming the rule the name breaks
+  Scenario: 2 A narrow device cannot ask another device for a session
+    Given a narrow enrollment for "pump" on @d
+    When a client using it asks device "valve" for a session
+    Then its atServer refuses its ping, which is named for "valve", and the
+      client reports the refusal
 
   # Which key names a daemon uses
 
@@ -234,15 +247,15 @@ Feature: A device's enrollment covers only its own keys
       | "*:rw"                                                  | wide   | yes         |
       | none: it runs on its Atsign's primary keys              | wide   | yes         |
       | an empty list                                           | wide   | no          |
-      | the three namespaces scenario 1 lists for "pump"        | narrow | no          |
+      | a narrow enrollment for "pump"                          | narrow | no          |
       | "pump.sshnp:rw" alone                                   | narrow | no          |
-      | the three namespaces scenario 1 would list for "valve"  | wide   | no          |
+      | a narrow enrollment for "valve"                         | wide   | no          |
       | "sshnp:r"                                               | wide   | no          |
     And it logs once which it is and which locks it takes, with the
       namespaces and access its enrollment holds, and stays so for the
       whole run
-    And a Dart daemon whose device name enrolling refuses does not read its
-      grants (scenario 29)
+    And a Dart daemon whose device name cannot name a namespace of its own
+      does not read its grants (scenario 29)
 
   @dos
   Scenario: 37 A Dart daemon that cannot learn its grants does not start
@@ -259,8 +272,8 @@ Feature: A device's enrollment covers only its own keys
 
   Scenario: 38 The C daemon is a wide daemon whatever its enrollment holds
     Given a C daemon for "pump" with a policy service
-    When it is started with keys for an enrollment that holds the three
-      namespaces scenario 1 lists for "pump", or "sshnp:rw,sshrvd:rw"
+    When it is started with keys for a narrow enrollment for "pump", or for
+      "sshnp:rw,sshrvd:rw"
     Then it is a wide daemon: it reports as "pump.devices.policy.sshnp" and
       asks its policy check as "request.<id>.auth_checks.__rpcs.sshnp"
     And it logs at start that it uses the key names every device shares,
@@ -310,7 +323,7 @@ Feature: A device's enrollment covers only its own keys
       "logging.<sid>.pump.sessions.relays.sshnp"
 
   @impersonation
-  Scenario: 29 A daemon whose device name enrolling refuses never names a key or a lock for its device
+  Scenario: 29 A daemon whose device name cannot name a namespace of its own never names a key or a lock for its device
     Given a daemon on the new release, enrolled with "sshnp:rw,sshrvd:rw",
       whose device name has a dot in it, starts with "__", or is one of the
       labels in this table:
