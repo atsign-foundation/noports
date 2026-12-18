@@ -18,8 +18,12 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
   script, which stops and disables sshnpd before the new package puts it
   back; if that upgrade is interrupted in between, sshnpd stays disabled.
 
-  This covers the unit the package installs in /lib/systemd/system. A unit of
-  the same name in /etc/systemd/system replaces it and gets none of this. The
+  This covers the unit the package installs in /lib/systemd/system, which
+  universal.sh also installs there, with its retry timer, when it installs
+  from the release archive as root on a systemd host. A unit of the same name
+  in /etc/systemd/system replaces it and gets none of this. universal.sh from
+  6.0.1 or earlier, given a newer archive with --local, installs the unit
+  without the timer, and a daemon that cannot run is then not retried. The
   unit and the retry timer are not configuration files, and the package
   changes no shipped byte of any configuration file.
 
@@ -209,3 +213,16 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
       | state                  |
       | running                |
       | failed with status 78  |
+
+  Scenario: A daemon universal.sh installed from the release archive is retried every 5 minutes
+    Given universal.sh installed sshnpd from the release archive as root on a systemd host
+    And /etc/noports/sshnpd.yaml names no Atsign
+    When sshnpd.service starts
+    Then sshnpd exits with status 78
+    And systemd does not start it again 3 seconds later
+    And systemd starts it again 5 minutes later, and every 5 minutes after that
+
+  Scenario: universal.sh installs from an archive that has no retry timer
+    Given a release archive from 6.0.1 or earlier
+    When universal.sh installs sshnpd from it with --local as root on a systemd host
+    Then the install succeeds and installs no retry timer
