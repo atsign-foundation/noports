@@ -1132,6 +1132,28 @@ void main() {
       ]);
     });
 
+    test(
+        'a wanted daemon found failed is started and reported failing, and'
+        ' one found stopped is started and reported starting', () async {
+      final Endpoint failed = Endpoint();
+      failed.services.unit('sshnpd.service').activeState = 'failed';
+      failed.records.fetch = ConfigText(version4());
+
+      await failed.apply();
+
+      expect(failed.services.actions, contains('start sshnpd.service'));
+      expect(failed.daemonStatus, {'state': 'failing', 'restarts': 0});
+
+      final Endpoint stopped = Endpoint();
+      stopped.services.unit('sshnpd.service').activeState = 'inactive';
+      stopped.records.fetch = ConfigText(version4());
+
+      await stopped.apply();
+
+      expect(stopped.services.actions, contains('start sshnpd.service'));
+      expect(stopped.daemonStatus, {'state': 'starting', 'restarts': 0});
+    });
+
     test('an unwanted unit left failed is cleared', () async {
       final Endpoint endpoint = Endpoint();
       endpoint.services.unit('npt@old.service').activeState = 'failed';
@@ -1587,10 +1609,11 @@ void main() {
         File(path.join(units, 'sshnpd.service.d', 'override.conf'))
             .readAsStringSync();
     expect(shipped, contains('\nUser=1000'));
+    final String other = shipped.replaceFirst('\nUser=1000', '\nUser=nobody');
     final File daemon = File(path.join(
         root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
       ..createSync(recursive: true)
-      ..writeAsStringSync(shipped);
+      ..writeAsStringSync(other);
 
     final ProcessResult result = Process.runSync(
       'sh',
@@ -1636,6 +1659,99 @@ void main() {
     );
     expect(refused.exitCode, 1);
     expect(Directory(path.join(scratch.path, 'other')).existsSync(), isFalse);
+  }, testOn: '!windows');
+
+  test(
+      'set-services-user.sh leaves sshnpd\'s User= line as it is when it '
+      'already names the same account, by uid', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String uid = '${Process.runSync('id', ['-u']).stdout}'.trim();
+    final String root = path.join(scratch.path, 'root');
+    final String units = path.join('bundles', 'shell', 'systemd.nfpm');
+    final String mine =
+        File(path.join(units, 'sshnpd.service.d', 'override.conf'))
+            .readAsStringSync()
+            .replaceFirst('\nUser=1000', '\nUser=$uid');
+    expect(mine, contains('\nUser=$uid'));
+    final File daemon = File(path.join(
+        root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(mine);
+
+    final ProcessResult result = Process.runSync(
+      'sh',
+      [path.join(units, 'set-services-user.sh'), me],
+      environment: {'NOPORTS_ROOT': root},
+    );
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(daemon.readAsStringSync(), mine);
+    for (final String unit in ['npt@', 'atsc-apply']) {
+      expect(
+        File(path.join(
+                root, 'etc/systemd/system/$unit.service.d/override.conf'))
+            .readAsStringSync(),
+        contains('\n[Service]\nUser=$me\n'),
+        reason: unit,
+      );
+    }
+  }, testOn: '!windows');
+
+  test('Naming the services user lets that user read the daemon\'s settings',
+      () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String group = '${Process.runSync('id', ['-gn']).stdout}'.trim();
+    final String? another = '${Process.runSync('id', ['-Gn']).stdout}'
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((g) => g != group)
+        .firstOrNull;
+    if (another == null) {
+      markTestSkipped('$me is in no group but $group');
+      return;
+    }
+    final String script =
+        path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
+    String owners(String file) => '${Process.runSync('stat', [
+          if (Platform.isMacOS) '-f%Su:%Sg' else '-c%U:%G',
+          file
+        ]).stdout}'
+        .trim();
+    (ProcessResult, String) run(String name, int mode) {
+      final String root = path.join(scratch.path, name);
+      File(path.join(
+          root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('[Service]\nUser=nobody\n');
+      final String settings = path.join(root, 'etc/noports/sshnpd.yaml');
+      File(settings)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('atsign:\n');
+      expect(Process.runSync('chgrp', [another, settings]).exitCode, 0);
+      expect(Process.runSync('chmod', [mode.toRadixString(8), settings])
+          .exitCode, 0);
+      final ProcessResult result = Process.runSync(
+        'sh',
+        [script, me],
+        environment: {'NOPORTS_ROOT': root},
+      );
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      return (result, settings);
+    }
+
+    final (ProcessResult private, String privateFile) = run('private', 0x1a0);
+    expect(owners(privateFile), '$me:$group');
+    expect(FileStat.statSync(privateFile).mode & 0x1ff, 0x1a0);
+    expect(
+      '${private.stdout}'.split('\n').where((l) => l.contains(privateFile)),
+      ['$script: $privateFile now has the group $group, so that $me can read'
+          ' it'],
+    );
+
+    final (ProcessResult open, String openFile) = run('open', 0x1a4);
+    expect(owners(openFile), '$me:$another');
+    expect(FileStat.statSync(openFile).mode & 0x1ff, 0x1a4);
+    expect('${open.stdout}', isNot(contains('sshnpd.yaml')));
   }, testOn: '!windows');
 
   test(

@@ -108,17 +108,21 @@ its command line alone leaves its tunnels allowing legacy.
 - `/usr/lib/noports/set-services-user.sh <user>` makes `<user>` the user
   `sshnpd`, the tunnels and `atsc-apply` run as: it replaces the `User=` line
   of `/etc/systemd/system/sshnpd.service.d/override.conf`, leaving its other
-  lines as they are, and writes the `override.conf` files in
-  `/etc/systemd/system/npt@.service.d` and
+  lines as they are, or leaves the file as it is when that line already
+  names `<user>`'s account, by name or uid; and it writes the
+  `override.conf` files in `/etc/systemd/system/npt@.service.d` and
   `/etc/systemd/system/atsc-apply.service.d`. It also writes
   `/etc/polkit-1/rules.d/50-noports-services.rules`, which lets that user
   start, stop, restart and reset-failed `sshnpd.service` and the `npt@`
   units, and nothing else, and gives that user, with their primary group,
-  the state directory and everything in it. It reloads systemd and restarts
-  nothing: restart the daemon and the running tunnels with
-  `sudo systemctl restart sshnpd 'npt@*.service'`. The install runs it with
-  the `User=` of `sshnpd.service` when that user exists; the package ships
-  `User=1000`, so on a host with a uid 1000 that account is named. It
+  the state directory and everything in it. When `/etc/noports/sshnpd.yaml`
+  is not readable by everyone, it gives the file that user's primary group,
+  keeping its owner and mode, so that `sshnpd` can read it, and says so. It
+  reloads systemd and restarts nothing: restart the daemon and the running
+  tunnels with `sudo systemctl restart sshnpd 'npt@*.service'`. The install
+  runs it with the `User=` of `sshnpd.service` when that user exists; the
+  package ships `User=1000`, so on a host with a uid 1000 that account is the
+  user, and `sshnpd`'s `override.conf` keeps `User=1000`. It
   refuses a user name that is not of letters, digits, `_` and `-`, and
   refuses, changing no file, when sshnpd's `override.conf` does not exist or
   has no `User=` line.
