@@ -155,7 +155,8 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given the endpoint's enrollment holds endpoint_1.dev.fleet.atsc for reading only
     And a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
     When a program with the endpoint's keys writes that record, and then deletes it
-    Then @endpoint_1's atServer refuses both
+    Then both are refused
+    And @endpoint_1's atServer refuses each when it is sent to it directly
     And the stored configuration is unchanged
 
   @forgery @impersonation
