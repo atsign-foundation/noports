@@ -1,0 +1,66 @@
+#!/bin/sh
+# Measurements inside a rig container. Every count is of what happened since
+# the last "mark": the stand-in's own log lines, and systemd's
+# status=217/USER lines for starts that never reached the stand-in.
+set -u
+d=/var/lib/np-pkgtest
+log=$d/log
+
+since() { awk '/^MARK /{n=NR} {a[NR]=$0} END{for(i=n+1;i<=NR;i++)print a[i]}' "$log" 2>/dev/null; }
+marktime() { awk '/^MARK /{t=$2} END{printf "%.3f\n", t+0}' "$log" 2>/dev/null; }
+attempt_times() {
+  t=$(marktime)
+  {
+    since | awk '$2=="start"{print $1}'
+    journalctl -b -u sshnpd.service -o short-unix --no-pager 2>/dev/null |
+      awk -v t="$t" '/status=217\/USER/ && $1+0 > t+0 {print $1}'
+  } | sort -n
+}
+attempts() { attempt_times | wc -l | tr -d ' '; }
+state() { systemctl show "$1" -p "$2" --value 2>/dev/null; }
+show() {
+  printf '%s/%s result=%s status=%s restarts=%s file=%s\n' \
+    "$(state "$1" ActiveState)" "$(state "$1" SubState)" "$(state "$1" Result)" \
+    "$(state "$1" ExecMainStatus)" "$(state "$1" NRestarts)" "$(state "$1" UnitFileState)"
+}
+until_true() {
+  end=$(($(date +%s) + $1))
+  shift
+  while ! "$@" && [ "$(date +%s)" -lt "$end" ]; do sleep 0.5; done
+  "$@"
+}
+at_least() { [ "$(attempts)" -ge "$1" ]; }
+is_state() { [ "$(state "$1" "$2")" = "$3" ]; }
+
+case "$1" in
+mark) echo "MARK $(date +%s.%N)" >>"$log" ;;
+since) since ;;
+times) attempt_times ;;
+attempts) attempts ;;
+intervals) attempt_times | awk 'NR>1{printf "%s%.1f", s, $1-p; s=","} {p=$1} END{print ""}' ;;
+age) attempt_times | awk -v now="$(date +%s.%N)" 'END{printf "%.1f\n", now-$1}' ;;
+wait-attempts)
+  # wait-attempts <n> <seconds>: prints the count, and fails if it is below n
+  until_true "$3" at_least "$2"
+  rc=$?
+  attempts
+  exit $rc
+  ;;
+show) show "$2" ;;
+wait-state)
+  # wait-state <unit> <property> <value> <seconds>
+  until_true "$5" is_state "$2" "$3" "$4"
+  ;;
+mainuser)
+  p=$(state sshnpd.service MainPID)
+  [ "$p" != 0 ] && ps -o user= -p "$p" | tr -d ' '
+  ;;
+running-version)
+  p=$(state sshnpd.service MainPID)
+  awk -v p="pid=$p" '$2=="start" && $NF==p {v=$3} END{sub(/^V=/,"",v); print v}' "$log"
+  ;;
+*)
+  echo "np-probe: unknown command $1" >&2
+  exit 2
+  ;;
+esac

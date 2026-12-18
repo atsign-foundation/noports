@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stand-in sshnpd: logs each start, then exits with the status in
+# /var/lib/np-pkgtest/exit, or runs until stopped when it says "run", and
+# then exits with the status in /var/lib/np-pkgtest/term-exit, or 0.
+V=@VERSION@
+d=/var/lib/np-pkgtest
+echo "$(date +%s.%N) start V=$V user=$(id -un) pid=$$" >>"$d/log"
+code=$(cat "$d/exit" 2>/dev/null || echo run)
+if [ "$code" != run ]; then
+  echo "np-pkgtest stand-in sshnpd $V: exiting with status $code" >&2
+  exit "$code"
+fi
+trap 'echo "$(date +%s.%N) term V=$V disk=$(sed -n "s/^V=//p" /usr/bin/sshnpd) pid=$$" >>"$d/log"; exit "$(cat "$d/term-exit" 2>/dev/null || echo 0)"' TERM
+while :; do
+  sleep 1 &
+  wait $!
+done
