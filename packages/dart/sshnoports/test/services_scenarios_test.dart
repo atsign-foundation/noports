@@ -48,6 +48,17 @@ const DaemonSettings valve = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
+/// [pump]'s device name, enrolled on another Atsign.
+const DaemonSettings pumpElsewhere = DaemonSettings(
+  atsign: '@endpoint_2',
+  device: 'pump',
+  keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
 void main() {
   late Endpoint endpoint;
   late StoredRecordsClient atServer;
@@ -469,6 +480,78 @@ void main() {
       expect('${disk.err}', contains("another device's"));
       expect(disk.nptRuns, isEmpty);
       expect(disk.keptFiles, isNot(contains('npt@echo.args')));
+    });
+
+    test(
+        "A machine enrolled on another Atsign under the same device name does "
+        "not run the earlier Atsign's configuration", () async {
+      endpoint.settings = () => pump;
+      await endpoint.running(configText(
+        version: 2,
+        tunnels: [tunnel('echo')],
+      ));
+      final String applied = endpoint.state.files[appliedFile]!;
+      endpoint.settings = () => pumpElsewhere;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, ['stop npt@echo.service']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['running'], isNull);
+
+      expect(
+        () => tunnelNptArgs(
+            appliedText: applied, settings: pumpElsewhere, name: 'echo'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains("another device's"))),
+      );
+      expect(
+        describeServices(appliedText: applied, settings: pumpElsewhere),
+        contains('Configuration: none yet\n'),
+      );
+      expect(
+        describeServices(appliedText: applied, settings: pump),
+        contains('Configuration: version 2'),
+        reason: 'the control: the same text under its own Atsign is shown',
+      );
+    });
+
+    test(
+        'atsc services tunnel and status, run on another Atsign under the '
+        "same device name, do not use the earlier Atsign's configuration",
+        () async {
+      endpoint.settings = () => endpoint1;
+      await endpoint.running(configText(
+        version: 2,
+        tunnels: [tunnel('echo')],
+      ));
+      final String applied = endpoint.state.files[appliedFile]!;
+      expect(applied, contains('"atsign":"@endpoint_1"'));
+      final DiskEndpoint disk = DiskEndpoint();
+      final String settings = File(path.join(disk.dir.path, 'sshnpd.yaml'))
+          .readAsStringSync()
+          .replaceFirst('@endpoint_1', '@endpoint_2');
+      File(path.join(disk.dir.path, 'sshnpd.yaml'))
+          .writeAsStringSync(settings);
+      expect(settings, contains('name: endpoint_1'));
+      File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
+
+      expect(await runServices(['tunnel', 'echo'], disk.host()),
+          tunnelRefusedExitCode);
+      expect('${disk.err}', contains("another device's"));
+      expect(disk.nptRuns, isEmpty);
+
+      expect(await runServices(['status'], disk.host()), 0);
+      expect('${disk.out}', contains('Configuration: none yet\n'));
+
+      disk.out.clear();
+      File(path.join(disk.dir.path, 'sshnpd.yaml'))
+          .writeAsStringSync(settings.replaceFirst('@endpoint_2', '@endpoint_1'));
+      expect(await runServices(['status'], disk.host()), 0);
+      expect('${disk.out}', contains('Configuration: version 2'),
+          reason: 'the control: its own Atsign shows it');
     });
 
     test('A tunnel atsc services refuses to run waits for the next apply',

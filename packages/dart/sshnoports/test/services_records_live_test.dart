@@ -240,13 +240,12 @@ final class Run {
     return c;
   }
 
-  /// Opens [d] as `atsc services` opens its client: at pqActive through
-  /// [clientOpener]; at legacy, the same open at the legacy posture, which
-  /// [clientOpener] cannot give. [seed] false opens it with namespace-key
-  /// seeding off, otherwise as [createAtClientCli] does.
+  /// Opens [d] as `atsc services` opens its client, through [clientOpener],
+  /// at either posture of Atsign. [seed] false opens it with namespace-key
+  /// seeding off, which [clientOpener] cannot give.
   Future<AtClient> openDevice(Device d, {bool seed = true}) async {
     final String storage = storageOf(d);
-    if (pq && seed) return clientOpener(storage)(settingsFor(d));
+    if (seed) return clientOpener(storage)(settingsFor(d));
     for (final live in AtClientImpl.liveClientsFor(atsign)) {
       await live.stop();
     }
@@ -694,20 +693,10 @@ void runSuite(Posture posture, String envAtsign) {
     test('The status is written where only this endpoint can write it',
         () async {
       final String text = _statusValue('endpoint');
-      await run.asDevice(endpoint, (c, store) async {
-        if (run.pq) {
-          final w = await attempt('endpoint writeStatus',
-              () => store.writeStatus(run.settingsFor(endpoint), text));
-          expect(w.threw, isFalse, reason: '$w');
-        } else {
-          final w = await attempt('endpoint writeStatus (legacy posture)',
-              () => store.writeStatus(run.settingsFor(endpoint), text));
-          live('at legacy posture writeStatus gives: $w');
-          await attempt(
-              'endpoint put ${e.statusName} without sealToNamespace',
-              () => c.put(e.status, text,
-                  putRequestOptions: _remotePut..shouldEncrypt = true));
-        }
+      await run.asDevice(endpoint, (_, store) async {
+        final w = await attempt('endpoint writeStatus',
+            () => store.writeStatus(run.settingsFor(endpoint), text));
+        expect(w.threw, isFalse, reason: '$w');
       });
       await run.asManager((m) async {
         final meta = await raw(m, 'manager', 'llookup:meta:${e.statusName}');
@@ -715,10 +704,8 @@ void runSuite(Posture posture, String envAtsign) {
         final app = appMetadataOf(meta);
         live('status appMetadata providerId: ${app['providerId']},'
             ' ns: ${app['ns']}');
-        if (run.pq) {
-          expect(app['providerId'], 'at/symmetric/AES/GCM');
-          expect(app['ns'], e.status.namespace);
-        }
+        expect(app['providerId'], 'at/symmetric/AES/GCM');
+        expect(app['ns'], e.status.namespace);
         final old = await raw(m, 'manager',
             'llookup:services_status.${endpoint.name}.sshnp${run.atsign}');
         expect(old.threw, isTrue, reason: 'something is at the earlier name');
@@ -739,8 +726,13 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asManager((m) async {
         final v = await attempt('manager get ${e.statusName}',
             () => m.get(e.status, getRequestOptions: _remoteGet));
-        expect(v.threw, isFalse);
-        expect((v.result as AtValue).value, statusWritten);
+        if (run.pq) {
+          expect(v.threw, isFalse);
+          expect((v.result as AtValue).value, statusWritten);
+        } else {
+          expect(v.errorText, contains('CryptoProviderNotRegistered'),
+              reason: 'a manager at the legacy posture reads no sealed status');
+        }
         final listing = scanned(await raw(m, 'manager', 'scan'));
         live('manager scan: ${listing.length} keys');
         expect(listing, containsAll([e.configName, e.statusName]));
@@ -887,11 +879,8 @@ void runSuite(Posture posture, String envAtsign) {
                 c,
                 'sibling',
                 e.status,
-                run.pq
-                    ? () => store.writeStatus(
-                        run.settingsFor(endpoint), '{"forged":true}')
-                    : () => c.put(e.status, '{"forged":true}',
-                        putRequestOptions: _remotePut..shouldEncrypt = true));
+                () => store.writeStatus(
+                    run.settingsFor(endpoint), '{"forged":true}'));
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), baseline['status']);
@@ -1077,13 +1066,11 @@ void runSuite(Posture posture, String envAtsign) {
         fail('no status was written by the test before');
       }
       await run.asDevice(endpoint, (c, store) async {
-        if (run.pq) {
-          final w = await attempt(
-              'control: endpoint writeStatus again',
-              () => store.writeStatus(
-                  run.settingsFor(endpoint), _statusValue('again')));
-          expect(w.threw, isFalse);
-        }
+        final w = await attempt(
+            'control: endpoint writeStatus again',
+            () => store.writeStatus(
+                run.settingsFor(endpoint), _statusValue('again')));
+        expect(w.threw, isFalse);
         final get = await attempt('control: endpoint get its status',
             () => c.get(e.status, getRequestOptions: _remoteGet));
         expect(get.threw, isFalse);
