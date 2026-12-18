@@ -121,7 +121,9 @@ Feature: Device enrollments: all of "sshnp" by default, a device's own namespace
     cover other keys; "relays.sshnp", for one, is the namespace a relay's
     enrollment holds. A daemon with such a name never names a key or a lock
     for its device, whatever its enrollment holds, so it puts nothing under
-    them.
+    them. Nothing refuses a narrow enrollment under such a name: whoever
+    approves it already holds the Atsign, and the docs say which names
+    cannot be used.
   - Replay: an answer decides a check only if it names the request id of
     the check's latest ask, as today. An answer naming any other id, such
     as an earlier check's, decides nothing, and a repeated answer is
