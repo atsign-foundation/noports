@@ -72,7 +72,7 @@ A policy service with event logging shares its events config with the daemon, an
 
 ### Devices that share an Atsign
 
-Every device you enrol on an Atsign with `noports activate` can read and write that Atsign's NoPorts records, including the records the other devices on it use. Treat the Atsign as the trust boundary: put devices on one Atsign only when they trust each other, and give each device an Atsign of its own when they must not.
+Every device you enrol on an Atsign as these guides describe can read and write that Atsign's NoPorts records, including the records the other devices on it use. Treat the Atsign as the trust boundary: put devices on one Atsign only when they trust each other, and give each device an Atsign of its own when they must not.
 
 A device that runs only the daemon, and never opens a tunnel to another device, can be enrolled for its own records alone, by naming its namespaces to `at_activate enroll` in place of `sshnp`: `<device>.sshnp:rw`, `<device>.devices.policy.sshnp:rw` and `<device>.sessions.relays.sshnp:rw`. Such a device needs the Dart daemon, and cannot be used to open tunnels: a client names each session request for the device it is asking, which an enrollment for one device's records cannot write.
 

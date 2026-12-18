@@ -209,8 +209,8 @@ Feature: Device enrollments: all of "sshnp" by default, a device's own namespace
   Scenario: 2 A narrow device cannot ask another device for a session
     Given a narrow enrollment for "pump" on @d
     When a client using it asks device "valve" for a session
-    Then its atServer refuses the request, which is named for "valve", and
-      the client reports the refusal
+    Then its atServer refuses its ping, which is named for "valve", and the
+      client reports the refusal
 
   # Which key names a daemon uses
 
