@@ -62,8 +62,9 @@ cmd_images() {
 
 # ---------------------------------------------------------------- packages
 
-# stage <label> <tree|tag> <version> [variant] [atsc binary]: with an atsc
-# binary, /usr/bin/sshnpd is the launcher that runs it, as in a release
+# stage <label> <tree|tag> <version> [variants] [atsc binary]: variants is a
+# space-separated list; with an atsc binary, /usr/bin/sshnpd is the launcher
+# that runs it, as in a release
 stage() {
   local label=$1 src=$2 version=$3 extra=${4:-} binary=${5:-} s="$OUT/stage/$1" f
   rm -rf "$s" && mkdir -p "$s/sshnp"
@@ -90,15 +91,20 @@ stage() {
   chmod 755 "$s"/sshnp/*
   # NOTE the modes a checkout with umask 022 gives, as in CI
   chmod -R go-w "$s"
-  local b="$s/bundles/shell/systemd.nfpm"
-  case "$extra" in
-  yaml-byte) echo "# np-pkgtest" >>"$s/bundles/core/config/sshnpd.yaml" ;;
-  mut-reset) sed -i.orig '/systemctl reset-failed sshnpd.service/d' "$b/preremove.sh" ;;
-  mut-timer) sed -i.orig '/systemctl stop sshnpd-retry.timer/d' "$b/preremove.sh" ;;
-  mut-start) sed -i.orig 's/systemctl restart sshnpd.service/systemctl start sshnpd.service/' "$b/postinstall.sh" ;;
-  mut-posttrans) sed -i.orig -e '/^  scripts:$/d' -e '/^    posttrans: /d' "$s/nfpm.yaml" ;;
-  mut-notimer) sed -i.orig -e '/^  - src: .*\/sshnpd-retry.timer$/d' -e '/^    dst: .*\/sshnpd-retry.timer$/d' "$s/nfpm.yaml" ;;
-  esac
+  local b="$s/bundles/shell/systemd.nfpm" e
+  for e in $extra; do
+    case "$e" in
+    yaml-byte) echo "# np-pkgtest" >>"$s/bundles/core/config/sshnpd.yaml" ;;
+    override-byte) printf '\n# np-pkgtest\n' >>"$b/sshnpd.service.d/override.conf" ;;
+    mut-sameuser) sed -i.orig 's/^if \[ "\$(id -u "\$current" .*; then$/if true; then/' "$b/set-services-user.sh" ;;
+    mut-nochgrp) sed -i.orig 's/^  chgrp "\$group" "\$settings"$/  :/' "$b/set-services-user.sh" ;;
+    mut-reset) sed -i.orig '/systemctl reset-failed sshnpd.service/d' "$b/preremove.sh" ;;
+    mut-timer) sed -i.orig '/systemctl stop sshnpd-retry.timer/d' "$b/preremove.sh" ;;
+    mut-start) sed -i.orig 's/systemctl restart sshnpd.service/systemctl start sshnpd.service/' "$b/postinstall.sh" ;;
+    mut-posttrans) sed -i.orig -e '/^  scripts:$/d' -e '/^    posttrans: /d' "$s/nfpm.yaml" ;;
+    mut-notimer) sed -i.orig -e '/^  - src: .*\/sshnpd-retry.timer$/d' -e '/^    dst: .*\/sshnpd-retry.timer$/d' "$s/nfpm.yaml" ;;
+    esac
+  done
   rm -f "$b"/*.orig "$s/nfpm.yaml.orig"
   [ -z "$extra" ] || diff -r "$pkgdir/bundles" "$s/bundles" >"$OUT/logs/stage-$label-bundles.diff"
   # NOTE the packages are not signed: the rig has no signing key
@@ -116,6 +122,7 @@ cmd_packages() {
   stage fix-7.0.0 tree 7.0.0 &&
     stage fix-7.0.1 tree 7.0.1 &&
     stage fix-7.0.2 tree 7.0.2 yaml-byte &&
+    stage fix-7.0.3 tree 7.0.3 override-byte &&
     stage v601-6.0.1 v6.0.1 6.0.1 &&
     stage v601-6.0.2 v6.0.1 6.0.2 || return 1
   docker run --rm --network none -v "$OUT/pkgs:/pkgs:ro" np-pkgtest-fedora:local \
@@ -430,8 +437,10 @@ s10() {
   sleep 2
   want "atsc-apply runs as" "$(probe since | sed -n 's/.* atsc services apply user=\([^ ]*\).*/\1/p' | tail -n 1)" npone
   want "npt@t1 runs as" "$(probe since | sed -n 's/.* atsc services tunnel t1 user=\([^ ]*\).*/\1/p' | tail -n 1)" npone
-  local f
-  for f in $OVERRIDES; do
+  local o=/etc/systemd/system/sshnpd.service.d/override.conf f
+  want "sshnpd's override, by sha256" "$(x sha256sum "$o" | cut -c1-64)" "${SHIPPED_OVERRIDES%% *}"
+  want "the account sshnpd's override names" "$(x id -nu "$(xs "sed -n 's/^User=//p' $o")")" npone
+  for f in /etc/systemd/system/npt@.service.d/override.conf /etc/systemd/system/atsc-apply.service.d/override.conf; do
     want "${f#/etc/systemd/system/}" "$(xs "grep '^User=' $f")" User=npone
   done
   want_cmd "the polkit rule names npone" x grep -q 'subject.user !== "npone"' /etc/polkit-1/rules.d/50-noports-services.rules
@@ -525,7 +534,7 @@ s15() {
   want_cmd "no file changed ($(echo "$before" | wc -l | tr -d ' ') entries compared)" test "$before" = "$after"
 }
 
-s16() {
+s17() {
   local old oldv
   if [ "$1" = this-fix ]; then old=$BASE oldv=$BASEV; else old=$OLD601 oldv=6.0.1; fi
   boot && user1000 && set_exit run && pm install "$old" || fail "given: install"
@@ -540,7 +549,7 @@ s16() {
   want "configuration file questions" "$(conffile_questions)" 0
 }
 
-s17() {
+s18() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   yaml configured
   x systemctl restart sshnpd.service
@@ -558,7 +567,7 @@ s17() {
   want "running" "$(prop sshnpd.service SubState) $(probe running-version)" "running $NEXTV"
 }
 
-s18() {
+s19() {
   boot || return
   local status=78
   if [ "$1" = user-exists ]; then user1000; else status=217; fi
@@ -582,7 +591,7 @@ s18() {
   want_in "seconds until the retry" $(($(date +%s) - t0)) 0 $((PERIOD + 1))
 }
 
-s19() {
+s20() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   yaml configured
   x systemctl restart sshnpd.service
@@ -594,7 +603,7 @@ s19() {
   want "after the upgrade" "$(enabled) $(prop sshnpd.service SubState) $(probe running-version)" "enabled running $NEXTV"
 }
 
-s20() {
+s21() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   yaml configured
   x systemctl restart sshnpd.service
@@ -608,7 +617,7 @@ s20() {
   want "attempts" "$(probe attempts)" 0
 }
 
-s21() {
+s22() {
   boot && user1000 || return
   if [ "$1" = failed-78 ]; then set_exit 78; else set_exit run; fi
   pm install "$BASE" || fail "given: install"
@@ -631,6 +640,73 @@ s21() {
   want "retry timer" "$(prop sshnpd-retry.timer ActiveState)" inactive
   sleep $((2 * PERIOD + 5))
   want "attempts over two periods" "$(probe attempts)" 0
+}
+
+s16() {
+  boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
+  yaml configured
+  local y=/etc/noports/sshnpd.yaml out rc
+  # NOTE the file as universal.sh leaves it for an installing user npone
+  x chown root:npone "$y" && x chmod 640 "$y" || fail "given: chown"
+  x systemctl restart sshnpd.service
+  probe wait-state sshnpd.service SubState running 10
+  want "given: runs as, and its settings" "$(probe mainuser) $(probe settings)" "npone readable"
+  x useradd -m npsvc
+  out=$(x /usr/lib/noports/set-services-user.sh npsvc 2>&1)
+  rc=$?
+  echo "$out" >"$JOBDIR/ssu.out"
+  want "set-services-user.sh exit status" "$rc" 0
+  want "settings file" "$(x stat -c '%U:%G %a' "$y")" "root:$(x id -gn npsvc) 640"
+  want "lines printed about it" "$(echo "$out" | grep -c 'sshnpd.yaml')" 1
+  meas "printed: $(echo "$out" | grep -m1 'sshnpd.yaml')"
+  x systemctl restart sshnpd.service
+  probe wait-state sshnpd.service SubState running 10
+  want "after a restart, runs as, and its settings" "$(probe mainuser) $(probe settings)" "npsvc readable"
+  x chgrp npone "$y" && x chmod 644 "$y"
+  out=$(x /usr/lib/noports/set-services-user.sh npsvc 2>&1)
+  want "a settings file everyone can read, after the script" "$(x stat -c '%U:%G %a' "$y")" "root:npone 644"
+  want "lines printed about it" "$(echo "$out" | grep -c 'sshnpd.yaml')" 0
+}
+
+# The checks of what the package does to sshnpd's override on a host with a
+# uid 1000, beside the scenarios.
+
+# apath <user>: universal.sh's apt and dnf paths install the package and then
+# run customize_systemd_user for the installing user; this runs that function,
+# taken from this tree's universal.sh, after the arm's package install
+apath() {
+  boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
+  x useradd -m "$1" || fail "given: useradd $1"
+  local o=/etc/systemd/system/sshnpd.service.d/override.conf
+  meas "after the package install: $(xs "grep '^User=' $o")"
+  {
+    echo "set -eu"
+    sed -n '/^is_darwin() {/,/^}/p;/^sedi() {/,/^}/p;/^customize_systemd_user() {/,/^}/p' "$pkgdir/bundles/universal.sh"
+    echo "user=$1"
+    echo "customize_systemd_user"
+  } >"$JOBDIR/customize.sh"
+  docker cp "$JOBDIR/customize.sh" "$C:/root/customize.sh" >/dev/null
+  x sh /root/customize.sh >"$JOBDIR/customize.out" 2>&1
+  want "customize_systemd_user exit status" $? 0
+  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$1"
+  meas "npt@: $(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")"
+}
+
+# confup: an upgrade to a package whose shipped sshnpd override differs, after
+# an install on a host with a uid 1000
+confup() {
+  local up=${BASE%-7.0.0}-7.0.3 q
+  boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
+  yaml configured
+  pm upgrade "$up"
+  pm_ok $?
+  want "configuration file questions" "$(conffile_questions)" 0
+  q=$(grep -m1 -E "^Configuration file '|rpmnew|rpmsave" "$PMOUT")
+  [ -z "$q" ] || meas "$q"
+  want "sshnpd's override is the new package's" "$(x sha256sum /etc/systemd/system/sshnpd.service.d/override.conf | cut -c1-64)" \
+    "$(shasum -a 256 "$OUT/stage/$up/bundles/shell/systemd.nfpm/sshnpd.service.d/override.conf" | cut -c1-64)"
+  probe wait-state sshnpd.service SubState running 15
+  want "after the upgrade, sshnpd runs as" "$(probe mainuser)" npone
 }
 
 # ---------------------------------------------------------------- universal.sh
@@ -739,7 +815,7 @@ uinstall() {
 
 timer_state() { echo "$(prop sshnpd-retry.timer LoadState) $(prop sshnpd-retry.timer ActiveState)/$(prop sshnpd-retry.timer SubState)"; }
 
-s22() {
+s23() {
   boot && set_exit run || fail "given: boot"
   undocker "$SCRIPT" "$ARCHIVE"
   uinstall "$SCRIPT" "$ARCHIVE"
@@ -769,7 +845,7 @@ s22() {
   fi
 }
 
-s23() {
+s24() {
   boot && set_exit run || fail "given: boot"
   undocker "$SCRIPT" "$ARCHIVE"
   if [ "$1" = over-newer ]; then
@@ -850,13 +926,13 @@ job() {
   esac
   # The universal.sh arms: which universal.sh installs from which archive
   case "$ARM:$SID" in
-  tfix:s22 | tfix:rerun) SCRIPT=fix ARCHIVE=fix-7.0.0 ;;
-  tfix:s23) SCRIPT=fix ARCHIVE=v601-6.0.1 ;;
-  tmut-nocp:s22) SCRIPT=mut-nocp ARCHIVE=fix-7.0.0 ;;
-  tmut-norm:s23) SCRIPT=mut-norm ARCHIVE=v601-6.0.1 ;;
+  tfix:s23 | tfix:rerun) SCRIPT=fix ARCHIVE=fix-7.0.0 ;;
+  tfix:s24) SCRIPT=fix ARCHIVE=v601-6.0.1 ;;
+  tmut-nocp:s23) SCRIPT=mut-nocp ARCHIVE=fix-7.0.0 ;;
+  tmut-norm:s24) SCRIPT=mut-norm ARCHIVE=v601-6.0.1 ;;
   tv601:*) SCRIPT=v601 ARCHIVE=v601-6.0.1 ;;
-  tv601-newarchive:s22) SCRIPT=v601 ARCHIVE=fix-7.0.0 ;;
-  treal:s22) SCRIPT=fix ARCHIVE=real-7.0.0 ;;
+  tv601-newarchive:s23) SCRIPT=v601 ARCHIVE=fix-7.0.0 ;;
+  treal:s23) SCRIPT=fix ARCHIVE=real-7.0.0 ;;
   esac
   OLD601=v601-6.0.1
   PERIOD=$FAST
@@ -871,6 +947,8 @@ job() {
   local n=${SID#s} t
   n=${n#0}
   case "$SID" in
+  apath) t="universal.sh's apt or dnf path, after the package's install on a host with a uid 1000, names an installing user who is not uid 1000 (a check, not a scenario)" ;;
+  confup) t="after an install on a host with a uid 1000, an upgrade to a package whose shipped sshnpd override differs asks nothing about it (a check, not a scenario)" ;;
   rerun) t="universal.sh run again over its own install, whose daemon failed with status 78, once the daemon can run; the daemon later exits and cannot start (a check, not a scenario)" ;;
   *) t=$(title "$n") ;;
   esac
@@ -879,7 +957,7 @@ job() {
   [ -n "$F" ] && result=FAIL
   [ -n "$NA" ] && result=N/A M="$NA"
   local exlabel=$EX
-  [ "$SID" = s16 ] && exlabel="$FMT, $EX"
+  [ "$SID" = s17 ] && exlabel="$FMT, $EX"
   printf '%s | %s | %s | %s | %s | %s\n' "$t" "$exlabel" "$IMAGE" "$ARM${TIMER#fast}" "$result" "${M%; }" \
     >"$OUT/results/$id.txt"
   cat "$OUT/results/$id.txt"
@@ -894,9 +972,10 @@ examples() {
   s09 | s13) echo "upgraded reinstalled" ;;
   s11 | s12) echo "installed upgraded" ;;
   s15) echo "no-user-line missing" ;;
-  s16) echo "this-fix 6.0.1" ;;
-  s18) echo "user-exists no-user" ;;
-  s21) echo "running failed-78" ;;
+  apath) echo "np.user npsvc" ;;
+  s17) echo "this-fix 6.0.1" ;;
+  s19) echo "user-exists no-user" ;;
+  s22) echo "running failed-78" ;;
   *) echo "-" ;;
   esac
 }
@@ -930,8 +1009,9 @@ cmd_scenarios() {
   local arm img sid ex list=()
   for arm in $ARMS; do
     for img in $IMAGES; do
-      for sid in s01 s02 s03 s04 s05 s06 s07 s08 s09 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21; do
+      for sid in s01 s02 s03 s04 s05 s06 s07 s08 s09 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21 s22 apath confup; do
         echo "$sid" | grep -Eq -- "$ONLY" || continue
+        [ "$sid:$arm" = confup:v601 ] && continue
         for ex in $(examples "$sid"); do
           list+=("$arm" "$img" "$sid" "$ex")
         done
@@ -944,7 +1024,7 @@ cmd_scenarios() {
 cmd_full() {
   local img list=()
   for img in $IMAGES; do list+=(fix "$img" s01 names-no-atsign); done
-  [ -f "$OUT/tarballs/fix-7.0.0.tgz" ] && list+=(tfix "${IMAGES%% *}" s22 -)
+  [ -f "$OUT/tarballs/fix-7.0.0.tgz" ] && list+=(tfix "${IMAGES%% *}" s23 -)
   run_jobs shipped "${list[@]}"
 }
 
@@ -960,7 +1040,7 @@ cmd_tarballs() {
 }
 
 # The universal.sh scenarios. tfix pairs this tree's universal.sh with this
-# tree's archive (s22) or v6.0.1's (s23); tmut-nocp and tmut-norm turn its
+# tree's archive (s23) or v6.0.1's (s24); tmut-nocp and tmut-norm turn its
 # copy and its removal of the retry timer into ":", and each must fail; tv601
 # is the control, script and archive from v6.0.1; tv601-newarchive is v6.0.1's
 # universal.sh with this tree's archive; treal packs the real atsc.
@@ -971,12 +1051,12 @@ cmd_tarball() {
   for img in $IMAGES; do
     for arm in $TARMS; do
       case $arm in
-      tfix) list+=(tfix "$img" s22 - tfix "$img" s23 fresh tfix "$img" s23 over-newer tfix "$img" rerun -) ;;
-      tmut-nocp) list+=(tmut-nocp "$img" s22 -) ;;
-      tmut-norm) list+=(tmut-norm "$img" s23 over-newer) ;;
-      tv601) list+=(tv601 "$img" s22 - tv601 "$img" s23 fresh tv601 "$img" s23 over-newer) ;;
-      tv601-newarchive) list+=(tv601-newarchive "$img" s22 -) ;;
-      treal) [ -f "$OUT/tarballs/real-7.0.0.tgz" ] && list+=(treal "$img" s22 -) ;;
+      tfix) list+=(tfix "$img" s23 - tfix "$img" s24 fresh tfix "$img" s24 over-newer tfix "$img" rerun -) ;;
+      tmut-nocp) list+=(tmut-nocp "$img" s23 -) ;;
+      tmut-norm) list+=(tmut-norm "$img" s24 over-newer) ;;
+      tv601) list+=(tv601 "$img" s23 - tv601 "$img" s24 fresh tv601 "$img" s24 over-newer) ;;
+      tv601-newarchive) list+=(tv601-newarchive "$img" s23 -) ;;
+      treal) [ -f "$OUT/tarballs/real-7.0.0.tgz" ] && list+=(treal "$img" s23 -) ;;
       esac
     done
   done
@@ -989,16 +1069,19 @@ cmd_tarball() {
 # timer, as universal.sh does when it installs from the release tarball.
 cmd_mutants() {
   local m img list=()
-  for m in mut-reset mut-timer mut-start mut-posttrans mut-notimer; do
+  for m in mut-reset mut-timer mut-start mut-posttrans mut-notimer mut-sameuser mut-nochgrp; do
     stage "$m-7.0.0" tree 7.0.0 "$m" && stage "$m-7.0.1" tree 7.0.1 "$m" || return 1
   done
+  stage mut-sameuser-7.0.3 tree 7.0.3 "mut-sameuser override-byte" || return 1
   for img in $IMAGES; do
-    list+=(mut-reset "$img" s21 failed-78)
-    list+=(mut-start "$img" s17 -)
-    [ "$(fmt_of "$img")" = rpm ] && list+=(mut-posttrans "$img" s16 6.0.1)
-    list+=(fix "$img" s21 running-exits-1-when-stopped)
-    list+=(mut-timer "$img" s21 running-exits-1-when-stopped)
+    list+=(mut-reset "$img" s22 failed-78)
+    list+=(mut-start "$img" s18 -)
+    [ "$(fmt_of "$img")" = rpm ] && list+=(mut-posttrans "$img" s17 6.0.1)
+    list+=(fix "$img" s22 running-exits-1-when-stopped)
+    list+=(mut-timer "$img" s22 running-exits-1-when-stopped)
     list+=(mut-notimer "$img" s01 names-no-atsign)
+    list+=(mut-sameuser "$img" s10 - mut-sameuser "$img" apath np.user mut-sameuser "$img" confup -)
+    list+=(mut-nochgrp "$img" s16 -)
   done
   run_jobs fast "${list[@]}"
 }

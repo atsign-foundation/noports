@@ -1,10 +1,13 @@
 #!/bin/sh
 # Stand-in sshnpd: logs each start, then exits with the status in
 # /var/lib/np-pkgtest/exit, or runs until stopped when it says "run", and
-# then exits with the status in /var/lib/np-pkgtest/term-exit, or 0.
+# then exits with the status in /var/lib/np-pkgtest/term-exit, or 0. Each
+# start says whether it could read /etc/noports/sshnpd.yaml.
 V=@VERSION@
 d=/var/lib/np-pkgtest
-echo "$(date +%s.%N) start V=$V user=$(id -un) pid=$$" >>"$d/log"
+settings=unreadable
+cat /etc/noports/sshnpd.yaml >/dev/null 2>&1 && settings=readable
+echo "$(date +%s.%N) start V=$V user=$(id -un) settings=$settings pid=$$" >>"$d/log"
 code=$(cat "$d/exit" 2>/dev/null || echo run)
 if [ "$code" != run ]; then
   echo "np-pkgtest stand-in sshnpd $V: exiting with status $code" >&2

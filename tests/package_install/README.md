@@ -51,19 +51,20 @@ or a part of it, in this order the first time:
 
 Settings, as environment variables: `OUT` (where packages, logs and results
 go), `JOBS` (containers at once, default 8), `IMAGES`, `ARMS`, `ONLY` (a
-regular expression over the scenario ids `s01` to `s21`, in the order of the
+regular expression over the scenario ids `s01` to `s22`, in the order of the
 feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
 (the compiled `atsc` the `treal` arm packs, by default the one `real` built).
 
 ## How it measures
 
 - The packages carry stand-ins for the binaries. The stand-in `sshnpd`
-  appends a line to `/var/lib/np-pkgtest/log` at each start, with its version
-  and user, then exits with the status in `/var/lib/np-pkgtest/exit`, or runs
-  until stopped when that says `run` (and then exits with the status in
-  `/var/lib/np-pkgtest/term-exit`, 0 by default). A start that never reaches it (status
-  217, no such user) is counted from systemd's journal. `np-probe`, copied
-  into each container, does the counting.
+  appends a line to `/var/lib/np-pkgtest/log` at each start, with its version,
+  its user and whether it could read `/etc/noports/sshnpd.yaml`, then exits
+  with the status in `/var/lib/np-pkgtest/exit`, or runs until stopped when
+  that says `run` (and then exits with the status in
+  `/var/lib/np-pkgtest/term-exit`, 0 by default). A start that never reaches
+  it (status 217, no such user) is counted from systemd's journal.
+  `np-probe`, copied into each container, does the counting.
 - Every wait polls a state with a time limit. An assertion that something
   does not happen (no restart 3 seconds after a failure, no start after a
   stop) checks the unit's state, such as `failed/failed` with no restarts,
@@ -86,6 +87,14 @@ feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
   package, then upgrade to the arm's newer package.
 - `mutants` builds packages with one line of the fix taken out and runs the
   scenario that line is for, each of which must fail.
+- Two checks run beside the scenarios on a host with a uid 1000. `apath`
+  runs `customize_systemd_user`, taken from this tree's `universal.sh`, after
+  the package's install, as `universal.sh`'s apt and dnf paths do, for an
+  installing user whose name `set-services-user.sh` refuses (`np.user`) and
+  one it takes (`npsvc`); `sshnpd`'s override must then name that user.
+  `confup` upgrades to a package whose shipped `sshnpd` override differs
+  (7.0.3), and the package manager must ask nothing about it. `confup` does
+  not run on `v601`.
 
 The `tarball` arms pair a `universal.sh` with an archive assembled as
 `.github/workflows/multibuild.yaml` assembles the Linux release archive (the

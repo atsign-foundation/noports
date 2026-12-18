@@ -55,6 +55,10 @@ mainuser)
   p=$(state sshnpd.service MainPID)
   [ "$p" != 0 ] && ps -o user= -p "$p" | tr -d ' '
   ;;
+settings)
+  p=$(state sshnpd.service MainPID)
+  awk -v p="pid=$p" '$2=="start" && $NF==p {for(i=3;i<NF;i++) if($i ~ /^settings=/) s=substr($i,10)} END{print s}' "$log"
+  ;;
 running-version)
   p=$(state sshnpd.service MainPID)
   awk -v p="pid=$p" '$2=="start" && $NF==p {v=$3} END{sub(/^V=/,"",v); print v}' "$log"
