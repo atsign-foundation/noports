@@ -62,6 +62,9 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
       | names no Atsign                                     |
       | names an Atsign but no manager and no policy Atsign |
       | is not valid YAML                                   |
+      | names an Atsign that is not valid                   |
+      | names a manager Atsign that is not valid            |
+      | names a root server that is not valid               |
 
   Scenario: After a reboot an unconfigured daemon is still retried every 5 minutes
     Given sshnpd.service is enabled
