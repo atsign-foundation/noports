@@ -113,6 +113,89 @@ void main() {
     });
   });
 
+  group('Given the daemon started from its command line', () {
+    const String noKeys = '/no/such/dir/@daemon_key.atKeys';
+
+    Future<Sshnpd> start(List<String> args) => Sshnpd.fromCommandLineArgs(
+      [...args, '-k', noKeys],
+      atClientGenerator: (_) => throw StateError('no client is made'),
+      version: 'test',
+    );
+
+    Matcher refusedBeforeKeys(String text) => throwsA(
+      isA<SshnpdConfigurationError>().having(
+        (e) => '${e.message}',
+        'message',
+        allOf(contains(text), isNot(contains('Unable to find .atKeys'))),
+      ),
+    );
+
+    test('when the device Atsign is invalid, then it is refused as'
+        ' configuration before the keys file is looked for', () async {
+      await expectLater(
+        start(['-a', 'bad at sign', '-m', '@bob']),
+        refusedBeforeKeys('invalid @sign'),
+      );
+    });
+
+    test('when a manager Atsign is invalid, then it is refused as'
+        ' configuration before the keys file is looked for', () async {
+      await expectLater(
+        start(['-a', '@daemon', '-m', 'bad manager']),
+        refusedBeforeKeys('invalid @sign'),
+      );
+    });
+
+    test('when the policy manager Atsign is invalid, then it is refused as'
+        ' configuration before the keys file is looked for', () async {
+      await expectLater(
+        start(['-a', '@daemon', '-p', 'bad policy']),
+        refusedBeforeKeys('invalid @sign'),
+      );
+    });
+
+    test('when --root-server is invalid, then it is refused as configuration'
+        ' before the keys file is looked for', () async {
+      const Map<String, String> says = {
+        'host:notaport': 'notaport is not a valid integer for root port',
+        'host:0': '0 is not a valid integer for root port',
+        'a:b:c:d': 'Invalid root domain: a:b:c:d',
+        'a:b:c': 'expected proxy as the first',
+      };
+      for (final MapEntry(key: root, value: text) in says.entries) {
+        await expectLater(
+          start(['-a', '@daemon', '-m', '@bob', '--root-server', root]),
+          refusedBeforeKeys(text),
+          reason: root,
+        );
+      }
+    });
+
+    test('when --root-server is a host, a host and port or a proxy, then it'
+        ' resolves', () async {
+      for (final String root in ['root.atsign.wtf', 'vip.ve:64', 'proxy:h:64']) {
+        final SshnpdParams p = await resolve('', [
+          ...['-a', '@daemon', '-m', '@bob', '--root-server', root],
+        ]);
+        expect(p.rootDomain, root);
+      }
+    });
+
+    test('when an error is already a configuration error, then it is not'
+        ' wrapped again', () async {
+      await expectLater(
+        start(['-a', '@daemon', '-m', '@bob', '--no-such-option']),
+        throwsA(
+          isA<SshnpdConfigurationError>().having(
+            (e) => '${e.message}',
+            'message',
+            allOf(contains('--no-such-option'), isNot(contains('Invalid arg'))),
+          ),
+        ),
+      );
+    });
+  });
+
   group('Given a configuration that resolves', () {
     test('when the keys file it names does not exist, then the daemon refuses'
         ' with an ArgumentError that is not a configuration error', () async {

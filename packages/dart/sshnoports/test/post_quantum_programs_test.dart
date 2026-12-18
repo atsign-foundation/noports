@@ -142,6 +142,32 @@ void main() {
   });
 
   test(
+      'sshnpd given an invalid device Atsign, manager Atsign, policy Atsign or'
+      ' --root-server exits 78 before it looks for its keys', () async {
+    final cases = {
+      'device Atsign': ['-a', 'bad at sign', '-m', '@client'],
+      'manager Atsign': ['-a', '@daemon', '-m', 'bad manager'],
+      'policy Atsign': ['-a', '@daemon', '-p', 'bad policy'],
+      '--root-server': [...programs['sshnpd']!, '--root-server', 'host:nope'],
+    };
+    for (final MapEntry(key: name, value: args) in cases.entries) {
+      final result = await run('sshnpd', args);
+      final String output = '${result.stdout}${result.stderr}';
+      expect(result.exitCode, 78, reason: '$name: $output');
+      expect(output, contains(name == '--root-server' ? 'root port' : 'invalid @sign'),
+          reason: name);
+      expect(output, isNot(contains('Unable to find .atKeys')), reason: name);
+    }
+  });
+
+  test('sshnpd whose keys file does not exist exits 1', () async {
+    final result = await run('sshnpd', programs['sshnpd']!);
+    final String output = '${result.stdout}${result.stderr}';
+    expect(result.exitCode, 1, reason: output);
+    expect(output, contains('Unable to find .atKeys file'));
+  });
+
+  test(
       'a relay whose post-quantum start-up fails says why, then exits five'
       ' seconds later', () async {
     final File keys = File(path.join(home.path, '@relay_key.atKeys'))
