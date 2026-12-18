@@ -168,12 +168,12 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
       | has no User= line   |
       | does not exist      |
 
-  Scenario: Naming a services user who cannot read the daemon's settings is refused
+  Scenario: Naming a services user leaves the daemon's settings file alone and says how to check the daemon
     Given /etc/noports/sshnpd.yaml is owned by root and "npsvc" cannot read it
-    When root runs "/usr/lib/noports/set-services-user.sh npsvc"
-    Then the script changes nothing and exits non-zero
-    And it prints one line naming the file, the user, and a command that lets the user's group read it
-    And a /etc/noports/sshnpd.yaml that npsvc can read, or that is absent, does not stop the script
+    When set-services-user.sh names "npsvc", whose account sshnpd's override does not already name
+    Then sshnpd's, the npt@ tunnels' and atsc-apply's units name npsvc
+    And /etc/noports/sshnpd.yaml keeps its owner, group and mode
+    And the script prints one line saying to restart sshnpd and check it with "systemctl status sshnpd"
 
   Scenario: The tarball installer gives the settings file its group before it names the services user
     Given a host where the tarball installer set up sshnpd for "alice"
