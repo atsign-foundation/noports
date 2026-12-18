@@ -215,6 +215,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then it stops the tunnel "echo"
     And the status it writes for "valve" names no configuration
+
+  Scenario: A machine enrolled as another device runs the daemon again
+    Given an endpoint that applied the configuration of device "pump" on @endpoint_1, with the daemon switched off
+    And its settings now name device "valve" on @endpoint_2, which has no configuration record
+    When atsc services apply runs
+    Then the daemon is running, as it is on an endpoint with no configuration yet
     And atsc services status prints "Configuration: none yet"
 
   Scenario: A tunnel does not start from another device's saved configuration
