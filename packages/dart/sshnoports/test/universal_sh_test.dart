@@ -341,6 +341,100 @@ void main() {
       });
     }, skip: inContainer ? 'universal.sh refuses device installs here' : false);
 
+    group('Given universal.sh installs sshnpd as root on a systemd host', () {
+      test(
+          'when the archive has the retry timer, then it copies the timer to '
+          '/lib/systemd/system before the unit; when it has none, then it '
+          'copies the unit and then removes the timer', () async {
+        shim(
+          'id',
+          'if [ "\$1" = -u ]; then echo 0; else exec \'${which('id')}\' "\$@"; '
+              'fi\n',
+        );
+        for (final String name in ['cp', 'mkdir', 'rm']) {
+          shim(
+            name,
+            '${record(name)}'
+            'for a in "\$@"; do\n'
+            '  case "\$a" in\n'
+            "  -* | '${root.path}'/* | /tmp/sshnp-*) ;;\n"
+            '  *) exit 0 ;;\n'
+            '  esac\n'
+            'done\n'
+            "exec '${which(name)}' \"\$@\"\n",
+          );
+        }
+        final RegExp work = RegExp(r'^/tmp/sshnp-[^/ ]+$');
+        final Matcher timerCopy = predicate<String>(
+          (String call) =>
+              call.startsWith('cp ') &&
+              call.endsWith('/sshnp/systemd.nfpm/sshnpd-retry.timer '
+                  '/lib/systemd/system/sshnpd-retry.timer') &&
+              work.hasMatch(call.split(' ')[1].split('/sshnp/').first),
+          'copies the archive\'s retry timer to /lib/systemd/system',
+        );
+        final Matcher unitCopy = predicate<String>(
+          (String call) =>
+              call.startsWith('cp ') &&
+              call.endsWith('/sshnp/systemd.nfpm/sshnpd.service '
+                  '/lib/systemd/system/sshnpd.service') &&
+              work.hasMatch(call.split(' ')[1].split('/sshnp/').first),
+          'copies the archive\'s unit to /lib/systemd/system',
+        );
+        const String timerRemoval =
+            'rm -f /lib/systemd/system/sshnpd-retry.timer';
+
+        for (final bool hasTimer in [true, false]) {
+          final String name = hasTimer ? 'with-timer' : 'without-timer';
+          final String units =
+              path.join(root.path, name, 'sshnp', 'systemd.nfpm');
+          Directory(path.join(units, 'sshnpd.service.d'))
+              .createSync(recursive: true);
+          File(path.join(units, 'sshnpd.service')).writeAsStringSync('unit\n');
+          File(path.join(units, 'sshnpd.service.d', 'override.conf'))
+              .writeAsStringSync('[Service]\nUser=1000\n');
+          if (hasTimer) {
+            File(path.join(units, 'sshnpd-retry.timer'))
+                .writeAsStringSync('timer\n');
+          }
+          final String installer =
+              path.join(root.path, name, 'sshnp', 'install.sh');
+          File(installer).writeAsStringSync('#!/bin/sh\n');
+          executable(installer);
+          final String local = path.join(root.path, '$name.tgz');
+          final tar = Process.runSync('tar', [
+            '-czf',
+            local,
+            '-C',
+            path.join(root.path, name),
+            'sshnp',
+          ]);
+          expect(tar.exitCode, 0, reason: '${tar.stderr}');
+          if (calls.existsSync()) calls.deleteSync();
+
+          final result = await universal(
+            [
+              ...['--local', local, '-t', 'device', '--dt', 'systemd'],
+              ...['-c', '@a', '-d', '@b', '-n', 'dev1'],
+            ],
+            sudoUser: 'alice',
+          );
+
+          final String reason = '$name: ${result.stdout}${result.stderr}';
+          final List<String> made = callsMade();
+          if (hasTimer) {
+            expect(made, containsAllInOrder([timerCopy, unitCopy]),
+                reason: reason);
+            expect(made, isNot(contains(timerRemoval)), reason: reason);
+          } else {
+            expect(made, containsAllInOrder([unitCopy, timerRemoval]),
+                reason: reason);
+            expect(made, isNot(contains(timerCopy)), reason: reason);
+          }
+        }
+      });
+    }, skip: inContainer ? 'universal.sh refuses device installs here' : false);
+
     group('Given an unsupported platform, or an invalid -t or --dt', () {
       test('when universal.sh runs, then it says why and exits non-zero',
           () async {

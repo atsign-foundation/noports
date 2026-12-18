@@ -28,6 +28,8 @@ layout:
 [Unit]
 Description=NoPorts Daemon
 After=network-online.target
+After=nss-user-lookup.target
+OnFailure=sshnpd-retry.timer
 
 [Install]
 WantedBy=multi-user.target
@@ -36,12 +38,17 @@ WantedBy=multi-user.target
 Type=simple
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=78 217
 KillMode=process
 
 # The line below runs the sshnpd service, with the config from
 # /etc/noports/sshnpd.yaml
 ExecStart=/usr/bin/sshnpd
 ```
+
+Installing or upgrading the package enables the daemon and restarts it on the installed version; only removing the package stops and disables it.
+
+When the daemon stops, systemd starts it again 3 seconds later, so that a daemon that lost its network or its atServer comes back by itself. A daemon that cannot run as installed is not restarted at once: when its options and `/etc/noports/sshnpd.yaml` do not resolve it exits with status 78, and when the user in `User=` does not exist systemd fails it with status 217. `sshnpd-retry.timer`, also in `/lib/systemd/system`, then starts it again every 5 minutes until it runs or you stop it with `sudo systemctl stop sshnpd`.
 
 ### override.conf
 
@@ -52,7 +59,7 @@ We also create an `/etc/systemd/system/sshnpd.service.d/override.conf` that's pr
 User=1000
 ```
 
-`1000` will be replaced by `universal.sh` with the username of the user running the install script. To set it manually, or change it to another user, run `sudo systemctl edit sshnpd` . Once changes have been made then run `sudo systemctl daemon-reload` to pick up the changes then `sudo systemctl restart sshnpd` to restart the daemon. You can follow the daemon logs with `journalctl -u sshnpd -f` .
+On a host with a uid 1000 the package replaces `1000` with that account's name; `universal.sh` names the user running the install script. When the user it names does not exist, the install says so. To name the user, or change it to another one, on a host where NoPorts was installed from the deb or rpm package, run `sudo /usr/lib/noports/set-services-user.sh <user>`, which comes with the package and also makes it the user the `npt@` tunnels and `atsc services apply` run as, then `sudo systemctl restart sshnpd`. On other installs, or to edit the file by hand, run `sudo systemctl edit sshnpd` . Once changes have been made then run `sudo systemctl daemon-reload` to pick up the changes then `sudo systemctl restart sshnpd` to restart the daemon. You can follow the daemon logs with `journalctl -u sshnpd -f` .
 
 ### NoPorts daemon config - sshnpd.yaml
 

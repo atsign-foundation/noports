@@ -1,8 +1,10 @@
 #!/bin/sh
-# Makes <user> the user the npt@ tunnels and atsc-apply run as, the user the
-# polkit rule lets start, stop, restart and reset-failed sshnpd and the
-# tunnels, and the owner of the state directory /var/lib/noports/services
-# and everything in it. Give it the user sshnpd runs as. Run as root.
+# Makes <user> the user sshnpd, the npt@ tunnels and atsc-apply run as, the
+# user the polkit rule lets start, stop, restart and reset-failed sshnpd and
+# the tunnels, and the owner of the state directory /var/lib/noports/services
+# and everything in it. It replaces only the User= line of sshnpd's
+# override.conf, refuses, changing nothing, when that file has none, and does
+# not restart sshnpd. Run as root.
 # NOPORTS_ROOT, when set, is the directory the paths are written under, and
 # systemd is then not reloaded.
 set -e
@@ -21,11 +23,26 @@ if ! printf '%s\n' "$name" | grep -Eqx '[a-z_][a-z0-9_-]*[$]?'; then
 fi
 root="${NOPORTS_ROOT:-}"
 
+daemon="$root/etc/systemd/system/sshnpd.service.d/override.conf"
+user_line='^[[:space:]]*User[[:space:]]*='
+if [ ! -f "$daemon" ]; then
+  echo "$0: $daemon does not exist, so sshnpd's user cannot be named" >&2
+  exit 1
+fi
+if ! grep -q "$user_line" "$daemon"; then
+  echo "$0: $daemon has no User= line, so sshnpd's user cannot be named" >&2
+  exit 1
+fi
+
 for unit in npt@ atsc-apply; do
   dir="$root/etc/systemd/system/$unit.service.d"
   mkdir -p "$dir"
   printf '# Written by %s\n[Service]\nUser=%s\n' "$0" "$name" >"$dir/override.conf"
 done
+
+cp -p "$daemon" "$daemon.tmp"
+sed "s/$user_line.*/User=$name/" "$daemon" >"$daemon.tmp"
+mv "$daemon.tmp" "$daemon"
 
 rules="$root/etc/polkit-1/rules.d/50-noports-services.rules"
 mkdir -p "$(dirname "$rules")"

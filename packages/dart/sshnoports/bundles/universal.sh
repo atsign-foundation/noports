@@ -872,8 +872,16 @@ device() {
       fi
       # Manually install the nfpm style systemd unit
       mkdir -p /lib/systemd/system
+      retry_timer="$extract_path/sshnp/systemd.nfpm/sshnpd-retry.timer"
+      # NOTE the unit names the timer in OnFailure=, so the timer goes in first and comes out last
+      if [ -f "$retry_timer" ]; then
+        cp "$retry_timer" /lib/systemd/system/sshnpd-retry.timer
+      fi
       cp "$extract_path/sshnp/systemd.nfpm/sshnpd.service" /lib/systemd/system/sshnpd.service
-      
+      if [ ! -f "$retry_timer" ]; then
+        rm -f /lib/systemd/system/sshnpd-retry.timer
+      fi
+
       # Install the override file and customize the User
       mkdir -p /etc/systemd/system/sshnpd.service.d
       cp "$extract_path/sshnp/systemd.nfpm/sshnpd.service.d/override.conf" /etc/systemd/system/sshnpd.service.d/override.conf

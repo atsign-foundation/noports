@@ -1145,7 +1145,6 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.services.actions, isEmpty);
       expect(
         endpoint.events.where((e) => e.startsWith('reset-failed ')),
         unorderedEquals([
@@ -1155,6 +1154,40 @@ void main() {
         ]),
       );
       expect(endpoint.services.units.keys, isEmpty);
+    });
+
+    test(
+        'A services configuration that turns sshnpd off ends a failed daemon\'s'
+        ' retries', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('sshnpd.service').activeState = 'failed';
+      endpoint.records.fetch = ConfigText(configText(version: 5, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(
+        endpoint.events.where((e) => e.endsWith(' sshnpd.service')),
+        ['stop sshnpd.service', 'reset-failed sshnpd.service'],
+      );
+      expect(endpoint.services.actions, ['stop sshnpd.service']);
+    });
+
+    test(
+        'a failed unit asked off that cannot be stopped is reported failing,'
+        ' saying its retries are not ended', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('sshnpd.service').activeState = 'failed';
+      endpoint.services.failingStop.add('sshnpd.service');
+      endpoint.records.fetch = ConfigText(configText(version: 5, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.status['problems'], [
+        'sshnpd.service is asked off but its retries are not ended, because it'
+            ' could not be stopped: sshnpd.service failed to stop',
+      ]);
+      expect(endpoint.events, isNot(contains('reset-failed sshnpd.service')));
     });
 
     test('an unwanted unit that is stopped and not failed is left alone',
@@ -1544,12 +1577,20 @@ void main() {
   });
 
   test(
-      'set-services-user.sh names one user in both units and the rule, and '
-      'gives that user the state directory', () {
+      'set-services-user.sh names one user in all three units and the rule, '
+      'and gives that user the state directory', () {
     final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
     final String root = path.join(scratch.path, 'root');
-    final String script =
-        path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
+    final String units = path.join('bundles', 'shell', 'systemd.nfpm');
+    final String script = path.join(units, 'set-services-user.sh');
+    final String shipped =
+        File(path.join(units, 'sshnpd.service.d', 'override.conf'))
+            .readAsStringSync();
+    expect(shipped, contains('\nUser=1000'));
+    final File daemon = File(path.join(
+        root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(shipped);
 
     final ProcessResult result = Process.runSync(
       'sh',
@@ -1558,6 +1599,10 @@ void main() {
     );
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(
+      daemon.readAsStringSync().trimRight(),
+      shipped.replaceFirst('\nUser=1000', '\nUser=$me').trimRight(),
+    );
     for (final String unit in ['npt@', 'atsc-apply']) {
       expect(
         File(path.join(
@@ -1591,6 +1636,43 @@ void main() {
     );
     expect(refused.exitCode, 1);
     expect(Directory(path.join(scratch.path, 'other')).existsSync(), isFalse);
+  }, testOn: '!windows');
+
+  test(
+      'set-services-user.sh changes nothing when sshnpd has no override, or '
+      'one with no User= line', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String script =
+        path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
+
+    final String none = path.join(scratch.path, 'none');
+    final ProcessResult absent = Process.runSync(
+      'sh',
+      [script, me],
+      environment: {'NOPORTS_ROOT': none},
+    );
+    expect(absent.exitCode, 1);
+    expect('${absent.stderr}', contains('does not exist'));
+    expect(Directory(none).existsSync(), isFalse);
+
+    final String bare = path.join(scratch.path, 'bare');
+    final File daemon = File(path.join(
+        bare, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[Service]\n');
+    final ProcessResult noLine = Process.runSync(
+      'sh',
+      [script, me],
+      environment: {'NOPORTS_ROOT': bare},
+    );
+    expect(noLine.exitCode, 1);
+    expect('${noLine.stderr}', contains('has no User= line'));
+    expect(daemon.readAsStringSync(), '[Service]\n');
+    expect(
+      Directory(path.join(bare, 'etc/systemd/system/npt@.service.d'))
+          .existsSync(),
+      isFalse,
+    );
   }, testOn: '!windows');
 
   group('atsc services, on disk', () {

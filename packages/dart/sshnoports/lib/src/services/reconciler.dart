@@ -225,16 +225,16 @@ final class Reconciler {
     }
 
     Future<void> stop(String unit, UnitState state) async {
-      if (state.isUp) {
-        try {
-          await _services.stop(unit);
-        } on UnitActionException catch (e) {
-          _warn('$unit is asked off but is still running, because it could'
-              ' not be stopped: $e');
-          actions[unit] = _Action.failed;
-          return;
-        }
-      } else if (state.activeState != 'failed') {
+      final bool failed = state.activeState == 'failed';
+      if (!state.isUp && !failed) return;
+      try {
+        await _services.stop(unit);
+      } on UnitActionException catch (e) {
+        final String still =
+            failed ? 'its retries are not ended' : 'is still running';
+        _warn('$unit is asked off but $still, because it could'
+            ' not be stopped: $e');
+        actions[unit] = _Action.failed;
         return;
       }
       try {
