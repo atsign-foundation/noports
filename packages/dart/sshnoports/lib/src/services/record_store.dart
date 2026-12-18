@@ -144,9 +144,14 @@ typedef ClientCreator = Future<AtClient> Function({
 /// The post-quantum options the `atsc services` client opens with: the
 /// daemon's KEMs, and never legacy encryption, whatever the daemon's
 /// `allow-legacy-encryption` says, because its only write is sealed to the
-/// status namespace's key.
+/// status namespace's key, and no namespace-key seeding, so that a missing
+/// status key fails the write at once instead of being minted here.
 PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) =>
-    PostQuantumOptions(allowLegacyEncryption: false, kems: settings.kems);
+    PostQuantumOptions(
+      allowLegacyEncryption: false,
+      kems: settings.kems,
+      seedNamespaceKeys: false,
+    );
 
 /// The opener of [AtServerRecordStore]: a client of the endpoint's Atsign,
 /// with the daemon's keys, atDirectory and KEMs, and with legacy encryption

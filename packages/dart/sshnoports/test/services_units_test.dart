@@ -986,6 +986,60 @@ void main() {
       }
     });
 
+    test(
+        'Given a status key nobody published, when the client opens, then it '
+        'mints no namespace key, while the daemon\'s options still do',
+        () async {
+      final List<PostQuantumOptions> opened = [];
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.add(postQuantum);
+          return client;
+        },
+      );
+      const DaemonSettings settings = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        keysFile: '/k/e.atKeys',
+        passPhrase: null,
+        rootServer: 'vip.ve.atsign.zone',
+        allowLegacyEncryption: true,
+        kems: ['ml-kem-1024', 'x-wing'],
+      );
+
+      await open(settings);
+
+      final AtClientPreference services = cliPreference(
+        namespace: 'sshnp',
+        rootDomain: 'vip.ve.atsign.zone',
+        appName: 'atsc.services',
+        postQuantum: opened.single,
+      );
+      expect(services.seedNamespaceKeys, isFalse,
+          reason: 'atsc services would mint the first status key');
+      expect(services.posture.writesPqByDefault, isTrue);
+      final AtClientPreference daemon = cliPreference(
+        namespace: 'sshnp',
+        rootDomain: 'vip.ve.atsign.zone',
+        appName: 'sshnpd',
+        postQuantum: settings.postQuantum,
+      );
+      expect(daemon.seedNamespaceKeys, isTrue,
+          reason: 'the daemon must go on minting its own keys');
+    });
+
     test('reads the configuration record remotely', () async {
       get(() async => AtValue()..value = '{"x":1}');
 

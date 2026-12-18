@@ -70,6 +70,10 @@ class PostQuantumOptions {
   /// The KEMs, preferred first, as at_client names them.
   final List<String> kems;
 
+  /// Whether the client mints and publishes the namespace keys it finds
+  /// missing when it starts.
+  final bool seedNamespaceKeys;
+
   /// Takes [kems] as given: a list [parseKems] has read, or [defaultKems].
   ///
   /// A host that has no parser to take [allowLegacyEncryption] from says it;
@@ -77,6 +81,7 @@ class PostQuantumOptions {
   PostQuantumOptions({
     required this.allowLegacyEncryption,
     List<String> kems = defaultKems,
+    this.seedNamespaceKeys = true,
   }) : kems = List.unmodifiable(kems);
 
   /// The options [results] parsed with a parser [addTo] added them to.
@@ -135,14 +140,17 @@ class PostQuantumOptions {
 
   /// The preference a program's client opens with: posture
   /// [PqPosture.pqActive], allowing legacy encryption when
-  /// [allowLegacyEncryption], minting and sealing to [kems] in their order.
+  /// [allowLegacyEncryption], minting and sealing to [kems] in their order,
+  /// and minting namespace keys when [seedNamespaceKeys].
   AtClientPreference preference() => AtClientPreference(
     posture: allowLegacyEncryption
         ? PqPosture.pqActive.copyWith(disallowLegacyEncryption: false)
         : PqPosture.pqActive,
     keyEstablishmentAlgorithms: kems,
     sealsToKeyAlgorithms: kems,
-  )..allowLegacyCryptoFallback = allowLegacyEncryption;
+  )
+    ..allowLegacyCryptoFallback = allowLegacyEncryption
+    ..seedNamespaceKeys = seedNamespaceKeys;
 }
 
 /// Whether [atClient] may send with legacy encryption to a peer that has no
