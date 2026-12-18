@@ -78,10 +78,10 @@ packages:
     dependency: transitive
     description:
       name: at_chops
-      sha256: "85cbf3d51a9fe267d6e0a8fce7ca3ce6d9779a18cc7452f64acc0d425e1fcb46"
+      sha256: "598b448e736cd72283c2fe95c1950223e33408a1c085839146702234cb715c7c"
       url: "https://pub.dev"
     source: hosted
-    version: "3.10.1"
+    version: "3.10.2"
   at_client:
     dependency: "direct main"
     description:

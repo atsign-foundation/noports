@@ -2,15 +2,27 @@ import 'dart:convert';
 
 import 'package:noports_services/noports_services.dart';
 
+import 'daemon_settings.dart';
 import 'saved_config.dart';
 
 /// What `atsc services status` prints, from the saved configuration's text
 /// [appliedText] and the last status's text [statusText], either of which
-/// may be absent. Without the saved configuration it shows the status alone,
-/// with no column for what the configuration asks.
-String describeServices({String? appliedText, String? statusText}) {
-  final SavedConfig? saved =
+/// may be absent, for the endpoint [settings] describe, or null when they
+/// cannot be read. A saved configuration applied under another Atsign or
+/// device, or when [settings] is null, counts as absent. Without the saved
+/// configuration it shows the status alone, with no column for what the
+/// configuration asks.
+String describeServices({
+  String? appliedText,
+  String? statusText,
+  required DaemonSettings? settings,
+}) {
+  final SavedConfig? decoded =
       appliedText == null ? null : SavedConfig.decode(appliedText);
+  final SavedConfig? saved =
+      decoded != null && settings != null && decoded.isFor(settings)
+          ? decoded
+          : null;
   final Object? tree = statusText == null ? null : _decode(statusText);
   final ServicesStatus? status = switch (ServicesStatus.read(tree)) {
     Parsed(:final value) => value,

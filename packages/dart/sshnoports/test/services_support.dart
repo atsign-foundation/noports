@@ -1,6 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_lookup/at_lookup.dart'
+    show AtLookUpException, AtLookUpExceptionUtil;
+import 'package:at_utils/at_logger.dart';
+import 'package:logging/logging.dart' show LogRecord;
+import 'package:mocktail/mocktail.dart' show Fake;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -114,6 +120,55 @@ class FakeServiceManager implements ServiceManager {
   }
 }
 
+/// What at_client's `get` and `put` throw when the lookup under them throws
+/// [lookup]: the exception its code stands for, with [lookup] as its original
+/// error, rebuilt as a bare [AtClientException].
+AtClientException thrownByClient(AtLookUpException lookup) =>
+    AtExceptionManager.createException(
+      AtExceptionUtils.get(lookup.errorCode, lookup.errorMessage)
+        ..originalError = lookup,
+    );
+
+/// The lookup exception at_lookup throws for [failure] during a verb.
+AtLookUpException lookupFailedWith(Exception failure) => AtLookUpException(
+      AtLookUpExceptionUtil.getErrorCode(failure),
+      failure.toString(),
+      cause: failure,
+    );
+
+/// What at_client throws for a connection that dropped during a read.
+AtClientException droppedConnection() =>
+    thrownByClient(lookupFailedWith(ConnectionInvalidException('closed')));
+
+/// What at_client throws for a read that timed out, as an
+/// [AtTimeoutException] and as at_lookup's reply-less "Request timed out".
+List<AtClientException> timedOutReads() => [
+      thrownByClient(lookupFailedWith(AtTimeoutException('no reply'))),
+      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
+    ];
+
+/// What at_client throws for an atServer's AT0009 reply.
+AtClientException refusedByAtServer() => thrownByClient(
+      AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
+    );
+
+/// A logging handler that keeps the messages it is given.
+class JournalHandler implements LoggingHandler {
+  /// The messages, in order.
+  final List<String> messages = [];
+
+  @override
+  void call(LogRecord record) => messages.add(record.message);
+}
+
+/// Makes [handler] the destination of every logger made from now on, until
+/// the test ends.
+void journalTo(JournalHandler handler) {
+  final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+  AtSignLogger.defaultLoggingHandler = handler;
+  addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+}
+
 /// A [RecordStore] in memory.
 class FakeRecordStore implements RecordStore {
   /// What the next read of the configuration record gives.
@@ -146,8 +201,58 @@ class FakeRecordStore implements RecordStore {
     written.add(text);
   }
 
+  /// Called when the store is closed, when set.
+  void Function()? onClose;
+
   @override
-  Future<void> close() async {}
+  Future<void> close() async => onClose?.call();
+}
+
+/// An [AtClient] holding the records of one atServer by the text of their
+/// keys: it answers `get` from [stored], and keeps what `put` writes.
+class StoredRecordsClient extends Fake implements AtClient {
+  /// The records the atServer holds, by key.
+  final Map<String, String> stored = {};
+
+  /// Every key asked for, in order.
+  final List<String> asked = [];
+
+  /// Thrown by every `get`, when set.
+  Object? getFails;
+
+  /// Thrown by every `put`, when set.
+  Object? putFails;
+
+  /// The options each key was last put with, by key.
+  final Map<String, PutRequestOptions?> putOptions = {};
+
+  /// What happened to the client that a test chose to log, with `stop`
+  /// added when the client is stopped.
+  final List<String> events = [];
+
+  @override
+  Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
+    asked.add(key.toString());
+    if (getFails case final Object e) throw e;
+    final String? text = stored[key.toString()];
+    if (text == null) throw AtKeyNotFoundException('no such key');
+    return AtValue()..value = text;
+  }
+
+  @override
+  Future<bool> put(
+    AtKey key,
+    dynamic value, {
+    PutRequestOptions? putRequestOptions,
+  }) async {
+    if (putFails case final Object e) throw e;
+    putOptions[key.toString()] = putRequestOptions;
+    stored[key.toString()] = '$value';
+    return true;
+  }
+
+  @override
+  Future<void> stop() async => events.add('stop');
 }
 
 /// A [StateDir] in memory, logging each write to [events].
@@ -257,10 +362,14 @@ class Endpoint {
   /// When the package was installed, as the next run finds it.
   DateTime? installedAt = testInstalledAt;
 
+  /// The store the reconciler reads and writes records with, instead of
+  /// [records], when set.
+  RecordStore? store;
+
   /// A reconciler over this endpoint's fakes.
   Reconciler reconciler() => Reconciler(
         services: services,
-        records: records,
+        records: store ?? records,
         state: state,
         clock: clock,
         settings: settings,
@@ -383,8 +492,13 @@ class DiskEndpoint {
       ];
 
   /// The host for one run of `atsc services`; [root] says whether it runs as
-  /// root, or null when it cannot tell.
-  ServicesHost host({bool? Function() root = notRoot}) => ServicesHost(
+  /// root, or null when it cannot tell, and [records] makes the store the
+  /// run reads and writes with, instead of this endpoint's fake.
+  ServicesHost host({
+    bool? Function() root = notRoot,
+    RecordStore Function(String storagePath)? records,
+  }) =>
+      ServicesHost(
         settingsPath: path.join(dir.path, 'sshnpd.yaml'),
         stateDir: state,
         services: SystemctlServiceManager(run: (exe, args) async {
@@ -399,7 +513,7 @@ class DiskEndpoint {
             '',
           );
         }),
-        records: (_) => records,
+        records: records ?? (_) => this.records,
         npt: (args) async => nptRuns.add(args),
         root: root,
         installedAt: () => readInstallTime(installNote),
