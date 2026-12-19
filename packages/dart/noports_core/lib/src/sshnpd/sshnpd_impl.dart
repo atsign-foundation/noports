@@ -277,6 +277,13 @@ class SshnpdImpl
     return sshKeyPermissionsLeavingOutFrom(permissions).permissions;
   }
 
+  static String _describe(Object error) => switch (error) {
+    AtException(:final message) => message,
+    FormatException(:final message) => message,
+    ArgumentError(:final message) => '$message',
+    _ => '$error',
+  };
+
   static Future<Sshnpd> fromCommandLineArgs(
     List<String> args, {
     AtClient? atClient,
@@ -297,8 +304,10 @@ class SshnpdImpl
           versionCallback: versionCallback,
           doctorCallback: doctorCallback,
         );
-      } on FormatException catch (e) {
-        throw ArgumentError(e.message);
+      } on SshnpdConfigurationError {
+        rethrow;
+      } catch (e) {
+        throw SshnpdConfigurationError(_describe(e));
       }
 
       // Check atKeyFile selected exists

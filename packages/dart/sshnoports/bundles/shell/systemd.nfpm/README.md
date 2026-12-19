@@ -8,7 +8,29 @@ created by nfpm.
 
 ### Installation
 
-The `sshnpd.service` file is placed in `/usr/lib/systemd/system`.
+The `sshnpd.service` and `sshnpd-retry.timer` files are placed in
+`/usr/lib/systemd/system`.
+
+Installing or upgrading the package enables `sshnpd.service` and restarts it,
+so that it runs the installed version, unless the unit is masked. Only
+removing the package stops and disables it. The first upgrade from 6.0.1 or
+earlier runs that version's removal script, which stops and disables sshnpd
+until the new package enables and starts it again; an upgrade interrupted in
+between leaves it disabled.
+
+The install says what to do next when the user named by `User=` in
+`/etc/systemd/system/sshnpd.service.d/override.conf` does not exist on the
+host, and when the `atsign:` setting in `/etc/noports/sshnpd.yaml` has no
+value.
+
+A daemon that cannot run as installed is not restarted 3 seconds later:
+when its options and `/etc/noports/sshnpd.yaml` do not resolve it exits with
+status 78, and when the user its unit names does not exist systemd fails it
+with status 217. `sshnpd-retry.timer` then starts it again 5 minutes after
+each failure, until it runs or something stops it, such as
+`sudo systemctl stop sshnpd`. Any other exit is restarted 3 seconds later. A
+`sshnpd.service` in `/etc/systemd/system` replaces the package's unit and
+gets none of this.
 
 ### Config
 
@@ -148,18 +170,29 @@ replace each other's keys at every start.
 
 - `npt@.service`, `atsc-apply.service` and `atsc-apply.timer` are placed in
   `/lib/systemd/system`.
-- `/usr/lib/noports/set-services-user.sh <user>` makes `<user>` the user the
-  tunnels and `atsc-apply` run as, in the `override.conf` files in
-  `/etc/systemd/system/npt@.service.d` and
+- `/usr/lib/noports/set-services-user.sh <user>` makes `<user>` the user
+  `sshnpd`, the tunnels and `atsc-apply` run as: it replaces the `User=` line
+  of `/etc/systemd/system/sshnpd.service.d/override.conf`, leaving its other
+  lines as they are, or leaves the file as it is when that line already
+  names `<user>`'s account, by name or uid; and it writes the
+  `override.conf` files in `/etc/systemd/system/npt@.service.d` and
   `/etc/systemd/system/atsc-apply.service.d`. It also writes
   `/etc/polkit-1/rules.d/50-noports-services.rules`, which lets that user
   start, stop, restart and reset-failed `sshnpd.service` and the `npt@`
   units, and nothing else, and gives that user, with their primary group,
-  the state directory and everything in it. It reloads systemd. The install
-  runs it with the `User=` of `sshnpd.service`; run it again if you change
-  that user, then restart the running tunnels with
-  `sudo systemctl restart 'npt@*.service'`. It refuses a user name that is
-  not of letters, digits, `_` and `-`.
+  the state directory and everything in it. It reloads systemd and restarts
+  nothing: restart the daemon and the running tunnels with
+  `sudo systemctl restart sshnpd 'npt@*.service'`. When it changes the
+  `User=` line of `sshnpd`'s `override.conf`, it prints one line saying to
+  restart `sshnpd` and check it with `systemctl status sshnpd`; it prints
+  nothing when that line already names `<user>`'s account. It does not touch
+  `/etc/noports/sshnpd.yaml`, so `<user>` must be able to read that file, as
+  `universal.sh` arranges for the user it installs for. The install runs it
+  with the `User=` of `sshnpd.service` when that user exists; the package
+  ships `User=1000`, so on a host with a uid 1000 that account is the user,
+  and `sshnpd`'s `override.conf` keeps `User=1000`. It refuses a user name
+  that is not of letters, digits, `_` and `-`, and refuses, changing no file,
+  when sshnpd's `override.conf` does not exist or has no `User=` line.
 - `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
   the time the package was last installed, upgraded or reinstalled (a
   `dpkg-reconfigure` also moves it), in UTC, to
@@ -227,7 +260,8 @@ for the daemon.
 
 `sshnpd.service` stays enabled, so on a configuration with the daemon off,
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to
-90 seconds, and is then stopped again.
+90 seconds, and is then stopped again. An upgrade of the package starts it
+in the same way.
 
 The tunnels are started only by `atsc services apply`; do not enable the
 `npt@` units. A tunnel whose session ends, or that cannot be set up, exits,

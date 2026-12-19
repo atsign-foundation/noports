@@ -49,6 +49,8 @@ contents:
     type: config
   - src: ./bundles/shell/systemd.nfpm/sshnpd.service
     dst: /lib/systemd/system/sshnpd.service
+  - src: ./bundles/shell/systemd.nfpm/sshnpd-retry.timer
+    dst: /lib/systemd/system/sshnpd-retry.timer
   - src: ./bundles/shell/systemd.nfpm/sshnpd.service.d/override.conf
     dst: /etc/systemd/system/sshnpd.service.d/override.conf
     type: config
@@ -121,5 +123,7 @@ overrides:
     recommends:
       - polkit >= 0.106
 rpm:
+  scripts:
+    posttrans: ./bundles/shell/systemd.nfpm/posttrans.sh
   signature:
     key_file: ./gpg.key

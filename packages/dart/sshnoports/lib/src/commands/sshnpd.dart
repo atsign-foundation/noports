@@ -11,6 +11,15 @@ const String _description =
     'NoPorts SSH daemon: accepts SSH sessions from authorized NoPorts'
     ' clients without this device having any open ports.';
 
+/// sysexits' EX_CONFIG: the exit status of a daemon whose options and
+/// configuration file do not resolve, which its systemd unit does not restart
+/// at once.
+const int configurationExitStatus = 78;
+
+/// The exit status for a daemon that refused to start with [error].
+int sshnpdExitStatus(ArgumentError error) =>
+    error is SshnpdConfigurationError ? configurationExitStatus : 1;
+
 /// Runs sshnpd with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   AtSignLogger.root_level = 'SEVERE';
@@ -51,8 +60,8 @@ Future<void> main(List<String> args) async {
       },
       version: packageVersion,
     );
-  } on ArgumentError catch (_) {
-    exit(1);
+  } on ArgumentError catch (e) {
+    exit(sshnpdExitStatus(e));
   } on AtException catch (e) {
     stderr.writeln('Error: ${e.message}');
     exit(1);

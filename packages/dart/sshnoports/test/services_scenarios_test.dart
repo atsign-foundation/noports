@@ -1531,6 +1531,14 @@ void main() {
       expect(failing.tunnelStatus('mqtt')['state'], 'failing',
           reason: 'restarted since the last run');
 
+      final Endpoint retried = Endpoint();
+      await retried.running(version4());
+      retried.services.unit('npt@mqtt.service').activeState = 'failed';
+      await retried.apply();
+      expect(retried.services.actions, ['start npt@mqtt.service']);
+      expect(retried.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'had failed when this run started it');
+
       final Endpoint off = Endpoint();
       off.records.fetch = ConfigText(
         configText(version: 4, tunnels: [tunnel('mqtt', on: false)]),

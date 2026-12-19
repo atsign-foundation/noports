@@ -29,7 +29,10 @@ final class ApplyResult {
   const ApplyResult._(this.exitCode, this.error, {this.ran = false});
 }
 
-enum _Action { started, restarted, failed }
+enum _Action { started, retried, restarted, failed }
+
+_Action _startFrom(UnitState state) =>
+    state.activeState == 'failed' ? _Action.retried : _Action.started;
 
 /// The most problems the local status keeps; the journal has every one.
 const int maxProblems = 20;
@@ -266,7 +269,7 @@ final class Reconciler {
 
     final UnitState daemon = await _show(sshnpdUnit);
     if (config.sshnpd && !daemon.isUp) {
-      await act(sshnpdUnit, _services.start, _Action.started);
+      await act(sshnpdUnit, _services.start, _startFrom(daemon));
     } else if (!config.sshnpd) {
       await stop(sshnpdUnit, daemon);
     }
@@ -291,7 +294,7 @@ final class Reconciler {
       }
       final bool same = await _startedWith(name) == jsonEncode(args);
       final bool done = !up
-          ? await act(unit, _services.start, _Action.started)
+          ? await act(unit, _services.start, _startFrom(state))
           : same || await act(unit, _services.restart, _Action.restarted);
       if (done && !same) {
         await _state.write(startedFile(name), jsonEncode(args));
@@ -310,7 +313,7 @@ final class Reconciler {
       nextSeen[unit] = {'restarts': state.restarts};
       final _Action? action = actions[unit];
       final ServiceState reported;
-      if (rise > 0 || action == _Action.failed) {
+      if (rise > 0 || action == _Action.failed || action == _Action.retried) {
         reported = ServiceState.failing;
       } else if (action == _Action.started || action == _Action.restarted) {
         reported = ServiceState.starting;
@@ -374,19 +377,18 @@ final class Reconciler {
   Future<Set<String>> _knownTunnels() async =>
       {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
 
-  /// Stops [unit] and clears its failed state; false when it is up and could
-  /// not be stopped.
+  /// Stops [unit] and clears its failed state; false when it is up or failed
+  /// and could not be stopped.
   Future<bool> _stopUnit(String unit, UnitState state) async {
-    if (state.isUp) {
-      try {
-        await _services.stop(unit);
-      } on UnitActionException catch (e) {
-        _warn('$unit is asked off but is still running, because it could'
-            ' not be stopped: $e');
-        return false;
-      }
-    } else if (state.activeState != 'failed') {
-      return true;
+    final bool failed = state.activeState == 'failed';
+    if (!state.isUp && !failed) return true;
+    try {
+      await _services.stop(unit);
+    } on UnitActionException catch (e) {
+      final String still = failed ? 'is still failed' : 'is still running';
+      _warn('$unit is asked off but $still, because it could'
+          ' not be stopped: $e');
+      return false;
     }
     try {
       await _services.resetFailed(unit);
