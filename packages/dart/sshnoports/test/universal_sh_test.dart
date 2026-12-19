@@ -27,6 +27,24 @@ void main() {
     return result.exitCode == 0;
   }
 
+  /// Whether the shell function [function] in universal.sh succeeds here
+  /// when given [argument].
+  bool universalSaysFor(String function, String argument) {
+    final result = Process.runSync('/bin/sh', [
+      '-c',
+      r'f=$(sed -n "/^$1() {/,/^}/p" "$3"); eval "$f"; '
+          r'command -v "$1" > /dev/null || exit 99; "$1" "$2"',
+      'sh',
+      function,
+      argument,
+      script,
+    ]);
+    if (result.exitCode == 99) {
+      throw StateError('universal.sh has no function $function');
+    }
+    return result.exitCode == 0;
+  }
+
   final bool inContainer = universalSays('is_container');
   final bool hasSystemd = universalSays('is_systemd_available');
   final bool isDebianLike = universalSays('is_debian_like');
@@ -773,4 +791,35 @@ void main() {
       });
     });
   }, skip: isRoot ? 'universal.sh installs as root' : false);
+
+  group('Given a device name typed at the universal.sh prompt', () {
+    bool accepts(String name) => universalSaysFor('is_valid_device_name', name);
+
+    test(
+        'when it is one character, then universal.sh refuses it and says a '
+        'device name is 2 to 36 characters', () {
+      expect(accepts('a'), isFalse);
+      expect(
+        File(script).readAsStringSync(),
+        contains('Device name must be 2 to 36 characters'),
+      );
+    });
+
+    test('when it is 37 characters, then universal.sh refuses it', () {
+      expect(accepts('a' * 37), isFalse);
+    });
+
+    test('when it starts with "-", then universal.sh refuses it', () {
+      expect(accepts('-ab'), isFalse);
+    });
+
+    test(
+        'when it is 2 or 36 characters of letters, digits, "_" and "-", '
+        'capitals included, then universal.sh accepts it', () {
+      expect(accepts('aB'), isTrue);
+      expect(accepts('_9'), isTrue);
+      expect(accepts('Ab_0-' * 7 + 'x'), isTrue);
+      expect(accepts('a' * 36), isTrue);
+    });
+  });
 }
