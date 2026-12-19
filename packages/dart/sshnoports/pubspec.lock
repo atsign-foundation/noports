@@ -78,10 +78,10 @@ packages:
     dependency: transitive
     description:
       name: at_chops
-      sha256: "598b448e736cd72283c2fe95c1950223e33408a1c085839146702234cb715c7c"
+      sha256: fa2ce584cfd9afa158207d5318d50b7799e03413f2308eef6f0ee8d20a98b2d0
       url: "https://pub.dev"
     source: hosted
-    version: "3.10.2"
+    version: "3.11.0"
   at_client:
     dependency: "direct main"
     description:
@@ -881,4 +881,4 @@ packages:
     source: hosted
     version: "0.2.4"
 sdks:
-  dart: ">=3.13.0 <4.0.0"
+  dart: ">=3.14.0 <4.0.0"
