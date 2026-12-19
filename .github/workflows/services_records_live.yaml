@@ -1,0 +1,57 @@
+name: services_records_live
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - trunk
+    paths:
+      - "packages/dart/sshnoports/**"
+      - "packages/dart/noports_core/**"
+      - "packages/dart/noports_services/**"
+      - "tests/tools/ve/**"
+      - ".github/workflows/services_records_live.yaml"
+
+  pull_request:
+    branches:
+      - trunk
+    paths:
+      - "packages/dart/sshnoports/**"
+      - "packages/dart/noports_core/**"
+      - "packages/dart/noports_services/**"
+      - "tests/tools/ve/**"
+      - ".github/workflows/services_records_live.yaml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  services_records_live:
+    name: services records (live VE)
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+
+      - name: Add VE host entry
+        run: |
+          echo '127.0.0.1 vip.ve.atsign.zone' | sudo tee -a /etc/hosts
+
+      - name: dart pub get
+        working-directory: packages/dart/sshnoports
+        run: dart pub get --enforce-lockfile
+
+      - name: Run the services records live suite
+        run: tests/tools/ve/run_services_records_live.sh

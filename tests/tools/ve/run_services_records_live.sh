@@ -4,7 +4,8 @@
 #
 # Usage: tests/tools/ve/run_services_records_live.sh
 #
-#   VE_IMAGE              the VE image (default atsigncompany/virtualenv:vip)
+#   VE_IMAGE              the VE image, pulled at the start of every run
+#                         (default atsigncompany/virtualenv:vip)
 #   VIRTUALENV_BASE_PORT  the atDirectory's port, with the atServers on the 40
 #                         ports after it; unset, 64 and 25000-25039
 #
@@ -30,8 +31,6 @@ if [ -n "$BASE" ]; then
   PORT_ARGS=(-p "$FIRST-$LAST:$FIRST-$LAST" -e "VIRTUALENV_BASE_PORT=$BASE")
 else
   ROOT_PORT=64
-  FIRST=25000
-  LAST=25039
   PORT_ARGS=(-p 64:64 -p 25000-25039:25000-25039)
 fi
 NAME="np-cfgrec-${BASE:-default}-$$"
@@ -70,18 +69,10 @@ if ! grep -q 'vip.ve.atsign.zone' /etc/hosts 2>/dev/null; then
   exit 1
 fi
 
-held="$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk -v lo="$FIRST" -v hi="$LAST" -v root="$ROOT_PORT" '
-  NR > 1 { n = split($9, a, ":"); p = a[n] + 0
-           if ((p >= lo && p <= hi) || p == root) print $1 " pid " $2 " on " $9 }')"
-if [ -n "$held" ]; then
-  echo "ERROR: ports this run needs are in use; not touching them:"
-  echo "$held"
-  exit 1
-fi
-
 trap cleanup EXIT
 
 echo "=== image $VE_IMAGE"
+bounded 120 docker pull "$VE_IMAGE"
 bounded 30 docker image inspect "$VE_IMAGE" --format \
   'id {{.Id}} revision {{index .Config.Labels "org.opencontainers.image.revision"}} created {{index .Config.Labels "org.opencontainers.image.created"}}'
 echo "=== container $NAME, atDirectory vip.ve.atsign.zone:$ROOT_PORT"
