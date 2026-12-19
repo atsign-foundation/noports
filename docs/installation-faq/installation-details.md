@@ -34,8 +34,8 @@ The device name has the following constraints.
   * `0-9` (numbers)
   * `_` (underscore)
   * `-` (dash)
-* Maximum of 36 characters.
-* Must start with a letter.
+* Between 2 and 36 characters.
+* Must not start with `-`.
 
 ### Examples
 
@@ -52,7 +52,7 @@ fa4969ca-9714-42a7-8edd-8d15158ce641
 #### The regular expression (regex)
 
 ```
-[a-z][a-z0-9_-]{0,35}
+[a-z0-9_][a-z0-9_-]{1,35}
 ```
 
 #### Fun fact!
