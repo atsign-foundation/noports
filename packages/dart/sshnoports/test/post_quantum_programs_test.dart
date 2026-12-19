@@ -96,7 +96,8 @@ void main() {
     }
   });
 
-  /// Checks that each program given `--kems [list]` exits 1 saying [says].
+  /// Checks that each program given `--kems [list]` exits saying [says]: with
+  /// 1, or sshnpd with 78, the status of a daemon whose options do not resolve.
   Future<void> refuses(String list, List<String> says) async {
     final cases = {
       ...programs,
@@ -105,7 +106,8 @@ void main() {
     for (final MapEntry(key: program, value: args) in cases.entries) {
       final result = await run(program, [...args, '--kems', list]);
       final String output = '${result.stdout}${result.stderr}';
-      expect(result.exitCode, 1, reason: '$program: $output');
+      expect(result.exitCode, program == 'sshnpd' ? 78 : 1,
+          reason: '$program: $output');
       for (final String said in says) {
         expect(output, contains(said), reason: program);
       }
@@ -125,6 +127,44 @@ void main() {
       '"ml-kem-768" is not a KEM this release knows',
       'it accepts ml-kem-1024, x-wing, xwing',
     ]);
+  });
+
+  test(
+      'sshnpd given a --permit-open rule that can never permit exits 78 before'
+      ' it authenticates', () async {
+    final result = await run('sshnpd', [
+      ...programs['sshnpd']!,
+      ...['--permit-open', 'ftp://host:21'],
+    ]);
+    final String output = '${result.stdout}${result.stderr}';
+    expect(result.exitCode, 78, reason: output);
+    expect(output, contains('Invalid --permit-open entry'));
+  });
+
+  test(
+      'sshnpd given an invalid device Atsign, manager Atsign, policy Atsign or'
+      ' --root-server exits 78 before it looks for its keys', () async {
+    final cases = {
+      'device Atsign': ['-a', 'bad at sign', '-m', '@client'],
+      'manager Atsign': ['-a', '@daemon', '-m', 'bad manager'],
+      'policy Atsign': ['-a', '@daemon', '-p', 'bad policy'],
+      '--root-server': [...programs['sshnpd']!, '--root-server', 'host:nope'],
+    };
+    for (final MapEntry(key: name, value: args) in cases.entries) {
+      final result = await run('sshnpd', args);
+      final String output = '${result.stdout}${result.stderr}';
+      expect(result.exitCode, 78, reason: '$name: $output');
+      expect(output, contains(name == '--root-server' ? 'root port' : 'invalid @sign'),
+          reason: name);
+      expect(output, isNot(contains('Unable to find .atKeys')), reason: name);
+    }
+  });
+
+  test('sshnpd whose keys file does not exist exits 1', () async {
+    final result = await run('sshnpd', programs['sshnpd']!);
+    final String output = '${result.stdout}${result.stderr}';
+    expect(result.exitCode, 1, reason: output);
+    expect(output, contains('Unable to find .atKeys file'));
   });
 
   test(

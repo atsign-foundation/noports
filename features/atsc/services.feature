@@ -422,6 +422,7 @@ Feature: An endpoint runs the tunnels its configuration lists
       | the service is up and has not restarted since the last run | running  |
       | this run has just started the service                      | starting |
       | the service has restarted since the last run               | failing  |
+      | the service had failed when this run started it            | failing  |
       | the configuration has the service switched off             | off      |
 
   Scenario: A tunnel that keeps stopping and restarting is reported as failing

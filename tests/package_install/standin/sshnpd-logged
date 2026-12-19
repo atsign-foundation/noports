@@ -1,0 +1,5 @@
+#!/bin/sh
+# The sshnpd launcher with a line in the stand-in's log at each start, for an
+# archive that carries the real atsc.
+echo "$(date +%s.%N) start V=real user=$(id -un) pid=$$" >>/var/lib/np-pkgtest/log
+exec "${0%/*}/atsc" sshnpd "$@"

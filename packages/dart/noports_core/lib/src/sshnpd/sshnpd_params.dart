@@ -3,8 +3,16 @@ import 'package:config/config.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/types.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_config.dart';
+
+/// The daemon's options and configuration file do not resolve to a daemon
+/// that can run, and will not until someone edits them.
+class SshnpdConfigurationError extends ArgumentError {
+  /// Creates the error with [message], what the options or the file got wrong.
+  SshnpdConfigurationError(super.message);
+}
 
 class SshnpdParams {
   final String device;
@@ -70,7 +78,7 @@ class SshnpdParams {
     this.unixSockets = false,
   }) {
     if (invalidDeviceName(device)) {
-      throw ArgumentError(invalidDeviceNameMsg);
+      throw SshnpdConfigurationError(invalidDeviceNameMsg);
     }
   }
 
@@ -85,7 +93,7 @@ class SshnpdParams {
     try {
       parsedArgs = SshnpdOption.parseArgs(args);
     } on FormatException catch (e) {
-      throw ArgumentError(e.message);
+      throw SshnpdConfigurationError(e.message);
     }
     final Configuration c = Configuration<SshnpdOption>.resolveNoExcept(
       options: SshnpdOption.values,
@@ -106,14 +114,14 @@ class SshnpdParams {
     }
 
     if (c.errors.isNotEmpty) {
-      throw ArgumentError(c.errors.first);
+      throw SshnpdConfigurationError(c.errors.first);
     }
 
     Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
 
     if (c.optionalValue(SshnpdOption.managers) == null &&
         c.optionalValue(SshnpdOption.policyManager) == null) {
-      throw ArgumentError(
+      throw SshnpdConfigurationError(
         'At least one of --managers and --policy-manager'
         ' options must be supplied.',
       );
@@ -126,7 +134,7 @@ class SshnpdParams {
     device = snakifyDeviceName(device);
     // and now check it against desired regex
     if (invalidDeviceName(device)) {
-      throw ArgumentError(invalidDeviceNameMsg);
+      throw SshnpdConfigurationError(invalidDeviceNameMsg);
     }
     bool makeDeviceInfoVisible =
         !(c.optionalValue(SshnpdOption.hide) ?? !c.value(SshnpdOption.unHide));
@@ -139,7 +147,7 @@ class SshnpdParams {
     // don't remove newlines, since internal whitespace may be important to what they are trying to do
     if (RegExp(r'[\r\n]').hasMatch(normalizedPermissions)) {
       // bad input... newlines are dangerous
-      throw ArgumentError(invalidSshKeyPermissionsMsg);
+      throw SshnpdConfigurationError(invalidSshKeyPermissionsMsg);
     }
 
     var permitOpen = c.optionalValue(SshnpdOption.permitOpen)?.join(",");
@@ -149,6 +157,15 @@ class SshnpdParams {
     permitOpen ??= c.optionalValue(SshnpdOption.policyManager) == null
         ? DefaultSshnpdArgs.permitOpen
         : '*:*';
+    for (final String entry in permitOpen.split(',').map((e) => e.trim())) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw SshnpdConfigurationError('Invalid --permit-open entry $problem');
+      }
+    }
+
+    final String rootDomain = c.value(SshnpdOption.rootServer);
+    AtRootDomain.parse(rootDomain);
 
     final managers = c
         .optionalValue(SshnpdOption.managers)
@@ -178,7 +195,7 @@ class SshnpdParams {
               ValueSourceType.defaultValue
           ? null
           : c.value(SshnpdOption.sshClient),
-      rootDomain: c.value(SshnpdOption.rootServer),
+      rootDomain: rootDomain,
       localSshdPort: c.value(SshnpdOption.localSshdPort),
       sshPublicKeyPermissions: normalizedPermissions,
       ephemeralPermissions: c
@@ -203,9 +220,17 @@ class SshnpdParams {
           c.value(SshnpdOption.requireEnrollmentSignature),
       postQuantum: PostQuantumOptions(
         allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-        kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
+        kems: _parseKems(c.value(SshnpdOption.kems)),
       ),
       unixSockets: c.value(SshnpdOption.unixSockets),
     );
+  }
+
+  static List<String> _parseKems(String value) {
+    try {
+      return PostQuantumOptions.parseKems(value);
+    } on ArgumentError catch (e) {
+      throw SshnpdConfigurationError(e.message);
+    }
   }
 }
