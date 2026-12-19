@@ -13,8 +13,7 @@ const String invalidDeviceNameMsg =
     'Device name must be 2 to 36 characters, only alphanumeric characters,'
     ' "-" or "_", and may not start with "-".';
 const String deviceNameFormatHelp =
-    'Alphanumeric characters, "-" or "_" allowed, max length 36.'
-    ' First character cannot be "-".';
+    '2 to 36 characters: letters, digits, "-" or "_"; the first cannot be "-".';
 const String invalidSshKeyPermissionsMsg =
     'Detected newline characters in the ssh public key permissions which malforms the authorized_keys file.';
 const String sshKeyPermissionsFromMsg =

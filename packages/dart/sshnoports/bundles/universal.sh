@@ -854,6 +854,10 @@ get_device_install_type() {
   esac
 }
 
+is_valid_device_name() {
+  printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_-]{1,35}$'
+}
+
 device() {
   if [ "$used_package_manager" = false ]; then
     if [ "$device_install_type" = "systemd" ] && [ "$as_root" = true ]; then
@@ -981,9 +985,8 @@ device() {
     printf "Enter device name: "
     read -r device_name
     # capitals are allowed here, sshnpd will convert to lowercase
-    if ! echo "$device_name" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_-]{0,35}$'; then
-      echo "Device name must only contain alphanumeric characters, '-', or '_' and may not start with '-'."
-      echo "Device name may have a maximum length of 36 characters"
+    if ! is_valid_device_name "$device_name"; then
+      echo "Device name must be 2 to 36 characters: letters, digits, '-' or '_', and may not start with '-'."
       device_name=""
     fi
   done
