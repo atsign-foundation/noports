@@ -11,7 +11,11 @@ import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/src/commands/at_activate/at_activate.dart'
-    show conveyorAskInterval, conveyorCommand, conveyorUsage;
+    show
+        conveyorAskInterval,
+        conveyorCommand,
+        conveyorGrantsRetryInterval,
+        conveyorUsage;
 import 'package:noports_core/src/common/post_quantum.dart'
     show postQuantumStartUpLimit;
 import 'package:noports_core/sshnp_foundation.dart';
@@ -183,6 +187,9 @@ void main() {
     harness = NoPortsHarness.create();
     fake = harness.server[alice];
     addTearDown(() => conveyorAskInterval = const Duration(seconds: 60));
+    addTearDown(
+      () => conveyorGrantsRetryInterval = const Duration(seconds: 3),
+    );
   });
 
   tearDown(() async {
@@ -1833,5 +1840,126 @@ void main() {
         );
       }, timeout: long);
     }
+  });
+
+  group('51. The conveyor tries again to reach the atServer that holds its'
+      ' keyfile\'s grants', () {
+    const String tryingAgain = 'trying again';
+
+    List<String> retries(_Conveyor running) => [
+      for (final line in running.err.lines)
+        if (line.contains(tryingAgain)) line,
+    ];
+
+    test('51. The conveyor tries again to reach the atServer that holds its'
+        ' keyfile\'s grants: an atServer that answers on the third try',
+        () async {
+      conveyorGrantsRetryInterval = const Duration(milliseconds: 50);
+      fake.refuseConnections = 2;
+      final file = await keyfileOf(
+        enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'}),
+      );
+      final running = conveyor(file);
+      await printed(running, ready);
+
+      expect(running.out.lines, [minted('sshnp'), minted('sshrvd'), ready]);
+      expect(fake.connectionsRefused, 2, reason: 'two tries did not connect');
+      expect(
+        harness.server.connections.first.commands.where(
+          (c) => c.startsWith('enroll:fetch'),
+        ),
+        hasLength(1),
+        reason:
+            'the third try, the first to connect, asked the atServer what its'
+            ' enrollment may do',
+      );
+      final said = retries(running);
+      expect(said, hasLength(2), reason: 'it said so before each new try');
+      expect(said[0], contains('(try 1 of 10)'));
+      expect(said[1], contains('(try 2 of 10)'));
+      expect(await running.stop(), 0);
+      expect(unhandled(), isEmpty);
+    }, timeout: long);
+
+    test('52. The conveyor tries again to reach the atServer that holds its'
+        ' keyfile\'s grants: no more often than "--mca" allows', () async {
+      conveyorGrantsRetryInterval = const Duration(milliseconds: 50);
+      fake.refuseConnections = 100;
+      final file = await keyfileOf(
+        enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'}),
+      );
+      final List<String> writesBefore = [...fake.writes];
+      final String keyfileBefore = File(file).readAsStringSync();
+      final running = conveyor(file, options: ['--mca', '2']);
+
+      expect(await running.exitCode.timeout(const Duration(seconds: 60)), 1);
+      expect(fake.connectionsRefused, 2, reason: 'it made two tries');
+      expect(
+        retries(running),
+        hasLength(1),
+        reason: 'it said it would try again only after the first',
+      );
+      expect(running.out.lines, isEmpty);
+      expect(opened, isEmpty, reason: 'it opened no client');
+      expect(grantFetches(), isEmpty);
+      expect(
+        fake.writes,
+        writesBefore,
+        reason: 'it wrote nothing to its atServer',
+      );
+      expect(
+        File(file).readAsStringSync(),
+        keyfileBefore,
+        reason: 'it left its keyfile as it was',
+      );
+      expect(unhandled(), isEmpty);
+    }, timeout: long);
+
+    test('53. The conveyor tries again to reach the atServer that holds its'
+        ' keyfile\'s grants: not when the atServer refuses its credential',
+        () async {
+      conveyorGrantsRetryInterval = const Duration(milliseconds: 10);
+      final enrollment = enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'});
+      final file = await keyfileOf(enrollment);
+      enrollment.revoke();
+      final running = conveyor(file);
+
+      expect(await running.exitCode.timeout(const Duration(seconds: 60)), 1);
+      expect(
+        harness.server.connections,
+        hasLength(1),
+        reason: 'it made one try',
+      );
+      expect(retries(running), isEmpty);
+      expect(running.err.text.toString(), contains('refused @alice\'s keys'));
+      expect(running.out.lines, isEmpty);
+      expect(opened, isEmpty, reason: 'it opened no client');
+    }, timeout: long);
+
+    test('54. The conveyor tries again to reach the atServer that holds its'
+        ' keyfile\'s grants: and stops when interrupted while it waits',
+        () async {
+      conveyorGrantsRetryInterval = const Duration(hours: 1);
+      fake.refuseConnections = 100;
+      final running = conveyor(
+        await keyfileOf(enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'})),
+      );
+      var exited = false;
+      unawaited(running.exitCode.whenComplete(() => exited = true));
+      await until(
+        () => exited || retries(running).isNotEmpty,
+        'the conveyor saying it would try again',
+      );
+      expect(
+        retries(running),
+        isNotEmpty,
+        reason: 'it exited instead, saying ${running.err.lines}',
+      );
+
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(fake.connectionsRefused, 1, reason: 'it made no further try');
+      expect(running.out.lines, isEmpty);
+      expect(opened, isEmpty, reason: 'it opened no client');
+    }, timeout: long);
   });
 }

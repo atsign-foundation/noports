@@ -99,7 +99,15 @@ class FakeAtServer {
     if (host != _host || atSign.isEmpty) {
       throw SocketException('no fake atServer at $host:$port');
     }
-    final connection = FakeConnection._(atSign.single);
+    final target = atSign.single;
+    if (target.refuseConnections > 0) {
+      target.refuseConnections--;
+      target.connectionsRefused++;
+      throw SecondaryConnectException(
+        'unable to connect to atServer on $host:$port - connection refused',
+      );
+    }
+    final connection = FakeConnection._(target);
     connections.add(connection);
     return connection;
   }
@@ -150,6 +158,15 @@ class FakeAtSign {
   /// Whether other atSigns' lookups of this atSign's public keys fail, as
   /// they do when its atServer can't be reached.
   bool unreachable = false;
+
+  /// How many of the next connections to this atSign's atServer fail with a
+  /// [SecondaryConnectException], as they do when it cannot be reached; each one that does counts
+  /// down this number and up [connectionsRefused].
+  int refuseConnections = 0;
+
+  /// How many connections to this atSign's atServer failed to connect because
+  /// of [refuseConnections].
+  int connectionsRefused = 0;
 
   /// Whether HTTP requests for this atSign's public records go unanswered,
   /// as they do when its atServer is hung or hostile.

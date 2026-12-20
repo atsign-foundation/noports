@@ -21,6 +21,11 @@ const String conveyorUsage =
 @visibleForTesting
 Duration conveyorAskInterval = const Duration(seconds: 60);
 
+/// How long `conveyor` waits before it tries again to read its keyfile's
+/// grants from an atServer it could not reach. Only a test changes it.
+@visibleForTesting
+Duration conveyorGrantsRetryInterval = const Duration(seconds: 3);
+
 /// Runs at_activate with [arguments] as [program] at [programVersion], and
 /// answers its exit code: every command at [defaultEnrollingPosture] unless
 /// `--posture` names another, every client it opens minting keys for, and
@@ -127,7 +132,11 @@ Future<int> _conveyor(
   Future<T?> unlessStopped<T>(Future<T> work) =>
       Future.any([work, stopped.future.then((_) => null)]);
   try {
-    final held = await unlessStopped(grantsHeld());
+    final held = await _grantsWithin(
+      AuthCliArgs.maxConnectAttemptsIn(command),
+      grantsHeld,
+      stopped,
+    );
     if (held == null) return 0;
     final Map<String, String> grants = held.namespaces;
     if (!clientPostQuantumNamespaces.every(
@@ -229,6 +238,35 @@ Future<int> _conveyor(
     return 0;
   } finally {
     await signals.cancel();
+  }
+}
+
+/// What [grantsHeld] answers, or null once [stopped] completes. A try that
+/// could not reach the atServer is made again after
+/// [conveyorGrantsRetryInterval], [attempts] tries in all; the last try's
+/// failure, and any other failure, is thrown.
+Future<({bool isPrimary, Map<String, String> namespaces})?> _grantsWithin(
+  int attempts,
+  Future<({bool isPrimary, Map<String, String> namespaces})> Function()
+  grantsHeld,
+  Completer<void> stopped,
+) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return await Future.any([grantsHeld(), stopped.future.then((_) => null)]);
+    } catch (e) {
+      if (attempt >= attempts || !isTransportFailure(e)) rethrow;
+      stderr.writeln(
+        'Could not reach the atServer to read this keyfile\'s grants (try'
+        ' $attempt of $attempts); trying again in'
+        ' ${conveyorGrantsRetryInterval.inSeconds} seconds: $e',
+      );
+    }
+    final waited = Completer<void>();
+    final timer = Timer(conveyorGrantsRetryInterval, waited.complete);
+    await Future.any([waited.future, stopped.future]);
+    timer.cancel();
+    if (stopped.isCompleted) return null;
   }
 }
 
