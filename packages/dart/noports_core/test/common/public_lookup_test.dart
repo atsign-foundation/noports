@@ -254,7 +254,7 @@ void main() {
 
       /// A lookup with 400 ms for everything, whose finder takes [finding],
       /// or no time at all when null, and whose connections are made once
-      /// [connected] completes.
+      /// [connected] completes, or at once when null.
       DirectPublicLookup lookupFinding(
         Duration? finding, {
         Future<void>? connected,
@@ -268,13 +268,15 @@ void main() {
         });
         ports['@alice'] = 1;
         final found = _LoopbackFinder(ports);
-        return DirectPublicLookup(
+        final lookup = DirectPublicLookup(
           atClient,
           addressFinder: finding == null ? found : _SlowFinder(found, finding),
           timeout: const Duration(milliseconds: 400),
           timeoutCoversAddress: true,
           scheme: 'http',
         );
+        addTearDown(lookup.close);
+        return lookup;
       }
 
       test(
@@ -307,7 +309,7 @@ void main() {
             lookup.lookupDirect(aliceKey),
             throwsA(isA<TimeoutException>()),
           );
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await pumpEventQueue();
         }, createHttpClient: (_) => client);
 
         verifyNever(() => client.getUrl(any()));
