@@ -1284,6 +1284,37 @@ void main() {
     expect(sshnpd.initialized, isTrue, reason: 'it starts');
   }, timeout: long);
 
+  test('at_activate approve leaves nothing in its home or temporary'
+      ' directory, on the client store at_activate gives it', () async {
+    final home = harness.home.createTempSync('approve_home');
+    final process = await Process.start(Platform.resolvedExecutable, [
+      'test/harness/approve_child.dart',
+      harness.home.createTempSync('approve_keys').path,
+    ], environment: {'HOME': home.path, 'TMPDIR': home.path});
+    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final out = process.stdout.transform(utf8.decoder).join();
+    final err = process.stderr.transform(utf8.decoder).join();
+
+    final code = await process.exitCode.timeout(const Duration(seconds: 120));
+
+    expect(code, 0, reason: 'it approved: ${await out} ${await err}');
+    expect(
+      (await out).trim().split('\n').last,
+      'request approved',
+      reason: 'the atServer holds the request as approved: ${await out}',
+    );
+    expect(
+      [
+        for (final entry in home.listSync(recursive: true))
+          path.relative(entry.path, from: home.path),
+      ],
+      isEmpty,
+      reason:
+          'its client kept its stores in memory, under a home and a'
+          ' temporary directory of its own',
+    );
+  }, timeout: long);
+
   test('at_activate enroll refuses to run without "-k"', () async {
     decidingWith(deny);
     final errors = _Written();
