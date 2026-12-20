@@ -252,20 +252,25 @@ void main() {
       late _MockHttpClient client;
       late _MockHttpClientRequest request;
 
-      /// A lookup with 400 ms for everything, whose finder takes [finding]
-      /// and whose connections take 300 ms to make.
-      DirectPublicLookup lookupFinding(Duration finding) {
+      /// A lookup with 400 ms for everything, whose finder takes [finding],
+      /// or no time at all when null, and whose connections are made once
+      /// [connected] completes.
+      DirectPublicLookup lookupFinding(
+        Duration? finding, {
+        Future<void>? connected,
+      }) {
         registerFallbackValue(Uri());
         client = _MockHttpClient();
         request = _MockHttpClientRequest();
         when(() => client.getUrl(any())).thenAnswer((_) async {
-          await Future<void>.delayed(const Duration(milliseconds: 300));
+          await connected;
           return request;
         });
         ports['@alice'] = 1;
+        final found = _LoopbackFinder(ports);
         return DirectPublicLookup(
           atClient,
-          addressFinder: _SlowFinder(_LoopbackFinder(ports), finding),
+          addressFinder: finding == null ? found : _SlowFinder(found, finding),
           timeout: const Duration(milliseconds: 400),
           timeoutCoversAddress: true,
           scheme: 'http',
@@ -275,14 +280,18 @@ void main() {
       test(
           'when a connection is made only after the timeout, then it is'
           ' closed unused', () async {
+        final connected = Completer<void>();
         await HttpOverrides.runZoned(() async {
-          final lookup = lookupFinding(const Duration(milliseconds: 250));
+          final lookup = lookupFinding(null, connected: connected.future);
 
           await expectLater(
             lookup.lookupDirect(aliceKey),
             throwsA(isA<TimeoutException>()),
           );
-          await Future<void>.delayed(const Duration(milliseconds: 300));
+          verify(() => client.getUrl(any())).called(1);
+          verifyNever(() => request.abort());
+          connected.complete();
+          await pumpEventQueue();
         }, createHttpClient: (_) => client);
 
         verify(() => request.abort()).called(1);
