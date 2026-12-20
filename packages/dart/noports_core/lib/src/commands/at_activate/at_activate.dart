@@ -242,7 +242,7 @@ Future<int> _conveyor(
 }
 
 /// What [grantsHeld] answers, or null once [stopped] completes. A try that
-/// could not reach the atServer is made again after
+/// could not reach the atDirectory or the atServer is made again after
 /// [conveyorGrantsRetryInterval], [attempts] tries in all; the last try's
 /// failure, and any other failure, is thrown.
 Future<({bool isPrimary, Map<String, String> namespaces})?> _grantsWithin(
@@ -255,9 +255,9 @@ Future<({bool isPrimary, Map<String, String> namespaces})?> _grantsWithin(
     try {
       return await Future.any([grantsHeld(), stopped.future.then((_) => null)]);
     } catch (e) {
-      if (attempt >= attempts || !isTransportFailure(e)) rethrow;
+      if (attempt >= attempts || !_unreachable(e)) rethrow;
       stderr.writeln(
-        'Could not reach the atServer to read this keyfile\'s grants (try'
+        'Could not connect to read this keyfile\'s grants (try'
         ' $attempt of $attempts); trying again in'
         ' ${conveyorGrantsRetryInterval.inSeconds} seconds: $e',
       );
@@ -269,6 +269,9 @@ Future<({bool isPrimary, Map<String, String> namespaces})?> _grantsWithin(
     if (stopped.isCompleted) return null;
   }
 }
+
+bool _unreachable(Object failure) =>
+    classifyConnectionFailure(failure)?.cause == AtConnectionCause.unreachable;
 
 /// Whether [grants] let their holder read and write [namespace] of [atSign].
 bool _readsAndWrites(

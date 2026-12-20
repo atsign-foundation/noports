@@ -168,6 +168,16 @@ class FakeAtSign {
   /// of [refuseConnections].
   int connectionsRefused = 0;
 
+  /// How many of the next lookups of this atSign's atServer in the
+  /// atDirectory are answered as for an atSign it has no entry for, with a
+  /// [SecondaryNotFoundException]; each one that is counts down this number
+  /// and up [lookupsUnanswered].
+  int answerNoAtServer = 0;
+
+  /// How many lookups of this atSign's atServer in the atDirectory were
+  /// answered with no entry because of [answerNoAtServer].
+  int lookupsUnanswered = 0;
+
   /// Whether HTTP requests for this atSign's public records go unanswered,
   /// as they do when its atServer is hung or hostile.
   bool silent = false;
@@ -2028,8 +2038,17 @@ class _FakeAddressFinder extends SecondaryAddressFinder {
   Future<SecondaryAddress> findSecondary(
     String atSign, {
     Duration? timeout,
-  }) async =>
-      SecondaryAddress(FakeAtServer._host, _server[atSign].port);
+  }) async {
+    final target = _server[atSign];
+    if (target.answerNoAtServer > 0) {
+      target.answerNoAtServer--;
+      target.lookupsUnanswered++;
+      throw SecondaryNotFoundException(
+        CacheableSecondaryAddressFinder.getNotFoundExceptionMessage(atSign),
+      );
+    }
+    return SecondaryAddress(FakeAtServer._host, target.port);
+  }
 }
 
 class _FakeServiceFactory extends ServiceFactoryWithNoOpSyncService {
