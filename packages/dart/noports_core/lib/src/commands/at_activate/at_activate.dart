@@ -181,10 +181,6 @@ Future<int> _conveyor(
     };
     await unlessStopped(awaitStartupTail(client));
     if (stopped.isCompleted) return 0;
-    // NOTE: at_client folds a notification's namespace into this one, and
-    // an enrollment granted only "sshnp" and "sshrvd" is sent nothing
-    // notified in "at_activate".
-    client.getPreferences()!.namespace = null;
 
     final Set<String> waiting = {};
     for (final namespace in clientPostQuantumNamespaces) {
