@@ -5,15 +5,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:at_auth/at_auth.dart' show CryptographicMaterialRole;
+import 'package:at_auth/at_auth.dart'
+    show AtKeysPassphraseEnvelopeCodec, CryptographicMaterialRole;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
-import 'package:at_client_cli/src/commands/auth_cli.dart' as auth_cli;
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/src/commands/at_activate/at_activate.dart'
-    show conveyorAskInterval, conveyorUsage;
-import 'package:noports_core/src/commands/utils/enrolling_posture.dart'
-    show ApproverClientOpener;
+    show conveyorAskInterval, conveyorCommand, conveyorUsage;
 import 'package:noports_core/src/common/post_quantum.dart'
     show postQuantumStartUpLimit;
 import 'package:noports_core/sshnp_foundation.dart';
@@ -21,6 +19,7 @@ import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
+import 'conveyor_child.dart' show conveyorChildStarting;
 import 'fake_atserver.dart';
 import 'noports_harness.dart';
 
@@ -43,6 +42,35 @@ String waitingFor(String namespace) =>
 String answering(String enrollmentId, String namespace) =>
     'Enrollment $enrollmentId asked for the private half of $alice\'s key at'
     ' "$namespace"';
+
+/// How a test opens what the conveyor asks for, given at_activate's own
+/// opener and what the conveyor passed it.
+typedef _Opening =
+    Future<AtClient> Function(
+      ClientOpener open,
+      PqPosture? posture,
+      bool waitForPqStartup,
+      String? namespace,
+    );
+
+/// Standard input holding [lines], and no terminal.
+class _Typed implements Stdin {
+  _Typed(List<String> lines) : _lines = [...lines];
+
+  final List<String> _lines;
+
+  @override
+  String? readLineSync({
+    Encoding encoding = systemEncoding,
+    bool retainNewlines = false,
+  }) => _lines.isEmpty ? null : _lines.removeAt(0);
+
+  @override
+  bool get hasTerminal => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
 
 /// Keeps everything written to it.
 class _Written implements Stdout {
@@ -148,6 +176,9 @@ void main() {
   /// The clients the conveyor opened.
   final List<AtClient> opened = [];
 
+  /// The namespace the conveyor asked each client it opened to start up in.
+  final List<String?> openedIn = [];
+
   setUp(() {
     harness = NoPortsHarness.create();
     fake = harness.server[alice];
@@ -159,54 +190,67 @@ void main() {
       await client.stop();
     }
     opened.clear();
+    openedIn.clear();
   });
 
-  /// The client the conveyor runs on, opened on the harness's atServer as
-  /// at_client_cli's `createAtClient` opens it.
-  Future<AtClient> openOnFake({
-    required String atSign,
-    String? atKeysFilePath,
-    String? rootDomain,
-    String? passPhrase,
-    PqPosture? posture,
-    bool waitForPqStartup = true,
-    int maxConnectAttempts = 5,
-    String? appName,
-    String? appVersion,
-  }) async {
-    final client = await Atsign(atSign).open(
-      keys: CliKeys.fileFor(
-        atSign,
-        path: atKeysFilePath,
-        passPhrase: passPhrase,
-      ),
-      preference: AuthCliArgs.preferenceUnder(posture)
-        ..namespace = auth_cli.commandNamespace
-        ..rootDomain = 'fake.atserver.test'
-        ..notificationReplay = const NotificationReplay.connect()
-        ..atClientParticulars = (AtClientParticulars()
-          ..appName = appName
-          ..appVersion = appVersion),
-      storage: InMemoryAtClientStorage(atSign: atSign),
-      lookUps: harness.server.lookUps,
-      secondaryAddressFinder: harness.server.addressFinder,
-      serviceFactory: harness.server.serviceFactory,
+  /// Where at_activate connects and keeps its stores: the harness's
+  /// atServer, and stores in memory.
+  AtActivateConnections onFake() => AtActivateConnections(
+    lookUps: harness.server.lookUps,
+    atDirectory: harness.server.addressFinder,
+    storage: (atSign) =>
+        InMemoryAtClientStorage(atSign: atSign, closedByClient: true),
+  );
+
+  /// NoPorts' conveyor, stopping on [stopSignals] when given, each client it
+  /// asks for opened by at_activate's own opener, or by [opening] given that
+  /// opener, and kept in [opened], the namespace it asked for in [openedIn].
+  AtActivateCommand recordingConveyor({
+    Stream<ProcessSignal>? stopSignals,
+    _Opening? opening,
+  }) {
+    return conveyorCommand(
+      stopSignals: stopSignals,
+      opening: (open) =>
+          ({
+            PqPosture? posture,
+            bool waitForPqStartup = true,
+            String? namespace,
+          }) async {
+            final client = await (opening != null
+                ? opening(open, posture, waitForPqStartup, namespace)
+                : open(
+                    posture: posture,
+                    waitForPqStartup: waitForPqStartup,
+                    namespace: namespace,
+                  ));
+            opened.add(client);
+            openedIn.add(namespace);
+            return client;
+          },
     );
-    opened.add(client);
-    if (waitForPqStartup) await auth_cli.awaitStartupTail(client);
-    return client;
   }
 
+  /// Each `enroll:fetch` the harness's atServer was sent.
+  Iterable<String> grantFetches() => harness.server.connections
+      .expand((c) => c.commands)
+      .where((c) => c.startsWith('enroll:fetch'));
+
   /// A keyfile, at [name] in the harness's home, holding [enrollment]'s keys,
-  /// recording its grants when [recordsGrants].
+  /// recording its grants when [recordsGrants], and encrypted with
+  /// [passPhrase] when given.
   Future<String> keyfileOf(
     FakeEnrollment enrollment, {
     String name = 'conveyor.atKeys',
     bool recordsGrants = false,
+    String? passPhrase,
   }) async {
     final file = path.join(harness.home.path, name);
     enrollment.keysRecordGrants = recordsGrants;
-    await FileAtKeysIo(filePath: (_) => file).write(alice, enrollment.keys);
+    await FileAtKeysIo(
+      filePath: (_) => file,
+      passPhrase: passPhrase,
+    ).write(alice, enrollment.keys);
     return file;
   }
 
@@ -215,7 +259,7 @@ void main() {
       fake.enroll(appName: 'noports', deviceName: device, namespaces: grants);
 
   /// Starts `at_activate conveyor` on [keyfile] against the harness's
-  /// atServer, its clients opened by [openClient] when given.
+  /// atServer, its clients opened as [recordingConveyor] opens them.
   ///
   /// Every command names an atDirectory on this machine that refuses
   /// connections, so a command that reached at_client_cli's own connections
@@ -223,12 +267,14 @@ void main() {
   _Conveyor conveyor(
     String keyfile, {
     List<String> options = const [],
-    ApproverClientOpener? openClient,
+    _Opening? opening,
+    List<String>? typed,
   }) {
     final out = _Written();
     final err = _Written();
     final signals = StreamController<ProcessSignal>.broadcast();
     addTearDown(signals.close);
+    final input = typed == null ? null : _Typed(typed);
     final exitCode = IOOverrides.runZoned(
       () => runAtActivate(
         [
@@ -243,9 +289,13 @@ void main() {
         ],
         program: 'atsc.at_activate',
         programVersion: 'test',
-        openClient: openClient ?? openOnFake,
-        stopSignals: signals.stream,
+        conveyor: recordingConveyor(
+          stopSignals: signals.stream,
+          opening: opening,
+        ),
+        connections: onFake(),
       ),
+      stdin: input == null ? null : () => input,
       stdout: () => out,
       stderr: () => err,
     );
@@ -305,6 +355,41 @@ void main() {
 
   /// The commands the fake did not understand.
   Iterable<String> unhandled() => harness.server.unhandled;
+
+  /// `conveyor_child.dart` in a process of its own, on a keyfile it writes
+  /// into [dir], with [environment] over this one's, once it has printed
+  /// [ready]: the process, and what it printed on stdout and on stderr.
+  Future<(Process, List<String>, StringBuffer)> readyChild(
+    String dir, {
+    Map<String, String>? environment,
+  }) async {
+    final process = await Process.start(Platform.resolvedExecutable, [
+      'test/harness/conveyor_child.dart',
+      dir,
+    ], environment: environment);
+    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final out = <String>[];
+    final err = StringBuffer();
+    final isReady = Completer<void>();
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+          out.add(line);
+          if (line == ready && !isReady.isCompleted) isReady.complete();
+        });
+    process.stderr.transform(utf8.decoder).listen(err.write);
+    await Future.any([
+      isReady.future,
+      process.exitCode,
+    ]).timeout(const Duration(seconds: 120));
+    expect(
+      isReady.isCompleted,
+      isTrue,
+      reason: 'the conveyor became ready: $out $err',
+    );
+    return (process, out, err);
+  }
 
   group('44. The conveyor publishes the keys NoPorts clients need when nobody'
       ' has', () {
@@ -652,6 +737,8 @@ void main() {
           ' answer: $access', () async {
         final enrollment = enrolled('conveyor', grants);
         final file = await keyfileOf(enrollment, recordsGrants: recordsGrants);
+        final List<String> writesBefore = [...fake.writes];
+        final String keyfileBefore = File(file).readAsStringSync();
         final running = conveyor(file);
 
         expect(await running.exitCode.timeout(const Duration(seconds: 60)), 1);
@@ -676,19 +763,23 @@ void main() {
           isEmpty,
           reason: 'its keyfile was not moved to a post-quantum enrollment',
         );
+        expect(opened, isEmpty, reason: 'it opened no client');
         expect(
-          opened.where(
-            (c) => c.getPreferences()!.posture.configuresPqProviders,
-          ),
-          isEmpty,
-          reason: 'it opened no client at a post-quantum posture',
-        );
-        expect(
-          opened,
+          grantFetches(),
           hasLength(recordsGrants ? 0 : 1),
           reason: recordsGrants
               ? 'its keyfile says what its enrollment may do'
               : 'it asked the atServer what its enrollment may do',
+        );
+        expect(
+          fake.writes,
+          writesBefore,
+          reason: 'it wrote nothing to its atServer',
+        );
+        expect(
+          File(file).readAsStringSync(),
+          keyfileBefore,
+          reason: 'it left its keyfile as it was',
         );
         expect(unhandled(), isEmpty);
       }, timeout: long);
@@ -739,7 +830,7 @@ void main() {
         ],
         program: 'atsc.at_activate',
         programVersion: 'test',
-        settings: (settings) => _OnFake(settings, harness.server),
+        connections: onFake(),
       ),
       stderr: () => _Written(),
       stdout: () => _Written(),
@@ -840,29 +931,18 @@ void main() {
       ' already had answers it, and says so only then', () async {
     final List<String> consulted = [];
     var answer = false;
-    Future<AtClient> openWithPolicy({
-      required String atSign,
-      String? atKeysFilePath,
-      String? rootDomain,
-      String? passPhrase,
+    Future<AtClient> withPolicy(
+      ClientOpener open,
       PqPosture? posture,
-      bool waitForPqStartup = true,
-      int maxConnectAttempts = 5,
-      String? appName,
-      String? appVersion,
-    }) async {
-      final client = await openOnFake(
-        atSign: atSign,
-        atKeysFilePath: atKeysFilePath,
-        rootDomain: rootDomain,
-        passPhrase: passPhrase,
+      bool waitForPqStartup,
+      String? namespace,
+    ) async {
+      final client = await open(
         posture: posture,
         waitForPqStartup: waitForPqStartup,
-        maxConnectAttempts: maxConnectAttempts,
-        appName: appName,
-        appVersion: appVersion,
+        namespace: namespace,
       );
-      if (posture?.configuresPqProviders == true) {
+      if (client.getPreferences()!.posture.configuresPqProviders) {
         (client as AtClientImpl).pqBootstrap!.sharing.answerSecretRequests =
             (request, requester) {
               consulted.add(request.fromEnrollmentId);
@@ -874,7 +954,7 @@ void main() {
 
     final running = conveyor(
       await keyfileOf(fake.firstEnrollment),
-      openClient: openWithPolicy,
+      opening: withPolicy,
     );
     await printed(running, ready);
     final otherKeys = InMemoryAtKeysIo.holding(
@@ -909,6 +989,157 @@ void main() {
     await printed(running, answering(other.enrollmentId!, 'sshrvd'));
     expect(await running.stop(), 0);
   }, timeout: long);
+
+  group('the conveyor opens an encrypted keyfile with the pass phrase given'
+      ' to at_activate', () {
+    const passPhrase = 'a conveyor pass phrase';
+    for (final (row, options, typed)
+        in <(String, List<String> Function(String file), List<String>?)>[
+          ('by -P', (_) => ['-P', passPhrase], null),
+          (
+            'in a file --pass-phrase-file names',
+            (file) => ['--pass-phrase-file', file],
+            null,
+          ),
+          (
+            'on standard input, --pass-phrase-file -',
+            (_) => ['--pass-phrase-file', '-'],
+            [passPhrase],
+          ),
+        ]) {
+      for (final recordsGrants in [true, false]) {
+      test('the conveyor opens an encrypted keyfile with the pass phrase given'
+          ' to at_activate: $row, read once, its keyfile'
+          ' ${recordsGrants ? 'recording' : 'not recording'} its grants',
+          () async {
+        final file = await keyfileOf(
+          enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'}),
+          recordsGrants: recordsGrants,
+          passPhrase: passPhrase,
+        );
+        expect(
+          const AtKeysPassphraseEnvelopeCodec().isEnvelope(
+            jsonDecode(File(file).readAsStringSync()),
+          ),
+          isTrue,
+          reason: 'the keyfile is encrypted',
+        );
+        final phraseFile = path.join(harness.home.path, 'pass_phrase');
+        File(phraseFile).writeAsStringSync('$passPhrase\n');
+
+        int? fetchesBeforeItsClient;
+        final running = conveyor(
+          file,
+          options: options(phraseFile),
+          typed: typed,
+          opening: (open, posture, waitForPqStartup, namespace) {
+            fetchesBeforeItsClient ??= grantFetches().length;
+            return open(
+              posture: posture,
+              waitForPqStartup: waitForPqStartup,
+              namespace: namespace,
+            );
+          },
+        );
+        await printed(running, ready);
+
+        expect(
+          fetchesBeforeItsClient,
+          recordsGrants ? 0 : 1,
+          reason: recordsGrants
+              ? 'it read its grants from the keyfile, opened with the pass'
+                    ' phrase, and asked its atServer for none'
+              : 'it asked its atServer for its grants, with the keys the'
+                    ' pass phrase opened',
+        );
+        expect(await running.stop(), 0);
+      }, timeout: long);
+      }
+    }
+
+    for (final (row, options) in [
+      ('none', <String>[]),
+      ('the wrong one', ['-P', 'not the pass phrase']),
+    ]) {
+      test('the conveyor opens an encrypted keyfile with the pass phrase given'
+          ' to at_activate: given $row, it exits 1 and connects to nothing',
+          () async {
+        final file = await keyfileOf(
+          enrolled('conveyor', {'sshnp': 'rw'}),
+          passPhrase: passPhrase,
+        );
+        final running = conveyor(file, options: options);
+
+        expect(await running.exitCode.timeout(const Duration(seconds: 60)), 1);
+        expect(running.out.lines, isEmpty);
+        expect(running.err.text.toString(), isNotEmpty);
+        expect(opened, isEmpty, reason: 'it opened no client');
+        expect(grantFetches(), isEmpty, reason: 'it asked for no grants');
+      }, timeout: long);
+    }
+  });
+
+  group('the client at_activate opens for the conveyor writes nothing with the'
+      ' legacy provider', () {
+    const name = 'legacy_write';
+
+    /// Writes a value of [alice]'s own with the legacy provider, straight to
+    /// its atServer.
+    Future<void> putLegacy(AtClient client) => client.put(
+      AtKey()
+        ..key = name
+        ..namespace = 'sshnp'
+        ..sharedBy = alice,
+      'sealed the old way',
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = legacyCryptoProviderId,
+    );
+
+    Iterable<String> written() => fake.writes.where((w) => w.contains(name));
+
+    test('the client at_activate opens for the conveyor writes nothing with'
+        ' the legacy provider: at at_activate\'s own posture', () async {
+      final running = conveyor(await keyfileOf(fake.firstEnrollment));
+      await printed(running, ready);
+
+      await expectLater(
+        putLegacy(conveyorClient()),
+        throwsA(
+          isA<LegacyEncryptionRefusedException>().having(
+            (e) => e.message,
+            'message',
+            contains('This client sets disallowLegacyEncryption'),
+          ),
+        ),
+        reason: 'at_activate\'s posture disallows legacy encryption',
+      );
+      expect(written(), isEmpty, reason: 'nothing reached its atServer');
+      expect(await running.stop(), 0);
+    }, timeout: long);
+
+    test('the client at_activate opens for the conveyor writes nothing with'
+        ' the legacy provider: given a posture that allows it, the same write'
+        ' reaches its atServer', () async {
+      final running = conveyor(
+        await keyfileOf(fake.firstEnrollment),
+        opening: (open, posture, waitForPqStartup, namespace) => open(
+          posture: posture ?? PqPosture.pqReady,
+          waitForPqStartup: waitForPqStartup,
+          namespace: namespace,
+        ),
+      );
+      await printed(running, ready);
+
+      await putLegacy(conveyorClient());
+      final record = fake.recordAt(written().single)!;
+      expect(record.metadata['isEncrypted'], isTrue);
+      expect(record.metadata['appMetadata'], {
+        'providerId': legacyCryptoProviderId,
+      });
+      expect(await running.stop(), 0);
+    }, timeout: long);
+  });
 
   test('the conveyor says nothing of a request for a secret that is not a'
       ' namespace key', () async {
@@ -973,14 +1204,18 @@ void main() {
   }, timeout: long);
 
   test('at_activate lists the conveyor, and says what it does', () async {
-    Future<(int, String)> run(List<String> arguments) async {
+    Future<(int, String)> run(
+      List<String> arguments, {
+      bool recording = false,
+    }) async {
       final err = _Written();
       final code = await IOOverrides.runZoned(
         () => runAtActivate(
           arguments,
           program: 'atsc.at_activate',
           programVersion: 'test',
-          openClient: openOnFake,
+          conveyor: recording ? recordingConveyor() : null,
+          connections: onFake(),
         ),
         stdout: () => _Written(),
         stderr: () => err,
@@ -1009,11 +1244,13 @@ void main() {
       'conveyor',
       '-a',
       alice,
+      '-k',
+      path.join(harness.home.path, 'refused.atKeys'),
       '--posture',
       'legacy',
       '-r',
       'localhost:1',
-    ]);
+    ], recording: true);
     expect(refused, 1);
     expect(
       says,
@@ -1025,62 +1262,44 @@ void main() {
     expect(opened, isEmpty, reason: 'it opened no client');
   });
 
-  test('the conveyor leaves no client storage behind, its grant check\'s'
-      ' included', () async {
-    final List<Directory> made = [];
-    addTearDown(() {
-      auth_cli.storageDir = null;
-      for (final dir in made) {
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-      }
-    });
-    Future<AtClient> openWithStorage({
-      required String atSign,
-      String? atKeysFilePath,
-      String? rootDomain,
-      String? passPhrase,
-      PqPosture? posture,
-      bool waitForPqStartup = true,
-      int maxConnectAttempts = 5,
-      String? appName,
-      String? appVersion,
-    }) {
-      final dir = harness.home.createTempSync('conveyor_storage');
-      made.add(dir);
-      auth_cli.storageDir = dir;
-      return openOnFake(
-        atSign: atSign,
-        atKeysFilePath: atKeysFilePath,
-        rootDomain: rootDomain,
-        passPhrase: passPhrase,
-        posture: posture,
-        waitForPqStartup: waitForPqStartup,
-        maxConnectAttempts: maxConnectAttempts,
-        appName: appName,
-        appVersion: appVersion,
-      );
-    }
-
-    final running = conveyor(
-      await keyfileOf(fake.firstEnrollment),
-      openClient: openWithStorage,
+  test('the conveyor leaves nothing in its home or temporary directory, on'
+      ' the client store at_activate gives it', () async {
+    final home = harness.home.createTempSync('conveyor_home');
+    final (process, out, err) = await readyChild(
+      harness.home.createTempSync('conveyor_keys').path,
+      environment: {'HOME': home.path, 'TMPDIR': home.path},
     );
-    await printed(running, ready);
-    expect(await running.stop(), 0);
-
+    expect(process.kill(ProcessSignal.sigterm), isTrue);
     expect(
-      made,
-      hasLength(2),
-      reason: 'it opened a client to read its grants, then its own',
+      await process.exitCode.timeout(const Duration(seconds: 30)),
+      0,
+      reason: 'it stops: $out $err',
     );
+
     expect(
       [
-        for (final dir in made)
-          if (dir.existsSync()) dir.path,
+        for (final entry in home.listSync(recursive: true))
+          path.relative(entry.path, from: home.path),
       ],
       isEmpty,
-      reason: 'each client\'s storage is deleted',
+      reason:
+          'its client kept its stores in memory, under a home and a'
+          ' temporary directory of its own',
     );
+  }, timeout: long);
+
+  test('the conveyor opens each client in at_activate\'s namespace, where its'
+      ' client starts up', () async {
+    final running = conveyor(await keyfileOf(fake.firstEnrollment));
+    await printed(running, ready);
+
+    expect(openedIn, ['at_activate'], reason: 'its one client');
+    expect(
+      namespacesOf(harness.server, alice),
+      contains('at_activate'),
+      reason: 'its client\'s start-up published a key at at_activate',
+    );
+    expect(await running.stop(), 0);
   }, timeout: long);
 
   group('Given another program holds the mint lock for a namespace', () {
@@ -1252,55 +1471,69 @@ void main() {
 
   group('the conveyor stops within seconds when interrupted during its'
       ' start-up', () {
-    /// An opener that never finishes opening a client at the post-quantum
-    /// posture when [pq], or at the legacy posture when not, and opens every
-    /// other as [openOnFake] does.
-    ApproverClientOpener stallingAt({required bool pq}) =>
-        ({
-          required String atSign,
-          String? atKeysFilePath,
-          String? rootDomain,
-          String? passPhrase,
-          PqPosture? posture,
-          bool waitForPqStartup = true,
-          int maxConnectAttempts = 5,
-          String? appName,
-          String? appVersion,
-        }) => (posture?.configuresPqProviders ?? false) == pq
-        ? Completer<AtClient>().future
-        : openOnFake(
-            atSign: atSign,
-            atKeysFilePath: atKeysFilePath,
-            rootDomain: rootDomain,
-            passPhrase: passPhrase,
-            posture: posture,
-            waitForPqStartup: waitForPqStartup,
-            maxConnectAttempts: maxConnectAttempts,
-            appName: appName,
-            appVersion: appVersion,
-          );
-
     test('the conveyor stops within seconds when interrupted during its'
         ' start-up: while it reads its grants', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      fake.holdCommand = (command) =>
+          command.startsWith('enroll:fetch') ? release.future : null;
+      final running = conveyor(await keyfileOf(fake.firstEnrollment));
+      await until(
+        () => grantFetches().isNotEmpty,
+        'the conveyor asking its atServer for its grants',
+      );
+      expect(await running.stop(limit: const Duration(seconds: 5)), 0);
+      expect(running.out.lines, isEmpty);
+      expect(opened, isEmpty, reason: 'it opened no client');
+    }, timeout: long);
+
+    test('the conveyor stops within seconds when interrupted during its'
+        ' start-up: while it opens its client', () async {
+      var opening = false;
       final running = conveyor(
         await keyfileOf(fake.firstEnrollment),
-        openClient: stallingAt(pq: false),
+        opening: (open, posture, waitForPqStartup, namespace) {
+          opening = true;
+          return Completer<AtClient>().future;
+        },
       );
-      await Future.delayed(const Duration(seconds: 1));
+      await until(() => opening, 'the conveyor opening its client');
       expect(await running.stop(limit: const Duration(seconds: 5)), 0);
       expect(running.out.lines, isEmpty);
     }, timeout: long);
 
     test('the conveyor stops within seconds when interrupted during its'
-        ' start-up: while it opens its client', () async {
+        ' start-up: while its client is still opening, which at_activate'
+        ' stops once it opens', () async {
+      final release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      var holding = false;
+      fake.holdCommand = (command) {
+        if (!command.startsWith('from:')) return null;
+        holding = true;
+        return release.future;
+      };
       final running = conveyor(
-        await keyfileOf(fake.firstEnrollment),
-        openClient: stallingAt(pq: true),
+        await keyfileOf(
+          enrolled('conveyor', {'sshnp': 'rw', 'sshrvd': 'rw'}),
+          recordsGrants: true,
+        ),
       );
-      await until(() => opened.isNotEmpty, 'the conveyor reading its grants');
-      await Future.delayed(const Duration(seconds: 1));
+      await until(() => holding, 'the conveyor\'s client opening');
       expect(await running.stop(limit: const Duration(seconds: 5)), 0);
-      expect(running.out.lines, isEmpty);
+      expect(opened, isEmpty, reason: 'its client was still opening');
+
+      release.complete();
+      await until(() => opened.isNotEmpty, 'its client finishing opening');
+      await until(
+        () => opened.single.isStopped,
+        'at_activate stopping the client that opened after the conveyor'
+        ' stopped',
+      );
     }, timeout: long);
 
     test('the conveyor stops within seconds when interrupted during its'
@@ -1563,31 +1796,7 @@ void main() {
 
     for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
       test('50. The conveyor stops when interrupted: $signal', () async {
-        final process = await Process.start(Platform.resolvedExecutable, [
-          'test/harness/conveyor_child.dart',
-          harness.home.path,
-        ]);
-        addTearDown(() => process.kill(ProcessSignal.sigkill));
-        final out = <String>[];
-        final err = StringBuffer();
-        final isReady = Completer<void>();
-        process.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-              out.add(line);
-              if (line == ready && !isReady.isCompleted) isReady.complete();
-            });
-        process.stderr.transform(utf8.decoder).listen(err.write);
-        await Future.any([
-          isReady.future,
-          process.exitCode,
-        ]).timeout(const Duration(seconds: 120));
-        expect(
-          isReady.isCompleted,
-          isTrue,
-          reason: 'the conveyor became ready: $out $err',
-        );
+        final (process, out, err) = await readyChild(harness.home.path);
 
         expect(process.kill(signal), isTrue);
         expect(
@@ -1596,31 +1805,35 @@ void main() {
           reason: 'it stops on $signal: $out $err',
         );
       }, timeout: long);
+
+      test('50. The conveyor stops when interrupted: $signal, while it waits'
+          ' on standard input for its pass phrase', () async {
+        final process = await Process.start(Platform.resolvedExecutable, [
+          'test/harness/conveyor_child.dart',
+          harness.home.path,
+          '--pass-phrase-file',
+          '-',
+        ]);
+        addTearDown(() => process.kill(ProcessSignal.sigkill));
+        final starting = Completer<void>();
+        final err = StringBuffer();
+        process.stderr.transform(utf8.decoder).listen((text) {
+          err.write(text);
+          if ('$err'.contains(conveyorChildStarting) && !starting.isCompleted) {
+            starting.complete();
+          }
+        });
+        unawaited(process.stdout.drain<void>());
+        await starting.future.timeout(const Duration(seconds: 120));
+        await Future.delayed(const Duration(seconds: 5));
+
+        expect(process.kill(signal), isTrue);
+        expect(
+          await process.exitCode.timeout(const Duration(seconds: 5)),
+          isNot(0),
+          reason: 'the signal ended it, with nothing watching for it: $err',
+        );
+      }, timeout: long);
     }
   });
-}
-
-/// at_activate's enroller settings, connecting to [server] and keeping the
-/// client's store in memory.
-class _OnFake extends auth_cli.EnrollerSettings {
-  _OnFake(auth_cli.EnrollerSettings settings, this.server)
-    : super(
-        settings.preference..rootDomain = 'fake.atserver.test',
-        atKeysFilePath: settings.atKeysFilePath,
-        passPhrase: settings.passPhrase,
-        registrarUrl: settings.registrarUrl,
-        registrarApiKey: settings.registrarApiKey,
-      );
-
-  final FakeAtServer server;
-
-  @override
-  AtLookUpFactory get lookUps => server.lookUps;
-
-  @override
-  SecondaryAddressFinder get secondaryAddressFinder => server.addressFinder;
-
-  @override
-  AtClientStorage storageFor(String atSign) =>
-      InMemoryAtClientStorage(atSign: atSign);
 }

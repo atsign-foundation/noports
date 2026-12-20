@@ -7,14 +7,11 @@ import 'dart:io';
 
 import 'package:at_auth/at_auth.dart' show CryptographicMaterialRole;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
-import 'package:at_client_cli/src/commands/auth_cli.dart' as auth_cli;
 import 'package:at_lookup/at_lookup_io.dart' show AtAuthenticator;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/activate/activate_params.dart';
-import 'package:noports_core/src/commands/at_activate/at_activate.dart'
-    show withDefaultPosture;
 import 'package:noports_core/src/commands/issue_keys/issue_keys_params.dart';
 import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
@@ -29,56 +26,7 @@ const String carol = '@carol';
 const String passcode = 'ABC123';
 const String cramSecret = 'carols-cram-secret';
 const Timeout long = Timeout(Duration(seconds: 90));
-const String _optionsReason =
-    'at_activate runs its own _enroll and _onboard in place of'
-    ' at_client_cli\'s, so an option at_client_cli adds to either does'
-    ' nothing until the wrapper\'s own function passes it through; read'
-    ' at_client_cli\'s enroll or onboard for the new option, pass it, then'
-    ' add its name here';
 const List<String> mlKemOnly = [SecretSharingAlgos.mlKem1024];
-
-/// at_activate's enroller settings, connecting to [server] and keeping the
-/// client's store in memory; every connection is refused while [refusing]
-/// answers true.
-class _OnFake extends auth_cli.EnrollerSettings {
-  _OnFake(auth_cli.EnrollerSettings settings, this.server, this.refusing)
-    : super(
-        settings.preference..rootDomain = 'fake.atserver.test',
-        atKeysFilePath: settings.atKeysFilePath,
-        passPhrase: settings.passPhrase,
-        registrarUrl: settings.registrarUrl,
-        registrarApiKey: settings.registrarApiKey,
-      );
-
-  final FakeAtServer server;
-  final bool Function() refusing;
-
-  @override
-  AtLookUpFactory get lookUps =>
-      ({
-        required String atSign,
-        required AtRootDomain rootDomain,
-        required AtAuthenticator? authenticator,
-        SecondaryAddressFinder? secondaryAddressFinder,
-      }) {
-        if (refusing()) {
-          throw SecondaryConnectException('Connection refused by $atSign');
-        }
-        return server.lookUps(
-          atSign: atSign,
-          rootDomain: rootDomain,
-          authenticator: authenticator,
-          secondaryAddressFinder: secondaryAddressFinder,
-        );
-      };
-
-  @override
-  SecondaryAddressFinder get secondaryAddressFinder => server.addressFinder;
-
-  @override
-  AtClientStorage storageFor(String atSign) =>
-      InMemoryAtClientStorage(atSign: atSign);
-}
 
 /// Answers each line read with the next of [lines], then end of input.
 class _Typed implements Stdin {
@@ -91,6 +39,9 @@ class _Typed implements Stdin {
     Encoding encoding = systemEncoding,
     bool retainNewlines = false,
   }) => _lines.isEmpty ? null : _lines.removeAt(0);
+
+  @override
+  bool get hasTerminal => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -227,21 +178,48 @@ Set<String> privatesFor(AtKeys keys, String namespace) => {
       material.keyId.substring('nskey.$namespace.'.length),
 };
 
+/// Whether at_activate run with [arguments] would `onboard`, by name or as
+/// the command a line starting with an option implies.
+bool onboards(List<String> arguments) {
+  if (arguments.isEmpty) return false;
+  final first = arguments.first;
+  return first == 'onboard' ||
+      (first.startsWith('-') &&
+          !const ['-h', '--help', '--version'].contains(first));
+}
+
+/// Whether [arguments] give any of [options], alone or as `--name=value`.
+bool givesAny(List<String> arguments, List<String> options) => arguments.any(
+  (a) =>
+      options.contains(a) ||
+      options.any((o) => o.startsWith('--') && a.startsWith('$o=')),
+);
+
+/// Whether at_activate run with [arguments] would `onboard`, by name or as
+/// the command a line starting with an option implies, given no CRAM secret.
+bool onboardsWithoutCramSecret(List<String> arguments) =>
+    onboards(arguments) &&
+    !givesAny(arguments, const [
+      '-c',
+      '--cramkey',
+      '--license-key',
+      '--cramkey-file',
+    ]);
+
 void main() {
   late NoPortsHarness harness;
   late FakeAtSign fake;
   late String keyfile;
   late String approverKeyfile;
 
-  /// The clients at_activate and issue-keys opened to approve with.
+  /// The clients issue-keys opened to approve with.
   final List<AtClient> opened = [];
 
-  /// Whether the connections at_activate's enrolling commands open are
-  /// refused, as when the atServer cannot be reached.
+  /// Whether the connections at_activate opens are refused, as when the
+  /// atServer cannot be reached.
   var atServerDown = false;
 
-  /// The preferences at_activate's `onboard` and `enroll` and
-  /// `noports activate` ran under.
+  /// The preferences `noports activate` ran under.
   final List<AtClientPreference> enrolledUnder = [];
 
   setUp(() async {
@@ -284,7 +262,7 @@ void main() {
         passPhrase: passPhrase,
       ),
       preference: AuthCliArgs.preferenceUnder(posture)
-        ..namespace = auth_cli.commandNamespace
+        ..namespace = 'at_activate'
         ..rootDomain = 'fake.atserver.test'
         ..notificationReplay = const NotificationReplay.connect()
         ..atClientParticulars = (AtClientParticulars()
@@ -296,40 +274,78 @@ void main() {
       serviceFactory: harness.server.serviceFactory,
     );
     opened.add(client);
-    if (waitForPqStartup) await auth_cli.awaitStartupTail(client);
+    if (waitForPqStartup) await awaitStartupTail(client);
     return client;
   }
 
   /// Runs at_activate with [arguments] against the harness's atServer, with
   /// [typed] as its input and what it writes to stderr kept in [errors].
   ///
-  /// Every command names an atDirectory on this machine that refuses
-  /// connections, so a command that reached at_client_cli's own connections
-  /// fails here instead of asking at_client_cli's default atDirectory.
+  /// Every command names an atDirectory, and every onboard that names none
+  /// a registrar, on this machine that refuses connections, so a connection
+  /// that bypassed the harness's fails here instead of asking
+  /// at_client_cli's defaults.
+  ///
+  /// Throws an [ArgumentError], running nothing, for an `onboard`, named or
+  /// implied, given no CRAM secret: it would ask the registrar for one.
   Future<int> atActivate(
     List<String> arguments, {
     List<String> typed = const [],
     _Written? errors,
-  }) => IOOverrides.runZoned(
-    () => runAtActivate(
-      [
-        ...arguments,
-        if (arguments.isNotEmpty && arguments.first != '--help') ...[
-          '-r',
-          'localhost:1',
+  }) {
+    if (onboardsWithoutCramSecret(arguments)) {
+      throw ArgumentError.value(
+        arguments,
+        'arguments',
+        'onboard without -c or --cramkey-file asks the registrar',
+      );
+    }
+    return IOOverrides.runZoned(
+      () => runAtActivate(
+        [
+          ...arguments,
+          if (arguments.isNotEmpty && arguments.first != '--help') ...[
+            '-r',
+            'localhost:1',
+          ],
+          if (onboards(arguments) &&
+              !givesAny(arguments, const ['-g', '--registrarUrl'])) ...[
+            '-g',
+            'localhost:1',
+          ],
         ],
-      ],
-      program: 'atsc.at_activate',
-      programVersion: 'test',
-      openClient: openOnFake,
-      settings: (settings) {
-        enrolledUnder.add(settings.preference);
-        return _OnFake(settings, harness.server, () => atServerDown);
-      },
-    ),
-    stdin: () => _Typed(typed),
-    stderr: errors == null ? null : () => errors,
-  );
+        program: 'atsc.at_activate',
+        programVersion: 'test',
+        connections: AtActivateConnections(
+          lookUps:
+              ({
+                required String atSign,
+                required AtRootDomain rootDomain,
+                required AtAuthenticator? authenticator,
+                SecondaryAddressFinder? secondaryAddressFinder,
+              }) {
+                if (atServerDown) {
+                  throw SecondaryConnectException(
+                    'Connection refused by $atSign',
+                  );
+                }
+                return harness.server.lookUps(
+                  atSign: atSign,
+                  rootDomain: rootDomain,
+                  authenticator: authenticator,
+                  secondaryAddressFinder: secondaryAddressFinder,
+                );
+              },
+          atDirectory: harness.server.addressFinder,
+          storage: (atSign) =>
+              InMemoryAtClientStorage(atSign: atSign, closedByClient: true),
+        ),
+      ),
+      stdin: () => _Typed(typed),
+      stdout: () => _Written(),
+      stderr: errors == null ? null : () => errors,
+    );
+  }
 
   /// `noports activate` with [params], against the harness's atServer.
   Activate noportsActivate(ActivateParams params) => Activate(
@@ -465,17 +481,71 @@ void main() {
   FakeAtSign unactivated() =>
       harness.server.addAtSign(carol, cramSecret: cramSecret);
 
-  /// Expects [client], opened by an approving command, to run at pqActive
-  /// with [kems], and the enrollment its keyfile held to have been replaced
-  /// by one with an ML-DSA-65 key advertising [kems].
-  void expectApproverAt(AtClient client, List<String> kems) {
-    expectPqActive(client.getPreferences()!, kems);
+  /// The `enroll:request` body the harness's atServer received for
+  /// [enrollment], found by its APKAM public key.
+  Map<String, dynamic> requestOf(FakeEnrollment enrollment) => [
+    for (final connection in harness.server.connections)
+      for (final command in connection.commands)
+        if (command.startsWith('enroll:request:'))
+          jsonDecode(command.substring('enroll:request:'.length))
+              as Map<String, dynamic>,
+  ].singleWhere((body) => body['apkamPublicKey'] == enrollment.apkamPublicKey);
+
+  /// Expects [enrollment] to have been requested at pqActive, its client
+  /// minting keys for [kems]: its request names ML-DSA-65 for authentication
+  /// and for signing data, and its key package offers the first of [kems].
+  void expectRequestedAtPqActive(FakeEnrollment enrollment, List<String> kems) {
+    final request = requestOf(enrollment);
+    expect(
+      request['signingAlgo'],
+      'mldsa65',
+      reason: 'a post-quantum posture authenticates with ML-DSA-65',
+    );
+    expect(
+      [
+        for (final key in (request['apsk']?['keys'] as List?) ?? const [])
+          key['alg'],
+      ],
+      ['mldsa65'],
+      reason:
+          'pqActive declares an ML-DSA-65 data signing key in its request,'
+          ' where pqReady declares none',
+    );
+    expect(
+      kemsIn(request['metadata']['keyPackage']),
+      {kems.first},
+      reason: 'a request offers the first of its client\'s KEMs',
+    );
+  }
+
+  /// Expects an approving command to have run at pqActive with [kems]: the
+  /// enrollment its keyfile held was replaced by one requested as
+  /// [expectRequestedAtPqActive] expects, which a client authenticated as,
+  /// and whose key package offers exactly [kems]. Answers that enrollment.
+  FakeEnrollment expectApprovedAt(List<String> kems) {
     final successor = fake.enrollments.values.singleWhere(
       (e) => e.retrofitPredecessor == fake.firstEnrollment,
     );
     expect(successor.signingAlgo, 'mldsa65');
-    expect(client.enrollmentId, successor.id);
-    expect(kemsIn(successor.metadata!['keyPackage']), kems.toSet());
+    expectRequestedAtPqActive(successor, kems);
+    expect(
+      harness.server.connections.any((c) => c.enrollment == successor),
+      isTrue,
+      reason: 'the approving client authenticated as the new enrollment',
+    );
+    expect(
+      kemsIn(successor.metadata!['keyPackage']),
+      kems.toSet(),
+      reason: 'the approving client mints keys for each KEM in its list',
+    );
+    return successor;
+  }
+
+  /// Expects [client], opened by an approving command, to run at pqActive
+  /// with [kems], as the enrollment [expectApprovedAt] expects.
+  void expectApproverAt(AtClient client, List<String> kems) {
+    expectPqActive(client.getPreferences()!, kems);
+    expect(client.enrollmentId, expectApprovedAt(kems).id);
   }
 
   group('39. The enrolling commands run at the post-quantum posture unless'
@@ -493,7 +563,10 @@ void main() {
         keyfile,
       ]);
       expect(code, 0);
-      expectPqActive(enrolledUnder.single, PostQuantumOptions.defaultKems);
+      expectRequestedAtPqActive(
+        atSign.firstEnrollment,
+        PostQuantumOptions.defaultKems,
+      );
       expect(atSign.firstEnrollment.signingAlgo, 'mldsa65');
       expect(kemsIn(atSign.firstEnrollment.metadata!['keyPackage']), {
         'ml-kem-1024',
@@ -505,13 +578,80 @@ void main() {
     test('39. The enrolling commands run at the post-quantum posture unless'
         ' told otherwise: at_activate enroll', () async {
       final request = await requested([], decide: deny);
-      expectPqActive(enrolledUnder.single, PostQuantumOptions.defaultKems);
+      expectRequestedAtPqActive(request, PostQuantumOptions.defaultKems);
       expect(request.signingAlgo, 'mldsa65');
       expect(kemsIn(request.metadata!['keyPackage']), {
         'ml-kem-1024',
       }, reason: 'a request advertises the first of its KEMs');
       expect(request.encryptedApkamSymmetricKey, isNull);
       expect(unhandled(), isEmpty);
+    }, timeout: long);
+
+    test('39. The enrolling commands run at the post-quantum posture unless'
+        ' told otherwise: the client at_activate enroll opens seals to the'
+        ' first of its KEMs a peer offers', () async {
+      final request = await requested(
+        [],
+        decide: (request) async => expect(
+          await atActivate([
+            'approve',
+            '-a',
+            alice,
+            '-k',
+            approverKeyfile,
+            '-i',
+            request.id,
+          ]),
+          0,
+        ),
+      );
+      expect(request.status, 'approved');
+
+      Map decoded(String payload) => jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(payload))),
+      );
+      final offeredBy = <String, List<String>>{};
+      final algOf = <String, String>{};
+      for (final enrollment in fake.enrollments.values) {
+        final keyPackage = enrollment.metadata?['keyPackage'];
+        if (keyPackage == null) continue;
+        final map = keyPackage is String ? jsonDecode(keyPackage) : keyPackage;
+        final keys = decoded(map['payload'])['keys'] as List;
+        for (final key in keys) {
+          algOf[key['kid']] = key['alg'];
+          offeredBy[key['kid']] = [for (final k in keys) k['alg'] as String];
+        }
+      }
+      final sealed = [
+        for (final key in fake.writes.where((w) => w.contains('.__ssenv.')))
+          if (fake.recordAt(key) case final record?)
+            if (decoded(jsonDecode(record.value)['payload']) case final envelope
+                when envelope['from']['enrollmentId'] == request.id)
+              envelope,
+      ];
+      expect(
+        sealed,
+        isNotEmpty,
+        reason:
+            'the client it opened asked its peers for its namespaces\''
+            ' keys, sealing each request',
+      );
+      for (final envelope in sealed) {
+        expect(
+          offeredBy[envelope['kid']],
+          containsAll(['ml-kem-1024', 'x-wing']),
+          reason:
+              'its peer offers both KEMs, so the one sealed to is the'
+              ' sender\'s choice',
+        );
+        expect(
+          (algOf[envelope['kid']], envelope['suite']),
+          ('ml-kem-1024', 'ml-kem-1024-rfc9180-v1'),
+          reason:
+              'it seals to ml-kem-1024, the first of its KEMs, where its'
+              ' peer offers x-wing too',
+        );
+      }
     }, timeout: long);
 
     test('39. The enrolling commands run at the post-quantum posture unless'
@@ -531,7 +671,7 @@ void main() {
       );
       expect(code, 0);
       expect(request.status, 'approved');
-      expectApproverAt(opened.single, PostQuantumOptions.defaultKems);
+      expectApprovedAt(PostQuantumOptions.defaultKems);
       expect(unhandled(), isEmpty);
     }, timeout: long);
 
@@ -542,7 +682,7 @@ void main() {
         typed: ['exit'],
       );
       expect(code, 0);
-      expectApproverAt(opened.single, PostQuantumOptions.defaultKems);
+      expectApprovedAt(PostQuantumOptions.defaultKems);
       expect(unhandled(), isEmpty);
     }, timeout: long);
 
@@ -558,36 +698,11 @@ void main() {
           approverKeyfile,
         ]);
         expect(code, 0);
-        expectApproverAt(opened.single, PostQuantumOptions.defaultKems);
+        expectApprovedAt(PostQuantumOptions.defaultKems);
         expect(unhandled(), isEmpty);
       },
       timeout: long,
     );
-
-    test('39. The enrolling commands run at the post-quantum posture unless'
-        ' told otherwise: at_activate commands it hands to at_client_cli', () {
-      List<String> handed(List<String> arguments) => withDefaultPosture(
-        arguments,
-        auth_cli.aca.parser.parse(arguments).command,
-      );
-
-      expect(handed(['cancel', '-a', alice, '-k', keyfile]), [
-        'cancel',
-        '--posture',
-        'pqActive',
-        '-a',
-        alice,
-        '-k',
-        keyfile,
-      ]);
-      expect(handed(['cancel', '-a', alice, '--posture', 'legacy']), [
-        'cancel',
-        '-a',
-        alice,
-        '--posture',
-        'legacy',
-      ], reason: 'a named posture is left as named');
-    });
 
     test('39. The enrolling commands run at the post-quantum posture unless'
         ' told otherwise: at_activate says so in its usage', () async {
@@ -600,18 +715,17 @@ void main() {
         expect(await atActivate(arguments, errors: errors), 0);
         expect(
           errors.text.toString(),
-          contains(atActivateUsageNote),
-          reason: 'at_activate ${arguments.join(' ')}',
-        );
-        expect(
-          errors.text.toString(),
           isNot(contains('at_client\'s default posture')),
           reason: 'at_activate ${arguments.join(' ')}',
         );
-        if (arguments.last == '--help') {
+        for (final says in [
+          'Unset, every command runs at pqActive',
+          'Unset, every command uses ml-kem-1024,x-wing',
+          'which must hold ml-kem-1024',
+        ]) {
           expect(
             errors.text.toString(),
-            contains('Unset, every command runs at pqActive'),
+            contains(says),
             reason: 'at_activate ${arguments.join(' ')}',
           );
         }
@@ -623,7 +737,6 @@ void main() {
           );
         }
       }
-      expect(atActivateUsageNote, contains('--posture pqActive'));
     });
 
     test('39. The enrolling commands run at the post-quantum posture unless'
@@ -640,7 +753,10 @@ void main() {
       ], errors: errors);
       expect(code, 0);
       expect(errors.text.toString(), contains('Deprecated: no command'));
-      expectPqActive(enrolledUnder.single, PostQuantumOptions.defaultKems);
+      expectRequestedAtPqActive(
+        atSign.firstEnrollment,
+        PostQuantumOptions.defaultKems,
+      );
       expect(atSign.firstEnrollment.signingAlgo, 'mldsa65');
     }, timeout: long);
 
@@ -722,7 +838,12 @@ void main() {
         '--posture',
         'legacy',
       ], decide: approvedBy(approver));
-      expect(enrolledUnder.single.posture.configuresPqProviders, isFalse);
+      expect(
+        requestOf(request)['metadata']?['keyPackage'],
+        isNull,
+        reason: 'a legacy posture configures no post-quantum provider, so its'
+            ' request offers no key package',
+      );
       await expectRsaKeyfile(request);
     }, timeout: long);
 
@@ -758,7 +879,7 @@ void main() {
           'ml-kem-1024',
         ]);
         expect(code, 0);
-        expectPqActive(enrolledUnder.single, mlKemOnly);
+        expectRequestedAtPqActive(atSign.firstEnrollment, mlKemOnly);
         expect(kemsIn(atSign.firstEnrollment.metadata!['keyPackage']), {
           'ml-kem-1024',
         }, reason: 'its client ran with ML-KEM-1024 alone once activated');
@@ -778,7 +899,7 @@ void main() {
           'ml-kem-1024',
         ], decide: approvedBy(approver));
         expect(request.status, 'approved');
-        expectPqActive(enrolledUnder.single, mlKemOnly);
+        expectRequestedAtPqActive(request, mlKemOnly);
         expect(kemsIn(request.metadata!['keyPackage']), {
           'ml-kem-1024',
         }, reason: 'its client ran with ML-KEM-1024 alone once approved');
@@ -829,9 +950,17 @@ void main() {
       final atSign = unactivated();
       final enrollments = fake.enrollments.length;
       decidingWith(deny);
-      for (final (list, says) in [
-        ('x-wing', 'a list must hold ml-kem-1024'),
-        ('ml-kem-768', '"ml-kem-768" is not a KEM this release knows'),
+      for (final (list, refuses, says) in [
+        (
+          'x-wing',
+          'a list must hold ml-kem-1024',
+          'a list must hold ml-kem-1024',
+        ),
+        (
+          'ml-kem-768',
+          '"ml-kem-768" is not a KEM at_client mints',
+          '"ml-kem-768" is not a KEM this release knows',
+        ),
       ]) {
         for (final (command, arguments) in [
           (
@@ -848,15 +977,23 @@ void main() {
             '--kems',
             list,
           ], errors: errors);
+          expect(
+            fake.enrollments.length,
+            enrollments,
+            reason: '$command --kems $list: none requested',
+          );
+          expect(
+            atSign.enrollments,
+            isEmpty,
+            reason: '$command --kems $list: not activated',
+          );
           expect(code, 1);
           expect(
             errors.text.toString(),
             contains('Argument error for command $command: --kems'),
           );
-          expect(errors.text.toString(), contains(says));
+          expect(errors.text.toString(), contains(refuses));
         }
-        expect(fake.enrollments.length, enrollments, reason: 'none requested');
-        expect(atSign.enrollments, isEmpty, reason: 'not activated');
         expect(
           () => ActivateParams.fromArgs([
             '$alice:enroll:otp:$passcode:name:pump',
@@ -912,7 +1049,7 @@ void main() {
       });
       expect(kemsIn(request.metadata!['keyPackage']), {'x-wing'});
       expect(approving, 1, reason: 'it will not seal to an X-Wing key');
-      expectApproverAt(opened.single, mlKemOnly);
+      expectApprovedAt(mlKemOnly);
     }, timeout: long);
 
     test('41a. An approving command seals what it conveys by "--kems":'
@@ -939,10 +1076,10 @@ void main() {
         1,
         reason:
             'interactive ends on the refusal to seal to an X-Wing key, as'
-            ' at_client_cli\'s interactive ends on any error but an'
-            ' ArgumentError',
+            ' at_client_cli\'s interactive ends at the first command that'
+            ' fails when its standard input is not a terminal',
       );
-      expectApproverAt(opened.single, mlKemOnly);
+      expectApprovedAt(mlKemOnly);
     }, timeout: long);
 
     test('41a. An approving command seals what it conveys by "--kems":'
@@ -1013,9 +1150,6 @@ void main() {
             'the new keyfile holds the private half before its program'
             ' first starts',
       );
-      for (final client in opened) {
-        await client.stop();
-      }
       expect(unhandled(), isEmpty);
 
       final records = logsFromStart();
@@ -1367,51 +1501,32 @@ void main() {
     }, timeout: long);
   });
 
-  test('Given at_client_cli\'s parsers as at_activate registers them, when the'
-      ' options of enroll and onboard are listed, then they are the ones'
-      ' at_activate\'s own _enroll and _onboard pass through', () async {
-    expect(await atActivate(['--help']), 0);
-    List<String> optionsOf(String command) =>
-        auth_cli.aca.parser.commands[command]!.options.keys.toList()..sort();
-    expect(optionsOf('enroll'), [
-      'app',
-      'approval-timeout',
-      'atsign',
-      'cramkey',
-      'debug',
-      'device',
-      'expiry',
-      'help',
-      'kems',
-      'key-exchange',
-      'keys',
-      'max-retries',
-      'mca',
-      'namespaces',
-      'passPhrase',
-      'passcode',
-      'posture',
-      'registrarUrl',
-      'root-server',
-      'verbose',
-    ], reason: _optionsReason);
-    expect(optionsOf('onboard'), [
-      'allow-bad-registrar-certs',
-      'atsign',
-      'cramkey',
-      'debug',
-      'help',
-      'kems',
-      'keys',
-      'max-retries',
-      'mca',
-      'passPhrase',
-      'posture',
-      'registrarUrl',
-      'root-server',
-      'verbose',
-      'version',
-      'yes',
-    ], reason: _optionsReason);
-  }, timeout: long);
+  test('the at_activate helper refuses an onboard given no CRAM secret, and'
+      ' runs nothing', () {
+    final requests = harness.server.connections.length;
+    for (final arguments in [
+      ['onboard', '-a', carol, '-k', keyfile],
+      ['-a', carol, '-k', keyfile],
+    ]) {
+      expect(
+        () => atActivate(arguments),
+        throwsA(isA<ArgumentError>()),
+        reason: arguments.join(' '),
+      );
+    }
+    expect(harness.server.connections.length, requests, reason: 'none opened');
+    for (final arguments in [
+      ['onboard', '-a', carol, '-c', cramSecret, '-k', keyfile],
+      ['-a', carol, '--cramkey-file', '-', '-k', keyfile],
+      ['onboard', '-a', carol, '--license-key=$cramSecret', '-k', keyfile],
+      ['enroll', '-a', alice, '-k', keyfile],
+      ['--help'],
+    ]) {
+      expect(
+        onboardsWithoutCramSecret(arguments),
+        isFalse,
+        reason: arguments.join(' '),
+      );
+    }
+  });
 }
