@@ -19,8 +19,8 @@
 * fix: pqcrypto 0.5.0 fixes GHSA-j349-8cv6-8r5w and GHSA-r683-c652-7385
 * fix: the installer refuses a device name shorter than 2 characters typed
   at its prompt
-* fix: at_activate refuses an `--expiry` that is negative or under a
-  millisecond
+* fix: at_activate refuses an `--expiry` that is negative, under a
+  millisecond or not a whole number of milliseconds
 * fix: in `at_activate interactive` at a terminal, a failed command no longer
   ends the session; fed from a pipe or a file, the session stops at the first
   line that fails and exits 1
