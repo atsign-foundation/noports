@@ -1637,9 +1637,7 @@ void main() {
       final Future<int> stopping = again.stop(
         limit: const Duration(seconds: 5),
       );
-      await Future.delayed(const Duration(milliseconds: 200));
-      release.complete();
-      expect(await stopping, 0);
+      expect(await stopping, 0, reason: 'with that lookup still unanswered');
       expect(again.out.lines, isNot(contains(ready)));
     }, timeout: long);
 

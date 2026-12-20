@@ -207,14 +207,18 @@ Future<int> _conveyor(
           ' half of $atSign\'s key there; run any NoPorts v6 client on the'
           ' keyfile that first ran v6',
         );
-      } else if (await _publishedSince(client, atSign, namespace, startedAt)) {
-        out.writeln('Minted $atSign\'s post-quantum key at "$namespace"');
-      } else {
-        out.writeln(
-          'This keyfile holds the private half of $atSign\'s post-quantum'
-          ' key at "$namespace"',
-        );
+        continue;
       }
+      final bool? minted = await unlessStopped(
+        _publishedSince(client, atSign, namespace, startedAt),
+      );
+      if (minted == null) return 0;
+      out.writeln(
+        minted
+            ? 'Minted $atSign\'s post-quantum key at "$namespace"'
+            : 'This keyfile holds the private half of $atSign\'s post-quantum'
+                  ' key at "$namespace"',
+      );
     }
     if (stopped.isCompleted ||
         !await _untilHeld(client, waiting, stopped, unlessStopped)) {
