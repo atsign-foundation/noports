@@ -183,12 +183,15 @@ void main() {
   /// The namespace the conveyor asked each client it opened to start up in.
   final List<String?> openedIn = [];
 
+  final Duration defaultAskInterval = conveyorAskInterval;
+  final Duration defaultGrantsRetryInterval = conveyorGrantsRetryInterval;
+
   setUp(() {
     harness = NoPortsHarness.create();
     fake = harness.server[alice];
-    addTearDown(() => conveyorAskInterval = const Duration(seconds: 60));
+    addTearDown(() => conveyorAskInterval = defaultAskInterval);
     addTearDown(
-      () => conveyorGrantsRetryInterval = const Duration(seconds: 3),
+      () => conveyorGrantsRetryInterval = defaultGrantsRetryInterval,
     );
   });
 
@@ -464,7 +467,7 @@ void main() {
   test('45. The conveyor asks for a key it does not hold, and says what it is'
       ' waiting for', () async {
     expect(
-      conveyorAskInterval,
+      defaultAskInterval,
       const Duration(seconds: 60),
       reason: 'it asks again every 60 seconds',
     );
@@ -1853,7 +1856,7 @@ void main() {
     test('51. The conveyor tries again when it cannot reach the atServer that'
         ' holds its keyfile\'s grants', () async {
       expect(
-        conveyorGrantsRetryInterval,
+        defaultGrantsRetryInterval,
         const Duration(seconds: 3),
         reason: 'it tries again in 3 seconds',
       );

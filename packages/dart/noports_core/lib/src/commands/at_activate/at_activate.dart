@@ -22,7 +22,8 @@ const String conveyorUsage =
 Duration conveyorAskInterval = const Duration(seconds: 60);
 
 /// How long `conveyor` waits before it tries again to read its keyfile's
-/// grants from an atServer it could not reach. Only a test changes it.
+/// grants, when it could not reach the atDirectory or the atServer. Only a
+/// test changes it.
 @visibleForTesting
 Duration conveyorGrantsRetryInterval = const Duration(seconds: 3);
 
@@ -257,7 +258,7 @@ Future<({bool isPrimary, Map<String, String> namespaces})?> _grantsWithin(
     } catch (e) {
       if (attempt >= attempts || !_unreachable(e)) rethrow;
       stderr.writeln(
-        'Could not connect to read this keyfile\'s grants (try'
+        'Could not read this keyfile\'s grants (try'
         ' $attempt of $attempts); trying again in'
         ' ${conveyorGrantsRetryInterval.inSeconds} seconds: $e',
       );
