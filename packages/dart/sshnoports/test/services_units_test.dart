@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
-import 'package:at_lookup/at_lookup.dart' show AtLookUpException;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:noports_services/noports_services.dart';
@@ -1196,34 +1195,65 @@ void main() {
       }
     });
 
-    test(
-        "the endpoint's atServer saying it could not reach the config "
-        "Atsign's atServer is the config Atsign unreachable, as at_client "
-        'throws it', () async {
-      final List<AtClientException> answers = [
-        configAtsignUnreachable('@vault'),
-        thrownByClient(AtLookUpException.errorReply(
-            'AT0011',
-            'Internal server exception : Connection to remote secondary '
-                '@vault at vault.example:6464 was closed before a response '
-                'was received')),
-        thrownByClient(AtLookUpException.errorReply(
-            'AT0023',
-            'Timeout waiting for response : No response after 30000 millis '
-                'from remote secondary @vault at vault.example:6464')),
-      ];
-      for (final AtClientException error in answers) {
-        get(() async => throw error);
+    for (final (String what, AtClientException answer)
+        in configAtsignTransportAnswers('@vault')) {
+      test(
+          "the endpoint's atServer saying its connection to the config "
+          "Atsign's atServer failed for a transport reason ($what) is the "
+          'config Atsign unreachable, for the read and for the status',
+          () async {
+        get(() async => throw answer);
+        when(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).thenAnswer((_) async => throw answer);
 
         expect(
           await store().readConfig(endpoint1, '@vault'),
           isA<ConfigAtsignUnreachable>()
               .having((f) => f.configAtsign, 'configAtsign', '@vault')
-              .having((f) => f.reason, 'reason', contains(error.message)),
-          reason: error.message,
+              .having((f) => f.reason, 'reason', contains(answer.message)),
         );
-      }
-    });
+        await expectLater(
+          store().writeStatus(endpoint1, '@vault', '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message',
+                  startsWith("@vault's atServer could not be reached: "))
+              .having((e) => e.message, 'message', contains(answer.message))),
+        );
+      });
+    }
+
+    for (final (String what, AtClientException answer)
+        in configAtsignOtherAnswers('@vault')) {
+      test(
+          "the endpoint's atServer naming the config Atsign's atServer in "
+          'any other answer ($what) is a read that failed with its text, and '
+          'a status not written, never either atServer unreachable',
+          () async {
+        get(() async => throw answer);
+        when(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).thenAnswer((_) async => throw answer);
+
+        expect(
+          await store().readConfig(endpoint1, '@vault'),
+          isA<RecordReadFailed>()
+              .having((f) => f.missingKey, 'missingKey', isFalse)
+              .having((f) => f.reason, 'reason', contains(answer.message)),
+        );
+        await expectLater(
+          store().writeStatus(endpoint1, '@vault', '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message', '$answer')),
+        );
+      });
+    }
 
     test(
         'an answer about another Atsign\'s atServer is not the config Atsign '
@@ -1339,6 +1369,34 @@ void main() {
                 'message',
                 "@endpoint_1's atServer gave no answer within 30 seconds "
                     'while the status was shared')),
+      );
+    });
+
+    test(
+        "a TimeoutException from inside the client, before atsc's own bound, "
+        'is classified as any other failure and never said to be the bound',
+        () async {
+      final TimeoutException inside =
+          TimeoutException('inside the client', const Duration(seconds: 1));
+      get(() async => throw inside);
+      when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) async => throw inside);
+
+      expect(
+        await store().readConfig(endpoint1, '@vault'),
+        isA<AtServerUnreachable>()
+            .having((f) => f.reason, 'reason', contains('inside the client')),
+      );
+      await expectLater(
+        store().writeStatus(endpoint1, '@vault', '{}'),
+        throwsA(isA<StatusNotWritten>()
+            .having((e) => e.unreachable, 'unreachable', isTrue)
+            .having((e) => e.message, 'message', contains('inside the client'))
+            .having((e) => e.message, 'message',
+                isNot(contains('gave no answer')))),
       );
     });
 
@@ -1558,6 +1616,35 @@ void main() {
               .having((e) => e.message, 'message',
                   '@vault2 has published no key for its status')),
         );
+      });
+
+      test(
+          'and names the Atsign and namespace whose key is missing when it '
+          'is not the config Atsign, the endpoint\'s own included', () async {
+        for (final (String owner, String namespace, String says) in [
+          (
+            '@endpoint_1',
+            'endpoint_1.fleet.atsc',
+            "the endpoint's own Atsign @endpoint_1 has published no key at "
+                'endpoint_1.fleet.atsc',
+          ),
+          (
+            '@other',
+            'fleet.atsc',
+            '@other has published no key at fleet.atsc',
+          ),
+        ]) {
+          put(() async =>
+              throw NamespaceKeyUnavailableException(owner, namespace));
+
+          await expectLater(
+            store().writeStatus(endpoint1, '@vault', '{}'),
+            throwsA(isA<StatusNotWritten>()
+                .having((e) => e.unreachable, 'unreachable', isFalse)
+                .having((e) => e.message, 'message', says)),
+            reason: owner,
+          );
+        }
       });
 
       test('and says when the connection dropped or timed out, as at_client '
