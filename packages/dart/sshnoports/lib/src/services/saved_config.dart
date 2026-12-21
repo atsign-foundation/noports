@@ -40,11 +40,14 @@ final class SavedConfig {
       atsign == settings.atsign && device == settings.device;
 
   /// Whether this was applied under the Atsign and device [settings] name
-  /// and under the config Atsign it names; under any config Atsign when
-  /// [settings] names none.
+  /// and, when read from a config Atsign, under the config Atsign it names;
+  /// under any config Atsign when [settings] names none or this was read
+  /// from a file.
   bool isFor(DaemonSettings settings) =>
       isForEndpoint(settings) &&
-      (settings.configAtsign == null || configAtsign == settings.configAtsign);
+      (from == ConfigSource.file ||
+          settings.configAtsign == null ||
+          configAtsign == settings.configAtsign);
 
   /// The text saved in the state directory.
   String encode() => jsonEncode({

@@ -1847,6 +1847,58 @@ void main() {
     });
 
     test(
+        'a configuration applied with --file is from no config Atsign: '
+        'setting or changing the config Atsign keeps it in force until that '
+        'Atsign shares one', () async {
+      const DaemonSettings vault2 = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        configAtsign: '@vault2',
+        keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+        passPhrase: null,
+        rootServer: 'root.atsign.org',
+        allowLegacyEncryption: false,
+        kems: ['ml-kem-1024', 'x-wing'],
+      );
+      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
+      final ApplyResult applied = await endpoint.apply(
+        file: (path: 'tunnels.json', text: version4()),
+      );
+      expect(applied.exitCode, 0, reason: applied.error);
+      endpoint.events.clear();
+      endpoint.records.fetch = const NoConfigRecord();
+
+      for (final DaemonSettings settings in [endpoint1, vault2]) {
+        endpoint.settings = () => settings;
+
+        final ApplyResult result = await endpoint.apply();
+
+        expect(result.exitCode, 0, reason: '${settings.configAtsign}');
+        expect(endpoint.services.actions, isEmpty,
+            reason: '${settings.configAtsign}');
+        expect(endpoint.inForce, {'version': 4, 'from': 'file'});
+        expect(endpoint.state.files, contains(appliedFile));
+        expect(endpoint.status['problems'], isEmpty);
+        expect(
+          tunnelNptArgs(
+            appliedText: endpoint.state.files[appliedFile],
+            settings: settings,
+            name: 'mqtt',
+          ),
+          contains('--local-port=11883'),
+          reason: 'npt@mqtt restarts from it under ${settings.configAtsign}',
+        );
+      }
+
+      endpoint.records.fetch =
+          ConfigText(configText(version: 5, tunnels: [tunnel('mqtt')]));
+      await endpoint.apply();
+
+      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.applied['configAtsign'], '@vault2');
+    });
+
+    test(
         'apply --file with no config Atsign that turns the file down says it '
         'was turned down, never that it was applied', () async {
       final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
