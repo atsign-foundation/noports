@@ -1759,6 +1759,76 @@ void main() {
       ]);
     });
 
+    test(
+        'apply --file with no config Atsign that turns the file down says it '
+        'was turned down, never that it was applied', () async {
+      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
+
+      final ApplyResult result = await endpoint.apply(
+        file: (path: 'tunnels.json', text: '{"schema":1,"version":"4"}'),
+      );
+
+      expect(result.exitCode, 1);
+      expect(result.error, startsWith('Turned down: tunnels.json: '));
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['problems'], [
+        'The settings file names no config Atsign at /services/config-atsign;'
+            ' tunnels.json was turned down and no status was shared',
+      ]);
+    });
+
+    test(
+        'with no config Atsign, a saved configuration for another Atsign or '
+        'device is removed and its tunnels stop', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(configText(version: 2, tunnels: [tunnel('echo')]));
+      endpoint.settings = () => const DaemonSettings(
+            atsign: '@endpoint_2',
+            device: 'valve',
+            configAtsign: null,
+            keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
+            passPhrase: null,
+            rootServer: 'root.atsign.org',
+            allowLegacyEncryption: false,
+            kems: ['ml-kem-1024', 'x-wing'],
+          );
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(endpoint.services.actions, ['stop npt@echo.service']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.state.files, isNot(contains('npt@echo.args')));
+      expect(endpoint.records.reads, 1, reason: 'only the first run read');
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.status['problems'], [
+        'applied.json is for another Atsign or device; it is removed',
+        startsWith(
+            'The settings file names no config Atsign at /services/config-atsign'),
+      ]);
+    });
+
+    test(
+        'with no config Atsign, a saved configuration that cannot be read is '
+        'ignored and the tunnels it left running stop', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[appliedFile] = 'not json';
+      endpoint.settings = () => noConfigAtsign;
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.status['problems'], [
+        'applied.json could not be read; it is ignored',
+        startsWith(
+            'The settings file names no config Atsign at /services/config-atsign'),
+      ]);
+    });
+
     test('reads from, and shares the status with, the config Atsign the '
         'settings file names', () async {
       final Endpoint endpoint = Endpoint();

@@ -168,21 +168,17 @@ final class Reconciler {
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
+    bool setAside = false;
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
+      setAside = true;
     } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
       _warn(_notForThisEndpoint(saved, settings));
       saved = null;
+      setAside = true;
     }
 
-    if (configAtsign == null) {
-      _warn(file == null
-          ? '$_namesNoConfigAtsign; no configuration was read and no status'
-              ' was shared'
-          : '$_namesNoConfigAtsign; ${file.path} was applied and no status'
-              ' was shared');
-    }
     final ConfigFetch? fetch = file != null
         ? ConfigText(file.text)
         : configAtsign == null
@@ -236,7 +232,16 @@ final class Reconciler {
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
 
-    if (inForce == null && fetch != null) {
+    if (configAtsign == null) {
+      final String fileWas = turnedDown == null ? 'applied' : 'turned down';
+      _warn(file == null
+          ? '$_namesNoConfigAtsign; no configuration was read and no status'
+              ' was shared'
+          : '$_namesNoConfigAtsign; ${file.path} was $fileWas and no status'
+              ' was shared');
+    }
+
+    if (inForce == null && (fetch != null || setAside)) {
       await _stopTunnels();
       if (fetch is NoConfigRecord) await _startDaemon(settings);
     }
