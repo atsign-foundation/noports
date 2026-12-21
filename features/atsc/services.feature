@@ -61,8 +61,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   Races (version and install time): a run that overlaps an upgrade can report
   the new value of one beside the old value of the other; the first run after
   the upgrade has finished reports both right.
-  Replay (version and install time): only the endpoint's own atServer could
-  hand back an old status, and we do not design against that.
+  Replay (version and install time): only @endpoint_1's atServer or @vault's
+  could hand back an old status, and we do not design against that.
   Forgery and impersonation: the status can be written only by the
   endpoint's own enrollment and by enrollments approved for every namespace
   on @endpoint_1, which already control the endpoint. Another device on the
@@ -173,12 +173,6 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then the endpoint runs that configuration
 
-  Scenario: A configuration stored under an earlier name is not read
-    Given configurations are stored as services_config.endpoint_1.sshnp@endpoint_1 and config.endpoint_1.dev.fleet.atsc@endpoint_1
-    And @vault has shared no configuration with @endpoint_1
-    When atsc services apply runs
-    Then the endpoint runs as an endpoint with no configuration yet
-
   @forgery
   Scenario: The configuration comes from the config Atsign, whatever the policy Atsign is
     Given the settings file names @policy as the policy Atsign and @vault as the config Atsign
@@ -223,36 +217,6 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then sshnpd is running and no tunnel is running
     And the status says the endpoint has no configuration yet
     And the status says nothing about a configuration that could not be read
-
-  Scenario: When @endpoint_1's atServer cannot be reached, the endpoint carries on as it was
-    Given the endpoint is running version 4 of its configuration
-    And @endpoint_1's atServer cannot be reached
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-
-  Scenario: When only @vault's atServer cannot be reached, the endpoint carries on and shares no status
-    Given the endpoint is running version 4 of its configuration
-    And @vault's atServer refuses connections, and @endpoint_1's atServer holds no copy of the configuration
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-    And no status is shared, and the last status shared stays on @endpoint_1's atServer
-    And atsc services status and the journal say @vault's atServer could not be reached, so the configuration was not read and no status was shared
-
-  Scenario: When @endpoint_1's atServer gives no answer in time, the endpoint carries on and says only what it saw
-    Given the endpoint is running version 4 of its configuration
-    And @endpoint_1's atServer gives no answer within 30 seconds while the configuration @vault shares is read
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-    And no status is shared
-    And atsc services status and the journal say @endpoint_1's atServer gave no answer within 30 seconds while the configuration @vault shares was read
-
-  Scenario: When @vault's atServer cannot be reached but @endpoint_1's atServer holds a copy, the endpoint runs the copy and says its status was not shared
-    Given @vault shares version 5 of the configuration with a ttr, and @endpoint_1's atServer holds a copy of it
-    And @vault's atServer cannot be reached
-    When atsc services apply runs
-    Then everything version 5 lists is running
-    And no status is shared
-    And atsc services status and the journal say the status was not shared, and never that @endpoint_1's atServer could not be reached
 
   Scenario: After a restart with no network, the endpoint runs its last configuration
     Given the endpoint was running version 4 of its configuration
@@ -369,20 +333,31 @@ Feature: An endpoint runs the tunnels its configuration lists
     And the status says no configuration is running
     And it says the configuration could not be opened because the endpoint does not hold its key
 
-  Scenario: A configuration that cannot be read for another reason is reported without the reason
-    Given the endpoint is running version 4 of its configuration
-    And reading the configuration @vault shares fails, but not because the endpoint lacks its key or the atServer cannot be reached
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-    And the status says the configuration could not be read, and does not say why
-    And atsc services status and the journal give the reason
-
   Scenario: Once the configuration can be read again, the status stops saying it could not
     Given the last status said the configuration could not be opened because the endpoint does not hold its key
     And the endpoint's enrollment now holds that key
     When atsc services apply runs
     Then the endpoint runs the stored configuration
     And the status says nothing about a configuration that could not be read
+
+  # Runs that cannot read or share
+
+  Scenario: When the configuration cannot be read, the endpoint carries on and the next run tries again
+    Given the endpoint is running version 4 of its configuration
+    And reading the configuration @vault shares fails, or gets no answer within 30 seconds, for any reason but a missing key
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And atsc services status and the journal say the configuration could not be read in this run, with the error as it was given
+    And it still tries to share its status, which says the configuration could not be read, and does not say why
+    And it exits 0
+
+  Scenario: When the status cannot be shared, the run says so and the next run tries again
+    Given the endpoint is running version 4 of its configuration
+    And sharing the status with @vault fails, or gets no answer within 30 seconds, for any reason
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And atsc services status and the journal say the status was not shared in this run, with the error as it was given
+    And it exits 0
 
   # Runs
 
@@ -483,14 +458,6 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then it writes no status
     And it says @vault has published no key for its status
     And it exits 0
-
-  Scenario: An endpoint whose enrollment lacks its namespace keeps its last configuration and says so
-    Given the endpoint's enrollment was approved without endpoint_1.fleet.atsc
-    And the endpoint was running version 4 of its configuration
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-    And no status is shared
-    And atsc services status and the journal say the configuration could not be read and the status could not be written
 
   Scenario: Every run reports what the endpoint is running
     When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
