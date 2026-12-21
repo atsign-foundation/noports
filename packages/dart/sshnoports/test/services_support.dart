@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -176,6 +177,20 @@ AtClientException refusedByAtServer() => thrownByClient(
       AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
     );
 
+/// Runs [body] with every timer of [defaultRecordTimeout] firing at once, as
+/// though that long had passed with no answer.
+Future<T> withRecordTimeoutsElapsed<T>(Future<T> Function() body) => runZoned(
+      body,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) =>
+            parent.createTimer(
+          zone,
+          duration == defaultRecordTimeout ? Duration.zero : duration,
+          callback,
+        ),
+      ),
+    );
+
 /// A logging handler that keeps the messages it is given.
 class JournalHandler implements LoggingHandler {
   /// The messages, in order.
@@ -262,6 +277,16 @@ class StoredRecordsClient extends Fake implements AtClient {
   /// Thrown by every `put`, when set.
   Object? putFails;
 
+  /// Whether every `get` waits for an answer that never comes.
+  bool getHangs = false;
+
+  /// Whether every `put` waits for an answer that never comes.
+  bool putHangs = false;
+
+  /// Every key a `put` was asked to write, in order, whether or not it was
+  /// written.
+  final List<String> putAsked = [];
+
   /// The options each key was last put with, by key.
   final Map<String, PutRequestOptions?> putOptions = {};
 
@@ -272,6 +297,7 @@ class StoredRecordsClient extends Fake implements AtClient {
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
+    if (getHangs) return Completer<AtValue>().future;
     if (getFails case final Object e) throw e;
     final String? text = stored[key.toString()];
     if (text == null) throw AtKeyNotFoundException('no such key');
@@ -284,6 +310,8 @@ class StoredRecordsClient extends Fake implements AtClient {
     dynamic value, {
     PutRequestOptions? putRequestOptions,
   }) async {
+    putAsked.add(key.toString());
+    if (putHangs) return Completer<bool>().future;
     if (putFails case final Object e) throw e;
     putOptions[key.toString()] = putRequestOptions;
     stored[key.toString()] = '$value';

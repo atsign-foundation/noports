@@ -1280,6 +1280,68 @@ void main() {
       );
     });
 
+    test(
+        "an open that gets no answer in time is the endpoint's atServer "
+        'unreachable, for the read and for the status', () async {
+      ClientOpener neverOpens() => (settings) => Completer<AtClient>().future;
+
+      final ConfigFetch fetch = await withRecordTimeoutsElapsed(() =>
+          AtServerRecordStore(storagePath: scratch.path, opener: neverOpens())
+              .readConfig(endpoint1, '@vault'));
+
+      expect(fetch, isA<AtServerUnreachable>());
+      await expectLater(
+        withRecordTimeoutsElapsed(() =>
+            AtServerRecordStore(storagePath: scratch.path, opener: neverOpens())
+                .writeStatus(endpoint1, '@vault', '{}')),
+        throwsA(isA<StatusNotWritten>()
+            .having((e) => e.unreachable, 'unreachable', isTrue)),
+      );
+    });
+
+    test(
+        'a read that gets no answer in time after the open says so, with the '
+        'bound, and not that either atServer is unreachable', () async {
+      get(() => Completer<AtValue>().future);
+
+      final ConfigFetch fetch = await withRecordTimeoutsElapsed(
+          () => store().readConfig(endpoint1, '@vault'));
+
+      expect(
+        fetch,
+        isA<NoAnswerInTime>()
+            .having((f) => f.bound, 'bound', defaultRecordTimeout)
+            .having((f) => f.configAtsign, 'configAtsign', '@vault')
+            .having(
+                (f) => f.message,
+                'message',
+                "@endpoint_1's atServer gave no answer within 30 seconds "
+                    'while the configuration @vault shares was read'),
+      );
+    });
+
+    test(
+        'a status that gets no answer in time after the open says so, with '
+        'the bound, and is not unreachable', () async {
+      when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) => Completer<bool>().future);
+
+      await expectLater(
+        withRecordTimeoutsElapsed(
+            () => store().writeStatus(endpoint1, '@vault', '{}')),
+        throwsA(isA<StatusNotWritten>()
+            .having((e) => e.unreachable, 'unreachable', isFalse)
+            .having(
+                (e) => e.message,
+                'message',
+                "@endpoint_1's atServer gave no answer within 30 seconds "
+                    'while the status was shared')),
+      );
+    });
+
     test('close waits for the start-up of its client to complete, and only '
         'then stops it', () async {
       final List<String> events = [];

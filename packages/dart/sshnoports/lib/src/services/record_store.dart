@@ -50,6 +50,34 @@ final class ConfigAtsignUnreachable extends ConfigFetch {
   const ConfigAtsignUnreachable(this.configAtsign, this.reason);
 }
 
+/// The endpoint's atServer gave no answer within [bound] while the
+/// configuration record [configAtsign] shares was read: what atsc saw, which
+/// says nothing of whether either atServer is down.
+final class NoAnswerInTime extends ConfigFetch {
+  /// The endpoint's Atsign.
+  final String atsign;
+
+  /// The config Atsign whose configuration record was read.
+  final String configAtsign;
+
+  /// How long the read waited.
+  final Duration bound;
+
+  /// Creates the outcome.
+  const NoAnswerInTime(this.atsign, this.configAtsign, this.bound);
+
+  /// What atsc saw, as one sentence with no full stop.
+  String get message => _noAnswer(
+        atsign,
+        bound,
+        'the configuration $configAtsign shares was read',
+      );
+}
+
+String _noAnswer(String atsign, Duration bound, String during) =>
+    "$atsign's atServer gave no answer within ${bound.inSeconds} seconds"
+    ' while $during';
+
 /// The record could not be read for another reason, such as the keys, the
 /// authentication or the decryption.
 final class RecordReadFailed extends ConfigFetch {
@@ -268,8 +296,13 @@ final class AtServerRecordStore implements RecordStore {
     DaemonSettings settings,
     String configAtsign,
   ) async {
+    final AtClient client;
     try {
-      final AtClient client = await _open(settings);
+      client = await _open(settings);
+    } catch (e) {
+      return _readFailure(e, configAtsign);
+    }
+    try {
       // NOTE no bypassCache: the atServer's copy is used for as long as the
       // config Atsign's ttr lets it keep one.
       final AtValue value = await client
@@ -282,17 +315,23 @@ final class AtServerRecordStore implements RecordStore {
       return text is String ? ConfigText(text) : const NoConfigRecord();
     } on AtKeyNotFoundException {
       return const NoConfigRecord();
+    } on TimeoutException {
+      return NoAnswerInTime(settings.atsign, configAtsign, _timeout);
     } catch (e) {
-      if (_configAtsignUnreachable(e, configAtsign)) {
-        return ConfigAtsignUnreachable(configAtsign, '$e');
-      }
-      return _unreachable(e)
-          ? AtServerUnreachable('$e')
-          : RecordReadFailed(
-              '$e',
-              missingKey: e is NskeyPrivateUnavailableException,
-            );
+      return _readFailure(e, configAtsign);
     }
+  }
+
+  ConfigFetch _readFailure(Object e, String configAtsign) {
+    if (_configAtsignUnreachable(e, configAtsign)) {
+      return ConfigAtsignUnreachable(configAtsign, '$e');
+    }
+    return _unreachable(e)
+        ? AtServerUnreachable('$e')
+        : RecordReadFailed(
+            '$e',
+            missingKey: e is NskeyPrivateUnavailableException,
+          );
   }
 
   @override
@@ -301,9 +340,14 @@ final class AtServerRecordStore implements RecordStore {
     String configAtsign,
     String text,
   ) async {
+    final AtClient client;
+    try {
+      client = await _open(settings);
+    } catch (e) {
+      throw StatusNotWritten('$e', unreachable: _unreachable(e));
+    }
     final bool written;
     try {
-      final AtClient client = await _open(settings);
       written = await client
           .put(
             statusRecordKey(settings, configAtsign),
@@ -316,6 +360,11 @@ final class AtServerRecordStore implements RecordStore {
     } on NamespaceKeyUnavailableException {
       throw StatusNotWritten(
         '$configAtsign has published no key for its status',
+        unreachable: false,
+      );
+    } on TimeoutException {
+      throw StatusNotWritten(
+        _noAnswer(settings.atsign, _timeout, 'the status was shared'),
         unreachable: false,
       );
     } catch (e) {

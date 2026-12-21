@@ -526,6 +526,100 @@ void main() {
     });
 
     test(
+        "When @endpoint_1's atServer gives no answer in time, the endpoint "
+        'carries on and says only what it saw', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getHangs = true;
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result =
+          await withRecordTimeoutsElapsed(() => endpoint.apply());
+
+      expect(result.exitCode, 0);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(atServer.putAsked, isEmpty,
+          reason: 'no status is shared after a read that got no answer');
+      expect(endpoint.status['configUnreadable'], 'other');
+      const String said = "@endpoint_1's atServer gave no answer within 30"
+          ' seconds while the configuration @vault shares was read';
+      expect(
+        describeServices(
+          settings: endpoint1,
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains('Problem: $said'),
+      );
+      expect(journal.messages, [said]);
+    });
+
+    test(
+        "When @vault's atServer cannot be reached but @endpoint_1's atServer "
+        'holds a copy, the endpoint runs the copy and says its status was not '
+        'shared', () async {
+      final String version5 = configText(
+        version: 5,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      );
+      const String noAnswer = "@endpoint_1's atServer gave no answer within 30"
+          ' seconds while the status was shared';
+      for (final (String how, void Function() vaultDown, String says) in [
+        (
+          'refused',
+          () => atServer.putFails = Exception('Internal server exception'),
+          'The status was not written: Exception: Internal server exception',
+        ),
+        (
+          'silent',
+          () => atServer.putHangs = true,
+          'The status was not written: $noAnswer',
+        ),
+      ]) {
+        endpoint = Endpoint();
+        atServer = StoredRecordsClient();
+        await endpoint.running(version4());
+        useAtServer();
+        atServer.stored[_configKey] = version5;
+        vaultDown();
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+
+        final ApplyResult result =
+            await withRecordTimeoutsElapsed(() => endpoint.apply());
+
+        expect(result.exitCode, 0, reason: how);
+        expect(atServer.asked, [_configKey], reason: how);
+        expect(endpoint.inForce, {'version': 5, 'from': 'atserver'},
+            reason: how);
+        expect(endpoint.services.actions, ['start npt@database.service'],
+            reason: how);
+        expect(atServer.putAsked, [_statusKey],
+            reason: '$how: the status is tried after the copy was read');
+        expect(atServer.stored, isNot(contains(_statusKey)), reason: how);
+        expect(endpoint.status, isNot(contains('configUnreadable')),
+            reason: how);
+        expect(journal.messages, [says], reason: how);
+        expect(endpoint.status['problems'], [says], reason: how);
+        expect(
+          describeServices(
+            settings: endpoint1,
+            appliedText: endpoint.state.files[appliedFile],
+            statusText: endpoint.state.files[statusFile],
+          ),
+          allOf(contains('Problem: $says'),
+              isNot(contains('could not be reached'))),
+          reason: how,
+        );
+      }
+    });
+
+    test(
         'After a restart with no network, the endpoint runs its last '
         'configuration', () async {
       await endpoint.running(version4());
