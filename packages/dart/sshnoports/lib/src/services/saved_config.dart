@@ -5,7 +5,7 @@ import 'package:noports_services/noports_services.dart';
 import 'daemon_settings.dart';
 
 /// The configuration in force on the endpoint, where it was read from, and
-/// the Atsign and device it was applied under.
+/// the Atsign, device and config Atsign it was applied under.
 final class SavedConfig {
   /// The configuration.
   final ServicesConfig config;
@@ -19,21 +19,39 @@ final class SavedConfig {
   /// The device it was applied under; null in text that names none.
   final String? device;
 
+  /// The config Atsign it was applied under; null when the settings file
+  /// named none, and in text that names none.
+  final String? configAtsign;
+
   /// Creates a saved configuration.
-  const SavedConfig(this.config, this.from, {this.atsign, this.device});
+  const SavedConfig(
+    this.config,
+    this.from, {
+    this.atsign,
+    this.device,
+    this.configAtsign,
+  });
 
   /// Whether the saved text names both an Atsign and a device.
   bool get namesIdentity => atsign != null && device != null;
 
   /// Whether this was applied under the Atsign and device [settings] name.
-  bool isFor(DaemonSettings settings) =>
+  bool isForEndpoint(DaemonSettings settings) =>
       atsign == settings.atsign && device == settings.device;
+
+  /// Whether this was applied under the Atsign and device [settings] name
+  /// and under the config Atsign it names; under any config Atsign when
+  /// [settings] names none.
+  bool isFor(DaemonSettings settings) =>
+      isForEndpoint(settings) &&
+      (settings.configAtsign == null || configAtsign == settings.configAtsign);
 
   /// The text saved in the state directory.
   String encode() => jsonEncode({
         'from': from.name,
         'atsign': atsign,
         'device': device,
+        'configAtsign': configAtsign,
         'config': config.toJson(),
       });
 
@@ -47,16 +65,22 @@ final class SavedConfig {
       return null;
     }
     if (tree is! Map<String, Object?>) return null;
-    final Object? from = tree['from'];
+    final Map<String, Object?> fields = tree;
+    final Object? from = fields['from'];
     final ConfigSource? source =
         ConfigSource.values.where((s) => s.name == from).firstOrNull;
     if (source == null) return null;
-    return switch (ServicesConfig.read(tree['config'])) {
+    String? stringAt(String name) => switch (fields[name]) {
+          final String value => value,
+          _ => null,
+        };
+    return switch (ServicesConfig.read(fields['config'])) {
       Parsed(:final value) => SavedConfig(
           value,
           source,
-          atsign: tree['atsign'] is String ? tree['atsign'] as String : null,
-          device: tree['device'] is String ? tree['device'] as String : null,
+          atsign: stringAt('atsign'),
+          device: stringAt('device'),
+          configAtsign: stringAt('configAtsign'),
         ),
       Refused() => null,
     };
@@ -68,8 +92,9 @@ final class SavedConfig {
       other.config == config &&
       other.from == from &&
       other.atsign == atsign &&
-      other.device == device;
+      other.device == device &&
+      other.configAtsign == configAtsign;
 
   @override
-  int get hashCode => Object.hash(config, from, atsign, device);
+  int get hashCode => Object.hash(config, from, atsign, device, configAtsign);
 }

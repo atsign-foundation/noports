@@ -27,13 +27,27 @@ final class NoConfigRecord extends ConfigFetch {
   const NoConfigRecord();
 }
 
-/// The atServer, or the atDirectory that names it, could not be reached.
+/// The endpoint's atServer, or the atDirectory that names it, could not be
+/// reached.
 final class AtServerUnreachable extends ConfigFetch {
   /// Why.
   final String reason;
 
   /// Creates the outcome.
   const AtServerUnreachable(this.reason);
+}
+
+/// The endpoint's atServer answered, but could not reach the config Atsign's
+/// atServer and held no copy of the record.
+final class ConfigAtsignUnreachable extends ConfigFetch {
+  /// The config Atsign whose atServer could not be reached.
+  final String configAtsign;
+
+  /// Why, as the endpoint's atServer said it.
+  final String reason;
+
+  /// Creates the outcome.
+  const ConfigAtsignUnreachable(this.configAtsign, this.reason);
 }
 
 /// The record could not be read for another reason, such as the keys, the
@@ -65,48 +79,59 @@ final class StatusNotWritten implements Exception {
   String toString() => message;
 }
 
-/// The endpoint's configuration and status records on its own atServer.
+/// The configuration record the config Atsign shares with the endpoint, and
+/// the status record the endpoint shares with the config Atsign.
 abstract interface class RecordStore {
-  /// Reads the configuration record of the endpoint [settings] describe.
-  Future<ConfigFetch> readConfig(DaemonSettings settings);
+  /// Reads the configuration record [configAtsign] shares with the endpoint
+  /// [settings] describe.
+  Future<ConfigFetch> readConfig(DaemonSettings settings, String configAtsign);
 
-  /// Writes [text] as the status record of the endpoint [settings]
-  /// describe, sealed to the namespace key published at
-  /// `<device>.ctl.fleet.atsc`; throws [StatusNotWritten] when it is not
-  /// written, and never writes it under legacy encryption.
-  Future<void> writeStatus(DaemonSettings settings, String text);
+  /// Shares [text] with [configAtsign] as the status record of the endpoint
+  /// [settings] describe, sealed to the most specific namespace key
+  /// [configAtsign] publishes for it; throws [StatusNotWritten] when it is
+  /// not written, and never writes it under legacy encryption.
+  Future<void> writeStatus(
+    DaemonSettings settings,
+    String configAtsign,
+    String text,
+  );
 
   /// Releases what the store holds open.
   Future<void> close();
 }
 
-AtKey _configKey(String device, String atsign) => AtKey()
+String _namespace(String device) => '$device.fleet.atsc';
+
+AtKey _configKey(String device, String atsign, String configAtsign) => AtKey()
   ..key = 'config'
-  ..namespace = '$device.dev.fleet.atsc'
-  ..sharedBy = atsign;
+  ..namespace = _namespace(device)
+  ..sharedWith = atsign
+  ..sharedBy = configAtsign;
 
-String _statusNamespace(String device) => '$device.ctl.fleet.atsc';
-
-AtKey _statusKey(String device, String atsign) => AtKey()
+AtKey _statusKey(String device, String atsign, String configAtsign) => AtKey()
   ..key = 'status'
-  ..namespace = _statusNamespace(device)
+  ..namespace = _namespace(device)
+  ..sharedWith = configAtsign
   ..sharedBy = atsign;
 
 /// The records NoPorts reads or writes, by the word for each one's role, as
-/// the key of the record of a device on an Atsign.
-const Map<String, AtKey Function(String device, String atsign)>
+/// the key of the record of a device on an Atsign with a config Atsign.
+const Map<String,
+        AtKey Function(String device, String atsign, String configAtsign)>
     _recordKeysByRole = {
   'config': _configKey,
   'status': _statusKey,
 };
 
-/// The configuration record of the endpoint [settings] describe.
-AtKey configRecordKey(DaemonSettings settings) =>
-    _configKey(settings.device, settings.atsign);
+/// The configuration record [configAtsign] shares with the endpoint
+/// [settings] describe.
+AtKey configRecordKey(DaemonSettings settings, String configAtsign) =>
+    _configKey(settings.device, settings.atsign, configAtsign);
 
-/// The status record of the endpoint [settings] describe.
-AtKey statusRecordKey(DaemonSettings settings) =>
-    _statusKey(settings.device, settings.atsign);
+/// The status record the endpoint [settings] describe shares with
+/// [configAtsign].
+AtKey statusRecordKey(DaemonSettings settings, String configAtsign) =>
+    _statusKey(settings.device, settings.atsign, configAtsign);
 
 /// The device placeholder in the lines of [recordLines].
 const String devicePlaceholder = '<device>';
@@ -114,15 +139,32 @@ const String devicePlaceholder = '<device>';
 /// The Atsign placeholder in the lines of [recordLines].
 const String atsignPlaceholder = '<atsign>';
 
+/// The config Atsign placeholder in the lines of [recordLines].
+const String configPlaceholder = '<config>';
+
 /// One line, `<role> <key>`, for each record NoPorts reads or writes, with
-/// [devicePlaceholder] and [atsignPlaceholder] for the device and Atsign.
+/// [devicePlaceholder], [atsignPlaceholder] and [configPlaceholder] for the
+/// device, the Atsign and the config Atsign.
 List<String> recordLines() => [
-      for (final MapEntry<String, AtKey Function(String, String)> record
+      for (final MapEntry(key: role, value: keyOf)
           in _recordKeysByRole.entries)
-        '${record.key} ${record.value(devicePlaceholder, atsignPlaceholder)}',
+        '$role '
+            '${keyOf(devicePlaceholder, atsignPlaceholder, configPlaceholder)}',
     ];
 
 bool _unreachable(Object e) => e is SocketException || isTransportFailure(e);
+
+/// What the endpoint's atServer says, in its answer to a lookup, when it
+/// could not reach [configAtsign]'s atServer: on connecting, or on a
+/// connection that closed or went silent.
+List<String> _configAtsignUnreachableText(String configAtsign) => [
+      'Connection failed to $configAtsign :',
+      'remote secondary $configAtsign at ',
+    ];
+
+bool _configAtsignUnreachable(Object e, String configAtsign) =>
+    e is AtException &&
+    _configAtsignUnreachableText(configAtsign).any(e.message.contains);
 
 /// Opens a client for the endpoint [settings] describe.
 typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);
@@ -142,16 +184,21 @@ typedef ClientCreator = Future<AtClient> Function({
 });
 
 /// The post-quantum options the `atsc services` client opens with: the
-/// daemon's KEMs, and never legacy encryption, whatever the daemon's
-/// `allow-legacy-encryption` says, because its only write is sealed to the
-/// status namespace's key, and no namespace-key seeding, so that a missing
-/// status key fails the write at once instead of being minted here.
-PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) =>
-    PostQuantumOptions(
-      allowLegacyEncryption: false,
-      kems: settings.kems,
-      seedNamespaceKeys: false,
-    );
+/// daemon's options, namespace-key seeding included, but never legacy
+/// encryption, whatever the daemon's `allow-legacy-encryption` says, because
+/// its only write is the status, sealed to the config Atsign's key.
+///
+/// Seeding is what lets the client file the status's content key at the
+/// device's own namespace; the first key there is the one published before
+/// the device was approved, so seeding finds it and mints none there.
+PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) {
+  final PostQuantumOptions daemon = settings.postQuantum;
+  return PostQuantumOptions(
+    allowLegacyEncryption: false,
+    kems: daemon.kems,
+    seedNamespaceKeys: daemon.seedNamespaceKeys,
+  );
+}
 
 /// The opener of [AtServerRecordStore]: a client of the endpoint's Atsign,
 /// with the daemon's keys, atDirectory and KEMs, and with legacy encryption
@@ -217,12 +264,17 @@ final class AtServerRecordStore implements RecordStore {
       _client ??= await _opener(settings).timeout(_timeout);
 
   @override
-  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
+  Future<ConfigFetch> readConfig(
+    DaemonSettings settings,
+    String configAtsign,
+  ) async {
     try {
       final AtClient client = await _open(settings);
+      // NOTE no bypassCache: the atServer's copy is used for as long as the
+      // config Atsign's ttr lets it keep one.
       final AtValue value = await client
           .get(
-            configRecordKey(settings),
+            configRecordKey(settings, configAtsign),
             getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
           )
           .timeout(_timeout);
@@ -231,6 +283,9 @@ final class AtServerRecordStore implements RecordStore {
     } on AtKeyNotFoundException {
       return const NoConfigRecord();
     } catch (e) {
+      if (_configAtsignUnreachable(e, configAtsign)) {
+        return ConfigAtsignUnreachable(configAtsign, '$e');
+      }
       return _unreachable(e)
           ? AtServerUnreachable('$e')
           : RecordReadFailed(
@@ -241,24 +296,26 @@ final class AtServerRecordStore implements RecordStore {
   }
 
   @override
-  Future<void> writeStatus(DaemonSettings settings, String text) async {
+  Future<void> writeStatus(
+    DaemonSettings settings,
+    String configAtsign,
+    String text,
+  ) async {
     final bool written;
     try {
       final AtClient client = await _open(settings);
       written = await client
           .put(
-            statusRecordKey(settings),
+            statusRecordKey(settings, configAtsign),
             text,
             putRequestOptions: PutRequestOptions()
               ..shouldEncrypt = true
-              ..useRemoteAtServer = true
-              ..sealToNamespace = _statusNamespace(settings.device),
+              ..useRemoteAtServer = true,
           )
           .timeout(_timeout);
     } on NamespaceKeyUnavailableException {
       throw StatusNotWritten(
-        'there is no key at ${_statusNamespace(settings.device)}, and Control'
-        ' Center publishes it when it approves the device',
+        '$configAtsign has published no key for its status',
         unreachable: false,
       );
     } catch (e) {

@@ -385,8 +385,8 @@ final class Records {
   final Device d;
   Records(this.run, this.d);
 
-  AtKey get config => configRecordKey(run.settingsFor(d));
-  AtKey get status => statusRecordKey(run.settingsFor(d));
+  AtKey get config => configRecordKey(run.settingsFor(d), '@vault');
+  AtKey get status => statusRecordKey(run.settingsFor(d), '@vault');
   String get configName => '$config';
   String get statusName => '$status';
 }
@@ -704,7 +704,8 @@ void runSuite(Posture posture, String envAtsign) {
         'The endpoint reads its configuration from the record its enrollment'
         ' can only read', () async {
       await run.asDevice(endpoint, (c, store) async {
-        final ConfigFetch f = await store.readConfig(run.settingsFor(endpoint));
+        final ConfigFetch f =
+            await store.readConfig(run.settingsFor(endpoint), '@vault');
         live('endpoint readConfig: ${f.runtimeType}'
             '${f is ConfigText ? ' ${f.text}' : f is RecordReadFailed ? ' ${f.reason}' : ''}');
         expect(f, isA<ConfigText>());
@@ -764,7 +765,8 @@ void runSuite(Posture posture, String envAtsign) {
       final String text = _statusValue('endpoint');
       await run.asDevice(endpoint, (_, store) async {
         final w = await attempt('endpoint writeStatus',
-            () => store.writeStatus(run.settingsFor(endpoint), text));
+            () => store.writeStatus(
+                run.settingsFor(endpoint), '@vault', text));
         expect(w.threw, isFalse, reason: '$w');
       });
       await run.asManager((m) async {
@@ -951,7 +953,7 @@ void runSuite(Posture posture, String envAtsign) {
                 'sibling',
                 e.status,
                 () => store.writeStatus(
-                    run.settingsFor(endpoint), '{"forged":true}'));
+                    run.settingsFor(endpoint), '@vault', '{"forged":true}'));
           });
           await run.asManager((m) async {
             if (run.pq) {
@@ -1021,7 +1023,8 @@ void runSuite(Posture posture, String envAtsign) {
               ' ${prefs.seedNamespaceKeys}');
           expect(CryptoRuntime.mayFallBackToLegacy(prefs), isFalse);
           final w = await attempt('no-key endpoint writeStatus',
-              () => store.writeStatus(run.settingsFor(f), _statusValue('none')));
+              () => store.writeStatus(
+                  run.settingsFor(f), '@vault', _statusValue('none')));
           expect(
               w.error,
               isA<StatusNotWritten>()
@@ -1056,7 +1059,8 @@ void runSuite(Posture posture, String envAtsign) {
           ' key reads it as a missing key', () async {
         final Device u = unkeyed!;
         await run.asDevice(u, (c, store) async {
-          final ConfigFetch f = await store.readConfig(run.settingsFor(u));
+          final ConfigFetch f =
+              await store.readConfig(run.settingsFor(u), '@vault');
           live('unkeyed endpoint readConfig: ${f.runtimeType}'
               '${f is RecordReadFailed ? ' missingKey ${f.missingKey}:'
                   ' ${_one(f.reason).clip(300)}' : ''}');
@@ -1080,9 +1084,9 @@ void runSuite(Posture posture, String envAtsign) {
         Future<StoreClosed> openReadWriteClose(
             String arm, AtServerRecordStore store) async {
           final int from = tee.records.length;
-          final ConfigFetch f = await store.readConfig(settings);
+          final ConfigFetch f = await store.readConfig(settings, '@vault');
           final w = await attempt('$arm writeStatus',
-              () => store.writeStatus(settings, _statusValue(arm)));
+              () => store.writeStatus(settings, '@vault', _statusValue(arm)));
           final List<AtClientImpl> clients =
               AtClientImpl.liveClientsFor(run.atsign);
           expect(clients, hasLength(1), reason: '$arm: the store\'s client');
@@ -1147,7 +1151,7 @@ void runSuite(Posture posture, String envAtsign) {
         final w = await attempt(
             'control: endpoint writeStatus again',
             () => store.writeStatus(
-                run.settingsFor(endpoint), _statusValue('again')));
+                run.settingsFor(endpoint), '@vault', _statusValue('again')));
         final get = await attempt('control: endpoint get its status',
             () => c.get(e.status, getRequestOptions: _remoteGet));
         if (run.pq) {

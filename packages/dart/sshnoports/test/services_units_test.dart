@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_lookup/at_lookup.dart' show AtLookUpException;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:noports_services/noports_services.dart';
@@ -93,7 +94,7 @@ void main() {
   group('tunnel <name>', () {
     final String saved =
         '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
-        '"config":${configText(version: 4, tunnels: [
+        '"configAtsign":"@vault","config":${configText(version: 4, tunnels: [
           tunnel('mqtt'),
           tunnel('database', on: false, localPort: 15432),
         ])}}';
@@ -513,17 +514,33 @@ void main() {
     });
   });
 
-  test('the records are the self keys config and status', () {
-    // NOTE the record names are a contract with the management service.
-    expect(configRecordKey(endpoint1).toString(),
-        'config.endpoint_1.dev.fleet.atsc@endpoint_1');
-    expect(statusRecordKey(endpoint1).toString(),
-        'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
+  test(
+      'the configuration is the record the config Atsign shares with the '
+      'endpoint, and the status the one the endpoint shares with it', () {
+    // NOTE the record names are a contract with the config Atsign.
+    expect(configRecordKey(endpoint1, '@vault').toString(),
+        '@endpoint_1:config.endpoint_1.fleet.atsc@vault');
+    expect(statusRecordKey(endpoint1, '@vault').toString(),
+        '@vault:status.endpoint_1.fleet.atsc@endpoint_1');
+    expect(configRecordKey(endpoint1, '@vault2').toString(),
+        '@endpoint_1:config.endpoint_1.fleet.atsc@vault2',
+        reason: 'the sharer is the config Atsign given');
+    expect(statusRecordKey(endpoint1, '@vault2').toString(),
+        '@vault2:status.endpoint_1.fleet.atsc@endpoint_1',
+        reason: 'the status is shared with the config Atsign given');
+  });
+
+  test('records prints the two record names with placeholders', () {
+    expect(recordLines(), [
+      'config @<atsign>:config.<device>.fleet.atsc@<config>',
+      'status @<config>:status.<device>.fleet.atsc@<atsign>',
+    ]);
+    expect(configPlaceholder, '<config>');
   });
 
   test(
-      'each printed record line, with a real device and Atsign in the '
-      'placeholders, is the key the reconciler uses', () {
+      'each printed record line, with a real device, Atsign and config '
+      'Atsign in the placeholders, is the key the reconciler uses', () {
     const DaemonSettings owner = DaemonSettings(
       atsign: '@owner_7',
       device: 'device_3',
@@ -535,8 +552,8 @@ void main() {
       kems: [],
     );
     final Map<String, String> usedKeys = {
-      'config': configRecordKey(owner).toString(),
-      'status': statusRecordKey(owner).toString(),
+      'config': configRecordKey(owner, '@vault').toString(),
+      'status': statusRecordKey(owner, '@vault').toString(),
     };
 
     final Map<String, String> printed = {
@@ -545,14 +562,15 @@ void main() {
             .split(' ')
             .last
             .replaceAll(devicePlaceholder, owner.device)
-            .replaceAll(atsignPlaceholder, owner.atsign.substring(1)),
+            .replaceAll(atsignPlaceholder, owner.atsign.substring(1))
+            .replaceAll(configPlaceholder, 'vault'),
     };
 
     expect(printed, usedKeys);
     expect(usedKeys, {
-      'config': 'config.device_3.dev.fleet.atsc@owner_7',
-      'status': 'status.device_3.ctl.fleet.atsc@owner_7',
-    }, reason: 'AtKey.toString drops the leading @ of the Atsign');
+      'config': '@owner_7:config.device_3.fleet.atsc@vault',
+      'status': '@vault:status.device_3.fleet.atsc@owner_7',
+    });
   });
 
   group('FileStateDir', () {
@@ -1045,8 +1063,9 @@ void main() {
     });
 
     test(
-        'Given a status key nobody published, when the client opens, then it '
-        'mints no namespace key, while the daemon\'s options still do',
+        'Given any daemon settings, when the client opens, then it seeds '
+        "namespace keys with the daemon's KEMs, as the daemon does, and "
+        'differs from the daemon only in refusing legacy encryption',
         () async {
       final List<PostQuantumOptions> opened = [];
       final ClientOpener open = clientOpener(
@@ -1067,42 +1086,59 @@ void main() {
           return client;
         },
       );
-      const DaemonSettings settings = DaemonSettings(
-        atsign: '@endpoint_1',
-        device: 'endpoint_1',
-        configAtsign: '@vault',
-        keysFile: '/k/e.atKeys',
-        passPhrase: null,
-        rootServer: 'vip.ve.atsign.zone',
-        allowLegacyEncryption: true,
-        kems: ['ml-kem-1024', 'x-wing'],
-      );
 
-      await open(settings);
+      for (final (bool legacy, List<String> kems) in [
+        (true, const ['ml-kem-1024', 'x-wing']),
+        (false, const ['x-wing', 'ml-kem-1024']),
+        (true, const ['ml-kem-1024']),
+      ]) {
+        final DaemonSettings settings = DaemonSettings(
+          atsign: '@endpoint_1',
+          device: 'endpoint_1',
+          configAtsign: '@vault',
+          keysFile: '/k/e.atKeys',
+          passPhrase: null,
+          rootServer: 'vip.ve.atsign.zone',
+          allowLegacyEncryption: legacy,
+          kems: kems,
+        );
+        opened.clear();
 
-      final AtClientPreference services = cliPreference(
-        namespace: 'sshnp',
-        rootDomain: 'vip.ve.atsign.zone',
-        appName: 'atsc.services',
-        postQuantum: opened.single,
-      );
-      expect(services.seedNamespaceKeys, isFalse,
-          reason: 'atsc services would mint the first status key');
-      expect(services.posture.writesPqByDefault, isTrue);
-      final AtClientPreference daemon = cliPreference(
-        namespace: 'sshnp',
-        rootDomain: 'vip.ve.atsign.zone',
-        appName: 'sshnpd',
-        postQuantum: settings.postQuantum,
-      );
-      expect(daemon.seedNamespaceKeys, isTrue,
-          reason: 'the daemon must go on minting its own keys');
+        await open(settings);
+
+        final AtClientPreference services = cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'vip.ve.atsign.zone',
+          appName: 'atsc.services',
+          postQuantum: opened.single,
+        );
+        final AtClientPreference daemon = cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'vip.ve.atsign.zone',
+          appName: 'sshnpd',
+          postQuantum: settings.postQuantum,
+        );
+        expect(services.seedNamespaceKeys, isTrue,
+            reason: 'the status content key is filed under the device\'s '
+                'own namespace only by a client that seeds');
+        expect(services.seedNamespaceKeys, daemon.seedNamespaceKeys,
+            reason: '$kems');
+        expect(services.keyEstablishmentAlgorithms,
+            daemon.keyEstablishmentAlgorithms,
+            reason: '$kems');
+        expect(services.sealsToKeyAlgorithms, daemon.sealsToKeyAlgorithms,
+            reason: '$kems');
+        expect(services.posture.writesPqByDefault,
+            daemon.posture.writesPqByDefault);
+        expect(CryptoRuntime.mayFallBackToLegacy(services), isFalse,
+            reason: 'legacy: $legacy');
+      }
     });
 
     test('reads the configuration record remotely', () async {
       get(() async => AtValue()..value = '{"x":1}');
 
-      final ConfigFetch fetch = await store().readConfig(endpoint1);
+      final ConfigFetch fetch = await store().readConfig(endpoint1, '@vault');
 
       expect(fetch, isA<ConfigText>().having((f) => f.text, 'text', '{"x":1}'));
       final List<Object?> captured = verify(() => client.get(
@@ -1110,20 +1146,25 @@ void main() {
             getRequestOptions: captureAny(named: 'getRequestOptions'),
           )).captured;
       expect(captured[0].toString(),
-          'config.endpoint_1.dev.fleet.atsc@endpoint_1');
-      expect((captured[1] as GetRequestOptions).useRemoteAtServer, isTrue);
+          '@endpoint_1:config.endpoint_1.fleet.atsc@vault');
+      final GetRequestOptions options = captured[1] as GetRequestOptions;
+      expect(options.useRemoteAtServer, isTrue);
+      expect(options.bypassCache, isFalse,
+          reason: "the atServer's copy is used, for the config Atsign's ttr");
     });
 
     test('a record with no value is no configuration', () async {
       get(() async => AtValue());
 
-      expect(await store().readConfig(endpoint1), isA<NoConfigRecord>());
+      expect(await store().readConfig(endpoint1, '@vault'),
+          isA<NoConfigRecord>());
     });
 
     test('a record that does not exist is no configuration', () async {
       get(() async => throw AtKeyNotFoundException('no such key'));
 
-      expect(await store().readConfig(endpoint1), isA<NoConfigRecord>());
+      expect(await store().readConfig(endpoint1, '@vault'),
+          isA<NoConfigRecord>());
     });
 
     test('a connection, lookup or time-out failure is unreachable', () async {
@@ -1134,7 +1175,8 @@ void main() {
         TimeoutException('slow'),
       ]) {
         openError = error;
-        expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
+        expect(await store().readConfig(endpoint1, '@vault'),
+            isA<AtServerUnreachable>(),
             reason: '$error');
       }
     });
@@ -1148,9 +1190,50 @@ void main() {
         expect(error.runtimeType, AtClientException, reason: '$error');
         get(() async => throw error);
 
-        expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
+        expect(await store().readConfig(endpoint1, '@vault'),
+            isA<AtServerUnreachable>(),
             reason: '${error.originalError}');
       }
+    });
+
+    test(
+        "the endpoint's atServer saying it could not reach the config "
+        "Atsign's atServer is the config Atsign unreachable, as at_client "
+        'throws it', () async {
+      final List<AtClientException> answers = [
+        configAtsignUnreachable('@vault'),
+        thrownByClient(AtLookUpException.errorReply(
+            'AT0011',
+            'Internal server exception : Connection to remote secondary '
+                '@vault at vault.example:6464 was closed before a response '
+                'was received')),
+        thrownByClient(AtLookUpException.errorReply(
+            'AT0023',
+            'Timeout waiting for response : No response after 30000 millis '
+                'from remote secondary @vault at vault.example:6464')),
+      ];
+      for (final AtClientException error in answers) {
+        get(() async => throw error);
+
+        expect(
+          await store().readConfig(endpoint1, '@vault'),
+          isA<ConfigAtsignUnreachable>()
+              .having((f) => f.configAtsign, 'configAtsign', '@vault')
+              .having((f) => f.reason, 'reason', contains(error.message)),
+          reason: error.message,
+        );
+      }
+    });
+
+    test(
+        'an answer about another Atsign\'s atServer is not the config Atsign '
+        'unreachable', () async {
+      get(() async => throw configAtsignUnreachable('@vault'));
+
+      expect(
+        await store().readConfig(endpoint1, '@vault2'),
+        isNot(isA<ConfigAtsignUnreachable>()),
+      );
     });
 
     test('a refusal by the atServer is a read that failed, as at_client '
@@ -1158,7 +1241,7 @@ void main() {
       get(() async => throw refusedByAtServer());
 
       expect(
-        await store().readConfig(endpoint1),
+        await store().readConfig(endpoint1, '@vault'),
         isA<RecordReadFailed>()
             .having((f) => f.missingKey, 'missingKey', isFalse)
             .having((f) => f.reason, 'reason',
@@ -1172,14 +1255,14 @@ void main() {
         opener: (settings) => Completer<AtClient>().future,
       );
       expect(
-        await timersStartedBy(() => neverOpens.readConfig(endpoint1)),
+        await timersStartedBy(() => neverOpens.readConfig(endpoint1, '@vault')),
         [defaultRecordTimeout],
         reason: 'open',
       );
 
       get(() => Completer<AtValue>().future);
       expect(
-        await timersStartedBy(() => store().readConfig(endpoint1)),
+        await timersStartedBy(() => store().readConfig(endpoint1, '@vault')),
         [defaultRecordTimeout],
         reason: 'read',
       );
@@ -1190,7 +1273,8 @@ void main() {
             putRequestOptions: any(named: 'putRequestOptions'),
           )).thenAnswer((_) => Completer<bool>().future);
       expect(
-        await timersStartedBy(() => store().writeStatus(endpoint1, '{}')),
+        await timersStartedBy(
+            () => store().writeStatus(endpoint1, '@vault', '{}')),
         [defaultRecordTimeout],
         reason: 'write',
       );
@@ -1203,7 +1287,7 @@ void main() {
       get(() async => AtValue()..value = '{"x":1}');
       final Completer<void> startUp = Completer<void>();
       final AtServerRecordStore opened = store(startUpOf: (_) => startUp.future);
-      await opened.readConfig(endpoint1);
+      await opened.readConfig(endpoint1, '@vault');
 
       final Future<void> closing = opened.close();
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -1226,7 +1310,7 @@ void main() {
         startUpWait: const Duration(milliseconds: 200),
         startUpOf: (_) => Completer<void>().future,
       );
-      await opened.readConfig(endpoint1);
+      await opened.readConfig(endpoint1, '@vault');
 
       final Stopwatch waited = Stopwatch()..start();
       await opened.close();
@@ -1245,7 +1329,7 @@ void main() {
       journalTo(JournalHandler());
       final AtServerRecordStore opened =
           store(startUpOf: (_) => Completer<void>().future);
-      await opened.readConfig(endpoint1);
+      await opened.readConfig(endpoint1, '@vault');
 
       expect(await timersStartedBy(opened.close), [defaultStartUpWait]);
       expect(defaultStartUpWait, const Duration(seconds: 30));
@@ -1259,7 +1343,7 @@ void main() {
         storagePath: scratch.path,
         opener: (settings) async => notImpl,
       );
-      await plain.readConfig(endpoint1);
+      await plain.readConfig(endpoint1, '@vault');
 
       expect(await timersStartedBy(plain.close), isEmpty,
           reason: 'a client that is not an AtClientImpl');
@@ -1276,7 +1360,7 @@ void main() {
         storagePath: scratch.path,
         opener: (settings) async => impl,
       );
-      await bare.readConfig(endpoint1);
+      await bare.readConfig(endpoint1, '@vault');
 
       expect(await timersStartedBy(bare.close), isEmpty,
           reason: 'an AtClientImpl with no bootstrap');
@@ -1292,7 +1376,8 @@ void main() {
         asked++;
         return Completer<void>().future;
       });
-      expect(await failed.readConfig(endpoint1), isA<RecordReadFailed>());
+      expect(await failed.readConfig(endpoint1, '@vault'),
+          isA<RecordReadFailed>());
 
       expect(await timersStartedBy(failed.close), isEmpty);
 
@@ -1310,7 +1395,7 @@ void main() {
         () async {
       openError = UnAuthenticatedException('the atServer refused it');
       expect(
-        await store().readConfig(endpoint1),
+        await store().readConfig(endpoint1, '@vault'),
         isA<RecordReadFailed>().having(
             (f) => f.reason, 'reason', contains('the atServer refused it')),
       );
@@ -1318,7 +1403,7 @@ void main() {
       openError = null;
       get(() async => throw AtDecryptionException('cannot decrypt'));
       expect(
-        await store().readConfig(endpoint1),
+        await store().readConfig(endpoint1, '@vault'),
         isA<RecordReadFailed>()
             .having((f) => f.reason, 'reason', contains('cannot decrypt')),
       );
@@ -1328,13 +1413,13 @@ void main() {
         'that failed for want of the key', () async {
       get(() async => throw NskeyPrivateUnavailableException(
             '@endpoint_1',
-            'endpoint_1.dev.fleet.atsc',
+            'endpoint_1.fleet.atsc',
             'kid-1',
             'not conveyed',
           ));
 
       expect(
-        await store().readConfig(endpoint1),
+        await store().readConfig(endpoint1, '@vault'),
         isA<RecordReadFailed>()
             .having((f) => f.missingKey, 'missingKey', isTrue)
             .having((f) => f.reason, 'reason', contains('not conveyed')),
@@ -1351,7 +1436,7 @@ void main() {
         get(() async => throw error);
 
         expect(
-          await store().readConfig(endpoint1),
+          await store().readConfig(endpoint1, '@vault'),
           isA<RecordReadFailed>()
               .having((f) => f.missingKey, 'missingKey', isFalse),
           reason: '$error',
@@ -1366,11 +1451,12 @@ void main() {
             putRequestOptions: any(named: 'putRequestOptions'),
           )).thenAnswer((_) => answer());
 
-      test('remotely, to the endpoint\'s own status namespace, sealed there',
-          () async {
+      test(
+          'remotely, shared with the config Atsign, sealed to the key the '
+          'client resolves for it', () async {
         put(() async => true);
 
-        await store().writeStatus(endpoint1, '{}');
+        await store().writeStatus(endpoint1, '@vault', '{}');
 
         final List<Object?> captured = verify(() => client.put(
               captureAny(),
@@ -1378,38 +1464,37 @@ void main() {
               putRequestOptions: captureAny(named: 'putRequestOptions'),
             )).captured;
         expect(captured[0].toString(),
-            'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
+            '@vault:status.endpoint_1.fleet.atsc@endpoint_1');
         final PutRequestOptions options = captured[1] as PutRequestOptions;
         expect(options.useRemoteAtServer, isTrue);
         expect(options.shouldEncrypt, isTrue);
-        expect(options.sealToNamespace, 'endpoint_1.ctl.fleet.atsc');
+        expect(options.sealToNamespace, isNull,
+            reason: 'pinning a namespace refuses the config Atsign\'s key at '
+                'fleet.atsc');
       });
 
       test('and says when the atServer could not be reached', () async {
         put(() async => throw const SocketException('connection reset'));
 
         await expectLater(
-          store().writeStatus(endpoint1, '{}'),
+          store().writeStatus(endpoint1, '@vault', '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isTrue)),
         );
       });
 
       test(
-          'and says there is no key at the status namespace, and that Control '
-          'Center publishes it, when the endpoint finds none', () async {
+          'and says the config Atsign has published no key for its status, '
+          'when the client finds none', () async {
         put(() async => throw NamespaceKeyUnavailableException(
-            '@endpoint_1', 'endpoint_1.ctl.fleet.atsc'));
+            '@vault2', 'endpoint_1.fleet.atsc'));
 
         await expectLater(
-          store().writeStatus(endpoint1, '{}'),
+          store().writeStatus(endpoint1, '@vault2', '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isFalse)
-              .having(
-                  (e) => e.message,
-                  'message',
-                  'there is no key at endpoint_1.ctl.fleet.atsc, and Control '
-                      'Center publishes it when it approves the device')),
+              .having((e) => e.message, 'message',
+                  '@vault2 has published no key for its status')),
         );
       });
 
@@ -1422,7 +1507,7 @@ void main() {
           put(() async => throw error);
 
           await expectLater(
-            store().writeStatus(endpoint1, '{}'),
+            store().writeStatus(endpoint1, '@vault', '{}'),
             throwsA(isA<StatusNotWritten>()
                 .having((e) => e.unreachable, 'unreachable', isTrue)),
             reason: '${error.originalError}',
@@ -1434,7 +1519,7 @@ void main() {
         put(() async => throw refusedByAtServer());
 
         await expectLater(
-          store().writeStatus(endpoint1, '{}'),
+          store().writeStatus(endpoint1, '@vault', '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isFalse)
               .having((e) => e.message, 'message',
@@ -1445,7 +1530,7 @@ void main() {
       test('and says what else failed', () async {
         put(() async => false);
         await expectLater(
-          store().writeStatus(endpoint1, '{}'),
+          store().writeStatus(endpoint1, '@vault', '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isFalse)
               .having((e) => e.message, 'message', contains('did not'))),
@@ -1453,7 +1538,7 @@ void main() {
 
         openError = Exception('No keys for @endpoint_1');
         await expectLater(
-          store().writeStatus(endpoint1, '{}'),
+          store().writeStatus(endpoint1, '@vault', '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.unreachable, 'unreachable', isFalse)
               .having((e) => e.message, 'message', contains('No keys'))),
@@ -1529,6 +1614,98 @@ void main() {
                 ' created again'),
             isNot(contains('another')),
           ));
+    });
+
+    test(
+        'given a saved file that names no config Atsign, when apply runs '
+        'with one, then the file is removed, the tunnels stop and the '
+        'warning says why', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[appliedFile] =
+          '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+          '"config":${jsonEncode(jsonDecode(version4()))}}';
+      endpoint.records.fetch = const AtServerUnreachable('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['problems'], [
+        'applied.json names no config Atsign, so an earlier NoPorts saved it '
+            'or the settings file named none then; it is removed',
+        startsWith("The endpoint's atServer could not be reached"),
+      ]);
+    });
+
+    test('a saved configuration records the config Atsign it was applied under',
+        () async {
+      final Endpoint endpoint = Endpoint();
+
+      await endpoint.running(version4());
+
+      expect(endpoint.applied['configAtsign'], '@vault');
+      final SavedConfig saved =
+          SavedConfig.decode(endpoint.state.files[appliedFile]!)!;
+      expect(saved.configAtsign, '@vault');
+      expect(saved.isFor(endpoint1), isTrue);
+      expect(saved.isFor(noConfigAtsign), isTrue,
+          reason: 'with no config Atsign the saved configuration stays in '
+              'force');
+      final DaemonSettings vault2 = DaemonSettings(
+        atsign: endpoint1.atsign,
+        device: endpoint1.device,
+        configAtsign: '@vault2',
+        keysFile: endpoint1.keysFile,
+        passPhrase: null,
+        rootServer: endpoint1.rootServer,
+        allowLegacyEncryption: false,
+        kems: endpoint1.kems,
+      );
+      expect(saved.isFor(vault2), isFalse);
+      expect(
+        SavedConfig(saved.config, saved.from,
+                atsign: saved.atsign, device: saved.device)
+            .isFor(endpoint1),
+        isFalse,
+        reason: 'a configuration saved with no config Atsign is not for one',
+      );
+      expect(
+          saved,
+          isNot(SavedConfig(saved.config, saved.from,
+              atsign: saved.atsign, device: saved.device)));
+    });
+
+    test(
+        'apply --file with no config Atsign applies the file, shares no '
+        'status, and says so', () async {
+      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
+
+      final ApplyResult result = await endpoint.apply(
+        file: (path: 'tunnels.json', text: version4()),
+      );
+
+      expect(result.exitCode, 0, reason: result.error);
+      expect(endpoint.inForce, {'version': 4, 'from': 'file'});
+      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
+      expect(endpoint.applied['configAtsign'], isNull);
+      expect(endpoint.records.reads, 0);
+      expect(endpoint.records.written, isEmpty);
+      expect(endpoint.status['problems'], [
+        'The settings file names no config Atsign at /services/config-atsign;'
+            ' tunnels.json was applied and no status was shared',
+      ]);
+    });
+
+    test('reads from, and shares the status with, the config Atsign the '
+        'settings file names', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.records.readFrom, ['@vault']);
+      expect(endpoint.records.sharedWith, ['@vault']);
     });
 
     test(
@@ -2115,7 +2292,8 @@ void main() {
       Directory(path.join(scratch.path, 'state')).createSync();
       File(path.join(scratch.path, 'sshnpd.yaml')).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
-        'device:\n  name: endpoint_1\n',
+        'device:\n  name: endpoint_1\n'
+        'services:\n  config-atsign: "@vault"\n',
       );
     });
 
@@ -2176,6 +2354,7 @@ void main() {
 
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3, from a file on the endpoint',
+        'Config Atsign: @vault',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, install time not known',
         'sshnpd       state starting  restarts 0',
@@ -2253,6 +2432,24 @@ void main() {
       expect(nptRuns, isEmpty);
     }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
 
+    test(
+        'apply with no config Atsign exits 1, says what is missing, and '
+        'reads and shares nothing', () async {
+      final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
+
+      expect(await runServices(['apply'], disk.host()), 1);
+
+      expect(
+          '${disk.err}',
+          'The settings file names no config Atsign at '
+              '/services/config-atsign\n');
+      expect('${disk.out}',
+          contains('Config Atsign: none; the settings file names none at'));
+      expect(disk.records.reads, 0);
+      expect(disk.records.written, isEmpty);
+      expect(disk.changes, isEmpty);
+    }, testOn: '!windows');
+
     test('apply reports any failure it did not expect, and exits 1', () async {
       records.failWith = StateError('the record store broke');
 
@@ -2268,8 +2465,8 @@ void main() {
 
       expect(await runServices(['records'], host()), 0, reason: '$err');
 
-      expect('$out', 'config config.<device>.dev.fleet.atsc@<atsign>\n'
-          'status status.<device>.ctl.fleet.atsc@<atsign>\n');
+      expect('$out', 'config @<atsign>:config.<device>.fleet.atsc@<config>\n'
+          'status @<config>:status.<device>.fleet.atsc@<atsign>\n');
       expect('$err', isEmpty);
       expect(calls, isEmpty);
       expect(records.reads, 0);

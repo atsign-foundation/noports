@@ -117,7 +117,8 @@ final class _Runner extends CommandRunner<int> {
   String get usageFooter =>
       '\nExit codes: 0 when the command did its job, whatever state the'
       ' services are in (the status says that); 1 when it could not run,'
-      ' or when a configuration given with --file was turned down.';
+      ' when apply finds no config Atsign in the settings file, or when a'
+      ' configuration given with --file was turned down.';
 
   @override
   void printUsage() => host.out.writeln(usage);
@@ -170,8 +171,8 @@ final class _Apply extends _ServicesCommand {
     argParser.addOption(
       'file',
       help: 'Apply the configuration in this file, for demos, instead of'
-          " reading the endpoint's atServer. The next run that finds a"
-          ' configuration on the atServer follows that one.',
+          ' reading the one the config Atsign shares. The next run that finds'
+          ' a configuration shared by the config Atsign follows that one.',
     );
   }
 
@@ -180,8 +181,9 @@ final class _Apply extends _ServicesCommand {
 
   @override
   final String description = 'Starts and stops the daemon and the tunnels to'
-      " match the endpoint's configuration, and writes the status. Run it as"
-      ' the user sshnpd runs as.';
+      " match the configuration the endpoint's config Atsign shares with it,"
+      ' and shares the status with the config Atsign. Run it as the user'
+      ' sshnpd runs as.';
 
   @override
   Future<int> run() async {
@@ -235,8 +237,9 @@ final class _Records extends _ServicesCommand {
 
   @override
   final String description = 'Prints one line, "<role> <key>", for each record'
-      ' this NoPorts reads or writes, with <device> and <atsign> left as'
-      ' placeholders; it reads no settings and needs no network. A role word is'
+      ' this NoPorts reads or writes, with <device>, <atsign> and <config>'
+      ' (the config Atsign) left as placeholders; it reads no settings and'
+      ' needs no network. A role word is'
       ' stable and lines may be added, so a script should match each line it'
       ' depends on exactly.';
 

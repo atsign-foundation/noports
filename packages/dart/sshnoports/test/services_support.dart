@@ -31,6 +31,18 @@ const DaemonSettings endpoint1 = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
+/// [endpoint1] with no config Atsign in its settings file.
+const DaemonSettings noConfigAtsign = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'endpoint_1',
+  configAtsign: null,
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
 /// The package version the fakes report, one no release has.
 const String testPackageVersion = '9.8.7-test.1+build.5';
 
@@ -148,6 +160,17 @@ List<AtClientException> timedOutReads() => [
       thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
     ];
 
+/// What at_client throws when the endpoint's atServer answers a lookup of a
+/// record [configAtsign] shares with the error its connect to
+/// [configAtsign]'s atServer failed with, holding no copy of the record.
+AtClientException configAtsignUnreachable(String configAtsign) =>
+    thrownByClient(AtLookUpException.errorReply(
+      'AT0011',
+      'Internal server exception : Connection failed to $configAtsign :'
+          ' SocketException: Connection refused (OS Error: Connection'
+          ' refused, errno = 111), address = vault.example, port = 6464',
+    ));
+
 /// What at_client throws for an atServer's AT0009 reply.
 AtClientException refusedByAtServer() => thrownByClient(
       AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
@@ -178,8 +201,14 @@ class FakeRecordStore implements RecordStore {
   /// How many times the configuration record was read.
   int reads = 0;
 
+  /// The config Atsign of each read of the configuration record, in order.
+  final List<String> readFrom = [];
+
   /// The status texts written, in order.
   final List<String> written = [];
+
+  /// The config Atsign each status text was shared with, in order.
+  final List<String> sharedWith = [];
 
   /// Whether writing the status fails.
   bool failWrite = false;
@@ -188,18 +217,27 @@ class FakeRecordStore implements RecordStore {
   Object? failWith;
 
   @override
-  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
+  Future<ConfigFetch> readConfig(
+    DaemonSettings settings,
+    String configAtsign,
+  ) async {
     reads++;
+    readFrom.add(configAtsign);
     if (failWith case final Object e) throw e;
     return fetch;
   }
 
   @override
-  Future<void> writeStatus(DaemonSettings settings, String text) async {
+  Future<void> writeStatus(
+    DaemonSettings settings,
+    String configAtsign,
+    String text,
+  ) async {
     if (failWrite) {
       throw const StatusNotWritten('refused', unreachable: false);
     }
     written.add(text);
+    sharedWith.add(configAtsign);
   }
 
   /// Called when the store is closed, when set.
@@ -452,7 +490,10 @@ class DiskEndpoint {
   /// What systemctl says every unit is: active, or else inactive.
   bool active = false;
 
-  DiskEndpoint({String? passPhrase}) {
+  /// The config Atsign the settings file names; none when null.
+  final String? configAtsign;
+
+  DiskEndpoint({String? passPhrase, this.configAtsign = '@vault'}) {
     addTearDown(() => dir.deleteSync(recursive: true));
     Directory(state).createSync();
     writeSettings(passPhrase);
@@ -463,12 +504,15 @@ class DiskEndpoint {
   /// Where this endpoint's install note is, when the package wrote one.
   late String installNote = path.join(dir.path, 'installed');
 
-  /// Writes the settings file, with [passPhrase] when given.
+  /// Writes the settings file, with [passPhrase] when given, and
+  /// [configAtsign].
   void writeSettings(String? passPhrase) =>
       File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
-        'device:\n  name: endpoint_1\n',
+        'device:\n  name: endpoint_1\n'
+        '${configAtsign == null ? '' : 'services:\n'
+            '  config-atsign: "$configAtsign"\n'}',
       );
 
   /// Writes [text] to the file [name] beside the state directory.

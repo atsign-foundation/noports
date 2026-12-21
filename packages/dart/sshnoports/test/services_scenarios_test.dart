@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_lookup/at_lookup.dart' show AtLookUpException;
 import 'package:at_utils/at_logger.dart';
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:path/path.dart' as path;
@@ -23,10 +24,31 @@ import 'package:test/test.dart';
 
 import 'services_support.dart';
 
-const String _configKey = 'config.endpoint_1.dev.fleet.atsc@endpoint_1';
-const String _earlierConfigKey = 'services_config.endpoint_1.sshnp@endpoint_1';
-const String _statusKey = 'status.endpoint_1.ctl.fleet.atsc@endpoint_1';
-const String _earlierStatusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
+const String _configKey = '@endpoint_1:config.endpoint_1.fleet.atsc@vault';
+const List<String> _earlierConfigKeys = [
+  'services_config.endpoint_1.sshnp@endpoint_1',
+  'config.endpoint_1.dev.fleet.atsc@endpoint_1',
+];
+const String _statusKey = '@vault:status.endpoint_1.fleet.atsc@endpoint_1';
+const List<String> _earlierStatusKeys = [
+  'status.endpoint_1.ctl.fleet.atsc@endpoint_1',
+  'services_status.endpoint_1.sshnp@endpoint_1',
+];
+
+/// [endpoint1] with @vault2 as its config Atsign.
+const DaemonSettings vault2 = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'endpoint_1',
+  configAtsign: '@vault2',
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
+const String _namesNoConfigAtsign =
+    'The settings file names no config Atsign at /services/config-atsign';
 
 const DaemonSettings pump = DaemonSettings(
   atsign: '@endpoint_1',
@@ -86,7 +108,7 @@ void main() {
   /// sealed with.
   Object lacksTheKey() => NskeyPrivateUnavailableException(
         '@endpoint_1',
-        'endpoint_1.dev.fleet.atsc',
+        'endpoint_1.fleet.atsc',
         'kid-7',
         'not conveyed to this enrollment',
       );
@@ -171,7 +193,8 @@ void main() {
         ..writeAsStringSync(
           'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/endpoint_1.atKeys\n'
           'device:\n  name: endpoint_1\n'
-          'access:\n  managers:\n    - "@manager"\n',
+          'access:\n  managers:\n    - "@manager"\n'
+          'services:\n  config-atsign: "@vault"\n',
         );
       final List<int> before = settings.readAsBytesSync();
       endpoint.settings = () => readDaemonSettings(settings.path);
@@ -255,6 +278,7 @@ void main() {
       expect(
         endpoint.state.files[appliedFile],
         '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '"configAtsign":"@vault",'
         '"config":${jsonEncode(jsonDecode(version4()))}}',
       );
       expect(endpoint.state.files['npt@mqtt.args'], args);
@@ -337,8 +361,8 @@ void main() {
     });
 
     test(
-        'The endpoint reads its configuration from the record its enrollment '
-        'can only read', () async {
+        'The endpoint reads the configuration its config Atsign shares with '
+        'it', () async {
       useAtServer();
       atServer.stored[_configKey] =
           configText(version: 3, tunnels: [tunnel('mqtt')]);
@@ -348,13 +372,16 @@ void main() {
       expect(result.exitCode, 0);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.inForce, {'version': 3, 'from': 'atserver'});
+      expect(endpoint.applied['configAtsign'], '@vault');
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
     });
 
-    test('A configuration stored under the earlier name is not read', () async {
+    test('A configuration stored under an earlier name is not read', () async {
       useAtServer();
-      atServer.stored[_earlierConfigKey] =
-          configText(version: 3, tunnels: [tunnel('mqtt')]);
+      for (final String earlier in _earlierConfigKeys) {
+        atServer.stored[earlier] =
+            configText(version: 3, tunnels: [tunnel('mqtt')]);
+      }
 
       final ApplyResult result = await endpoint.apply();
 
@@ -366,6 +393,51 @@ void main() {
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(remoteStatus()['running'], isNull);
       expect(remoteStatus(), isNot(contains('configUnreadable')));
+    });
+
+    test(
+        'The configuration comes from the config Atsign, whatever the policy '
+        'Atsign is', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('services');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File settings = File(path.join(dir.path, 'sshnpd.yaml'))
+        ..writeAsStringSync(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/endpoint_1.atKeys\n'
+          'device:\n  name: endpoint_1\n'
+          'access:\n  policy: "@policy"\n'
+          'services:\n  config-atsign: "@vault"\n',
+        );
+      endpoint.settings = () => readDaemonSettings(settings.path);
+      useAtServer();
+      atServer.stored['@endpoint_1:config.endpoint_1.fleet.atsc@policy'] =
+          configText(version: 3, tunnels: [tunnel('printer')]);
+      atServer.stored[_configKey] =
+          configText(version: 5, tunnels: [tunnel('mqtt')]);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0, reason: result.error);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
+      expect(endpoint.services.actions,
+          isNot(contains('start npt@printer.service')));
+      expect(atServer.putOptions.keys, [_statusKey]);
+    });
+
+    test('A configuration another Atsign shares is not read', () async {
+      useAtServer();
+      atServer.stored['@endpoint_1:config.endpoint_1.fleet.atsc@hub'] =
+          configText(version: 3, tunnels: [tunnel('mqtt')]);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.services.actions, ['start sshnpd.service']);
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(remoteStatus()['running'], isNull);
     });
 
     test(
@@ -399,8 +471,8 @@ void main() {
     });
 
     test(
-        'When the atServer cannot be reached, the endpoint carries on as it '
-        'was', () async {
+        "When @endpoint_1's atServer cannot be reached, the endpoint carries "
+        'on as it was', () async {
       await endpoint.running(version4());
       final int written = endpoint.records.written.length;
       endpoint.records.fetch = const AtServerUnreachable('no route to host');
@@ -413,6 +485,44 @@ void main() {
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
       expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
       expect(endpoint.records.written, hasLength(written));
+      expect(endpoint.status['problems'].toString(),
+          contains("The endpoint's atServer could not be reached"));
+    });
+
+    test(
+        "When only @vault's atServer cannot be reached, the endpoint carries "
+        'on and still shares its status', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer.getFails = configAtsignUnreachable('@vault');
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(atServer.asked, [_configKey]);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(atServer.putOptions.keys, [_statusKey],
+          reason: 'the status is shared with @vault');
+      expect((remoteStatus()['running'] as Map)['version'], 4);
+      expect(remoteStatus()['configUnreadable'], 'other');
+      expect(endpoint.status['configUnreadable'], 'other');
+      expect(
+        describeServices(
+          settings: endpoint1,
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains("Problem: @vault's atServer could not be reached"),
+      );
+      expect(journal.messages,
+          [startsWith("@vault's atServer could not be reached")]);
+      expect(journal.messages.single,
+          isNot(contains("The endpoint's atServer")));
     });
 
     test(
@@ -838,6 +948,163 @@ void main() {
     });
   });
 
+  group('The config Atsign setting', () {
+    test(
+        'With no config Atsign, the endpoint keeps its last configuration and '
+        'says what is missing', () async {
+      await endpoint.running(version4());
+      final int written = endpoint.records.written.length;
+      final int reads = endpoint.records.reads;
+      endpoint.settings = () => noConfigAtsign;
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(result.error, _namesNoConfigAtsign);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.state.files, contains(appliedFile));
+      expect(endpoint.records.reads, reads, reason: 'no configuration read');
+      expect(endpoint.records.written, hasLength(written),
+          reason: 'no status shared');
+      expect(journal.messages, [startsWith(_namesNoConfigAtsign)]);
+      final String shown = describeServices(
+        settings: noConfigAtsign,
+        appliedText: endpoint.state.files[appliedFile],
+        statusText: endpoint.state.files[statusFile],
+      );
+      expect(shown, contains('Problem: $_namesNoConfigAtsign'));
+      expect(
+          shown,
+          contains('Config Atsign: none; the settings file names none at '
+              '/services/config-atsign\n'));
+      expect(shown, contains('Configuration: version 4'));
+    });
+
+    test(
+        'After a restart with no config Atsign, the endpoint runs its last '
+        'configuration', () async {
+      await endpoint.running(version4());
+      for (final FakeUnit unit in endpoint.services.units.values) {
+        unit
+          ..activeState = 'inactive'
+          ..restarts = 0;
+      }
+      final int reads = endpoint.records.reads;
+      endpoint.settings = () => noConfigAtsign;
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(endpoint.services.actions, [
+        'start sshnpd.service',
+        'start npt@mqtt.service',
+      ]);
+      expect(endpoint.records.reads, reads);
+      expect(
+        tunnelNptArgs(
+          appliedText: endpoint.state.files[appliedFile],
+          settings: noConfigAtsign,
+          name: 'mqtt',
+        ),
+        contains('--local-port=11883'),
+        reason: 'npt@mqtt runs the saved configuration when it restarts',
+      );
+    });
+
+    test('A new endpoint with no config Atsign starts and stops nothing',
+        () async {
+      endpoint.services.unit('npt@echo.service').activeState = 'active';
+      endpoint.settings = () => noConfigAtsign;
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
+      expect(endpoint.services.unit('npt@echo.service').activeState, 'active');
+      expect(endpoint.records.reads, 0);
+      expect(endpoint.records.written, isEmpty);
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.status['problems'], [startsWith(_namesNoConfigAtsign)]);
+      expect(journal.messages, [startsWith(_namesNoConfigAtsign)]);
+    });
+
+    for (final (String title, String value, String says) in [
+      (
+        'A config Atsign that is not a valid Atsign is refused',
+        '"not an atsign"',
+        '/services/config-atsign is not a valid Atsign',
+      ),
+      (
+        "The endpoint's own Atsign is refused as its config Atsign",
+        '"@endpoint_1"',
+        'the config Atsign at /services/config-atsign must be another Atsign '
+            "than the endpoint's own",
+      ),
+    ]) {
+      test(title, () async {
+        final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
+        File(path.join(disk.dir.path, 'sshnpd.yaml')).writeAsStringSync(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n'
+          'services:\n  config-atsign: $value\n',
+        );
+        final Endpoint before = Endpoint();
+        await before.running(version4());
+        final String applied = before.state.files[appliedFile]!;
+        File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
+
+        expect(await runServices(['apply'], disk.host()), 1);
+
+        expect('${disk.err}', contains(says));
+        expect(disk.changes, isEmpty);
+        expect(disk.records.reads, 0);
+        expect(disk.records.written, isEmpty);
+        expect(disk.keptFiles[appliedFile], applied);
+        expect(disk.keptFiles, isNot(contains(statusFile)));
+      }, testOn: '!windows');
+    }
+
+    test('A configuration saved from another config Atsign is not run',
+        () async {
+      await endpoint.running(configText(version: 2, tunnels: [tunnel('echo')]));
+      expect(endpoint.services.unit('npt@echo.service').activeState, 'active');
+      expect(
+        () => tunnelNptArgs(
+          appliedText: endpoint.state.files[appliedFile],
+          settings: vault2,
+          name: 'echo',
+        ),
+        throwsA(isA<TunnelException>().having((e) => e.message, 'message',
+            contains('from another config Atsign'))),
+        reason: 'npt@echo does not restart from it before apply runs',
+      );
+      endpoint.settings = () => vault2;
+      endpoint.records.fetch = const NoConfigRecord();
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.records.readFrom.last, '@vault2');
+      expect(endpoint.services.actions, ['stop npt@echo.service']);
+      expect(
+          endpoint.services.unit('npt@echo.service').activeState, 'inactive');
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['problems'], [
+        'applied.json is from config Atsign @vault, not @vault2; it is removed',
+      ]);
+      expect(endpoint.records.sharedWith.last, '@vault2');
+      expect(jsonDecode(endpoint.records.written.last)['running'], isNull);
+    });
+  });
+
   group('Configurations that cannot be read', () {
     test(
         "An endpoint that does not hold its configuration's key says so, and "
@@ -963,8 +1230,8 @@ void main() {
 
   group('Configurations that cannot be read, as at_client throws them', () {
     test(
-        'When the atServer cannot be reached, the endpoint carries on as it '
-        'was', () async {
+        "When @endpoint_1's atServer cannot be reached, the endpoint carries "
+        'on as it was', () async {
       await endpoint.running(version4());
       useAtServer();
       final int actions = endpoint.services.actions.length;
@@ -1380,8 +1647,7 @@ void main() {
       });
     });
 
-    test('The status is written where only this endpoint can write it',
-        () async {
+    test('The status is shared with the config Atsign', () async {
       useAtServer();
       atServer.stored[_configKey] = version4();
 
@@ -1389,65 +1655,16 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(atServer.stored.keys, unorderedEquals([_configKey, _statusKey]));
-      expect(atServer.stored, isNot(contains(_earlierStatusKey)));
-      expect(atServer.putOptions.keys, [_statusKey]);
-      expect(
-        atServer.putOptions[_statusKey]?.sealToNamespace,
-        'endpoint_1.ctl.fleet.atsc',
-      );
-      expect(remoteStatus()['running'], isNotNull);
-    });
-
-    test(
-        'An endpoint that cannot write its status still runs its '
-        'configuration', () async {
-      final Map<String, Object> refusals = {
-        'the enrollment has no key for the namespace':
-            NamespaceKeyUnavailableException(
-                '@endpoint_1', 'endpoint_1.ctl.fleet.atsc'),
-        'the atServer refuses it': UnAuthorizedException('AT0009'),
-      };
-      for (final MapEntry(key: String why, value: Object refusal)
-          in refusals.entries) {
-        final Endpoint unwritable = Endpoint();
-        final StoredRecordsClient server = StoredRecordsClient()
-          ..stored[_configKey] = version4()
-          ..putFails = refusal;
-        unwritable.store = AtServerRecordStore(
-          storagePath: '/unused',
-          opener: (settings) async => server,
-        );
-        final JournalHandler journal = JournalHandler();
-        final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
-        AtSignLogger.defaultLoggingHandler = journal;
-        addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
-
-        final ApplyResult result = await unwritable.apply();
-        AtSignLogger.defaultLoggingHandler = before;
-
-        expect(result.exitCode, 0, reason: why);
-        expect(unwritable.inForce, {'version': 4, 'from': 'atserver'},
-            reason: why);
-        expect(unwritable.services.actions, contains('start npt@mqtt.service'),
-            reason: why);
-        expect(server.stored.keys, [_configKey], reason: why);
-        expect(
-          unwritable.status['problems'].toString(),
-          contains('The status was not written'),
-          reason: why,
-        );
-        expect(
-          describeServices(
-            settings: endpoint1,
-            appliedText: unwritable.state.files[appliedFile],
-            statusText: unwritable.state.files[statusFile],
-          ),
-          contains('Problem: The status was not written'),
-          reason: why,
-        );
-        expect(journal.messages, [contains('The status was not written')],
-            reason: why);
+      for (final String earlier in _earlierStatusKeys) {
+        expect(atServer.stored, isNot(contains(earlier)));
       }
+      expect(atServer.putOptions.keys, [_statusKey]);
+      final PutRequestOptions options = atServer.putOptions[_statusKey]!;
+      expect(options.sealToNamespace, isNull,
+          reason: "sealed to the most specific key @vault publishes for it");
+      expect(options.shouldEncrypt, isTrue);
+      expect(options.useRemoteAtServer, isTrue);
+      expect(remoteStatus()['running'], isNotNull);
     });
 
     test('The endpoint never writes its status under legacy encryption',
@@ -1465,8 +1682,8 @@ void main() {
       final List<PostQuantumOptions> opened = [];
       atServer
         ..stored[_configKey] = version4()
-        ..putFails = NamespaceKeyUnavailableException(
-            '@endpoint_1', 'endpoint_1.ctl.fleet.atsc');
+        ..putFails =
+            NamespaceKeyUnavailableException('@vault', 'endpoint_1.fleet.atsc');
       endpoint.settings = () => allowsLegacy;
       endpoint.store = AtServerRecordStore(
         storagePath: '/unused',
@@ -1507,12 +1724,90 @@ void main() {
       );
       expect(atServer.stored.keys, [_configKey], reason: 'no status written');
       expect(atServer.putOptions, isEmpty);
-      const String says = 'The status was not written: there is no key at '
-          'endpoint_1.ctl.fleet.atsc, and Control Center publishes it when it '
-          'approves the device';
+      const String says =
+          'The status was not written: @vault has published no key for its '
+          'status';
       expect(endpoint.status['problems'], [says]);
       expect(journal.messages, [says]);
       expect(result.exitCode, 0);
+    });
+
+    test(
+        'An endpoint whose enrollment lacks its namespace keeps its last '
+        'configuration and says so', () async {
+      await endpoint.running(version4());
+      useAtServer();
+      atServer
+        ..getFails = thrownByClient(AtLookUpException.errorReply(
+            'AT0009',
+            'UnAuthorized client in request : Connection with enrollment ID '
+                'e-1 is not authorized to lookup key: $_configKey'))
+        ..putFails = thrownByClient(AtLookUpException.errorReply(
+            'AT0009',
+            'UnAuthorized client in request : Connection with enrollment ID '
+                'e-1 is not authorized to update key: $_statusKey'));
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(atServer.stored, isNot(contains(_statusKey)));
+      final List<Matcher> problems = [
+        startsWith('The configuration record could not be read: '),
+        allOf(startsWith('The status was not written: '),
+            isNot(contains('could not be reached'))),
+      ];
+      expect(endpoint.status['problems'], problems);
+      expect(journal.messages, problems);
+      final String shown = describeServices(
+        settings: endpoint1,
+        appliedText: endpoint.state.files[appliedFile],
+        statusText: endpoint.state.files[statusFile],
+      );
+      expect(shown,
+          contains('Problem: The configuration record could not be read: '));
+      expect(shown, contains('Problem: The status was not written: '));
+    });
+
+    test("atsc services and sshnpd make the endpoint's keys alike", () async {
+      final List<PostQuantumOptions> opened = [];
+      endpoint.store = AtServerRecordStore(
+        storagePath: '/unused',
+        opener: clientOpener(
+          '/unused',
+          create: ({
+            required String atsign,
+            required String atKeysFilePath,
+            String? passPhrase,
+            required AtServiceFactory atServiceFactory,
+            required String storagePath,
+            required String namespace,
+            required String appName,
+            required PostQuantumOptions postQuantum,
+            String rootDomain = 'unset',
+            Duration onlineBudget = Duration.zero,
+          }) async {
+            opened.add(postQuantum);
+            return atServer;
+          },
+        ),
+      );
+      atServer.stored[_configKey] = version4();
+
+      await endpoint.apply();
+
+      final PostQuantumOptions daemon = endpoint1.postQuantum;
+      expect(opened.single.seedNamespaceKeys, isTrue,
+          reason: 'atsc services keeps the namespace keys, as sshnpd does');
+      expect(opened.single.seedNamespaceKeys, daemon.seedNamespaceKeys);
+      expect(opened.single.kems, endpoint1.kems,
+          reason: 'with the key algorithms the settings file names');
+      expect(opened.single.kems, daemon.kems);
     });
 
     test('Each service is in one of four states', () async {
@@ -1726,7 +2021,8 @@ void main() {
       );
 
       expect(shown.split('\n'), [
-        "Configuration: version 5, from the endpoint's atServer",
+        'Configuration: version 5, from the config Atsign',
+        'Config Atsign: @vault',
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, '
@@ -1766,8 +2062,8 @@ void main() {
 
       expect(code, 0, reason: '$err');
       expect('$out', [
-        'config config.<device>.dev.fleet.atsc@<atsign>',
-        'status status.<device>.ctl.fleet.atsc@<atsign>',
+        'config @<atsign>:config.<device>.fleet.atsc@<config>',
+        'status @<config>:status.<device>.fleet.atsc@<atsign>',
         '',
       ].join('\n'));
       expect('$err', isEmpty);

@@ -20,8 +20,8 @@ final class TunnelException implements Exception {
 /// [appliedText], for the endpoint [settings] describe.
 ///
 /// Throws [TunnelException] when there is no saved configuration, it was
-/// applied under another Atsign or device, it lists no such tunnel, or the
-/// tunnel is switched off.
+/// applied under another Atsign, device or config Atsign, it lists no such
+/// tunnel, or the tunnel is switched off.
 List<String> tunnelNptArgs({
   required String? appliedText,
   required DaemonSettings settings,
@@ -36,8 +36,8 @@ List<String> tunnelNptArgs({
   }
   if (!saved.isFor(settings)) {
     throw const TunnelException(
-      "The saved configuration is another device's or names no device: run"
-      ' atsc services apply',
+      "The saved configuration is another device's, is from another config"
+      ' Atsign, or names no device: run atsc services apply',
     );
   }
   final TunnelConfig? tunnel =

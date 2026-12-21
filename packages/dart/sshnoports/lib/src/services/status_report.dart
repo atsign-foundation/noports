@@ -8,10 +8,11 @@ import 'saved_config.dart';
 /// What `atsc services status` prints, from the saved configuration's text
 /// [appliedText] and the last status's text [statusText], either of which
 /// may be absent, for the endpoint [settings] describe, or null when they
-/// cannot be read. A saved configuration applied under another Atsign or
-/// device, or when [settings] is null, counts as absent. Without the saved
-/// configuration it shows the status alone, with no column for what the
-/// configuration asks.
+/// cannot be read. A saved configuration applied under another Atsign,
+/// device or config Atsign, or when [settings] is null, counts as absent.
+/// Without the saved configuration it shows the status alone, with no column
+/// for what the configuration asks. With [settings] it names the config
+/// Atsign, or says the settings file names none.
 String describeServices({
   String? appliedText,
   String? statusText,
@@ -40,10 +41,14 @@ String describeServices({
     out.writeln('Configuration: none yet');
   } else {
     final String from = switch (running.from) {
-      ConfigSource.atserver => "the endpoint's atServer",
+      ConfigSource.atserver => 'the config Atsign',
       ConfigSource.file => 'a file on the endpoint',
     };
     out.writeln('Configuration: version ${running.version}, from $from');
+  }
+  if (settings != null) {
+    out.writeln('Config Atsign: ${settings.configAtsign ?? 'none; the settings'
+        ' file names none at $configAtsignSettingsKey'}');
   }
   if (status == null) {
     out.writeln(statusText == null
