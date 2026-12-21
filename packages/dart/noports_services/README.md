@@ -58,12 +58,11 @@ enrollment grant on the device namespace, and `recordLines`, with
 `atsc services records` prints.
 
 `sshnpd` ignores `config-atsign`, and it is separate from `access: policy:`,
-which may hold the same Atsign or another. A value that is not an Atsign, or is
-the endpoint's own, is a settings error: `atsc services apply` changes nothing
-and exits 1, while `atsc services tunnel` and `atsc services status` treat it as
-unset and the status says what is wrong. With none set, `atsc services apply`
-without `--file` reads no record and shares no status, keeps the saved
-configuration in force, says the setting is missing, and exits 1.
+which may hold the same Atsign or another. It is required: a missing value, one
+that is not an Atsign and the endpoint's own Atsign are each a settings error,
+and `atsc services apply`, `tunnel` and `status` each say what is wrong.
+`apply` then starts and stops nothing, reads and shares no record and exits 1,
+and `tunnel` runs nothing and exits 78.
 
 The endpoint's enrollment holds
 `sshnp:rw,noports:rw,sshrvd:rw,<device>.fleet.atsc:rw`
@@ -113,6 +112,10 @@ nothing to say, and a reader takes a status without the key, or with null, as
 one with none. A new value of an existing status field, such as a new `state`, is not a
 new field: a reader refuses the whole status when a field holds a value it
 does not know.
+
+There is one exception to these rules: NoPorts 6.0.1 writes and requires a
+`from` inside `running`. A reader ignores it as an unknown field, and the 6.0.1
+reader refuses a status without it.
 
 ## What the checker promises
 
@@ -177,7 +180,6 @@ void main() {
     configUnreadable: null,
     running: RunningConfig(
       version: 5,
-      from: ConfigSource.atserver,
       sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
       tunnels: const [
         TunnelStatus(
@@ -197,25 +199,25 @@ It prints one line like this, shown here wrapped:
 ```json
 {"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
  "packageVersion":"6.0.1","packageInstalledAt":"2026-12-09T11:30:00.000Z",
- "running":{"version":5,"from":"atserver",
+ "running":{"version":5,
   "sshnpd":{"state":"running","restarts":0},
   "tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},
  "turnedDown":null}
 ```
 
-`running` is null whenever no configuration is in force on the endpoint:
-before one has been accepted, or when the endpoint has lost its saved copy
-and cannot get a usable one from the config Atsign. While it is null the status
-holds no daemon state and no tunnels. When the config Atsign has shared no
-configuration and none is saved, the run stops any tunnels and starts
-`sshnpd` if it is down. Whenever no configuration is in force and the run tried
-to read one, it stops every tunnel, including when an atServer could not be
-reached or the record could not be read and none is saved; it starts `sshnpd`,
-if it is down, only when the config Atsign has shared no configuration record
-for the device (a record that is turned down is one). To keep `sshnpd` stopped
-on an endpoint, store a configuration for it with `sshnpd` off, or stop
-`atsc services apply` from running, for example by disabling
-`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run.
+`running` is null whenever no configuration is in force on the endpoint: before
+one has been accepted, or when the endpoint has lost its saved copy and cannot
+get a usable one from the config Atsign. While it is null the status holds no
+daemon state and no tunnels. When the config Atsign has shared no configuration
+and none is saved, the run stops any tunnels and starts `sshnpd` if it is down.
+Whenever no configuration is in force, every run that can use the settings file
+stops every tunnel, including when an atServer could not be reached or the
+record could not be read and none is saved; it starts `sshnpd`, if it is down,
+only when the config Atsign has shared no configuration record for the device
+(a record that is turned down is one). To keep `sshnpd` stopped on an endpoint,
+store a configuration for it with `sshnpd` off, or stop `atsc services apply`
+from running, for example by disabling `atsc-apply.timer`; stopping `sshnpd` by
+hand lasts only until the next run.
 
 | Field | Rule |
 |---|---|
@@ -224,7 +226,7 @@ on an endpoint, store a configuration for it with `sshnpd` off, or stop
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
-| `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
+| `running` | null, or `version`, `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
 | `state` | `running`, `starting`, `failing` or `off` |

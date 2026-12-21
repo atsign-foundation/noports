@@ -119,7 +119,8 @@ runtime:
 # Settings that only atsc services reads; sshnpd ignores them
 # services:
   # The Atsign that shares this endpoint's configuration with it and receives
-  # its status
+  # its status. atsc services does not run without it, and it must be another
+  # Atsign than this file's `atsign:`
   # Example:
   # `config-atsign: '@vault'`
   # Always quote the value: an unquoted '@' makes this whole file invalid, for
