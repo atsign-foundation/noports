@@ -86,34 +86,61 @@ journalctl -u srvd -f
 
 ## atsc services apply and the npt@ tunnels
 
-`atsc services apply` reads this endpoint's configuration from its own
-atServer, from the record `config.<device>.dev.fleet.atsc@<atsign>`, and
-starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then writes a status. This managed mode is installed by
-the deb and rpm packages only, for now.
+`atsc services apply` reads this endpoint's configuration from the record its
+config Atsign shares with it, `@<atsign>:config.<device>.fleet.atsc@<config>`,
+and starts and stops `sshnpd` and the tunnels it lists, each as an
+`npt@<name>` unit, then shares a status with the config Atsign. This managed
+mode is installed by the deb and rpm packages only, for now.
 
-Whenever no configuration is in force, the run stops every tunnel. That
-includes when the atServer could not be reached or the record could not be
-read and none is saved. It starts `sshnpd`, if it is not running, and logs why,
-only when the atServer holds no configuration record for this endpoint and
-none is saved; it never starts it when the atServer could not be reached, the
-record could not be read, or a configuration is in force that has `sshnpd`
-off.
+An endpoint upgraded from 6.0.1 needs `config-atsign` set (next) and its
+configuration shared by that Atsign: the records 6.0.1 kept on the endpoint's
+own Atsign, `services_config.<device>.sshnp` and
+`services_status.<device>.sshnp`, are not read or written.
 
-To keep `sshnpd` stopped on an endpoint with no configuration, store a
-configuration for it with `sshnpd` off, or stop `atsc services apply` from
-running with `sudo systemctl disable --now atsc-apply.timer`. A
-`systemctl stop sshnpd` by hand lasts only until the next run while the timer
-is enabled. `sshnpd.service` stays enabled, so it also starts at boot until
-you run `sudo systemctl disable sshnpd`.
+`/etc/noports/sshnpd.yaml` names the config Atsign, the Atsign that shares the
+endpoint's configuration with it and receives its status, under `services:`.
+
+```yaml
+services:
+  config-atsign: '@<config>'
+```
+
+`sshnpd` ignores it. It is separate from `access: policy:` and may be the same
+Atsign or another. A value that is not an Atsign, or is the endpoint's own
+Atsign, is a settings error: `atsc services apply` changes nothing and exits 1.
+
+With no config Atsign set, `atsc services apply` without `--file` reads no
+record and shares no status, keeps the saved configuration in force, starts and
+stops nothing on an endpoint that has never run one, says in `atsc services
+status` and the journal that the settings file names no config Atsign at
+`/services/config-atsign`, and exits 1. The configuration saved on the
+endpoint records the config Atsign it came from: a changed setting removes it,
+so one config Atsign's configuration never runs under another.
+
+Whenever no configuration is in force and the run tried to read one, it stops
+every tunnel. That includes when an atServer could not be reached or the record
+could not be read and none is saved. It starts `sshnpd`, if it is not running,
+and logs why, only when the config Atsign has shared no configuration record
+for this endpoint and none is saved; it never starts it when an atServer could
+not be reached, the record could not be read, or a configuration is in force
+that has `sshnpd` off.
+
+To keep `sshnpd` stopped on an endpoint with no configuration, have the config
+Atsign share a configuration for it with `sshnpd` off, or stop
+`atsc services apply` from running with
+`sudo systemctl disable --now atsc-apply.timer`. A `systemctl stop sshnpd` by
+hand lasts only until the next run while the timer is enabled.
+`sshnpd.service` stays enabled, so it also starts at boot until you run
+`sudo systemctl disable sshnpd`.
 
 `atsc services records` prints the names of the records this NoPorts reads and
-writes, one line per record as `<role> <key>`, with `<device>` and `<atsign>`
-left as placeholders; it reads no settings file and needs no network:
+writes, one line per record as `<role> <key>`, with `<device>`, `<atsign>` and
+`<config>` left as placeholders; it reads no settings file and needs no
+network:
 
 ```text
-config config.<device>.dev.fleet.atsc@<atsign>
-status status.<device>.ctl.fleet.atsc@<atsign>
+config @<atsign>:config.<device>.fleet.atsc@<config>
+status @<config>:status.<device>.fleet.atsc@<atsign>
 ```
 
 Each line names a record this NoPorts reads or writes, a role word is stable,
@@ -126,34 +153,54 @@ It reads the endpoint's identity (its Atsign, device name and keys) from
 `/etc/noports/sshnpd.yaml`, which must name both `/atsign/atsign` and
 `/device/name`. Each endpoint must have an Atsign of its own.
 
-The endpoint's enrollment needs `<device>.dev.fleet.atsc:r` and
-`<device>.ctl.fleet.atsc:rw` beside its usual namespaces. The whole list is
-`sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`,
+The endpoint's enrollment needs `<device>.fleet.atsc:rw` beside its usual
+namespaces. The whole list is
+`sshnp:rw,noports:rw,sshrvd:rw,<device>.fleet.atsc:rw`,
 for example as `-n "..."` when it is enrolled with `at_activate enroll`, where
-`<device>` is the `/device/name` of `/etc/noports/sshnpd.yaml`. The customer's
-management service writes the configuration record,
-`config.<device>.dev.fleet.atsc@<atsign>`, which the endpoint can only read.
-The endpoint writes its status as the record
-`status.<device>.ctl.fleet.atsc@<atsign>`, which no other device on the Atsign
-can read or write. The enrollment must hold nothing on `atsc`, `fleet.atsc`,
-`dev.fleet.atsc`, `ctl.fleet.atsc` or `*`: a grant on any of them reaches
-beyond this endpoint's own two records, so the isolation between devices would
-not hold.
+`<device>` is the `/device/name` of `/etc/noports/sshnpd.yaml`. The config
+Atsign writes the configuration record,
+`@<atsign>:config.<device>.fleet.atsc@<config>`, on its own atServer, where no
+enrollment of the endpoint's Atsign can write it: the endpoint's atServer
+refuses a write of a record another Atsign shares, and an endpoint's delete
+reaches only its own storage, never the config Atsign's. The endpoint writes its
+status as the record `@<config>:status.<device>.fleet.atsc@<atsign>`, which no
+other device on the Atsign can read or write. The enrollment must hold nothing
+on `atsc`, `fleet.atsc` or `*`: a grant on any of them reaches beyond this
+endpoint's own two records, so the isolation between devices would not hold.
+The endpoint reads only the record its config Atsign shares, by name: a record
+another Atsign shares under the same name is a different record, which it never
+reads. Only root on the endpoint can change `config-atsign`, and root already
+holds the endpoint's keys.
+
+The endpoint's atServer may answer a read from its copy of the config Atsign's
+record; how long that copy is kept is set by the config Atsign when it shares
+the record, not by the endpoint.
 
 A managed endpoint must not be enrolled with `--key-exchange legacy` or
 `--posture legacy`: it would then never be given the key to its configuration.
-An enrollment without the read grant cannot open the configuration, and its
-status says so (see below). An enrollment without the status grant cannot
-write its status: `atsc services apply` logs a warning, still runs the
-configuration, and exits 0, and `atsc services status` shows the problem.
+An enrollment without `<device>.fleet.atsc` cannot open the configuration or
+write its status: `atsc services apply` keeps the last configuration running,
+shares no status, logs a warning saying so, and exits 0, and `atsc services
+status` shows the problem. When the config Atsign's atServer cannot be
+reached, `atsc services apply` runs the configuration it has (the endpoint's
+atServer's copy of the shared record, when it holds one, else the last one
+applied), shares no status, and says in `atsc services status` and the journal
+that the status was not shared. When the endpoint's atServer gives no answer
+within 30 seconds, it keeps the last configuration running, shares no status,
+and says only what it saw: that no answer came within 30 seconds while the
+configuration was read.
 
-Control Center publishes the first namespace keys of `<device>.dev.fleet.atsc` and
-`<device>.ctl.fleet.atsc` before it approves the device. The status is sealed
-to the key at `<device>.ctl.fleet.atsc`, and `atsc services` never writes it
-under legacy encryption, whatever `allow-legacy-encryption` says. When there
-is no key at that namespace, `atsc services apply` writes no status and logs a
-warning saying so and that Control Center publishes the key when it approves
-the device; it still runs the configuration and exits 0.
+Control Center publishes the endpoint's namespace key at `<device>.fleet.atsc`
+before it approves the device, and the config Atsign seals the configuration to
+it. The config Atsign publishes a key that covers the status; Control Center
+keeps one at `fleet.atsc`. The status is sealed to the most specific key the
+config Atsign has published, and the endpoint files the status's content key
+under `<device>.fleet.atsc`. `atsc services` seeds namespace keys with the
+daemon's settings, so it finds Control Center's key already published and
+makes none there, and it never writes the status under legacy encryption,
+whatever `allow-legacy-encryption` says. When the config Atsign has published
+no key that covers the status, `atsc services apply` writes no status and logs
+a warning saying so; it still runs the configuration and exits 0.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads
@@ -286,10 +333,10 @@ journalctl -u atsc-apply
 - A new keys passphrase in `sshnpd`'s configuration takes effect when a
   tunnel next starts, and does not by itself restart a running one. Run
   `sudo systemctl restart 'npt@*.service'` to apply it now.
-- Deleting the configuration record from the atServer stops nothing: the
-  last configuration applied stays in force.
+- Deleting the configuration record from the config Atsign's atServer stops
+  nothing: the last configuration applied stays in force.
 - A configuration applied with `--file` is replaced at the next run when the
-  endpoint's atServer holds a configuration.
+  config Atsign shares a configuration with the endpoint.
 - The status record on the atServer says only that a configuration record
   could not be read, in its `configUnreadable` field: `missingKey` when the
   endpoint's enrollment does not hold the key the configuration is sealed
