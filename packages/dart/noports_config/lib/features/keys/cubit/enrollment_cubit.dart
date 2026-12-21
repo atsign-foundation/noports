@@ -10,7 +10,13 @@ import 'package:noports_config/platform/atsigns.dart';
 import 'package:noports_config/platform/daemon_paths.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_core/commands.dart'
-    show ActivateFlows, defaultAppName, defaultEnrollmentNamespaces;
+    show
+        ActivateFlows,
+        defaultAppName,
+        defaultEnrollingPosture,
+        defaultEnrollmentNamespaces,
+        withKems;
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 
 enum EnrollmentStep {
   enterDetails,
@@ -156,19 +162,27 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
     try {
       await dest.parent.create(recursive: true);
       final root = AtRootDomain.parse(rootDomain);
-      final preference = AtClientPreference()
-        ..rootDomain = root.rootDomain
-        ..rootPort = root.rootPort;
+      // The device enrolls at the post-quantum posture with the default
+      // KEMs, as `noports activate` does: the daemon this app configures
+      // supports it, and its own start-up completes the post-quantum keys.
+      final preference =
+          AtClientPreference(
+              posture: withKems(
+                defaultEnrollingPosture,
+                PostQuantumOptions.defaultKems,
+              ),
+            )
+            ..rootDomain = root.rootDomain
+            ..rootPort = root.rootPort;
       final keys = FileAtKeysIo(filePath: (_) => dest.path);
       final at = Atsign(atsign);
 
-      // A keyfile holding a request submitted earlier for this app and
-      // device is resumed rather than repeated. Any other existing keyfile
-      // is left alone: never overwrite a device's keys.
+      // A keyfile holding a request submitted earlier is resumed rather
+      // than repeated, whatever app and device it was filed under. Any
+      // other existing keyfile is left alone: never overwrite a device's
+      // keys.
       var pending = await _flows.resumeEnrollment(
         at,
-        app: appName,
-        device: device,
         keys: keys,
         preference: preference,
       );

@@ -24,7 +24,7 @@ dependencies:
     path: ../noports_core
   at_utils: ^4.0.0
   at_lookup: ^4.0.0
-  at_client: ^4.0.0
+  at_client: ^4.7.0
   at_commons: ^5.21.0
 
   # Config file editing (comment preserving)
