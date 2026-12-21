@@ -752,6 +752,51 @@ Future<String> atServerProgram(String atsign) async {
   return m!.group(1)!;
 }
 
+/// The process id of [program] in the VE's container.
+Future<int> atServerPid(String program) async {
+  final String out = (await supervisor(['pid', program])).trim();
+  final int? pid = int.tryParse(out);
+  expect(pid, isNotNull, reason: 'no pid for $program: $out');
+  expect(pid, greaterThan(0), reason: '$program is not running: $out');
+  return pid!;
+}
+
+/// Sends [signal] (`STOP` or `CONT`) to process [pid] in the VE's container
+/// and answers its state as /proc gives it.
+Future<String> signalAtServer(int pid, String signal) async {
+  final ProcessResult r = await Process.run('docker', [
+    'exec',
+    _container!,
+    'sh',
+    '-c',
+    'kill -$signal $pid && grep "^State:" /proc/$pid/status',
+  ]).timeout(const Duration(seconds: 60));
+  final String state = '${r.stdout}${r.stderr}'.trim();
+  live('kill -$signal $pid exited ${r.exitCode}: $state');
+  expect(r.exitCode, 0, reason: 'kill -$signal $pid: $state');
+  return state;
+}
+
+/// Whether [atsign]'s atServer port, as the atDirectory gives it, accepts a
+/// TCP connection from inside the VE's container, where the atServers reach
+/// each other; the container's published port accepts one whatever runs
+/// behind it.
+Future<bool> acceptsTcpInContainer(AtRootDomain root, String atsign) async {
+  final SecondaryAddress a =
+      await CacheableSecondaryAddressFinder(root.rootDomain, root.rootPort)
+          .findSecondary(atsign);
+  final ProcessResult r = await Process.run('docker', [
+    'exec',
+    _container!,
+    'bash',
+    '-c',
+    'timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${a.port}"',
+  ]).timeout(const Duration(seconds: 60));
+  live('$atsign at 127.0.0.1:${a.port} in the container: TCP connect exited'
+      ' ${r.exitCode} ${_one('${r.stdout}${r.stderr}').clip(300)}');
+  return r.exitCode == 0;
+}
+
 /// Whether [atsign]'s atServer, at the address the atDirectory gives,
 /// completes a TLS handshake; the container's published port accepts a TCP
 /// connection whether or not the atServer behind it runs.
@@ -886,6 +931,8 @@ void runSuite(Posture posture, String envAtsign) {
     Device? unshared;
     Device? housekeeping;
     Device? unreached;
+    Device? silent;
+    Device? copied;
     late Records e;
     Map<String, Object?>? firstStatus;
     bool statusApplied = false;
@@ -902,13 +949,14 @@ void runSuite(Posture posture, String envAtsign) {
     }
 
     /// Shares [version] with [d] as its configuration from the config
-    /// Atsign.
-    Future<void> shareConfig(Device d, int version) =>
+    /// Atsign, with [ttr] when given.
+    Future<void> shareConfig(Device d, int version, {int? ttr}) =>
         vault.asManager((m) async {
           final Records r = Records(run, d);
+          final AtKey key = r.config..metadata.ttr = ttr;
           final put = await attempt(
-              'config Atsign put ${r.configName}',
-              () => m.put(r.config, configText(version),
+              'config Atsign put ${r.configName}${ttr == null ? '' : ' ttr $ttr'}',
+              () => m.put(key, configText(version),
                   putRequestOptions: _remotePut
                     ..sealToNamespace = run.pq ? r.config.namespace : null));
           expect(put.result, isTrue);
@@ -955,12 +1003,20 @@ void runSuite(Posture posture, String envAtsign) {
         live('endpoint that runs while the config Atsign\'s atServer is'
             ' down: ${unreached!.name}');
         await run.enroll(unreached!, mintFirst: controlCenter(unreached!.name));
+        silent = run.newDevice(endpointGrants);
+        live('endpoint that runs while the config Atsign\'s atServer gives'
+            ' no answer: ${silent!.name}');
+        await run.enroll(silent!, mintFirst: controlCenter(silent!.name));
+        copied = run.newDevice(endpointGrants);
+        live('endpoint whose atServer holds a copy of its configuration:'
+            ' ${copied!.name}');
+        await run.enroll(copied!, mintFirst: controlCenter(copied!.name));
       }
       e = Records(run, endpoint);
       for (final Device d in [
         endpoint,
         ownPair,
-        ...[housekeeping, unreached].nonNulls,
+        ...[housekeeping, unreached, silent, copied].nonNulls,
       ]) {
         await shareConfig(d, 4);
       }
@@ -1725,6 +1781,132 @@ void runSuite(Posture posture, String envAtsign) {
         final Object? read = jsonDecode(await readStatusAsVault(r));
         expect(read, sharedPart(first.local),
             reason: 'the config Atsign still reads the last status shared');
+      });
+
+      Future<int> statusVersionOf(Records r) => run.asManager((m) async {
+            final meta =
+                await raw(m, 'manager', 'llookup:meta:${r.statusName}');
+            expect(meta.threw, isFalse, reason: 'no status: $meta');
+            return _decodeData(meta)['version'] as int;
+          });
+
+      test(
+          'When @endpoint_1\'s atServer gives no answer in time, the endpoint'
+          ' carries on and says only what it saw', () async {
+        final Device d = silent!;
+        final Records r = Records(run, d);
+        final Host h = Host(run, d, 'silent', configAtsign: vault.atsign);
+        final Applied first = await runApply(h);
+        expect(first.code, 0);
+        expect(runningVersion(first.local), 4);
+        await run.asManager((m) async => expectNotFound(
+            await raw(m, 'manager', 'llookup:cached:${r.configName}'),
+            'a copy of the configuration on the endpoint\'s atServer'));
+        final int statusVersion = await statusVersionOf(r);
+
+        // NOTE a restart drops the endpoint's atServer's connection to the
+        // config Atsign's, so the read below has to connect afresh.
+        final String program = await atServerProgram(vault.atsign);
+        addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
+        expect(await supervisor(['stop', program]), contains('stopped'));
+        await startAtServer(veRootDomain, program, vault.atsign);
+        final int pid = await atServerPid(program);
+        addTearDown(() => signalAtServer(pid, 'CONT'));
+        expect(await signalAtServer(pid, 'STOP'), contains('stopped'));
+        expect(await acceptsTcpInContainer(veRootDomain, vault.atsign), isTrue,
+            reason: 'control: the frozen atServer\'s port still accepts TCP');
+        expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse,
+            reason: 'control: the frozen atServer completes no TLS handshake');
+
+        final LogTee tee = teeLogs();
+        final Stopwatch took = Stopwatch()..start();
+        final Applied a = await runApply(h, active: true);
+        took.stop();
+        final String said = "${run.atsign}'s atServer gave no answer within"
+            ' ${defaultRecordTimeout.inSeconds} seconds while the'
+            ' configuration ${vault.atsign} shares was read';
+        final List<String> journal = tee.saying(said);
+        final List<String> notWritten =
+            tee.saying('The status was not written');
+        final List<String> unreachable = tee.saying('could not be reached');
+        live('apply took ${took.elapsed}; journal on the configuration:'
+            ' $journal; on the status: $notWritten; saying unreachable:'
+            ' $unreachable');
+        final int statusVersionAfter = await statusVersionOf(r);
+        await signalAtServer(pid, 'CONT');
+        await startAtServer(veRootDomain, program, vault.atsign);
+
+        expect(a.code, 0);
+        expect(a.changes, isEmpty);
+        expect(runningVersion(a.local), 4);
+        expect(a.local['configUnreadable'], 'other');
+        expect(a.out, contains('Problem: $said'));
+        expect(journal, [said]);
+        expect(unreachable, isEmpty);
+        expect(took.elapsed, greaterThanOrEqualTo(defaultRecordTimeout),
+            reason: 'the read ends only when the bound runs out');
+        expect(notWritten, isEmpty,
+            reason: 'no status put is tried after a read that got no answer');
+        expect(statusVersionAfter, statusVersion,
+            reason: 'the last status shared stays on the endpoint\'s atServer');
+      });
+
+      test(
+          'When @vault\'s atServer cannot be reached but @endpoint_1\'s'
+          ' atServer holds a copy, the endpoint runs the copy and says its'
+          ' status was not shared', () async {
+        final Device d = copied!;
+        final Records r = Records(run, d);
+        final Host h = Host(run, d, 'copied', configAtsign: vault.atsign);
+        final Applied first = await runApply(h);
+        expect(first.code, 0);
+        expect(runningVersion(first.local), 4);
+        final int statusVersion = await statusVersionOf(r);
+        final String cached = 'llookup:cached:${r.configName}';
+        await run.asManager((m) async => expectNotFound(
+            await raw(m, 'manager', cached),
+            'control: a copy of a configuration shared with no ttr'));
+
+        await shareConfig(d, 5, ttr: const Duration(hours: 1).inMilliseconds);
+        final String lookup =
+            'lookup:${r.configName.substring(r.configName.indexOf(':') + 1)}';
+        await run.asDevice(d, (c, _) async {
+          final o = await raw(c, 'endpoint', lookup);
+          expect(o.threw, isFalse, reason: 'the endpoint cannot look it up');
+        });
+        await run.asManager((m) async {
+          final o = await raw(m, 'manager', cached);
+          expect(o.threw, isFalse,
+              reason: 'the endpoint\'s atServer holds no copy: $o');
+        });
+
+        final String program = await atServerProgram(vault.atsign);
+        addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
+        expect(await supervisor(['stop', program]), contains('stopped'));
+        expect(await acceptsTcpInContainer(veRootDomain, vault.atsign), isFalse,
+            reason: 'control: the stopped atServer\'s port refuses TCP');
+        expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse);
+
+        final LogTee tee = teeLogs();
+        final Applied a = await runApply(h, active: true);
+        final List<String> notWritten =
+            tee.saying('The status was not written');
+        final List<String> unreachable = tee.saying('could not be reached');
+        live('journal on the status: $notWritten; saying unreachable:'
+            ' $unreachable');
+        final int statusVersionAfter = await statusVersionOf(r);
+        await startAtServer(veRootDomain, program, vault.atsign);
+
+        expect(a.code, 0);
+        expect(runningVersion(a.local), 5);
+        expect(a.changes, isEmpty);
+        expect(a.local, isNot(contains('configUnreadable')));
+        expect(notWritten, [startsWith('The status was not written: ')]);
+        expect(unreachable, isEmpty);
+        expect(a.out, contains('Problem: The status was not written: '));
+        expect(a.out, isNot(contains('could not be reached')));
+        expect(statusVersionAfter, statusVersion,
+            reason: 'no status was shared');
       });
     });
   });
