@@ -255,21 +255,18 @@ typedef ClientCreator = Future<AtClient> Function({
 });
 
 /// The post-quantum options the `atsc services` client opens with: the
-/// daemon's options, namespace-key seeding included, but never legacy
-/// encryption, whatever the daemon's `allow-legacy-encryption` says, because
-/// its only write is the status, sealed to the config Atsign's key.
+/// daemon's KEMs, namespace-key seeding on, and never legacy encryption,
+/// whatever the daemon's `allow-legacy-encryption` says, because its only
+/// write is the status, sealed to the config Atsign's key.
 ///
-/// Seeding is what lets the client file the status's content key at the
-/// device's own namespace; the first key there is the one published before
-/// the device was approved, so seeding finds it and mints none there.
-PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) {
-  final PostQuantumOptions daemon = settings.postQuantum;
-  return PostQuantumOptions(
-    allowLegacyEncryption: false,
-    kems: daemon.kems,
-    seedNamespaceKeys: daemon.seedNamespaceKeys,
-  );
-}
+/// sshnpd always seeds, so atsc seeds with the same settings, never under
+/// legacy encryption.
+PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) =>
+    PostQuantumOptions(
+      allowLegacyEncryption: false,
+      kems: settings.kems,
+      seedNamespaceKeys: true,
+    );
 
 /// The opener of [AtServerRecordStore]: a client of the endpoint's Atsign,
 /// with the daemon's keys, atDirectory and KEMs, and with legacy encryption
