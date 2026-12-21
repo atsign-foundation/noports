@@ -13,11 +13,10 @@ PqPosture withKems(PqPosture posture, List<String> kems) => posture.copyWith(
 );
 
 /// Adds `--kems` to [parser], as every NoPorts program takes it.
-void addKemsOption(ArgParser parser, {bool hide = false}) => parser.addOption(
+void addKemsOption(ArgParser parser) => parser.addOption(
   PostQuantumOptions.kemsOption,
   defaultsTo: PostQuantumOptions.defaultKemsValue,
   help: PostQuantumOptions.kemsHelp,
-  hide: hide,
 );
 
 /// The KEMs `--kems` names in [results], checked by
