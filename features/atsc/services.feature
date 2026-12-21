@@ -23,9 +23,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     @vault's atServer, which no enrollment of @endpoint_1 can write. The
     endpoint's enrollment holds endpoint_1.fleet.atsc for reading and
     writing, beside the namespaces NoPorts needs. The endpoint keeps a copy
-    of the last one it ran, for when it cannot be read. (For demos only, one
-    can also be applied by hand from a file: see the scenario marked
-    @interim.)
+    of the last one it ran, for when it cannot be read.
   - The status is a record the endpoint shares with its config Atsign:
     @vault:status.endpoint_1.fleet.atsc@endpoint_1, in the same namespace.
     No other device's enrollment on @endpoint_1 can read or write it.
@@ -290,39 +288,30 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   # The config Atsign setting
 
-  Scenario: With no config Atsign, the endpoint keeps its last configuration and says what is missing
-    Given the settings file names no config Atsign
+  Scenario Outline: Without a usable config Atsign, atsc services apply does nothing and says why
+    Given the settings file's /services/config-atsign <is>
     And the endpoint was running version 4 of its configuration
     When atsc services apply runs
-    Then everything version 4 lists is still running
-    And it reads no configuration and shares no status
-    And atsc services status and the journal say the settings file names no config Atsign at /services/config-atsign
-    And it exits 1
-
-  Scenario: After a restart with no config Atsign, the endpoint runs its last configuration
-    Given the settings file names no config Atsign
-    And the endpoint was running version 4 of its configuration when it restarted
-    When atsc services apply runs
-    Then everything version 4 lists is running
-    And it exits 1
-
-  Scenario: A new endpoint with no config Atsign starts and stops nothing
-    Given the settings file names no config Atsign
-    And the endpoint has never run a configuration
-    When atsc services apply runs
     Then nothing is started or stopped
-    And atsc services status and the journal say the settings file names no config Atsign at /services/config-atsign
-    And it exits 1
+    And it reads no configuration and shares no status
+    And it says <what is wrong>, and exits 1
 
-  Scenario: A config Atsign that is not a valid Atsign is refused
-    Given the settings file's /services/config-atsign is not a valid Atsign
-    When atsc services apply runs
-    Then it changes nothing, says /services/config-atsign is not a valid Atsign, and exits 1
+    Examples:
+      | is                    | what is wrong                                                      |
+      | is missing            | the settings file names no config Atsign at /services/config-atsign |
+      | is not a valid Atsign | /services/config-atsign is not a valid Atsign                      |
+      | is @endpoint_1        | the config Atsign must be another Atsign than the endpoint's own   |
 
-  Scenario: The endpoint's own Atsign is refused as its config Atsign
-    Given the settings file's /services/config-atsign is @endpoint_1
-    When atsc services apply runs
-    Then it changes nothing, says the config Atsign must be another Atsign than the endpoint's own, and exits 1
+  Scenario: Without a usable config Atsign, a tunnel does not start
+    Given the settings file names no usable config Atsign
+    When systemd starts the tunnel "mqtt"
+    Then atsc services tunnel says what is wrong with /services/config-atsign and exits 78
+    And systemd does not start it again until atsc services apply next runs with a usable config Atsign
+
+  Scenario: Without a usable config Atsign, atsc services status says what is wrong
+    Given the settings file names no usable config Atsign
+    When someone runs atsc services status
+    Then it says what is wrong with /services/config-atsign
 
   Scenario: A configuration saved from another config Atsign is not run
     Given an endpoint that applied version 2 of the configuration @vault shared, with its tunnel "echo" running
@@ -330,18 +319,6 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then it stops the tunnel "echo"
     And the status it shares with @vault2 names no configuration
-
-  # Interim, for demos only: lets the team try an endpoint by hand before
-  # Control Center can publish a configuration. It goes away once publishing
-  # from Control Center is in place.
-  @interim
-  Scenario: For demos, a configuration can be applied once from a file on the endpoint
-    Given @vault has shared no configuration with @endpoint_1
-    And a file tunnels.json on the endpoint holds a configuration
-    When someone runs atsc services apply --file tunnels.json
-    Then the endpoint runs what tunnels.json lists
-    And the status says the configuration came from a file on the endpoint
-    And it keeps running that way until @vault shares a configuration, which the next run then follows
 
   # Configurations that are turned down
 
