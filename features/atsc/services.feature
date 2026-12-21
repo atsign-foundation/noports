@@ -234,11 +234,27 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: When only @vault's atServer cannot be reached, the endpoint carries on and shares no status
     Given the endpoint is running version 4 of its configuration
-    And @vault's atServer cannot be reached, and @endpoint_1's atServer holds no copy of the configuration
+    And @vault's atServer refuses connections, and @endpoint_1's atServer holds no copy of the configuration
     When atsc services apply runs
     Then everything version 4 lists is still running
     And no status is shared, and the last status shared stays on @endpoint_1's atServer
     And atsc services status and the journal say @vault's atServer could not be reached, so the configuration was not read and no status was shared
+
+  Scenario: When @endpoint_1's atServer gives no answer in time, the endpoint carries on and says only what it saw
+    Given the endpoint is running version 4 of its configuration
+    And @endpoint_1's atServer gives no answer within 30 seconds while the configuration @vault shares is read
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And no status is shared
+    And atsc services status and the journal say @endpoint_1's atServer gave no answer within 30 seconds while the configuration @vault shares was read
+
+  Scenario: When @vault's atServer cannot be reached but @endpoint_1's atServer holds a copy, the endpoint runs the copy and says its status was not shared
+    Given @vault shares version 5 of the configuration with a ttr, and @endpoint_1's atServer holds a copy of it
+    And @vault's atServer cannot be reached
+    When atsc services apply runs
+    Then everything version 5 lists is running
+    And no status is shared
+    And atsc services status and the journal say the status was not shared, and never that @endpoint_1's atServer could not be reached
 
   Scenario: After a restart with no network, the endpoint runs its last configuration
     Given the endpoint was running version 4 of its configuration
