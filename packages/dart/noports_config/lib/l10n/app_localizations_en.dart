@@ -177,7 +177,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String serviceRunsAsNote(String user) {
-    return 'The daemon now runs as $user, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo systemctl edit sshnpd';
+    return 'The daemon now runs as $user, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo /usr/lib/noports/set-services-user.sh <user>';
   }
 
   @override
