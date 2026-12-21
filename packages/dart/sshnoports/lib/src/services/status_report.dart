@@ -8,8 +8,8 @@ import 'saved_config.dart';
 /// What `atsc services status` prints, from the saved configuration's text
 /// [appliedText] and the last status's text [statusText], either of which
 /// may be absent, for the endpoint [settings] describe, or null when they
-/// cannot be read. A saved configuration applied under another Atsign,
-/// device or config Atsign, or when [settings] is null, counts as absent.
+/// cannot be read. A saved configuration that is not for the endpoint
+/// ([SavedConfig.isFor]), or any when [settings] is null, counts as absent.
 /// Without the saved configuration it shows the status alone, with no column
 /// for what the configuration asks. With [settings] it names the config
 /// Atsign, or says the settings file names none, or, when

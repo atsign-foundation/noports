@@ -303,8 +303,9 @@ typedef StartUpOf = Future<void>? Function(AtClient client);
 Future<void>? _startUpOf(AtClient client) =>
     client is AtClientImpl ? client.pqBootstrap?.startupComplete : null;
 
-/// A [RecordStore] on the endpoint's atServer, read and written remotely,
-/// with no sync.
+/// A [RecordStore] that reads the configuration record the config Atsign
+/// shares and writes the status record shared with it through the
+/// endpoint's atServer, remotely, with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
   final Duration _timeout;

@@ -6,7 +6,7 @@ import 'problem.dart';
 
 /// Where the configuration in force was read from.
 enum ConfigSource {
-  /// The endpoint's own atServer.
+  /// The record the endpoint's config Atsign shares with it.
   atserver,
 
   /// A file on the endpoint.

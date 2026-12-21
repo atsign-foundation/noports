@@ -19,9 +19,9 @@ final class TunnelException implements Exception {
 /// The npt arguments of the tunnel [name] in the saved configuration
 /// [appliedText], for the endpoint [settings] describe.
 ///
-/// Throws [TunnelException] when there is no saved configuration, it was
-/// applied under another Atsign, device or config Atsign, it lists no such
-/// tunnel, or the tunnel is switched off.
+/// Throws [TunnelException] when there is no saved configuration, it is not
+/// for this endpoint ([SavedConfig.isFor]), it lists no such tunnel, or the
+/// tunnel is switched off.
 List<String> tunnelNptArgs({
   required String? appliedText,
   required DaemonSettings settings,

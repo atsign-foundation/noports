@@ -54,9 +54,10 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 `sshnpd` ignores `config-atsign`, and it is separate from `access: policy:`,
 which may hold the same Atsign or another. A value that is not an Atsign, or is
 the endpoint's own, is a settings error: `atsc services apply` changes nothing
-and exits 1. With none set, `atsc services apply` without `--file` reads no
-record and shares no status, keeps the saved configuration in force, says the
-setting is missing, and exits 1.
+and exits 1, while `atsc services tunnel` and `atsc services status` treat it as
+unset and the status says what is wrong. With none set, `atsc services apply`
+without `--file` reads no record and shares no status, keeps the saved
+configuration in force, says the setting is missing, and exits 1.
 
 The endpoint's enrollment holds
 `sshnp:rw,noports:rw,sshrvd:rw,<device>.fleet.atsc:rw`

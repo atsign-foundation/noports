@@ -105,25 +105,33 @@ services:
   config-atsign: '@<config>'
 ```
 
-`sshnpd` ignores it. It is separate from `access: policy:` and may be the same
-Atsign or another. A value that is not an Atsign, or is the endpoint's own
-Atsign, is a settings error: `atsc services apply` changes nothing and exits 1.
+Quote the value: an unquoted `@` makes the whole file invalid YAML, for
+`sshnpd` too. `sshnpd` ignores the setting. It is separate from
+`access: policy:` and may be the same Atsign or another. A value that is not an
+Atsign, or is the endpoint's own Atsign, is a settings error: `atsc services
+apply` changes nothing and exits 1. `atsc services tunnel` and `atsc services
+status` treat such a value as unset: a tunnel runs the saved configuration as
+it would with no config Atsign, and the status says what is wrong with
+`/services/config-atsign`.
 
 With no config Atsign set, `atsc services apply` without `--file` reads no
 record and shares no status, keeps the saved configuration in force, starts and
 stops nothing on an endpoint that has never run one, says in `atsc services
 status` and the journal that the settings file names no config Atsign at
 `/services/config-atsign`, and exits 1. The configuration saved on the
-endpoint records the config Atsign it came from: a changed setting removes it,
-so one config Atsign's configuration never runs under another.
+endpoint records the config Atsign it came from: setting `config-atsign` to
+another Atsign removes it, so one config Atsign's configuration never runs
+under another. A configuration applied with `--file` is from no config Atsign,
+and a changed setting does not remove it.
 
-Whenever no configuration is in force and the run tried to read one, it stops
-every tunnel. That includes when an atServer could not be reached or the record
-could not be read and none is saved. It starts `sshnpd`, if it is not running,
-and logs why, only when the config Atsign has shared no configuration record
-for this endpoint and none is saved; it never starts it when an atServer could
-not be reached, the record could not be read, or a configuration is in force
-that has `sshnpd` off.
+Whenever no configuration is in force and the run tried to read one, or set
+aside a saved configuration that could not be read or was another Atsign's,
+device's or config Atsign's, it stops every tunnel. That includes when an
+atServer could not be reached or the record could not be read and none is
+saved. It starts `sshnpd`, if it is not running, and logs why, only when the
+config Atsign has shared no configuration record for this endpoint and none is
+saved; it never starts it when an atServer could not be reached, the record
+could not be read, or a configuration is in force that has `sshnpd` off.
 
 To keep `sshnpd` stopped on an endpoint with no configuration, have the config
 Atsign share a configuration for it with `sshnpd` off, or stop
@@ -313,10 +321,10 @@ in the same way.
 The tunnels are started only by `atsc services apply`; do not enable the
 `npt@` units. A tunnel whose session ends, or that cannot be set up, exits,
 and systemd starts it again 3 seconds later. A tunnel the saved configuration
-does not let it run (none saved, another device's, no such tunnel, or switched
-off) exits 78 and systemd leaves it `failed` until the next
-`atsc services apply` that wants it starts it. To view a tunnel's logs, and
-those of the runs of `atsc services apply`:
+does not let it run (none saved, another device's, from another config Atsign,
+no such tunnel, or switched off) exits 78 and systemd leaves it `failed` until
+the next `atsc services apply` that wants it starts it. To view a tunnel's
+logs, and those of the runs of `atsc services apply`:
 
 ```sh
 journalctl -u npt@<name> -f
@@ -348,7 +356,9 @@ journalctl -u atsc-apply
   stopped is reported `failing`.
 - `atsc services apply` exits 0 whenever it ran, whatever state the
   services are in, a configuration on the atServer turned down included. It
-  exits 1 only when it could not run, or when a configuration given with
+  exits 1 when it could not run, when `/services/config-atsign` is not a valid
+  Atsign or is the endpoint's own, when the settings file names no config
+  Atsign and no `--file` was given, or when a configuration given with
   `--file` was turned down.
 - `atsc services tunnel` exits 78 when the saved configuration gives it no
   tunnel to run, and 1 when it could not run for any other reason.
