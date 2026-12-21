@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:noports_core/commands.dart';
-import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:noports_core/utils.dart';
 import 'package:path/path.dart' as path;
 

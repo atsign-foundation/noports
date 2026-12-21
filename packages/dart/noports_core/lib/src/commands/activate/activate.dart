@@ -4,7 +4,6 @@ import 'package:at_client_cli/at_client_cli.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/activate/activate_params.dart';
-import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:path/path.dart' as path;
 
 /// The lifecycle verbs [Activate] runs, as one object a test can stand in

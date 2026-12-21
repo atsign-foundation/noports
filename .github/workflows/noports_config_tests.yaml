@@ -28,7 +28,7 @@ on:
 env:
   # One Flutter for every job, so a stable-channel release cannot change a
   # build under us (3.50 deprecated flutter/material; see material_ui).
-  FLUTTER_VERSION: "3.47.5"
+  FLUTTER_VERSION: "3.50.3"
 
 defaults:
   run:
