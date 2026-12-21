@@ -491,7 +491,7 @@ void main() {
 
     test(
         "When only @vault's atServer cannot be reached, the endpoint carries "
-        'on and still shares its status', () async {
+        'on and shares no status', () async {
       await endpoint.running(version4());
       useAtServer();
       atServer.getFails = configAtsignUnreachable('@vault');
@@ -506,21 +506,21 @@ void main() {
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
       expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
-      expect(atServer.putOptions.keys, [_statusKey],
-          reason: 'the status is shared with @vault');
-      expect((remoteStatus()['running'] as Map)['version'], 4);
-      expect(remoteStatus()['configUnreadable'], 'other');
+      expect(atServer.putOptions, isEmpty,
+          reason: 'no status is shared while @vault\'s atServer cannot be'
+              ' reached');
       expect(endpoint.status['configUnreadable'], 'other');
+      const String said = "@vault's atServer could not be reached, so the"
+          ' configuration was not read and no status was shared';
       expect(
         describeServices(
           settings: endpoint1,
           appliedText: endpoint.state.files[appliedFile],
           statusText: endpoint.state.files[statusFile],
         ),
-        contains("Problem: @vault's atServer could not be reached"),
+        contains('Problem: $said'),
       );
-      expect(journal.messages,
-          [startsWith("@vault's atServer could not be reached")]);
+      expect(journal.messages, [startsWith(said)]);
       expect(journal.messages.single,
           isNot(contains("The endpoint's atServer")));
     });

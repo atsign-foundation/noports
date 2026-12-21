@@ -224,7 +224,8 @@ final class Reconciler {
           configAtsign: final unreached,
           :final reason
         ):
-        _warn("$unreached's atServer could not be reached: $reason");
+        _warn("$unreached's atServer could not be reached, so the"
+            ' configuration was not read and no status was shared: $reason');
         configUnreadable = ConfigUnreadable.other;
       case RecordReadFailed(:final reason, :final missingKey):
         _warn('The configuration record could not be read: $reason');
@@ -255,7 +256,10 @@ final class Reconciler {
             installedAt,
           );
 
-    if (configAtsign != null && fetch is! AtServerUnreachable) {
+    // NOTE sealing the status looks up the config Atsign's key on its atServer
+    if (configAtsign != null &&
+        fetch is! AtServerUnreachable &&
+        fetch is! ConfigAtsignUnreachable) {
       try {
         await _records.writeStatus(settings, configAtsign, status.encode());
       } on StatusNotWritten catch (e) {

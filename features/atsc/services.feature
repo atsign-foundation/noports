@@ -45,7 +45,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
-  name. Each run shares one status with the config Atsign.
+  name. Each run shares at most one status with the config Atsign.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
@@ -232,13 +232,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then everything version 4 lists is still running
 
-  Scenario: When only @vault's atServer cannot be reached, the endpoint carries on and still shares its status
+  Scenario: When only @vault's atServer cannot be reached, the endpoint carries on and shares no status
     Given the endpoint is running version 4 of its configuration
     And @vault's atServer cannot be reached, and @endpoint_1's atServer holds no copy of the configuration
     When atsc services apply runs
     Then everything version 4 lists is still running
-    And it shares its status, saying the configuration could not be read
-    And atsc services status and the journal say @vault's atServer could not be reached
+    And no status is shared, and the last status shared stays on @endpoint_1's atServer
+    And atsc services status and the journal say @vault's atServer could not be reached, so the configuration was not read and no status was shared
 
   Scenario: After a restart with no network, the endpoint runs its last configuration
     Given the endpoint was running version 4 of its configuration
@@ -500,7 +500,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     And atsc services status and the journal say the configuration could not be read and the status could not be written
 
   Scenario: Every run reports what the endpoint is running
-    When atsc services apply runs and can reach @endpoint_1's atServer
+    When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
     Then the status on the atServer says when the run happened and which version of the configuration is running
     And for the daemon and for each tunnel it gives the state and how many times it restarted since the last run
     And it lists the configuration schemas this NoPorts build reads
@@ -525,7 +525,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     And it says how many times "mqtt" restarted
 
   Scenario: Every run reports which NoPorts version is installed
-    When atsc services apply runs and can reach @endpoint_1's atServer
+    When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
     Then the status gives the version of the NoPorts package that atsc is part of
 
   Scenario: The status says when NoPorts was last installed or upgraded

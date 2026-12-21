@@ -1618,7 +1618,7 @@ void runSuite(Posture posture, String envAtsign) {
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
       test(
           'When only @vault\'s atServer cannot be reached, the endpoint carries'
-          ' on and still shares its status', () async {
+          ' on and shares no status', () async {
         final Device v = unreached!;
         final Records r = Records(run, v);
         final Host h = Host(run, v, 'unreached', configAtsign: vault.atsign);
@@ -1651,7 +1651,8 @@ void runSuite(Posture posture, String envAtsign) {
 
         final LogTee tee = teeLogs();
         final Applied a = await runApply(h, active: true);
-        final String said = "${vault.atsign}'s atServer could not be reached";
+        final String said = "${vault.atsign}'s atServer could not be reached,"
+            ' so the configuration was not read and no status was shared';
         final List<String> journal = tee.saying(said);
         final List<String> notWritten =
             tee.saying('The status was not written');
@@ -1667,11 +1668,13 @@ void runSuite(Posture posture, String envAtsign) {
         expect(journal, [contains('Connection failed to ${vault.atsign} :')]);
         expect(a.local['configUnreadable'], 'other');
         expect(notWritten, isEmpty,
-            reason: 'the status was not shared while only the config Atsign\'s'
+            reason: 'no status put was tried while only the config Atsign\'s'
                 ' atServer was down');
-        expect(statusVersionAfter, greaterThan(statusVersion));
+        expect(statusVersionAfter, statusVersion,
+            reason: 'the last status shared stays on the endpoint\'s atServer');
         final Object? read = jsonDecode(await readStatusAsVault(r));
-        expect(read, sharedPart(a.local));
+        expect(read, sharedPart(first.local),
+            reason: 'the config Atsign still reads the last status shared');
       });
     });
   });
