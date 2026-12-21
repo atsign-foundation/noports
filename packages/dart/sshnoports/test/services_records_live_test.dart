@@ -198,6 +198,7 @@ final class Run {
   DaemonSettings settingsFor(Device d) => DaemonSettings(
         atsign: atsign,
         device: d.name,
+        configAtsign: '@vault',
         keysFile: d.keysFile,
         passPhrase: null,
         rootServer: rootServer,

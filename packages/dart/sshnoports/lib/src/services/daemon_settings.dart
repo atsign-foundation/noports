@@ -9,14 +9,23 @@ import 'package:noports_core/utils.dart';
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
 
+/// Where the settings file names the config Atsign; sshnpd never reads it.
+const String configAtsignSettingsKey = '/services/config-atsign';
+
 /// The settings of the endpoint's own daemon that `atsc services` takes:
-/// who the endpoint is, and how its Atsign opens.
+/// who the endpoint is, how its Atsign opens, and which Atsign shares its
+/// configuration with it.
 final class DaemonSettings {
   /// The endpoint's Atsign, in canonical form.
   final String atsign;
 
   /// The endpoint's device name.
   final String device;
+
+  /// The Atsign that shares the endpoint's configuration with it and is
+  /// shared its status, in canonical form; null when the settings file
+  /// names none. Never the endpoint's own Atsign.
+  final String? configAtsign;
 
   /// The path of the Atsign's keys file.
   final String keysFile;
@@ -39,6 +48,7 @@ final class DaemonSettings {
   const DaemonSettings({
     required this.atsign,
     required this.device,
+    required this.configAtsign,
     required this.keysFile,
     required this.passPhrase,
     required this.rootServer,
@@ -75,22 +85,47 @@ String _defaultKeysFile(String path, String atsign) {
   return getDefaultAtKeysFilePath(home, atsign);
 }
 
-/// Reads the daemon's settings from the file at [path], as sshnpd reads it.
+/// The config Atsign the settings file at [path] names under
+/// [configAtsignSettingsKey], in canonical form, or null when it names none.
+String? _configAtsign(
+  String path,
+  Object? value, {
+  required String atsign,
+}) {
+  if (value == null) return null;
+  final String? configAtsign =
+      value is String ? canonicalAtsign(value) : null;
+  if (configAtsign == null) {
+    throw SettingsException(
+        '$path: $configAtsignSettingsKey is not a valid Atsign');
+  }
+  if (configAtsign == atsign) {
+    throw SettingsException('$path: the config Atsign at'
+        ' $configAtsignSettingsKey must be another Atsign than the'
+        ' endpoint\'s own');
+  }
+  return configAtsign;
+}
+
+/// Reads the daemon's settings from the file at [path], as sshnpd reads it,
+/// and the config Atsign, which sshnpd does not read.
 ///
 /// Throws [SettingsException] when the file does not exist or cannot be read,
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
-/// is not valid, or names no keys file when the home directory is not known.
+/// is not valid, names no keys file when the home directory is not known, or
+/// names a config Atsign that is not a valid Atsign or is the endpoint's own.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');
   }
+  final SshnpdConfigBroker broker = SshnpdConfigBroker();
   final Configuration<SshnpdOption> c;
   try {
     c = Configuration<SshnpdOption>.resolveNoExcept(
       options: SshnpdOption.values,
       parsedArgs: SshnpdOption.parseArgs(['--config', path]),
       env: const {},
-      configBroker: SshnpdConfigBroker(),
+      configBroker: broker,
     );
   } catch (e) {
     throw SettingsException('$path could not be read: $e');
@@ -119,6 +154,11 @@ DaemonSettings readDaemonSettings(String path) {
   return DaemonSettings(
     atsign: atsign,
     device: device,
+    configAtsign: _configAtsign(
+      path,
+      broker.valueOrNull(configAtsignSettingsKey, c),
+      atsign: atsign,
+    ),
     keysFile: c.optionalValue(SshnpdOption.keyfile) ??
         _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,

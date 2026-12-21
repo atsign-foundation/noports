@@ -31,6 +31,7 @@ const String _earlierStatusKey = 'services_status.endpoint_1.sshnp@endpoint_1';
 const DaemonSettings pump = DaemonSettings(
   atsign: '@endpoint_1',
   device: 'pump',
+  configAtsign: '@vault',
   keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',
@@ -41,6 +42,7 @@ const DaemonSettings pump = DaemonSettings(
 const DaemonSettings valve = DaemonSettings(
   atsign: '@endpoint_2',
   device: 'valve',
+  configAtsign: '@vault',
   keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',
@@ -52,6 +54,7 @@ const DaemonSettings valve = DaemonSettings(
 const DaemonSettings pumpElsewhere = DaemonSettings(
   atsign: '@endpoint_2',
   device: 'pump',
+  configAtsign: '@vault',
   keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',
@@ -1452,6 +1455,7 @@ void main() {
       final DaemonSettings allowsLegacy = DaemonSettings(
         atsign: endpoint1.atsign,
         device: endpoint1.device,
+        configAtsign: '@vault',
         keysFile: endpoint1.keysFile,
         passPhrase: null,
         rootServer: endpoint1.rootServer,

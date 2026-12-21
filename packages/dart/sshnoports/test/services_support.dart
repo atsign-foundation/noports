@@ -23,6 +23,7 @@ import 'package:test/test.dart';
 const DaemonSettings endpoint1 = DaemonSettings(
   atsign: '@endpoint_1',
   device: 'endpoint_1',
+  configAtsign: '@vault',
   keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',

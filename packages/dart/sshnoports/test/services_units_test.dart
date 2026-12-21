@@ -73,6 +73,7 @@ void main() {
       const DaemonSettings withPassPhrase = DaemonSettings(
         atsign: '@endpoint_1',
         device: 'endpoint_1',
+        configAtsign: '@vault',
         keysFile: '/k.atKeys',
         passPhrase: 'a pass phrase',
         rootServer: 'vip.ve.atsign.zone',
@@ -298,6 +299,60 @@ void main() {
       expect(s.rootServer, 'vip.ve.atsign.zone:64');
     });
 
+    test('reads the config Atsign under services, in canonical form', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n'
+        'access:\n  policy: "@policy"\n'
+        'services:\n  config-atsign: Vault\n',
+      ));
+
+      expect(s.configAtsign, '@vault');
+    });
+
+    test('reads no config Atsign from a file that names none', () {
+      for (final String services in ['', 'services:\n  config-atsign:\n']) {
+        final DaemonSettings s = readDaemonSettings(write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n'
+          'access:\n  policy: "@vault"\n$services',
+        ));
+
+        expect(s.configAtsign, isNull,
+            reason: 'the policy Atsign is not the config Atsign: "$services"');
+      }
+    });
+
+    test('refuses a config Atsign that is not a valid Atsign', () {
+      for (final String value in ['"@"', '[vault, hub]', '12']) {
+        expect(
+          () => readDaemonSettings(write(
+            'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+            'device:\n  name: endpoint_1\n'
+            'services:\n  config-atsign: $value\n',
+          )),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              contains('/services/config-atsign is not a valid Atsign'))),
+          reason: value,
+        );
+      }
+    });
+
+    test('refuses the endpoint\'s own Atsign as its config Atsign', () {
+      for (final String value in ['"@endpoint_1"', 'Endpoint_1']) {
+        expect(
+          () => readDaemonSettings(write(
+            'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+            'device:\n  name: endpoint_1\n'
+            'services:\n  config-atsign: $value\n',
+          )),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              contains('must be another Atsign than the endpoint\'s own'))),
+          reason: value,
+        );
+      }
+    });
+
     test('defaults the atDirectory and leaves out an empty passphrase', () {
       final DaemonSettings s = readDaemonSettings(write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
@@ -472,6 +527,7 @@ void main() {
     const DaemonSettings owner = DaemonSettings(
       atsign: '@owner_7',
       device: 'device_3',
+      configAtsign: '@vault',
       keysFile: '/k/owner_7.atKeys',
       passPhrase: null,
       rootServer: 'root.atsign.org',
@@ -915,6 +971,7 @@ void main() {
         await open(const DaemonSettings(
           atsign: '@endpoint_1',
           device: 'endpoint_1',
+          configAtsign: '@vault',
           keysFile: '/k/e.atKeys',
           passPhrase: 'p w',
           rootServer: 'vip.ve.atsign.zone',
@@ -963,6 +1020,7 @@ void main() {
         await open(DaemonSettings(
           atsign: '@endpoint_1',
           device: 'endpoint_1',
+          configAtsign: '@vault',
           keysFile: '/k/e.atKeys',
           passPhrase: null,
           rootServer: 'vip.ve.atsign.zone',
@@ -1012,6 +1070,7 @@ void main() {
       const DaemonSettings settings = DaemonSettings(
         atsign: '@endpoint_1',
         device: 'endpoint_1',
+        configAtsign: '@vault',
         keysFile: '/k/e.atKeys',
         passPhrase: null,
         rootServer: 'vip.ve.atsign.zone',
@@ -1481,6 +1540,7 @@ void main() {
       endpoint.settings = () => const DaemonSettings(
             atsign: '@endpoint_1',
             device: 'other_device',
+            configAtsign: '@vault',
             keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
             passPhrase: null,
             rootServer: 'root.atsign.org',
@@ -1543,6 +1603,7 @@ void main() {
       endpoint.settings = () => DaemonSettings(
             atsign: endpoint1.atsign,
             device: 'renamed',
+            configAtsign: '@vault',
             keysFile: endpoint1.keysFile,
             passPhrase: null,
             rootServer: endpoint1.rootServer,
@@ -1649,6 +1710,7 @@ void main() {
       endpoint.settings = () => const DaemonSettings(
             atsign: '@endpoint_1',
             device: 'endpoint_1',
+            configAtsign: '@vault',
             keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
             passPhrase: null,
             rootServer: 'vip.ve.atsign.zone',
