@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:noports_core/utils.dart';
+import 'package:noports_services/noports_services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 
 import 'daemon_settings.dart';
@@ -128,57 +129,23 @@ abstract interface class RecordStore {
   Future<void> close();
 }
 
-String _namespace(String device) => '$device.fleet.atsc';
-
-AtKey _configKey(String device, String atsign, String configAtsign) => AtKey()
-  ..key = 'config'
-  ..namespace = _namespace(device)
-  ..sharedWith = atsign
-  ..sharedBy = configAtsign;
-
-AtKey _statusKey(String device, String atsign, String configAtsign) => AtKey()
-  ..key = 'status'
-  ..namespace = _namespace(device)
-  ..sharedWith = configAtsign
-  ..sharedBy = atsign;
-
-/// The records NoPorts reads or writes, by the word for each one's role, as
-/// the key of the record of a device on an Atsign with a config Atsign.
-const Map<String,
-        AtKey Function(String device, String atsign, String configAtsign)>
-    _recordKeysByRole = {
-  'config': _configKey,
-  'status': _statusKey,
-};
-
 /// The configuration record [configAtsign] shares with the endpoint
 /// [settings] describe.
-AtKey configRecordKey(DaemonSettings settings, String configAtsign) =>
-    _configKey(settings.device, settings.atsign, configAtsign);
+AtKey configRecordKeyOf(DaemonSettings settings, String configAtsign) =>
+    configRecordKey(
+      device: settings.device,
+      atsign: settings.atsign,
+      configAtsign: configAtsign,
+    );
 
 /// The status record the endpoint [settings] describe shares with
 /// [configAtsign].
-AtKey statusRecordKey(DaemonSettings settings, String configAtsign) =>
-    _statusKey(settings.device, settings.atsign, configAtsign);
-
-/// The device placeholder in the lines of [recordLines].
-const String devicePlaceholder = '<device>';
-
-/// The Atsign placeholder in the lines of [recordLines].
-const String atsignPlaceholder = '<atsign>';
-
-/// The config Atsign placeholder in the lines of [recordLines].
-const String configPlaceholder = '<config>';
-
-/// One line, `<role> <key>`, for each record NoPorts reads or writes, with
-/// [devicePlaceholder], [atsignPlaceholder] and [configPlaceholder] for the
-/// device, the Atsign and the config Atsign.
-List<String> recordLines() => [
-      for (final MapEntry(key: role, value: keyOf)
-          in _recordKeysByRole.entries)
-        '$role '
-            '${keyOf(devicePlaceholder, atsignPlaceholder, configPlaceholder)}',
-    ];
+AtKey statusRecordKeyOf(DaemonSettings settings, String configAtsign) =>
+    statusRecordKey(
+      device: settings.device,
+      atsign: settings.atsign,
+      configAtsign: configAtsign,
+    );
 
 bool _unreachable(Object e) => e is SocketException || isTransportFailure(e);
 
@@ -347,7 +314,7 @@ final class AtServerRecordStore implements RecordStore {
       // NOTE no bypassCache: the atServer's copy is used for as long as the
       // config Atsign's ttr lets it keep one.
       final AtValue value = await _bounded(client.get(
-        configRecordKey(settings, configAtsign),
+        configRecordKeyOf(settings, configAtsign),
         getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
       ));
       final Object? text = value.value;
@@ -396,7 +363,7 @@ final class AtServerRecordStore implements RecordStore {
     final bool written;
     try {
       written = await _bounded(client.put(
-        statusRecordKey(settings, configAtsign),
+        statusRecordKeyOf(settings, configAtsign),
         text,
         putRequestOptions: PutRequestOptions()
           ..shouldEncrypt = true

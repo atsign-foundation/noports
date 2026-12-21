@@ -13,7 +13,13 @@ import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
-    show ConfigSource, Parsed, ServicesConfig;
+    show
+        ConfigSource,
+        Parsed,
+        ServicesConfig,
+        deviceNamespace,
+        deviceRecordsGrant,
+        fleetNamespace;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -44,9 +50,6 @@ final String _managerName = _env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy';
 const String _veHost = 'vip.ve.atsign.zone';
 
 const List<String> _kems = PostQuantumOptions.defaultKems;
-
-/// The namespace the config Atsign publishes its one key at.
-const String fleetNamespace = 'fleet.atsc';
 
 void live(String line) => print('LIVE | $line');
 
@@ -241,13 +244,10 @@ final class Device {
 Map<String, String> daemonGrants() =>
     {'sshnp': 'rw', 'noports': 'rw', 'sshrvd': 'rw'};
 
-/// The namespace of [device]'s configuration and status.
-String deviceNamespace(String device) => '$device.$fleetNamespace';
-
 /// The grant of an endpoint's enrollment: the daemon's namespaces and its
 /// own device namespace.
 Map<String, String> endpointGrants(String device) =>
-    {...daemonGrants(), deviceNamespace(device): 'rw'};
+    {...daemonGrants(), ...deviceRecordsGrant(device)};
 
 /// One run: an Atsign activated by a manager enrollment, its devices, and
 /// how each opens.
@@ -507,8 +507,8 @@ final class Records {
   Records(this.run, this.d, {String? configAtsign})
       : configAtsign = configAtsign ?? _configAtsign!;
 
-  AtKey get config => configRecordKey(run.settingsFor(d), configAtsign);
-  AtKey get status => statusRecordKey(run.settingsFor(d), configAtsign);
+  AtKey get config => configRecordKeyOf(run.settingsFor(d), configAtsign);
+  AtKey get status => statusRecordKeyOf(run.settingsFor(d), configAtsign);
   String get configName => '$config';
   String get statusName => '$status';
 }

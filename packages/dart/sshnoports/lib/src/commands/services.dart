@@ -5,6 +5,7 @@ import 'package:args/command_runner.dart';
 import 'package:at_client_cli/at_client_cli.dart'
     show AtSignLogger, StdErrLoggingHandler;
 import 'package:noports_core/utils.dart';
+import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
 import 'package:sshnoports/src/services/clock.dart';

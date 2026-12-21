@@ -514,32 +514,8 @@ void main() {
   });
 
   test(
-      'the configuration is the record the config Atsign shares with the '
-      'endpoint, and the status the one the endpoint shares with it', () {
-    // NOTE the record names are a contract with the config Atsign.
-    expect(configRecordKey(endpoint1, '@vault').toString(),
-        '@endpoint_1:config.endpoint_1.fleet.atsc@vault');
-    expect(statusRecordKey(endpoint1, '@vault').toString(),
-        '@vault:status.endpoint_1.fleet.atsc@endpoint_1');
-    expect(configRecordKey(endpoint1, '@vault2').toString(),
-        '@endpoint_1:config.endpoint_1.fleet.atsc@vault2',
-        reason: 'the sharer is the config Atsign given');
-    expect(statusRecordKey(endpoint1, '@vault2').toString(),
-        '@vault2:status.endpoint_1.fleet.atsc@endpoint_1',
-        reason: 'the status is shared with the config Atsign given');
-  });
-
-  test('records prints the two record names with placeholders', () {
-    expect(recordLines(), [
-      'config @<atsign>:config.<device>.fleet.atsc@<config>',
-      'status @<config>:status.<device>.fleet.atsc@<atsign>',
-    ]);
-    expect(configPlaceholder, '<config>');
-  });
-
-  test(
-      'each printed record line, with a real device, Atsign and config '
-      'Atsign in the placeholders, is the key the reconciler uses', () {
+      'each record key is built from the device and Atsign the settings name '
+      'and the config Atsign given', () {
     const DaemonSettings owner = DaemonSettings(
       atsign: '@owner_7',
       device: 'device_3',
@@ -550,26 +526,11 @@ void main() {
       allowLegacyEncryption: false,
       kems: [],
     );
-    final Map<String, String> usedKeys = {
-      'config': configRecordKey(owner, '@vault').toString(),
-      'status': statusRecordKey(owner, '@vault').toString(),
-    };
 
-    final Map<String, String> printed = {
-      for (final String line in recordLines())
-        line.split(' ').first: line
-            .split(' ')
-            .last
-            .replaceAll(devicePlaceholder, owner.device)
-            .replaceAll(atsignPlaceholder, owner.atsign.substring(1))
-            .replaceAll(configPlaceholder, 'vault'),
-    };
-
-    expect(printed, usedKeys);
-    expect(usedKeys, {
-      'config': '@owner_7:config.device_3.fleet.atsc@vault',
-      'status': '@vault:status.device_3.fleet.atsc@owner_7',
-    });
+    expect(configRecordKeyOf(owner, '@vault2').toString(),
+        '@owner_7:config.device_3.fleet.atsc@vault2');
+    expect(statusRecordKeyOf(owner, '@vault2').toString(),
+        '@vault2:status.device_3.fleet.atsc@owner_7');
   });
 
   group('FileStateDir', () {

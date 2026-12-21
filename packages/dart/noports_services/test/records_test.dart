@@ -1,0 +1,67 @@
+import 'package:noports_services/noports_services.dart';
+import 'package:test/test.dart';
+
+void main() {
+  // NOTE the literals are a contract between endpoints and config Atsigns.
+  test('an endpoint\'s device namespace sits under fleet.atsc', () {
+    expect(fleetNamespace, 'fleet.atsc');
+    expect(deviceNamespace('device_3'), 'device_3.fleet.atsc');
+  });
+
+  test('the configuration is the record the config Atsign shares with the '
+      'endpoint', () {
+    final key = configRecordKey(
+      device: 'device_3',
+      atsign: '@owner_7',
+      configAtsign: '@vault',
+    );
+
+    expect(key.toString(), '@owner_7:config.device_3.fleet.atsc@vault');
+    expect(key.key, 'config');
+    expect(key.namespace, 'device_3.fleet.atsc');
+  });
+
+  test('the status is the record the endpoint shares with the config '
+      'Atsign', () {
+    final key = statusRecordKey(
+      device: 'device_3',
+      atsign: '@owner_7',
+      configAtsign: '@vault',
+    );
+
+    expect(key.toString(), '@vault:status.device_3.fleet.atsc@owner_7');
+    expect(key.key, 'status');
+    expect(key.namespace, 'device_3.fleet.atsc');
+  });
+
+  test('an endpoint needs read and write on its device namespace only', () {
+    expect(deviceRecordsGrant('device_3'), {'device_3.fleet.atsc': 'rw'});
+  });
+
+  test('the record lines name both records with placeholders', () {
+    expect(recordLines(), [
+      'config @<atsign>:config.<device>.fleet.atsc@<config>',
+      'status @<config>:status.<device>.fleet.atsc@<atsign>',
+    ]);
+  });
+
+  test('a record line with real values in its placeholders is the record\'s '
+      'key', () {
+    expect(devicePlaceholder, '<device>');
+    expect(atsignPlaceholder, '<atsign>');
+    expect(configPlaceholder, '<config>');
+    expect(
+      [
+        for (final line in recordLines())
+          line
+              .replaceAll('<device>', 'device_3')
+              .replaceAll('<atsign>', 'owner_7')
+              .replaceAll('<config>', 'vault'),
+      ],
+      [
+        'config @owner_7:config.device_3.fleet.atsc@vault',
+        'status @vault:status.device_3.fleet.atsc@owner_7',
+      ],
+    );
+  });
+}

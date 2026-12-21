@@ -51,6 +51,12 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 - the status is `@<config>:status.<device>.fleet.atsc@<atsign>`, shared with the
   config Atsign by the endpoint, which writes it.
 
+The package builds these names: `configRecordKey`, `statusRecordKey`,
+`deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
+enrollment grant on the device namespace, and `recordLines`, with
+`devicePlaceholder`, `atsignPlaceholder` and `configPlaceholder`, for the lines
+`atsc services records` prints.
+
 `sshnpd` ignores `config-atsign`, and it is separate from `access: policy:`,
 which may hold the same Atsign or another. A value that is not an Atsign, or is
 the endpoint's own, is a settings error: `atsc services apply` changes nothing
