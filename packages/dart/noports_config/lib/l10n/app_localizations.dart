@@ -412,7 +412,7 @@ abstract class AppLocalizations {
   /// No description provided for @serviceRunsAsNote.
   ///
   /// In en, this message translates to:
-  /// **'The daemon now runs as {user}, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo systemctl edit sshnpd'**
+  /// **'The daemon now runs as {user}, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo /usr/lib/noports/set-services-user.sh <user>'**
   String serviceRunsAsNote(String user);
 
   /// No description provided for @deviceSummary.

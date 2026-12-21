@@ -57,7 +57,7 @@
   "serviceStarted": "Service started",
   "serviceStopped": "Service stopped",
   "serviceRestarted": "Service restarted",
-  "serviceRunsAsNote": "The daemon now runs as {user}, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo systemctl edit sshnpd",
+  "serviceRunsAsNote": "The daemon now runs as {user}, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo /usr/lib/noports/set-services-user.sh <user>",
   "@serviceRunsAsNote": {
     "placeholders": {
       "user": {
