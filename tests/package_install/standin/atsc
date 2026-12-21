@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in atsc: logs the user it runs as; "services tunnel" runs until stopped.
+echo "$(date +%s.%N) atsc $* user=$(id -un) pid=$$" >>/var/lib/np-pkgtest/log
+if [ "$1 $2" = "services tunnel" ]; then
+  trap 'exit 0' TERM
+  while :; do
+    sleep 1 &
+    wait $!
+  done
+fi
+exit 0

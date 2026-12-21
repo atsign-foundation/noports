@@ -12,9 +12,12 @@ if(NOT atsdk_FOUND)
     FetchContent_Declare(
       atsdk
       GIT_REPOSITORY https://github.com/atsign-foundation/at_c.git
-      # at_c v0.4.1 (this is the tag commit): atauth and onboarding
-      # code-review fixes (at_c#715) on top of v0.4.0
-      GIT_TAG 60ba6ec38c5cfa78929f709291dcd9f2ad9ddbac
+      # commit for v0.4.6 release: a TLS write that fails for good returns
+      # its error instead of being tried again for ever (at_c#750), and a
+      # read that times out after only the atServer's prompt has not
+      # started a line, so a monitor waiting for its first notification
+      # stays open (at_c#751), on top of v0.4.5
+      GIT_TAG 9a6a3d517e746564d7b9cdf672edced0671d02e7
     )
   endif()
   FetchContent_MakeAvailable(atsdk)

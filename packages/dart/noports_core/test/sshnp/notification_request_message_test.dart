@@ -49,6 +49,24 @@ void main() {
         );
       }
     });
+
+    test('reads a relay Atsign in its canonical form', () {
+      for (final (given, read) in [
+        ('@Relay', '@relay'),
+        ('RV_AM', '@rv_am'),
+        ('public', '@public'),
+        (null, null),
+      ]) {
+        expect(
+          SshnpSessionRequest.fromJson({
+            ...validJson,
+            'relayAtsign': given,
+          }).relayAtsign,
+          read,
+          reason: 'given $given',
+        );
+      }
+    });
   });
 
   group('NptSessionRequest.fromJson', () {
@@ -89,6 +107,24 @@ void main() {
           }),
           _throwsSessionIdError,
           reason: 'accepted "$sessionId"',
+        );
+      }
+    });
+
+    test('reads a relay Atsign in its canonical form', () {
+      for (final (given, read) in [
+        ('@Relay', '@relay'),
+        ('RV_AM', '@rv_am'),
+        ('public', '@public'),
+        (null, null),
+      ]) {
+        expect(
+          NptSessionRequest.fromJson({
+            ...validJson,
+            'relayAtsign': given,
+          }).relayAtsign,
+          read,
+          reason: 'given $given',
         );
       }
     });

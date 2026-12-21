@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_server.dart';
 import 'package:npe2e/policy_tests/policy_test_case.dart';
@@ -26,6 +27,7 @@ List<PolicyTestCase> getNppAtServerTestFactories({
   required final List<NoPortsVersion> clientVersions,
   required final List<NoPortsVersion> daemonVersions,
   required final List<NoPortsVersion> nppAtServerVersions,
+  required final bool v6RunsAsNppAtServer,
 }) {
   final List<PolicyTestCase> testFactories = [];
   final PolicyTestLogger testLogger = PolicyTestLogger(
@@ -42,6 +44,17 @@ List<PolicyTestCase> getNppAtServerTestFactories({
   for (final (NoPortsVersion, NoPortsVersion, NoPortsVersion) permutation
       in permutations) {
     final (clientVersion, daemonVersion, policyVersion) = permutation;
+    if (v6RunsAsNppAtServer &&
+        runsNoPortsV6(daemonVersion) &&
+        !runsNoPortsV6(policyVersion)) {
+      stdout.writeln(
+        'Not run: $nppAtServerTestName (client ${clientVersion.language.name}:'
+        '${clientVersion.version}, daemon ${daemonVersion.language.name}:'
+        '${daemonVersion.version}, policy ${policyVersion.language.name}:'
+        '${policyVersion.version}), since $oneAtsignMovesTogether',
+      );
+      continue;
+    }
     final String tag = getPolicyFlowDeviceName(
       context: context,
       clientVersion: clientVersion,
@@ -92,6 +105,9 @@ _generateVersionPermutationsNppAtServer({
         )) {
           continue;
         }
+        if (!clientReachesDaemon(clientVersion, daemonVersion)) {
+          continue;
+        }
         permutations.add((clientVersion, daemonVersion, nppAtServerVersion));
       }
     }
@@ -124,8 +140,10 @@ Future<PolicyTestResult> _runNppAtServerTest({
   );
   printTestStart(testName: nppAtServerTestName, extra: extra);
 
-  final File policyApkamKeysFile =
-      context.apkamKeys[context.nppAtServerAtsign]!;
+  final File policyApkamKeysFile = context.keysFor(
+    context.nppAtServerAtsign,
+    policyVersion,
+  );
   if (!(await policyApkamKeysFile.exists())) {
     final String reason =
         'APKAM keys for ${context.nppAtServerAtsign} do not exist at '

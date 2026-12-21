@@ -1,7 +1,7 @@
 # Dockerfile
 # Build image for a containerized instance of sshnpd
 
-FROM dart:3.13.7@sha256:854f3c50b1cbd4a5a54c9fa67d4f5b6702ac49b4a26d21a80e7712a72528b215 AS buildimage
+FROM dart:3.14.3@sha256:31b42c0bb0560957418577584c6f4d58f18dd418732a44e44e37b87799e67222 AS buildimage
 ENV PACKAGEDIR=packages/dart/sshnoports
 ENV BINARYDIR=/usr/local/at
 SHELL ["/bin/bash", "-c"]
@@ -13,11 +13,12 @@ RUN \
   cd ${PACKAGEDIR}; \
   dart pub get --enforce-lockfile; \
   dart run build_runner build --delete-conflicting-outputs ; \
-  dart compile exe bin/sshnpd.dart -o ${BINARYDIR}/sshnpd ; \
-  dart compile exe bin/srv.dart -o ${BINARYDIR}/srv
+  dart compile exe bin/atsc.dart -o ${BINARYDIR}/atsc ; \
+  dart compile exe bin/srv.dart -o ${BINARYDIR}/srv ; \
+  cp launchers/sshnpd ${BINARYDIR}/
 
 # Second stage of build FROM debian-slim
-FROM debian:stable-20261104-slim@sha256:fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
+FROM debian:stable-20261123-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
 ENV USER=atsign
 ENV HOMEDIR=/${USER}
 ENV BINARYDIR=/usr/local/at
@@ -40,6 +41,7 @@ RUN \
   mkdir -p /run/sshd ; \
   chmod 755 /${USER}/.startup.sh
 
+COPY --from=buildimage --chown=${USER}:${USER} /usr/local/at/atsc /usr/local/at/
 COPY --from=buildimage --chown=${USER}:${USER} /usr/local/at/sshnpd /usr/local/at/
 COPY --from=buildimage --chown=${USER}:${USER} /usr/local/at/srv /usr/local/at/
 WORKDIR ${HOMEDIR}

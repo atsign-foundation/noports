@@ -51,7 +51,7 @@ fi
 
 if [[ $(versionIsAtLeast "$clientVersion" "d:5.3.0") == "true" ]]; then
   apkamApp=$(getApkamAppName)
-  apkamDev=$(getApkamDeviceName "client" "$commitId")
+  apkamDev=$(getApkamDeviceName "$(getApkamWhich client "$clientVersion")" "$commitId")
   keysFile=$(getApkamKeysFile "$clientAtSign" "$apkamApp" "$apkamDev")
   extraFlags="$extraFlags -k $keysFile"
 fi

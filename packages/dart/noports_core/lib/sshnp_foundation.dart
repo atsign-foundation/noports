@@ -18,6 +18,8 @@ export 'src/sshnp/models/sshnp_device_list.dart';
 // Sshnp Utils
 export 'src/sshnp/util/sshnpd_channel/sshnpd_channel.dart';
 export 'src/sshnp/util/sshnpd_channel/sshnpd_default_channel.dart';
+export 'src/sshnp/util/sshnpd_channel/daemon_ping_record.dart'
+    show DaemonRelayAuthSupport;
 export 'src/common/relay_selector.dart';
 
 export 'src/sshnp/util/srvd_channel/srvd_channel.dart';
@@ -38,6 +40,8 @@ export 'src/sshnp/impl/sshnp_openssh_local_impl.dart';
 
 // Common
 export 'src/common/at_ssh_key_util/at_ssh_key_util.dart';
+export 'src/common/at_ssh_key_util/authorized_public_key.dart'
+    show AuthorizedPublicKey;
 export 'src/common/at_ssh_key_util/dart_ssh_key_util.dart';
 export 'src/common/at_ssh_key_util/local_ssh_key_util.dart';
 

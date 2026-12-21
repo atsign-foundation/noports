@@ -60,7 +60,9 @@ void main() {
       when(() => mockParams.authenticateClientToRvd).thenReturn(true);
       when(() => mockParams.encryptRvdTraffic).thenReturn(true);
       when(() => mockParams.sendSshPublicKey).thenReturn(false);
-      when(() => mockAtClient.getPreferences()).thenReturn(null);
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       when(() => mockAtClient.setPreferences(any())).thenReturn(null);
     }
 
@@ -102,10 +104,10 @@ void main() {
           params: mockParams,
         );
 
-        /// Expect that the namespace is set in the preferences
-        verify(() => mockAtClient.getPreferences()).called(1);
+        /// Expect that the preferences are left as they are
+        verifyNever(() => mockAtClient.getPreferences());
         verify(() => mockParams.device).called(1);
-        verify(() => mockAtClient.setPreferences(any())).called(1);
+        verifyNever(() => mockAtClient.setPreferences(any()));
 
         /// Expect that the logger is configured correctly
         expect(sshnpCore.logger.logger.level, Level.SHOUT);
@@ -121,10 +123,10 @@ void main() {
           params: mockParams,
         );
 
-        /// Expect that the namespace is set in the preferences
-        verify(() => mockAtClient.getPreferences()).called(1);
+        /// Expect that the preferences are left as they are
+        verifyNever(() => mockAtClient.getPreferences());
         verify(() => mockParams.device).called(1);
-        verify(() => mockAtClient.setPreferences(any())).called(1);
+        verifyNever(() => mockAtClient.setPreferences(any()));
 
         /// Expect that the logger is configured correctly
         expect(sshnpCore.logger.logger.level, Level.INFO);
@@ -456,6 +458,9 @@ void main() {
       registerFallbackValue(FakeNotificationParams());
 
       MockAtClient mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       MockNotificationService mockNotificationService =
           MockNotificationService();
 

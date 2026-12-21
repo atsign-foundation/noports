@@ -1,6 +1,8 @@
 #include <atlogger/atlogger.h>
+#include <ctype.h>
 #include <errno.h>
 #include <sshnpd/authorization.h>
+#include <sshnpd/file_utils.h>
 #include <sshnpd/params.h>
 #include <sshnpd/permitopen.h>
 #include <sshnpd/policy_limits.h>
@@ -8,11 +10,76 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define LOGGER_TAG "sshnpd - params"
 #define default_permitopen "localhost:22,localhost:3389"
 #define default_client_key_check_secs 10
 #define max_client_key_check_secs 86400
+#define sshpublickey_permissions_newline_msg                                                                           \
+  "Detected newline characters in the ssh public key permissions which malforms the authorized_keys file."
+#define sshpublickey_permissions_from_left_out_msg                                                                     \
+  "Leaving the from= option out of the ssh public key permissions: sshnpd sets the from= option itself."
+
+typedef struct {
+  sshnpd_params *params;
+  bool failed;
+} sshpublickey_permissions_appender;
+
+// Appends each comma-separated part of an --sshpublickey-permissions value,
+// trimmed, to params->sshpublickey_permissions, joining the parts of every
+// value given with commas
+static int append_sshpublickey_permissions(struct argparse *self, const struct argparse_option *option) {
+  (void)self;
+  sshpublickey_permissions_appender *appender = (sshpublickey_permissions_appender *)option->data;
+  sshnpd_params *params = appender->params;
+  const char *part = *(const char **)option->value;
+  while (part != NULL && !appender->failed) {
+    const char *comma = strchr(part, ',');
+    const char *end = comma != NULL ? comma : part + strlen(part);
+    const char *start = part;
+    while (start < end && isspace((unsigned char)*start)) {
+      start++;
+    }
+    while (end > start && isspace((unsigned char)end[-1])) {
+      end--;
+    }
+    size_t old_len = params->sshpublickey_permissions == NULL ? 0 : strlen(params->sshpublickey_permissions);
+    size_t separator = params->sshpublickey_permissions == NULL ? 0 : 1;
+    char *joined = realloc(params->sshpublickey_permissions, old_len + separator + (size_t)(end - start) + 1);
+    if (joined == NULL) {
+      appender->failed = true;
+      break;
+    }
+    if (separator) {
+      joined[old_len] = ',';
+    }
+    memcpy(joined + old_len + separator, start, (size_t)(end - start));
+    joined[old_len + separator + (size_t)(end - start)] = '\0';
+    params->sshpublickey_permissions = joined;
+    part = comma != NULL ? comma + 1 : NULL;
+  }
+  return 0;
+}
+
+const char *const sshnpd_reserved_device_names[] = {
+    "policy", "__rpcs", "logging", "relays", "session_mutexes", "profiles", "cached_pks", "policy_v2", "heartbeat",
+};
+const size_t sshnpd_reserved_device_names_len =
+    sizeof(sshnpd_reserved_device_names) / sizeof(sshnpd_reserved_device_names[0]);
+
+bool sshnpd_device_uses_shared_names(const char *device) {
+  if (strchr(device, '.') != NULL || strncmp(device, "__", 2) == 0) {
+    return true;
+  }
+  for (size_t i = 0; i < sshnpd_reserved_device_names_len; i++) {
+    if (strcasecmp(device, sshnpd_reserved_device_names[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->key_file = NULL;
   params->atsign = NULL;
@@ -23,6 +90,7 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->policy_cache_size = POLICY_CACHE_DEFAULT_SIZE;
   params->device = "default";
   params->sshpublickey = 0;
+  params->sshpublickey_permissions = NULL;
   params->hide = 0;
   params->verbose = 0;
   params->ssh_algorithm = ED25519;
@@ -42,6 +110,8 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   // the uint16_t params->local_sshd_port directly
   int local_sshd_port = params->local_sshd_port;
   int policy_cache_size = (int)params->policy_cache_size;
+  const char *sshpublickey_permissions = NULL;
+  sshpublickey_permissions_appender appender = {.params = params, .failed = false};
 
 // pragma GCC works for both gcc and clang
 #pragma GCC diagnostic push
@@ -57,7 +127,13 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
                  "The atSign which this device will use to decide whether or not to accept requests from some client "
                  "atSign. At least one of --manager and --policy-manager must be supplied."),
       OPT_STRING('d', "device", &params->device, "Device to use"),
-      OPT_BOOLEAN('s', "sshpublickey", &params->sshpublickey, "Generate ssh public key"),
+      OPT_BOOLEAN('s', "sshpublickey", &params->sshpublickey,
+                  "When set, adds the ssh public key an authorized Atsign sends to authorized_keys, on a line allowing "
+                  "logins only from loopback"),
+      OPT_STRING('S', "sshpublickey-permissions", &sshpublickey_permissions,
+                 "When --sshpublickey is enabled, adds these authorized_keys options after the from=\"127.0.0.1,::1\" "
+                 "option on each key's line; a from option is left out, with a warning",
+                 append_sshpublickey_permissions, (intptr_t)&appender),
       OPT_BOOLEAN('h', "hide", &params->hide, "Hide device from device entry (still responds to pings)"),
       OPT_BOOLEAN('v', "verbose", &params->verbose, "Verbose output"),
       OPT_STRING(0, "permit-open", &permitopen,
@@ -78,12 +154,13 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       OPT_INTEGER(0, "client-key-check-secs", &params->client_key_check_secs,
                   "How often (seconds) to check that the enrollment each client signed its session request with is "
                   "still valid. A session is ended once that enrollment is revoked, superseded, deleted or expires. "
-                  "Only signed requests are checked (see --require-enrollment-signature), and only while this daemon "
-                  "runs. 0 turns the check off. (defaults to 10)"),
+                  "Only requests with an rsa2048 signature are checked (see --require-enrollment-signature), and only "
+                  "while this daemon runs. 0 turns the check off. (defaults to 10)"),
       OPT_BOOLEAN(0, "require-enrollment-signature", &params->require_enrollment_signature,
                   "Refuse session requests that aren't signed with the client's enrollment key, or whose signature "
-                  "can't be checked because the client's atServer can't be reached. Older clients, and clients whose "
-                  "enrollment holds no signing key, don't sign them."),
+                  "can't be checked: the client's atServer can't be reached, or the signature isn't rsa2048, the only "
+                  "kind this daemon verifies. NoPorts v6 clients sign with ML-DSA-65, so this refuses them. Older "
+                  "clients, and clients whose enrollment holds no signing key, don't sign them."),
 
       // Doesn't do anything more, added in case old config would cause a parsing issue
       OPT_BOOLEAN('u', "un-hide", NULL, NULL),
@@ -98,6 +175,23 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   snprintf(description, sizeof(description), "Version : %s\n", SSHNPD_VERSION);
   argparse_describe(&argparse, description, "");
   argc = argparse_parse(&argparse, argc, argv);
+
+  if (appender.failed) {
+    printf("Failed to allocate memory for sshpublickey-permissions\n");
+    free(params->sshpublickey_permissions);
+    params->sshpublickey_permissions = NULL;
+    return 1;
+  }
+  if (params->sshpublickey_permissions != NULL && strpbrk(params->sshpublickey_permissions, "\r\n") != NULL) {
+    argparse_usage(&argparse);
+    printf("Invalid Argument(s): %s\n", sshpublickey_permissions_newline_msg);
+    free(params->sshpublickey_permissions);
+    params->sshpublickey_permissions = NULL;
+    return 1;
+  }
+  if (sshnpd_permissions_leave_out_from(params->sshpublickey_permissions)) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "%s\n", sshpublickey_permissions_from_left_out_msg);
+  }
 
   if (local_sshd_port < 1 || local_sshd_port > 65535) {
     argparse_usage(&argparse);

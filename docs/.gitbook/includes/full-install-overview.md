@@ -24,7 +24,7 @@ Before you begin, you may want an overview of the guide.
 **Step 3**: Activating the device
 
 * Since we created the management keys on the client, we will now authorize a set of keys for the device.
-* These new keys for the device will be cut on the device and have limited access to improve your device's security
+* These new keys for the device will be cut on the device. Every device you enrol on an Atsign as these guides describe can read and write that Atsign's NoPorts records, including the records the other devices on it use. Treat the Atsign as the trust boundary: put devices on one Atsign only when they trust each other, and give each device an Atsign of its own when they must not.
 * First we will generate an authorized pass code from the client (3.1)
 * We will use that passcode to generate an authorization request on the device (3.2)
 * Then we will approve the authorization request from the device (3.3)

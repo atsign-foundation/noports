@@ -55,7 +55,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Ensure pubspec.yaml matches git ref (if current git ref is a version tag)
         shell: bash
         if: startsWith(github.ref, 'refs/tags/v')
@@ -88,7 +88,7 @@ jobs:
             # Decorated tag for workflow_dispatch (dev_env-branch-gha)
             type=raw,value=${{ matrix.prefix }}dev_env-${{ github.ref_name }}-gha${{ github.run_number }},enable=${{ github.event_name == 'workflow_dispatch' }}
             # Tag for tagged releases
-            type=raw,value=${{ matrix.prefix }}release,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ matrix.prefix }}release,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
             # Also add the Git tag name itself for releases
             type=raw,value=${{ matrix.prefix }}release-${{ github.ref_name }},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
       - name: Build and push
@@ -132,7 +132,7 @@ jobs:
           - name: srvd
     steps:
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
       - name: Login to Docker Hub
@@ -143,7 +143,10 @@ jobs:
       # Extract version for docker tag
       - name: Get version
         run: |
-          if ${{ startsWith(github.ref, 'refs/tags/v') }}; then
+          if ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-') }}; then
+            # Pre-release: only the tag-named image, never the floating release tag
+            echo "TAG1=release-${{ github.ref_name }}" >> $GITHUB_ENV
+          elif ${{ startsWith(github.ref, 'refs/tags/v') }}; then
             # Tagged release
             echo "TAG1=release" >> $GITHUB_ENV
             echo "TAG2=release-${{ github.ref_name }}" >> $GITHUB_ENV
@@ -158,9 +161,11 @@ jobs:
           docker buildx imagetools create \
             -t atsigncompany/${{ matrix.name }}:${{ env.TAG1 }} \
             --append atsigncompany/${{ matrix.name }}:amd64-${{ env.TAG1 }}
-          docker buildx imagetools create \
-            -t atsigncompany/${{ matrix.name }}:${{ env.TAG2 }} \
-            --append atsigncompany/${{ matrix.name }}:amd64-${{ env.TAG2 }}
+          if [ -n "${{ env.TAG2 }}" ]; then
+            docker buildx imagetools create \
+              -t atsigncompany/${{ matrix.name }}:${{ env.TAG2 }} \
+              --append atsigncompany/${{ matrix.name }}:amd64-${{ env.TAG2 }}
+          fi
       - name: Save digest to file and sign combined manifests
         id: save_digest
         run: |
@@ -171,7 +176,9 @@ jobs:
           echo "{\"name\": \"${IMAGE}\", \"digest\": \"${IMAGE_DIGEST}\"}" \
             > ${{ matrix.name }}_digest.json
           IMAGES="${IMAGE}@${IMAGE_DIGEST}"
-          IMAGES+=" atsigncompany/${{ matrix.name }}:${{ env.TAG2 }}@${IMAGE_DIGEST}"
+          if [ -n "${{ env.TAG2 }}" ]; then
+            IMAGES+=" atsigncompany/${{ matrix.name }}:${{ env.TAG2 }}@${IMAGE_DIGEST}"
+          fi
           cosign sign --yes ${IMAGES}
       - name: Upload image digest file
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -184,6 +191,17 @@ jobs:
       - name: Update and sign canary tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
+          if ${{ contains(github.ref_name, '-') }}; then
+            # Pre-release: only the tag-named image, never the floating canary tag
+            docker buildx imagetools create -t \
+              atsigncompany/${{ matrix.name }}:canary-${{ github.ref_name }} \
+              atsigncompany/${{ matrix.name }}:release-${{ github.ref_name }}
+            CANARY="atsigncompany/${{ matrix.name }}:canary-${{ github.ref_name }}"
+            CANARY_DIGEST=$(docker buildx imagetools inspect ${CANARY} \
+              --format "{{json .Manifest}}" | jq -r .digest)
+            cosign sign --yes "${CANARY}@${CANARY_DIGEST}"
+            exit 0
+          fi
           docker buildx imagetools create -t \
             atsigncompany/${{ matrix.name }}:canary \
             atsigncompany/${{ matrix.name }}:release-${{ github.ref_name }}

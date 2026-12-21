@@ -1,0 +1,2527 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
+import 'package:noports_services/noports_services.dart';
+import 'package:path/path.dart' as path;
+import 'package:sshnoports/src/commands/services.dart';
+import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
+import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/npt_args.dart';
+import 'package:sshnoports/src/services/reconciler.dart';
+import 'package:sshnoports/src/services/record_store.dart';
+import 'package:sshnoports/src/services/saved_config.dart';
+import 'package:sshnoports/src/services/service_manager.dart';
+import 'package:sshnoports/src/services/state_dir.dart';
+import 'package:sshnoports/src/services/status_report.dart';
+import 'package:sshnoports/src/services/tunnel_args.dart';
+import 'package:test/test.dart';
+
+import 'services_support.dart';
+
+final bool _root = '${Process.runSync('id', ['-u']).stdout}'.trim() == '0';
+
+TunnelConfig _tunnel({List<String> relays = const ['@relay']}) => TunnelConfig(
+      name: 'mqtt',
+      on: true,
+      to: '@hub',
+      device: 'hub',
+      remoteHost: '10.0.0.5',
+      remotePort: 1883,
+      localPort: 11883,
+      relays: relays,
+    );
+
+void main() {
+  late Directory scratch;
+
+  setUp(() {
+    scratch = Directory.systemTemp.createTempSync('services_units');
+    addTearDown(() => scratch.deleteSync(recursive: true));
+  });
+
+  group('nptArgs', () {
+    test('builds one --name=value argument per setting', () {
+      expect(nptArgs(_tunnel(), endpoint1), [
+        '--from=@endpoint_1',
+        '--to=@hub',
+        '--device=hub',
+        '--remote-host=10.0.0.5',
+        '--remote-port=1883',
+        '--local-port=11883',
+        '--local-host=127.0.0.1',
+        '--srvd=@relay',
+        '--timeout=0',
+        '--key-file=/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+        '--root-server=root.atsign.org',
+        '--kems=ml-kem-1024,x-wing',
+        '--no-allow-legacy-encryption',
+      ]);
+    });
+
+    test('joins several relays with commas', () {
+      expect(
+        nptArgs(_tunnel(relays: ['@relay', '@relay_2']), endpoint1),
+        contains('--srvd=@relay,@relay_2'),
+      );
+    });
+
+    test('follows the endpoint settings and never carries a passphrase', () {
+      const DaemonSettings withPassPhrase = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        keysFile: '/k.atKeys',
+        passPhrase: 'a pass phrase',
+        rootServer: 'vip.ve.atsign.zone',
+        allowLegacyEncryption: true,
+        kems: ['ml-kem-1024'],
+      );
+
+      expect(nptArgs(_tunnel(), withPassPhrase).sublist(9), [
+        '--key-file=/k.atKeys',
+        '--root-server=vip.ve.atsign.zone',
+        '--kems=ml-kem-1024',
+        '--allow-legacy-encryption',
+      ]);
+    });
+  });
+
+  group('tunnel <name>', () {
+    final String saved =
+        '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '"config":${configText(version: 4, tunnels: [
+          tunnel('mqtt'),
+          tunnel('database', on: false, localPort: 15432),
+        ])}}';
+
+    test('refuses when there is no saved configuration', () {
+      expect(
+        () =>
+            tunnelNptArgs(appliedText: null, settings: endpoint1, name: 'mqtt'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains('no saved configuration'))),
+      );
+    });
+
+    test('refuses a tunnel the configuration does not list', () {
+      expect(
+        () => tunnelNptArgs(
+            appliedText: saved, settings: endpoint1, name: 'printer'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains('no tunnel "printer"'))),
+      );
+    });
+
+    test('refuses a tunnel that is switched off', () {
+      expect(
+        () => tunnelNptArgs(
+            appliedText: saved, settings: endpoint1, name: 'database'),
+        throwsA(isA<TunnelException>()
+            .having((e) => e.message, 'message', contains('switched off'))),
+      );
+    });
+  });
+
+  group('Reconciler', () {
+    test('closes the record store while it still holds the run lock',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      final List<bool> heldAtClose = [];
+      endpoint.records.onClose = () => heldAtClose.add(endpoint.state.held);
+
+      await endpoint.apply();
+
+      expect(heldAtClose, [true]);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('releases the run lock when closing the record store fails',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.onClose = () => throw StateError('close failed');
+
+      await expectLater(endpoint.reconciler().apply(), throwsStateError);
+
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('saves a new configuration before it touches any unit', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        tunnels: [tunnel('mqtt', localPort: 12000)],
+      ));
+
+      await endpoint.apply();
+
+      expect(
+          endpoint.events,
+          containsAllInOrder([
+            'write applied.json',
+            'restart npt@mqtt.service',
+          ]));
+      expect(endpoint.events.first, 'write applied.json');
+    });
+
+    test('reads the install time once in a run, whatever status it writes',
+        () async {
+      for (final bool configured in [false, true]) {
+        final Endpoint endpoint = Endpoint();
+        endpoint.records.fetch =
+            configured ? ConfigText(version4()) : const NoConfigRecord();
+        int reads = 0;
+        final Reconciler reconciler = Reconciler(
+          services: endpoint.services,
+          records: endpoint.records,
+          state: endpoint.state,
+          clock: endpoint.clock,
+          settings: () => endpoint1,
+          packageVersion: testPackageVersion,
+          installedAt: () {
+            reads++;
+            return testInstalledAt;
+          },
+        );
+
+        await reconciler.apply();
+
+        expect(reads, 1, reason: 'configured: $configured');
+      }
+    });
+
+    test('takes the restart count after a restart it issued as the baseline',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        tunnels: [tunnel('mqtt', localPort: 12000)],
+      ));
+      await endpoint.apply();
+      expect(endpoint.services.actions, ['restart npt@mqtt.service']);
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 0);
+    });
+
+    test('counts restarts from zero when systemd has reset its count',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 9;
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 1);
+      // NOTE restarts.json is pinned raw: a later run reads it back.
+      expect(
+          endpoint.state.files[restartsFile],
+          '{"sshnpd.service":{"restarts":0},'
+          '"npt@mqtt.service":{"restarts":1}}');
+    });
+
+    test('when a restarts.json entry carries keys besides restarts, then its'
+        ' count is still read',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[restartsFile] =
+          '{"sshnpd.service":{"restarts":0,"lastExit":null},'
+          '"npt@mqtt.service":{"restarts":9,'
+          '"lastExit":{"how":"killed","status":9}}}';
+      endpoint.services.unit('npt@mqtt.service').restarts = 9;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'), {
+        'name': 'mqtt',
+        'state': 'running',
+        'restarts': 0,
+      });
+    });
+
+    test('a status the atServer does not take leaves the run working',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..failWrite = true;
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.state.files[statusFile], isNotNull);
+    });
+
+    test('a settings file it cannot read stops the run, changing nothing',
+        () async {
+      final Endpoint endpoint = Endpoint()
+        ..settings = () => throw const SettingsException('no device');
+      endpoint.records.fetch = ConfigText(version4());
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 1);
+      expect(result.error, 'no device');
+      expect(endpoint.events, isEmpty);
+      expect(endpoint.state.held, isFalse);
+    });
+  });
+
+  group('readDaemonSettings', () {
+    String write(String yaml) {
+      final File file = File(path.join(scratch.path, 'sshnpd.yaml'))
+        ..writeAsStringSync(yaml);
+      return file.path;
+    }
+
+    test('reads the Atsign, device, keys, passphrase and atDirectory', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n'
+        '  passphrase: "p w"\n  root: vip.ve.atsign.zone:64\n'
+        'device:\n  name: Endpoint_1\n',
+      ));
+
+      expect(s.atsign, '@endpoint_1');
+      expect(s.device, 'endpoint_1');
+      expect(s.keysFile, '/k/e.atKeys');
+      expect(s.passPhrase, 'p w');
+      expect(s.rootServer, 'vip.ve.atsign.zone:64');
+    });
+
+    test('defaults the atDirectory and leaves out an empty passphrase', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '  passphrase:\ndevice:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.rootServer, 'root.atsign.org');
+      expect(s.passPhrase, isNull);
+    });
+
+    test('takes the KEMs and legacy encryption the daemon runs with', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n'
+        'runtime:\n  kems: x-wing,ml-kem-1024\n'
+        '  allow-legacy-encryption: true\n',
+      ));
+
+      expect(s.kems, ['x-wing', 'ml-kem-1024']);
+      expect(s.allowLegacyEncryption, isTrue);
+      expect(s.postQuantum.kems, ['x-wing', 'ml-kem-1024']);
+      expect(s.postQuantum.allowLegacyEncryption, isTrue);
+    });
+
+    test('defaults to the daemon\'s KEMs and legacy encryption allowed', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.kems, ['ml-kem-1024', 'x-wing']);
+      expect(s.allowLegacyEncryption, isTrue);
+      expect(s.postQuantum.allowLegacyEncryption, isTrue);
+      expect(
+        nptArgs(_tunnel(), s).last,
+        '--allow-legacy-encryption',
+        reason: 'every tunnel of a file that says nothing allows legacy',
+      );
+    });
+
+    test('takes allow-legacy-encryption: false as strict', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n'
+        'runtime:\n  allow-legacy-encryption: false\n',
+      ));
+
+      expect(s.allowLegacyEncryption, isFalse);
+      expect(nptArgs(_tunnel(), s).last, '--no-allow-legacy-encryption');
+    });
+
+    test('refuses KEMs the daemon would refuse', () {
+      expect(
+        () => readDaemonSettings(write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\nruntime:\n  kems: x-wing\n',
+        )),
+        throwsA(isA<SettingsException>()
+            .having((e) => e.message, 'message', contains('ml-kem-1024'))),
+      );
+    });
+
+    test('refuses a file that names no device', () {
+      expect(
+        () => readDaemonSettings(write(
+          'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name:\n',
+        )),
+        throwsA(isA<SettingsException>()
+            .having((e) => e.message, 'message', contains('/device/name'))),
+      );
+    });
+
+    test('refuses a device name sshnpd would refuse', () {
+      expect(
+        () => readDaemonSettings(write(
+          'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: "-endpoint"\n',
+        )),
+        throwsA(isA<SettingsException>()),
+      );
+    });
+
+    test(
+        'refuses a one-character device name as invalid, and reads a '
+        'two-character one', () {
+      for (final String name in ['a', 'ab']) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: $name\n',
+        );
+        if (name == 'ab') {
+          expect(readDaemonSettings(file).device, 'ab');
+        } else {
+          expect(
+            () => readDaemonSettings(file),
+            throwsA(isA<SettingsException>()
+                .having((e) => e.message, 'message', contains('Device name'))),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('names the keys file sshnpd would use when the file names none', () {
+      final String home = Platform.environment['HOME']!;
+
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.keysFile, startsWith(home));
+      expect(s.keysFile, contains('endpoint_1'));
+    });
+
+    test(
+        'with no home directory, refuses a file that names no keys file and '
+        'reads one that names it', () async {
+      Future<String> readWithoutHome(String yaml) async {
+        final ProcessResult r = await Process.run(
+          Platform.resolvedExecutable,
+          [path.join('test', 'services_settings_without_home.dart'), write(yaml)],
+          environment: {
+            'PUB_CACHE': Platform.environment['PUB_CACHE'] ??
+                path.join(Platform.environment['HOME']!, '.pub-cache'),
+          },
+          includeParentEnvironment: false,
+        );
+        return '${r.stdout}'.trim();
+      }
+
+      expect(
+        await readWithoutHome(
+          'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: endpoint_1\n',
+        ),
+        startsWith('SettingsException: '),
+      );
+      expect(
+        await readWithoutHome(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+        ),
+        'read',
+      );
+    });
+
+    test('refuses a file that names no Atsign', () {
+      expect(
+        () => readDaemonSettings(write('device:\n  name: endpoint_1\n')),
+        throwsA(isA<SettingsException>()),
+      );
+    });
+
+    test('refuses a file that does not exist', () {
+      expect(
+        () => readDaemonSettings(path.join(scratch.path, 'absent.yaml')),
+        throwsA(isA<SettingsException>()
+            .having((e) => e.message, 'message', contains('does not exist'))),
+      );
+    });
+  });
+
+  test('the records are the self keys config and status', () {
+    // NOTE the record names are a contract with the management service.
+    expect(configRecordKey(endpoint1).toString(),
+        'config.endpoint_1.dev.fleet.atsc@endpoint_1');
+    expect(statusRecordKey(endpoint1).toString(),
+        'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
+  });
+
+  test(
+      'each printed record line, with a real device and Atsign in the '
+      'placeholders, is the key the reconciler uses', () {
+    const DaemonSettings owner = DaemonSettings(
+      atsign: '@owner_7',
+      device: 'device_3',
+      keysFile: '/k/owner_7.atKeys',
+      passPhrase: null,
+      rootServer: 'root.atsign.org',
+      allowLegacyEncryption: false,
+      kems: [],
+    );
+    final Map<String, String> usedKeys = {
+      'config': configRecordKey(owner).toString(),
+      'status': statusRecordKey(owner).toString(),
+    };
+
+    final Map<String, String> printed = {
+      for (final String line in recordLines())
+        line.split(' ').first: line
+            .split(' ')
+            .last
+            .replaceAll(devicePlaceholder, owner.device)
+            .replaceAll(atsignPlaceholder, owner.atsign.substring(1)),
+    };
+
+    expect(printed, usedKeys);
+    expect(usedKeys, {
+      'config': 'config.device_3.dev.fleet.atsc@owner_7',
+      'status': 'status.device_3.ctl.fleet.atsc@owner_7',
+    }, reason: 'AtKey.toString drops the leading @ of the Atsign');
+  });
+
+  group('FileStateDir', () {
+    test('replaces a file whole: a reader of the old file still reads it',
+        () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      await state.write(appliedFile, 'old');
+      final RandomAccessFile old =
+          File(path.join(scratch.path, appliedFile)).openSync();
+      addTearDown(old.closeSync);
+
+      await state.write(appliedFile, 'new text');
+
+      expect(utf8.decode(old.readSync(100)), 'old');
+      expect(await state.read(appliedFile), 'new text');
+      expect(
+        scratch.listSync().map((f) => path.basename(f.path)),
+        unorderedEquals([appliedFile, pendingDir]),
+      );
+      expect(
+        Directory(path.join(scratch.path, pendingDir)).listSync(),
+        isEmpty,
+      );
+    });
+
+    int mode(FileSystemEntity entity) => entity.statSync().mode & 0x1ff;
+
+    test('writes a file through a directory only its owner can enter',
+        () async {
+      final Directory pending = Directory(path.join(scratch.path, pendingDir))
+        ..createSync();
+      Process.runSync('chmod', ['755', pending.path]);
+
+      final FileStateDir state = FileStateDir(scratch.path);
+      expect(
+        state.pendingFile(startedFile('echo')).parent.path,
+        pending.path,
+      );
+
+      await state.write(startedFile('echo'), '["a"]');
+
+      expect(mode(pending), 0x1c0);
+      expect(pending.listSync(), isEmpty);
+      final File written = File(path.join(scratch.path, startedFile('echo')));
+      expect(written.readAsStringSync(), '["a"]');
+      expect(mode(written), 0x180);
+      expect(
+        scratch.listSync().map((e) => path.basename(e.path)).toSet(),
+        {pendingDir, startedFile('echo')},
+      );
+    });
+
+    test('leaves the status file readable by anyone', () async {
+      await FileStateDir(scratch.path).write(statusFile, '{}');
+
+      expect(mode(File(path.join(scratch.path, statusFile))), 0x1a4);
+    });
+
+    test('does not list the directory it writes through as a file', () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      await state.write(appliedFile, '{}');
+
+      expect(await state.names(), [appliedFile]);
+    });
+
+    test('reads null for a file it does not hold', () async {
+      expect(await FileStateDir(scratch.path).read(statusFile), isNull);
+    });
+
+    test('is locked while another process holds the lock', () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      final Process holder = await Process.start(Platform.resolvedExecutable, [
+        path.join('test', 'services_lock_holder.dart'),
+        'hold',
+        path.join(scratch.path, lockFile),
+      ]);
+      addTearDown(holder.kill);
+      final Stream<String> lines =
+          holder.stdout.transform(utf8.decoder).transform(const LineSplitter());
+      final StreamIterator<String> said = StreamIterator(lines);
+      expect(await said.moveNext(), isTrue);
+      expect(said.current, 'locked');
+
+      expect(await state.tryLock(), isFalse);
+
+      await holder.stdin.close();
+      expect(await holder.exitCode, 0);
+      expect(await state.tryLock(), isTrue);
+      await state.unlock();
+    });
+  });
+
+  group('FileStateDir, private to its owner', () {
+    test('takes the lock exclusively: no other process can share it', () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      Future<String> probe() async {
+        final ProcessResult r = await Process.run(Platform.resolvedExecutable, [
+          path.join('test', 'services_lock_holder.dart'),
+          'probe',
+          path.join(scratch.path, lockFile),
+        ]);
+        return '${r.stdout}'.trim();
+      }
+
+      expect(await state.tryLock(), isTrue);
+      expect(await probe(), 'held');
+
+      await state.unlock();
+      expect(await probe(), 'free');
+    });
+
+    test(
+        'makes the status readable by anyone and the other files by the '
+        'owner only', () async {
+      final FileStateDir state = FileStateDir(scratch.path);
+      await state.tryLock();
+      addTearDown(state.unlock);
+      await state.write(statusFile, '{}');
+      await state.write(appliedFile, '{}');
+      await state.write(startedFile('mqtt'), '[]');
+
+      for (final (String name, int mode) in [
+        (statusFile, 0x1a4),
+        (lockFile, 0x180),
+        (appliedFile, 0x180),
+        (startedFile('mqtt'), 0x180),
+      ]) {
+        expect(
+          File(path.join(scratch.path, name)).statSync().mode & 0x1ff,
+          mode,
+          reason: name,
+        );
+      }
+    });
+
+    test('makes the storage private to the state directory\'s owner', () async {
+      expect(await prepareStateDir(scratch.path, root: false), isNull);
+      expect(
+        FileStat.statSync(path.join(scratch.path, storageDir)).mode & 0x1ff,
+        0x1c0,
+      );
+      expect(
+          scratch.listSync().map((e) => path.basename(e.path)), [storageDir]);
+    });
+
+    test('a missing state directory stops the run and is not created',
+        () async {
+      final String dir = path.join(scratch.path, 'state');
+
+      expect(
+        await prepareStateDir(dir, root: false),
+        '$dir does not exist: install the noports package, or run'
+        ' /usr/lib/noports/set-services-user.sh <user> as root',
+      );
+      expect(Directory(dir).existsSync(), isFalse);
+    });
+
+    test('root is what id -u says, and unknown when it cannot say', () {
+      expect(runningAsRoot(userId: () => '0\n'), isTrue);
+      expect(runningAsRoot(userId: () => '1000\n'), isFalse);
+      expect(runningAsRoot(userId: () => throw ProcessException('id', [])),
+          isNull);
+      expect(runningAsRoot(userId: () => ''), isNull);
+      expect(runningAsRoot(userId: () => 'uid=0(root)\n'), isNull);
+      expect(runningAsRoot(), _root);
+    });
+
+    test('a state directory is refused when the user is unknown', () async {
+      final String dir = path.join(scratch.path, 'state');
+      Directory(dir).createSync();
+
+      expect(
+        await prepareStateDir(dir, root: null),
+        'atsc services could not read a numeric user id from id -u, so it has'
+        ' changed nothing',
+      );
+      expect(Directory(dir).listSync(), isEmpty);
+    });
+
+    test('root is refused before anything is touched', () async {
+      final String dir = path.join(scratch.path, 'state');
+
+      expect(
+        await prepareStateDir(dir, root: true),
+        'atsc services does not run as root: run it as the user sshnpd runs'
+        " as (see User= in the sshnpd unit's override)",
+      );
+      expect(Directory(dir).existsSync(), isFalse);
+    });
+
+    test('a state directory this user cannot write stops the run', () async {
+      final String dir = path.join(scratch.path, 'state');
+      Directory(dir).createSync();
+      Process.runSync('chmod', ['500', dir]);
+      addTearDown(() => Process.runSync('chmod', ['700', dir]));
+
+      expect(
+        await prepareStateDir(dir, root: false),
+        '$dir is not writable by this user: run it as the user sshnpd runs as'
+        " (see User= in the sshnpd unit's override)",
+      );
+    }, skip: _root ? 'root can write any directory' : null);
+  }, testOn: '!windows');
+
+  group('SystemctlServiceManager', () {
+    List<List<String>> calls = [];
+    SystemctlServiceManager manager(
+            {int exitCode = 0, String stdout = '', String stderr = ''}) =>
+        SystemctlServiceManager(run: (exe, args) async {
+          calls.add([exe, ...args]);
+          return ProcessResult(0, exitCode, stdout, stderr);
+        });
+
+    setUp(() => calls = []);
+
+    test('runs systemctl with an argument list for each action', () async {
+      final SystemctlServiceManager m = manager();
+
+      await m.start('npt@mqtt.service');
+      await m.stop('npt@mqtt.service');
+      await m.restart('npt@mqtt.service');
+      await m.resetFailed('npt@mqtt.service');
+
+      expect(calls, [
+        ['systemctl', 'start', 'npt@mqtt.service'],
+        ['systemctl', 'stop', 'npt@mqtt.service'],
+        ['systemctl', 'restart', 'npt@mqtt.service'],
+        ['systemctl', 'reset-failed', 'npt@mqtt.service'],
+      ]);
+    });
+
+    test('a systemctl that exits non-zero is a failed action', () async {
+      await expectLater(
+        manager(exitCode: 5, stderr: 'Unit npt@x.service not found.')
+            .start('npt@x.service'),
+        throwsA(isA<UnitActionException>().having((e) => e.message, 'message',
+            contains('exited 5: Unit npt@x.service not found.'))),
+      );
+    });
+
+    test('a refused action says the user is not permitted to manage units',
+        () async {
+      await expectLater(
+        manager(
+          exitCode: 1,
+          stderr: 'Failed to start sshnpd.service: Access denied as the'
+              ' requested operation requires interactive authentication.',
+        ).start('sshnpd.service'),
+        throwsA(isA<UnitActionException>().having((e) => e.message, 'message',
+            contains('not permitted to manage units'))),
+      );
+    });
+
+    test(
+        'an action refused for want of a polkit rule says the user is not '
+        'permitted to manage units', () async {
+      await expectLater(
+        manager(
+          exitCode: 1,
+          stderr: 'Failed to start npt@mqtt.service: Interactive'
+              ' authentication required.',
+        ).start('npt@mqtt.service'),
+        throwsA(isA<UnitActionException>().having((e) => e.message, 'message',
+            contains('not permitted to manage units'))),
+      );
+    });
+
+    test('a systemctl that cannot be run is a failed action', () async {
+      final SystemctlServiceManager m = SystemctlServiceManager(
+        run: (exe, args) async => throw const ProcessException(
+            'systemctl', [], 'No such file or directory'),
+      );
+
+      await expectLater(
+          m.stop('sshnpd.service'), throwsA(isA<UnitActionException>()));
+    });
+
+    test('reads the state and restart count of a unit', () async {
+      final UnitState state = await manager(
+        stdout: 'ActiveState=activating\nNRestarts=7\n',
+      ).show('npt@mqtt.service');
+
+      expect(calls.single, [
+        'systemctl',
+        'show',
+        '--property=ActiveState,NRestarts',
+        'npt@mqtt.service',
+      ]);
+      expect(state.activeState, 'activating');
+      expect(state.restarts, 7);
+    });
+
+    test('clearing the failed state of a unit no longer loaded is done',
+        () async {
+      await manager(
+        exitCode: 1,
+        stderr: 'Failed to reset failed state of unit npt@bad.service: Unit'
+            ' npt@bad.service not loaded.',
+      ).resetFailed('npt@bad.service');
+
+      await expectLater(
+        manager(exitCode: 1, stderr: 'Access denied').resetFailed('x.service'),
+        throwsA(isA<UnitActionException>()),
+      );
+    });
+
+    test('lists the loaded tunnel units, failed ones included', () async {
+      final List<String> names = await manager(
+        stdout: 'npt@mqtt.service loaded active running NoPorts tunnel mqtt\n'
+            '● npt@database.service loaded failed failed NoPorts tunnel'
+            ' database\n',
+      ).tunnelsLoaded();
+
+      expect(calls.single, [
+        'systemctl',
+        'list-units',
+        '--all',
+        '--plain',
+        '--no-legend',
+        'npt@*.service',
+      ]);
+      expect(names, ['mqtt', 'database']);
+    });
+  });
+
+  group('AtServerRecordStore', () {
+    late _MockAtClient client;
+    late Object? openError;
+
+    setUpAll(() {
+      registerFallbackValue(AtKey());
+      registerFallbackValue(GetRequestOptions());
+      registerFallbackValue(PutRequestOptions());
+    });
+
+    setUp(() {
+      client = _MockAtClient();
+      openError = null;
+    });
+
+    AtServerRecordStore store({
+      Duration startUpWait = defaultStartUpWait,
+      StartUpOf? startUpOf,
+    }) =>
+        AtServerRecordStore(
+          storagePath: scratch.path,
+          startUpWait: startUpWait,
+          startUpOf: startUpOf ?? (_) => null,
+          opener: (settings) async {
+            if (openError != null) throw openError!;
+            return client;
+          },
+        );
+
+    Future<List<Duration>> timersStartedBy(
+      Future<Object?> Function() body,
+    ) async {
+      final List<Duration> waits = [];
+      await runZoned(
+        () => body().then<void>((_) {}, onError: (_) {}),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            waits.add(duration);
+            return parent.createTimer(zone, Duration.zero, callback);
+          },
+        ),
+      );
+      return waits;
+    }
+
+    /// Makes `client.stop()` log `stop` to [events].
+    void logStops(List<String> events) =>
+        when(() => client.stop()).thenAnswer((_) async {
+          events.add('stop');
+        });
+
+    void get(Future<AtValue> Function() answer) => when(() => client.get(
+          any(),
+          getRequestOptions: any(named: 'getRequestOptions'),
+        )).thenAnswer((_) => answer());
+
+    test(
+        "opens its client with the daemon's Atsign, keys, atDirectory and "
+        'KEMs, and with legacy encryption off', () async {
+      final Map<String, Object?> opened = {};
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.addAll({
+            'atsign': atsign,
+            'atKeysFilePath': atKeysFilePath,
+            'passPhrase': passPhrase,
+            'storagePath': storagePath,
+            'namespace': namespace,
+            'appName': appName,
+            'rootDomain': rootDomain,
+            'kems': postQuantum.kems,
+            'allowLegacyEncryption': postQuantum.allowLegacyEncryption,
+          });
+          return client;
+        },
+      );
+
+      expect(
+        await open(const DaemonSettings(
+          atsign: '@endpoint_1',
+          device: 'endpoint_1',
+          keysFile: '/k/e.atKeys',
+          passPhrase: 'p w',
+          rootServer: 'vip.ve.atsign.zone',
+          allowLegacyEncryption: true,
+          kems: ['x-wing', 'ml-kem-1024'],
+        )),
+        same(client),
+      );
+      expect(opened, {
+        'atsign': '@endpoint_1',
+        'atKeysFilePath': '/k/e.atKeys',
+        'passPhrase': 'p w',
+        'storagePath': '/state/storage',
+        'namespace': 'sshnp',
+        'appName': 'atsc.services',
+        'rootDomain': 'vip.ve.atsign.zone',
+        'kems': ['x-wing', 'ml-kem-1024'],
+        'allowLegacyEncryption': false,
+      });
+    });
+
+    test(
+        'Given the daemon allows legacy encryption, when the client opens, '
+        'then it cannot fall back to legacy encryption', () async {
+      final List<PostQuantumOptions> opened = [];
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.add(postQuantum);
+          return client;
+        },
+      );
+
+      for (final bool allowed in [true, false]) {
+        await open(DaemonSettings(
+          atsign: '@endpoint_1',
+          device: 'endpoint_1',
+          keysFile: '/k/e.atKeys',
+          passPhrase: null,
+          rootServer: 'vip.ve.atsign.zone',
+          allowLegacyEncryption: allowed,
+          kems: const ['ml-kem-1024', 'x-wing'],
+        ));
+      }
+
+      expect(opened, hasLength(2));
+      for (final PostQuantumOptions options in opened) {
+        final AtClientPreference preference = cliPreference(
+          namespace: 'sshnp',
+          rootDomain: 'vip.ve.atsign.zone',
+          appName: 'atsc.services',
+          postQuantum: options,
+        );
+        expect(CryptoRuntime.mayFallBackToLegacy(preference), isFalse);
+        expect(preference.posture.writesPqByDefault, isTrue);
+        expect(preference.keyEstablishmentAlgorithms,
+            ['ml-kem-1024', 'x-wing']);
+      }
+    });
+
+    test(
+        'Given a status key nobody published, when the client opens, then it '
+        'mints no namespace key, while the daemon\'s options still do',
+        () async {
+      final List<PostQuantumOptions> opened = [];
+      final ClientOpener open = clientOpener(
+        '/state/storage',
+        create: ({
+          required String atsign,
+          required String atKeysFilePath,
+          String? passPhrase,
+          required AtServiceFactory atServiceFactory,
+          required String storagePath,
+          required String namespace,
+          required String appName,
+          required PostQuantumOptions postQuantum,
+          String rootDomain = 'unset',
+          Duration onlineBudget = Duration.zero,
+        }) async {
+          opened.add(postQuantum);
+          return client;
+        },
+      );
+      const DaemonSettings settings = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        keysFile: '/k/e.atKeys',
+        passPhrase: null,
+        rootServer: 'vip.ve.atsign.zone',
+        allowLegacyEncryption: true,
+        kems: ['ml-kem-1024', 'x-wing'],
+      );
+
+      await open(settings);
+
+      final AtClientPreference services = cliPreference(
+        namespace: 'sshnp',
+        rootDomain: 'vip.ve.atsign.zone',
+        appName: 'atsc.services',
+        postQuantum: opened.single,
+      );
+      expect(services.seedNamespaceKeys, isFalse,
+          reason: 'atsc services would mint the first status key');
+      expect(services.posture.writesPqByDefault, isTrue);
+      final AtClientPreference daemon = cliPreference(
+        namespace: 'sshnp',
+        rootDomain: 'vip.ve.atsign.zone',
+        appName: 'sshnpd',
+        postQuantum: settings.postQuantum,
+      );
+      expect(daemon.seedNamespaceKeys, isTrue,
+          reason: 'the daemon must go on minting its own keys');
+    });
+
+    test('reads the configuration record remotely', () async {
+      get(() async => AtValue()..value = '{"x":1}');
+
+      final ConfigFetch fetch = await store().readConfig(endpoint1);
+
+      expect(fetch, isA<ConfigText>().having((f) => f.text, 'text', '{"x":1}'));
+      final List<Object?> captured = verify(() => client.get(
+            captureAny(),
+            getRequestOptions: captureAny(named: 'getRequestOptions'),
+          )).captured;
+      expect(captured[0].toString(),
+          'config.endpoint_1.dev.fleet.atsc@endpoint_1');
+      expect((captured[1] as GetRequestOptions).useRemoteAtServer, isTrue);
+    });
+
+    test('a record with no value is no configuration', () async {
+      get(() async => AtValue());
+
+      expect(await store().readConfig(endpoint1), isA<NoConfigRecord>());
+    });
+
+    test('a record that does not exist is no configuration', () async {
+      get(() async => throw AtKeyNotFoundException('no such key'));
+
+      expect(await store().readConfig(endpoint1), isA<NoConfigRecord>());
+    });
+
+    test('a connection, lookup or time-out failure is unreachable', () async {
+      for (final Object error in [
+        SecondaryServerConnectivityException('offline'),
+        ConnectionInvalidException('connection closed'),
+        SecondaryNotFoundException('not in the atDirectory'),
+        TimeoutException('slow'),
+      ]) {
+        openError = error;
+        expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
+            reason: '$error');
+      }
+    });
+
+    test('a read whose connection drops or times out is unreachable, as '
+        'at_client throws it', () async {
+      for (final AtClientException error in [
+        droppedConnection(),
+        ...timedOutReads(),
+      ]) {
+        expect(error.runtimeType, AtClientException, reason: '$error');
+        get(() async => throw error);
+
+        expect(await store().readConfig(endpoint1), isA<AtServerUnreachable>(),
+            reason: '${error.originalError}');
+      }
+    });
+
+    test('a refusal by the atServer is a read that failed, as at_client '
+        'throws it', () async {
+      get(() async => throw refusedByAtServer());
+
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.missingKey, 'missingKey', isFalse)
+            .having((f) => f.reason, 'reason',
+                contains('not authorised for this key')),
+      );
+    });
+
+    test('waits defaultRecordTimeout to open, to read and to write', () async {
+      final AtServerRecordStore neverOpens = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) => Completer<AtClient>().future,
+      );
+      expect(
+        await timersStartedBy(() => neverOpens.readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'open',
+      );
+
+      get(() => Completer<AtValue>().future);
+      expect(
+        await timersStartedBy(() => store().readConfig(endpoint1)),
+        [defaultRecordTimeout],
+        reason: 'read',
+      );
+
+      when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) => Completer<bool>().future);
+      expect(
+        await timersStartedBy(() => store().writeStatus(endpoint1, '{}')),
+        [defaultRecordTimeout],
+        reason: 'write',
+      );
+    });
+
+    test('close waits for the start-up of its client to complete, and only '
+        'then stops it', () async {
+      final List<String> events = [];
+      logStops(events);
+      get(() async => AtValue()..value = '{"x":1}');
+      final Completer<void> startUp = Completer<void>();
+      final AtServerRecordStore opened = store(startUpOf: (_) => startUp.future);
+      await opened.readConfig(endpoint1);
+
+      final Future<void> closing = opened.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events, isEmpty, reason: 'the start-up has not completed');
+      events.add('start-up complete');
+      startUp.complete();
+      await closing;
+
+      expect(events, ['start-up complete', 'stop']);
+    });
+
+    test('close waits the bound for a start-up that does not complete, then '
+        'stops its client and says so', () async {
+      final List<String> events = [];
+      logStops(events);
+      get(() async => AtValue()..value = '{"x":1}');
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      final AtServerRecordStore opened = store(
+        startUpWait: const Duration(milliseconds: 200),
+        startUpOf: (_) => Completer<void>().future,
+      );
+      await opened.readConfig(endpoint1);
+
+      final Stopwatch waited = Stopwatch()..start();
+      await opened.close();
+      waited.stop();
+
+      expect(waited.elapsed, greaterThanOrEqualTo(
+        const Duration(milliseconds: 190)));
+      expect(events, ['stop']);
+      expect(journal.messages, [contains('had not completed within')]);
+    });
+
+    test('close waits defaultStartUpWait for a start-up, and no other time',
+        () async {
+      get(() async => AtValue()..value = '{"x":1}');
+      when(() => client.stop()).thenAnswer((_) async {});
+      journalTo(JournalHandler());
+      final AtServerRecordStore opened =
+          store(startUpOf: (_) => Completer<void>().future);
+      await opened.readConfig(endpoint1);
+
+      expect(await timersStartedBy(opened.close), [defaultStartUpWait]);
+      expect(defaultStartUpWait, const Duration(seconds: 30));
+    });
+
+    test('close stops at once a client that has no post-quantum start-up, '
+        'whether the client is not an AtClientImpl or has no bootstrap',
+        () async {
+      final StoredRecordsClient notImpl = StoredRecordsClient();
+      final AtServerRecordStore plain = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) async => notImpl,
+      );
+      await plain.readConfig(endpoint1);
+
+      expect(await timersStartedBy(plain.close), isEmpty,
+          reason: 'a client that is not an AtClientImpl');
+      expect(notImpl.events, ['stop']);
+
+      final _MockAtClientImpl impl = _MockAtClientImpl();
+      when(() => impl.pqBootstrap).thenReturn(null);
+      when(() => impl.get(
+            any(),
+            getRequestOptions: any(named: 'getRequestOptions'),
+          )).thenAnswer((_) async => AtValue()..value = '{"x":1}');
+      when(() => impl.stop()).thenAnswer((_) async {});
+      final AtServerRecordStore bare = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) async => impl,
+      );
+      await bare.readConfig(endpoint1);
+
+      expect(await timersStartedBy(bare.close), isEmpty,
+          reason: 'an AtClientImpl with no bootstrap');
+      verify(() => impl.pqBootstrap).called(1);
+      verify(() => impl.stop()).called(1);
+    });
+
+    test('close after an open that failed has nothing to wait for or stop',
+        () async {
+      openError = UnAuthenticatedException('the atServer refused it');
+      int asked = 0;
+      final AtServerRecordStore failed = store(startUpOf: (_) {
+        asked++;
+        return Completer<void>().future;
+      });
+      expect(await failed.readConfig(endpoint1), isA<RecordReadFailed>());
+
+      expect(await timersStartedBy(failed.close), isEmpty);
+
+      expect(asked, 0);
+      verifyNever(() => client.stop());
+    });
+
+    test('close with no client opened does nothing', () async {
+      await store().close();
+
+      verifyNever(() => client.stop());
+    });
+
+    test('any other failure is a read that failed, saying what failed',
+        () async {
+      openError = UnAuthenticatedException('the atServer refused it');
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>().having(
+            (f) => f.reason, 'reason', contains('the atServer refused it')),
+      );
+
+      openError = null;
+      get(() async => throw AtDecryptionException('cannot decrypt'));
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.reason, 'reason', contains('cannot decrypt')),
+      );
+    });
+
+    test('a record sealed with a key the enrollment does not hold is a read '
+        'that failed for want of the key', () async {
+      get(() async => throw NskeyPrivateUnavailableException(
+            '@endpoint_1',
+            'endpoint_1.dev.fleet.atsc',
+            'kid-1',
+            'not conveyed',
+          ));
+
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.missingKey, 'missingKey', isTrue)
+            .having((f) => f.reason, 'reason', contains('not conveyed')),
+      );
+    });
+
+    test('any other failure is not a read that failed for want of the key',
+        () async {
+      for (final Object error in [
+        AtDecryptionException('cannot decrypt'),
+        UnAuthorizedException('not authorised'),
+        AtClientException.message('wrapped'),
+      ]) {
+        get(() async => throw error);
+
+        expect(
+          await store().readConfig(endpoint1),
+          isA<RecordReadFailed>()
+              .having((f) => f.missingKey, 'missingKey', isFalse),
+          reason: '$error',
+        );
+      }
+    });
+
+    group('writes the status record', () {
+      void put(Future<bool> Function() answer) => when(() => client.put(
+            any(),
+            any(),
+            putRequestOptions: any(named: 'putRequestOptions'),
+          )).thenAnswer((_) => answer());
+
+      test('remotely, to the endpoint\'s own status namespace, sealed there',
+          () async {
+        put(() async => true);
+
+        await store().writeStatus(endpoint1, '{}');
+
+        final List<Object?> captured = verify(() => client.put(
+              captureAny(),
+              '{}',
+              putRequestOptions: captureAny(named: 'putRequestOptions'),
+            )).captured;
+        expect(captured[0].toString(),
+            'status.endpoint_1.ctl.fleet.atsc@endpoint_1');
+        final PutRequestOptions options = captured[1] as PutRequestOptions;
+        expect(options.useRemoteAtServer, isTrue);
+        expect(options.shouldEncrypt, isTrue);
+        expect(options.sealToNamespace, 'endpoint_1.ctl.fleet.atsc');
+      });
+
+      test('and says when the atServer could not be reached', () async {
+        put(() async => throw const SocketException('connection reset'));
+
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isTrue)),
+        );
+      });
+
+      test(
+          'and says there is no key at the status namespace, and that Control '
+          'Center publishes it, when the endpoint finds none', () async {
+        put(() async => throw NamespaceKeyUnavailableException(
+            '@endpoint_1', 'endpoint_1.ctl.fleet.atsc'));
+
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having(
+                  (e) => e.message,
+                  'message',
+                  'there is no key at endpoint_1.ctl.fleet.atsc, and Control '
+                      'Center publishes it when it approves the device')),
+        );
+      });
+
+      test('and says when the connection dropped or timed out, as at_client '
+          'throws it', () async {
+        for (final AtClientException error in [
+          droppedConnection(),
+          ...timedOutReads(),
+        ]) {
+          put(() async => throw error);
+
+          await expectLater(
+            store().writeStatus(endpoint1, '{}'),
+            throwsA(isA<StatusNotWritten>()
+                .having((e) => e.unreachable, 'unreachable', isTrue)),
+            reason: '${error.originalError}',
+          );
+        }
+      });
+
+      test('and says a refusal by the atServer is not unreachable', () async {
+        put(() async => throw refusedByAtServer());
+
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message',
+                  contains('not authorised for this key'))),
+        );
+      });
+
+      test('and says what else failed', () async {
+        put(() async => false);
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message', contains('did not'))),
+        );
+
+        openError = Exception('No keys for @endpoint_1');
+        await expectLater(
+          store().writeStatus(endpoint1, '{}'),
+          throwsA(isA<StatusNotWritten>()
+              .having((e) => e.unreachable, 'unreachable', isFalse)
+              .having((e) => e.message, 'message', contains('No keys'))),
+        );
+      });
+    });
+  });
+
+  group('Reconciler, from what systemd runs', () {
+    final String twoTunnels = configText(
+      version: 4,
+      tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+    );
+
+    test(
+        'a run that died after saving still stops a removed tunnel and '
+        'restarts a changed one', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(twoTunnels);
+      final String v5 = configText(
+        version: 5,
+        tunnels: [tunnel('database', localPort: 15432, to: '@hub_2')],
+      );
+      endpoint.state.files[appliedFile] =
+          '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+          '"config":${jsonEncode(jsonDecode(v5))}}';
+      endpoint.records.fetch = ConfigText(v5);
+
+      await endpoint.apply();
+
+      expect(
+          endpoint.services.actions,
+          unorderedEquals([
+            'stop npt@mqtt.service',
+            'restart npt@database.service',
+          ]));
+    });
+
+    test('an unreadable saved configuration does not orphan a tunnel',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(twoTunnels);
+      endpoint.state.files[appliedFile] = 'not json';
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['stop npt@database.service']);
+      expect(endpoint.status['problems'],
+          contains('applied.json could not be read; it is ignored'));
+    });
+
+    test(
+        'given a saved file with no identity, when apply runs with no '
+        'configuration to read, then the file is removed and the tunnels '
+        'stop', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[appliedFile] =
+          '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}';
+      endpoint.records.fetch = const AtServerUnreachable('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
+      expect(endpoint.status['running'], isNull);
+      expect(endpoint.status['problems'].toString(),
+          allOf(
+            contains('applied.json names no Atsign or device, so NoPorts 6.0.1'
+                ' or earlier wrote it; it is removed, and the endpoint must be'
+                ' created again'),
+            isNot(contains('another')),
+          ));
+    });
+
+    test(
+        'given a saved file for another Atsign or device, when apply runs, '
+        'then the warning says it is for another and not that 6.0.1 wrote it',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.settings = () => const DaemonSettings(
+            atsign: '@endpoint_1',
+            device: 'other_device',
+            keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+            passPhrase: null,
+            rootServer: 'root.atsign.org',
+            allowLegacyEncryption: false,
+            kems: ['ml-kem-1024', 'x-wing'],
+          );
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(
+        endpoint.status['problems'],
+        ['applied.json is for another Atsign or device; it is removed'],
+      );
+    });
+
+    test(
+        'given a saved file with no identity, when status is printed or a '
+        'tunnel restarts, then the file counts as absent', () {
+      final String old =
+          '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}';
+
+      expect(
+        describeServices(appliedText: old, settings: endpoint1),
+        contains('Configuration: none yet\n'),
+      );
+      expect(
+        () => tunnelNptArgs(appliedText: old, settings: endpoint1, name: 'mqtt'),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message, 'message', contains("another device's"))),
+      );
+    });
+
+    test(
+        'given a saved file for this device, when the network is down at a '
+        'restart, then it runs the last configuration and keeps the file',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String applied = endpoint.state.files[appliedFile]!;
+      endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+      endpoint.records.fetch = const AtServerUnreachable('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start npt@mqtt.service']);
+      expect(endpoint.state.files[appliedFile], applied);
+      expect(endpoint.events, isNot(contains('write applied.json')));
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+    });
+
+    test(
+        'given a changed device name, when its own record arrives, then the '
+        'file is saved under the new device and unchanged tunnels are not '
+        'restarted', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String args = endpoint.state.files['npt@mqtt.args']!;
+      endpoint.settings = () => DaemonSettings(
+            atsign: endpoint1.atsign,
+            device: 'renamed',
+            keysFile: endpoint1.keysFile,
+            passPhrase: null,
+            rootServer: endpoint1.rootServer,
+            allowLegacyEncryption: endpoint1.allowLegacyEncryption,
+            kems: endpoint1.kems,
+          );
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.events, contains('write applied.json'));
+      expect(endpoint.applied['device'], 'renamed');
+      expect(endpoint.applied['atsign'], '@endpoint_1');
+      expect(endpoint.state.files['npt@mqtt.args'], args);
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+    });
+
+    test(
+        'given no configuration in force, when a tunnel has an args file and '
+        'no unit loaded, then its args file is removed and the daemon is '
+        'left alone', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.state.files['npt@orphan.args'] = '[]';
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains('npt@orphan.args')));
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+    });
+
+    test(
+        'given no configuration in force, when a tunnel unit is failed, then '
+        'it is stopped and then cleared', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.unit('npt@x.service').activeState = 'failed';
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(
+        endpoint.events.where((e) => e.endsWith(' npt@x.service')),
+        ['stop npt@x.service', 'reset-failed npt@x.service'],
+      );
+    });
+
+    test(
+        'given no configuration in force, when a failed tunnel unit cannot be '
+        'stopped, then the run says it is still failed and does not clear it',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.unit('npt@x.service').activeState = 'failed';
+      endpoint.services.failingStop.add('npt@x.service');
+      endpoint.records.fetch = const NoConfigRecord();
+
+      await endpoint.apply();
+
+      expect(endpoint.status['problems'], [
+        'npt@x.service is asked off but is still failed, because it could'
+            ' not be stopped: npt@x.service failed to stop',
+      ]);
+      expect(endpoint.events, isNot(contains('reset-failed npt@x.service')));
+    });
+
+    test('a start that failed is tried again at the next run', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.failing.add('npt@mqtt.service');
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      endpoint.services.failing.clear();
+      endpoint.events.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['start npt@mqtt.service']);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'starting');
+    });
+
+    test('a restart that failed is tried again at the next run', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.failing.add('npt@mqtt.service');
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        tunnels: [tunnel('mqtt', localPort: 12000)],
+      ));
+      await endpoint.apply();
+      endpoint.services.failing.clear();
+      endpoint.events.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, ['restart npt@mqtt.service']);
+    });
+
+    test('a change to the settings file restarts every tunnel once', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(twoTunnels);
+      endpoint.settings = () => const DaemonSettings(
+            atsign: '@endpoint_1',
+            device: 'endpoint_1',
+            keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+            passPhrase: null,
+            rootServer: 'vip.ve.atsign.zone',
+            allowLegacyEncryption: false,
+            kems: ['ml-kem-1024', 'x-wing'],
+          );
+
+      await endpoint.apply();
+      expect(
+          endpoint.services.actions,
+          unorderedEquals([
+            'restart npt@mqtt.service',
+            'restart npt@database.service',
+          ]));
+
+      endpoint.events.clear();
+      await endpoint.apply();
+      expect(endpoint.services.actions, isEmpty);
+    });
+
+    test('a tunnel switched off and already stopped is not stopped again',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+      await endpoint.apply();
+      endpoint.events.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+    });
+
+    test('a unit systemd cannot report on is started, and the run says why',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unreadable.add('npt@mqtt.service');
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
+      expect(endpoint.status['problems'].toString(), contains('no answer'));
+    });
+
+    test(
+        'a configuration from a file, then the same from the atServer, is '
+        'marked as from the atServer', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.apply(file: (path: 'tunnels.json', text: version4()));
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.applied['from'], 'atserver');
+    });
+
+    test('the daemon switched off and already stopped is left stopped',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch =
+          ConfigText(configText(version: 1, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.daemonStatus['state'], 'off');
+    });
+
+    test('a stop that fails is reported failing, never off', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.failingStop
+          .addAll({'sshnpd.service', 'npt@mqtt.service'});
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        sshnpd: false,
+        tunnels: [tunnel('mqtt', on: false)],
+      ));
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+    });
+
+    test(
+        'a stop that fails says, in the local status, that the unit is still '
+        'running', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.failingStop.add('sshnpd.service');
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, sshnpd: false, tunnels: [tunnel('mqtt')]),
+      );
+
+      await endpoint.apply();
+
+      expect(endpoint.status['problems'], [
+        'sshnpd.service is asked off but is still running, because it could'
+            ' not be stopped: sshnpd.service failed to stop',
+      ]);
+    });
+
+    test(
+        'a wanted daemon found failed is started and reported failing, and'
+        ' one found stopped is started and reported starting', () async {
+      final Endpoint failed = Endpoint();
+      failed.services.unit('sshnpd.service').activeState = 'failed';
+      failed.records.fetch = ConfigText(version4());
+
+      await failed.apply();
+
+      expect(failed.services.actions, contains('start sshnpd.service'));
+      expect(failed.daemonStatus, {'state': 'failing', 'restarts': 0});
+
+      final Endpoint stopped = Endpoint();
+      stopped.services.unit('sshnpd.service').activeState = 'inactive';
+      stopped.records.fetch = ConfigText(version4());
+
+      await stopped.apply();
+
+      expect(stopped.services.actions, contains('start sshnpd.service'));
+      expect(stopped.daemonStatus, {'state': 'starting', 'restarts': 0});
+    });
+
+    test('an unwanted unit left failed is cleared', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('npt@old.service').activeState = 'failed';
+      endpoint.services.unit('npt@mqtt.service').activeState = 'failed';
+      endpoint.services.unit('sshnpd.service').activeState = 'failed';
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        sshnpd: false,
+        tunnels: [tunnel('mqtt', on: false)],
+      ));
+
+      await endpoint.apply();
+
+      expect(
+        endpoint.events.where((e) => e.startsWith('reset-failed ')),
+        unorderedEquals([
+          'reset-failed sshnpd.service',
+          'reset-failed npt@mqtt.service',
+          'reset-failed npt@old.service',
+        ]),
+      );
+      expect(endpoint.services.units.keys, isEmpty);
+    });
+
+    test(
+        'A services configuration that turns sshnpd off ends a failed daemon\'s'
+        ' retries', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('sshnpd.service').activeState = 'failed';
+      endpoint.records.fetch = ConfigText(configText(version: 5, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(
+        endpoint.events.where((e) => e.endsWith(' sshnpd.service')),
+        ['stop sshnpd.service', 'reset-failed sshnpd.service'],
+      );
+      expect(endpoint.services.actions, ['stop sshnpd.service']);
+    });
+
+    test(
+        'a failed unit asked off that cannot be stopped is reported failing,'
+        ' saying it is still failed', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('sshnpd.service').activeState = 'failed';
+      endpoint.services.failingStop.add('sshnpd.service');
+      endpoint.records.fetch = ConfigText(configText(version: 5, sshnpd: false));
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.status['problems'], [
+        'sshnpd.service is asked off but is still failed, because it'
+            ' could not be stopped: sshnpd.service failed to stop',
+      ]);
+      expect(endpoint.events, isNot(contains('reset-failed sshnpd.service')));
+    });
+
+    test('an unwanted unit that is stopped and not failed is left alone',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+
+      await endpoint.apply();
+
+      expect(
+          endpoint.events.where((e) => e.startsWith('reset-failed ')), isEmpty);
+    });
+
+    test(
+        'the arguments of a tunnel no unit and no configuration names are '
+        'removed', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.state.files[startedFile('old')] = '["--passPhrase=secret"]';
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files.keys, isNot(contains(startedFile('old'))));
+      expect(endpoint.state.files.keys, contains(startedFile('mqtt')));
+      expect(
+          endpoint.services.actions, isNot(contains('stop npt@old.service')));
+    });
+
+    test(
+        'the local status keeps at most $maxProblems problems of at most '
+        '$maxProblemLength characters each, so status still reads it',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      final List<String> names = [for (int i = 0; i < 30; i++) 'tunnel_$i'];
+      endpoint.services.failing.addAll(names.map(tunnelUnit));
+      endpoint.records.fetch = ConfigText(configText(version: 4, tunnels: [
+        for (final (int i, String name) in names.indexed)
+          tunnel(name, localPort: 20000 + i),
+      ]));
+      await endpoint.apply();
+      endpoint.records.fetch = RecordReadFailed('y' * 500);
+
+      await endpoint.apply();
+
+      final List<String> problems =
+          (endpoint.status['problems'] as List).cast<String>();
+      expect(problems, hasLength(maxProblems));
+      expect(problems.first,
+          'The configuration record could not be read: ${'y' * 156}');
+      expect(problems.first, hasLength(maxProblemLength));
+      expect(
+        describeServices(
+          settings: endpoint1,
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        allOf(contains('tunnel tunnel_29'),
+            isNot(contains('Status: the last one could not be read'))),
+      );
+    });
+
+    test(
+        'a configuration on the atServer that is turned down exits 0 and is '
+        'named in the status', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records.fetch = ConfigText(configText(version: 5, extra: {
+        'unknown': true,
+      }));
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(result.error, isNull);
+      expect((endpoint.status['turnedDown'] as Map)['version'], 5);
+      expect(endpoint.inForce!['version'], 4);
+    });
+
+    test('a refused reset-failed changes no status', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.events, contains('reset-failed npt@mqtt.service'));
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'off');
+      expect(endpoint.status['problems'].toString(),
+          contains('not permitted to manage units'));
+    });
+
+    test(
+        'a unit that starts and then exits is starting, then failing from '
+        'its restart count', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'starting');
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'activating'
+        ..restarts = 4;
+      endpoint.events.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.tunnelStatus('mqtt'), {
+        'name': 'mqtt',
+        'state': 'failing',
+        'restarts': 4,
+      });
+    });
+
+    test(
+        'a record that cannot be read keeps the saved configuration and '
+        'names the problem', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final int written = endpoint.records.written.length;
+      endpoint.records.fetch = const RecordReadFailed('cannot decrypt');
+
+      final ApplyResult result = await endpoint.apply();
+
+      expect(result.exitCode, 0);
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.records.written, hasLength(written + 1));
+      expect(
+        describeServices(
+          settings: endpoint1,
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains('Problem: The configuration record could not be read:'
+            ' cannot decrypt\n'),
+      );
+    });
+
+    test(
+        'a configuration given by hand that is turned down exits 1 and '
+        'names the file', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+
+      final ApplyResult result = await endpoint.apply(file: (
+        path: 'tunnels.json',
+        text: '{"schema": 1}',
+      ));
+
+      expect(result.exitCode, 1);
+      expect(result.error, startsWith('Turned down: tunnels.json: '));
+      expect((endpoint.status['turnedDown'] as Map)['reason'],
+          startsWith('tunnels.json: '));
+      expect(
+        describeServices(
+          settings: endpoint1,
+          appliedText: endpoint.state.files[appliedFile],
+          statusText: endpoint.state.files[statusFile],
+        ),
+        contains('\nTurned down: tunnels.json: '),
+      );
+    });
+
+    test(
+        'a status that is not JSON is shown as one that could not be read',
+        () {
+      final String shown = describeServices(
+        statusText: 'not json',
+        settings: endpoint1,
+      );
+
+      expect(shown, contains('Status: the last one could not be read'));
+    });
+  });
+
+  group('atsc services', () {
+    late StringBuffer out;
+    late StringBuffer err;
+    late List<List<String>> calls;
+    late FakeRecordStore records;
+    late List<List<String>> nptRuns;
+
+    ServicesHost host() => ServicesHost(
+          settingsPath: path.join(scratch.path, 'sshnpd.yaml'),
+          stateDir: path.join(scratch.path, 'state'),
+          services: SystemctlServiceManager(run: (exe, args) async {
+            calls.add(args);
+            return ProcessResult(
+              0,
+              0,
+              args.first == 'show' ? 'ActiveState=inactive\nNRestarts=0\n' : '',
+              '',
+            );
+          }),
+          records: (_) => records,
+          npt: (args) async => nptRuns.add(args),
+          root: () => false,
+          packageVersion: testPackageVersion,
+          installedAt: () => null,
+          out: out,
+          err: err,
+        );
+
+    setUp(() {
+      out = StringBuffer();
+      err = StringBuffer();
+      calls = [];
+      nptRuns = [];
+      records = FakeRecordStore();
+      Directory(path.join(scratch.path, 'state')).createSync();
+      File(path.join(scratch.path, 'sshnpd.yaml')).writeAsStringSync(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+      );
+    });
+
+    test(
+        'apply --file runs the composition of the timer, from argument '
+        'parsing to the state directory', () async {
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+
+      final int code = await runServices(['apply', '--file', file], host());
+
+      expect(code, 0, reason: '$err');
+      expect(calls, contains(equals(['start', 'npt@mqtt.service'])));
+      final String state = path.join(scratch.path, 'state');
+      expect(
+        FileStat.statSync(path.join(state, appliedFile)).mode & 0x1ff,
+        0x180,
+      );
+      expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
+      expect('$out',
+          startsWith('Configuration: version 3, from a file on the endpoint'));
+
+      out.clear();
+      expect(await runServices(['status'], host()), 0);
+      expect('$out',
+          startsWith('Configuration: version 3, from a file on the endpoint'));
+    }, testOn: '!windows');
+
+    test(
+        'status, for a user who can read only the status, shows the status '
+        'alone', () async {
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+      expect(await runServices(['apply', '--file', file], host()), 0);
+      final String state = path.join(scratch.path, 'state');
+      final List<String> hidden = [
+        appliedFile,
+        lockFile,
+        restartsFile,
+        'npt@mqtt.args',
+        storageDir,
+      ];
+      for (final String name in hidden) {
+        Process.runSync('chmod', ['000', path.join(state, name)]);
+      }
+      addTearDown(() {
+        for (final String name in hidden) {
+          Process.runSync('chmod', ['700', path.join(state, name)]);
+        }
+      });
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+
+      expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
+        'Configuration: version 3, from a file on the endpoint',
+        'Reads configuration schemas: 1',
+        'NoPorts: version $testPackageVersion, install time not known',
+        'sshnpd       state starting  restarts 0',
+        'tunnel mqtt  state starting  restarts 0',
+        '',
+      ]);
+    }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
+
+    test(
+        'status, when the settings file cannot be used, shows the status '
+        'without the saved configuration', () async {
+      final File settings = File(path.join(scratch.path, 'sshnpd.yaml'));
+      final String twoCharacters =
+          settings.readAsStringSync().replaceFirst('name: endpoint_1', 'name: ab');
+      settings.writeAsStringSync(twoCharacters);
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+      expect(await runServices(['apply', '--file', file], host()), 0, reason: '$err');
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      final String twoCharacterOut = '$out';
+      expect(twoCharacterOut, startsWith('Configuration: version 3'),
+          reason: 'the control: a two-character device name is read');
+
+      settings.writeAsStringSync(twoCharacters.replaceFirst('name: ab', 'name: a'));
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      final String oneCharacter = '$out';
+
+      settings.writeAsStringSync('not: [valid');
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0, reason: '$err');
+      expect(oneCharacter, '$out',
+          reason: 'the same as for a settings file that cannot be parsed');
+      expect(oneCharacter, isNot(twoCharacterOut),
+          reason: 'it differs from the status with the saved configuration');
+    }, testOn: '!windows');
+
+    test('tunnel runs npt with the saved arguments and records them', () async {
+      final String file = path.join(scratch.path, 'tunnels.json');
+      File(file).writeAsStringSync(
+        configText(version: 3, tunnels: [tunnel('mqtt')]),
+      );
+      expect(await runServices(['apply', '--file', file], host()), 0);
+      final File record =
+          File(path.join(scratch.path, 'state', 'npt@mqtt.args'));
+      record.deleteSync();
+
+      expect(await runServices(['tunnel', 'mqtt'], host()), 0);
+
+      expect(nptRuns.single, contains('--local-port=11883'));
+      expect(jsonDecode(record.readAsStringSync()), nptRuns.single);
+
+      err.clear();
+      expect(await runServices(['tunnel', 'printer'], host()),
+          tunnelRefusedExitCode);
+      expect('$err', contains('lists no tunnel "printer"'));
+      expect(nptRuns, hasLength(1));
+    }, testOn: '!windows');
+
+    test('tunnel refuses a state directory this user cannot write', () async {
+      final String state = path.join(scratch.path, 'state');
+      Directory(state).createSync();
+      Process.runSync('chmod', ['555', state]);
+      addTearDown(() => Process.runSync('chmod', ['755', state]));
+
+      expect(await runServices(['tunnel', 'mqtt'], host()), 1);
+
+      expect('$err', contains('not writable'));
+      expect(nptRuns, isEmpty);
+    }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
+
+    test('apply reports any failure it did not expect, and exits 1', () async {
+      records.failWith = StateError('the record store broke');
+
+      expect(await runServices(['apply'], host()), 1);
+
+      expect('$err', 'apply failed: Bad state: the record store broke\n');
+    });
+
+    test('records prints one line per record, and needs nothing on the host',
+        () async {
+      File(path.join(scratch.path, 'sshnpd.yaml')).deleteSync();
+      Directory(path.join(scratch.path, 'state')).deleteSync();
+
+      expect(await runServices(['records'], host()), 0, reason: '$err');
+
+      expect('$out', 'config config.<device>.dev.fleet.atsc@<atsign>\n'
+          'status status.<device>.ctl.fleet.atsc@<atsign>\n');
+      expect('$err', isEmpty);
+      expect(calls, isEmpty);
+      expect(records.reads, 0);
+      expect(Directory(path.join(scratch.path, 'state')).existsSync(), isFalse);
+    });
+
+    test('records takes no arguments', () async {
+      expect(await runServices(['records', 'extra'], host()), 1);
+      expect(await runServices(['records', '--file', 'x'], host()), 1);
+      expect('$out', isEmpty);
+    });
+
+    test('the help of services and of records states what a line promises',
+        () async {
+      expect(await runServices(['--help'], host()), 0);
+      expect('$out', contains('  records '));
+      expect('$out', contains('lines may be added'));
+      out.clear();
+
+      expect(await runServices(['records', '--help'], host()), 0);
+
+      expect('$out', contains('Prints one line, "<role> <key>"'));
+      expect('$out', contains('A role word is stable'));
+      expect('$out', contains('match each line it depends on exactly'));
+    });
+
+    test('--help lists the subcommands and the exit codes', () async {
+      expect(await runServices(['--help'], host()), 0);
+
+      expect('$out', contains('  apply '));
+      expect('$out', contains('  status '));
+      expect('$out', contains('  tunnel '));
+      expect('$out', contains('Exit codes: 0 when'));
+    });
+
+    test('refuses arguments it does not take', () async {
+      for (final List<String> args in [
+        <String>[],
+        ['generate'],
+        ['apply', 'extra'],
+        ['apply', '--config', 'other.yaml'],
+        ['apply', '--state-dir', '/tmp/x'],
+        ['status', '--file', 'x'],
+        ['tunnel'],
+        ['tunnel', 'mqtt', 'database'],
+      ]) {
+        err.clear();
+        final int code = await runServices(args, host());
+        expect(code, args.isEmpty ? 0 : 1, reason: '$args');
+      }
+    });
+
+    test('a --file that cannot be read exits 1 before anything runs', () async {
+      final int code = await runServices(
+        ['apply', '--file', path.join(scratch.path, 'absent.json')],
+        host(),
+      );
+
+      expect(code, 1);
+      expect('$err', contains('could not be read'));
+      expect(calls, isEmpty);
+    });
+  });
+
+  test(
+      'when the saved configuration is read back, then it goes through '
+      'ServicesConfig.read', () {
+    final String hugeVersion =
+        version4().replaceFirst('"version":4', '"version":1e400');
+    expect(hugeVersion, contains('1e400'));
+
+    expect(SavedConfig.decode('{"from":"file","config":$hugeVersion}'), isNull);
+    final SavedConfig? saved =
+        SavedConfig.decode('{"from":"file","config":${version4()}}');
+    expect(saved?.config.version, 4);
+    expect(saved?.config.tunnels.single.name, 'mqtt');
+  });
+
+  test('a saved configuration from a source it does not know is not read', () {
+    expect(
+      SavedConfig.decode(
+          '{"from":"elsewhere","config":${jsonEncode(jsonDecode(version4()))}}'),
+      isNull,
+    );
+    expect(
+      SavedConfig.decode(
+          '{"from":"file","config":${jsonEncode(jsonDecode(version4()))}}'),
+      isNotNull,
+    );
+  });
+
+  test(
+      'set-services-user.sh names one user in all three units and the rule, '
+      'and gives that user the state directory', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String root = path.join(scratch.path, 'root');
+    final String units = path.join('bundles', 'shell', 'systemd.nfpm');
+    final String script = path.join(units, 'set-services-user.sh');
+    final String shipped =
+        File(path.join(units, 'sshnpd.service.d', 'override.conf'))
+            .readAsStringSync();
+    expect(shipped, contains('\nUser=1000'));
+    final String other = shipped.replaceFirst('\nUser=1000', '\nUser=nobody');
+    final File daemon = File(path.join(
+        root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(other);
+
+    final ProcessResult result = Process.runSync(
+      'sh',
+      [script, me],
+      environment: {'NOPORTS_ROOT': root},
+    );
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(
+      daemon.readAsStringSync().trimRight(),
+      shipped.replaceFirst('\nUser=1000', '\nUser=$me').trimRight(),
+    );
+    for (final String unit in ['npt@', 'atsc-apply']) {
+      expect(
+        File(path.join(
+                root, 'etc/systemd/system/$unit.service.d/override.conf'))
+            .readAsStringSync(),
+        contains('\n[Service]\nUser=$me\n'),
+        reason: unit,
+      );
+    }
+    final String rules = File(
+      path.join(root, 'etc/polkit-1/rules.d/50-noports-services.rules'),
+    ).readAsStringSync();
+    expect(rules, contains('subject.user !== "$me"'));
+    expect(rules, isNot(contains('NOPORTS_USER"')));
+    final String state = path.join(root, 'var/lib/noports/services');
+    expect(FileStat.statSync(state).mode & 0x1ff, 0x1ed);
+    final String group = '${Process.runSync('id', ['-gn']).stdout}'.trim();
+    expect(
+      '${Process.runSync('stat', [
+            if (Platform.isMacOS) '-f%Su:%Sg' else '-c%U:%G',
+            state
+          ]).stdout}'
+          .trim(),
+      '$me:$group',
+    );
+
+    final ProcessResult refused = Process.runSync(
+      'sh',
+      [script, 'no_such_user_here'],
+      environment: {'NOPORTS_ROOT': path.join(scratch.path, 'other')},
+    );
+    expect(refused.exitCode, 1);
+    expect(Directory(path.join(scratch.path, 'other')).existsSync(), isFalse);
+  }, testOn: '!windows');
+
+  test(
+      'set-services-user.sh leaves sshnpd\'s User= line as it is when it '
+      'already names the same account, by uid', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String uid = '${Process.runSync('id', ['-u']).stdout}'.trim();
+    final String root = path.join(scratch.path, 'root');
+    final String units = path.join('bundles', 'shell', 'systemd.nfpm');
+    final String mine =
+        File(path.join(units, 'sshnpd.service.d', 'override.conf'))
+            .readAsStringSync()
+            .replaceFirst('\nUser=1000', '\nUser=$uid');
+    expect(mine, contains('\nUser=$uid'));
+    final File daemon = File(path.join(
+        root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(mine);
+
+    final ProcessResult result = Process.runSync(
+      'sh',
+      [path.join(units, 'set-services-user.sh'), me],
+      environment: {'NOPORTS_ROOT': root},
+    );
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect('${result.stdout}', isEmpty,
+        reason: 'the override already names $me, '
+            'so there is nothing to restart');
+    expect(daemon.readAsStringSync(), mine);
+    for (final String unit in ['npt@', 'atsc-apply']) {
+      expect(
+        File(path.join(
+                root, 'etc/systemd/system/$unit.service.d/override.conf'))
+            .readAsStringSync(),
+        contains('\n[Service]\nUser=$me\n'),
+        reason: unit,
+      );
+    }
+  }, testOn: '!windows');
+
+  test(
+      'Naming a services user leaves the daemon\'s settings file alone and '
+      'says how to check the daemon', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String script =
+        path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
+    final String root = path.join(scratch.path, 'root');
+    final File daemon = File(path.join(
+        root, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[Service]\nUser=nobody\n');
+    final File settings = File(path.join(root, 'etc/noports/sshnpd.yaml'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('atsign:\n');
+    expect(Process.runSync('chmod', ['000', settings.path]).exitCode, 0);
+    String owners(String file) => '${Process.runSync('stat', [
+          if (Platform.isMacOS) '-f%Su:%Sg:%Lp' else '-c%U:%G:%a',
+          file
+        ]).stdout}'
+        .trim();
+    final String owned = owners(settings.path);
+    final DateTime modified = settings.statSync().modified;
+    expect(owned, endsWith(':0'), reason: 'the user cannot read the file');
+
+    ProcessResult run() => Process.runSync(
+          'sh',
+          [script, me],
+          environment: {'NOPORTS_ROOT': root},
+        );
+    final ProcessResult named = run();
+
+    expect(named.exitCode, 0, reason: '${named.stderr}');
+    expect(daemon.readAsStringSync(), '[Service]\nUser=$me\n');
+    for (final String unit in ['npt@', 'atsc-apply']) {
+      expect(
+        File(path.join(
+                root, 'etc/systemd/system/$unit.service.d/override.conf'))
+            .readAsStringSync(),
+        contains('\n[Service]\nUser=$me\n'),
+        reason: unit,
+      );
+    }
+    expect(owners(settings.path), owned);
+    expect(settings.statSync().modified, modified);
+    expect(
+      '${named.stdout}'.trimRight().split('\n'),
+      [
+        '$script: restart sshnpd to run it as $me, '
+            'then check it with: systemctl status sshnpd',
+      ],
+    );
+    expect('${named.stderr}', isEmpty);
+
+    final ProcessResult again = run();
+    expect(again.exitCode, 0, reason: '${again.stderr}');
+    expect('${again.stdout}', isEmpty,
+        reason: 'the override already names $me, '
+            'so there is nothing to restart');
+  }, testOn: '!windows');
+
+  test(
+      'set-services-user.sh changes nothing when sshnpd has no override, or '
+      'one with no User= line', () {
+    final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String script =
+        path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
+
+    final String none = path.join(scratch.path, 'none');
+    final ProcessResult absent = Process.runSync(
+      'sh',
+      [script, me],
+      environment: {'NOPORTS_ROOT': none},
+    );
+    expect(absent.exitCode, 1);
+    expect('${absent.stderr}', contains('does not exist'));
+    expect(Directory(none).existsSync(), isFalse);
+
+    final String bare = path.join(scratch.path, 'bare');
+    final File daemon = File(path.join(
+        bare, 'etc/systemd/system/sshnpd.service.d/override.conf'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[Service]\n');
+    final ProcessResult noLine = Process.runSync(
+      'sh',
+      [script, me],
+      environment: {'NOPORTS_ROOT': bare},
+    );
+    expect(noLine.exitCode, 1);
+    expect('${noLine.stderr}', contains('has no User= line'));
+    expect(daemon.readAsStringSync(), '[Service]\n');
+    expect(
+      Directory(path.join(bare, 'etc/systemd/system/npt@.service.d'))
+          .existsSync(),
+      isFalse,
+    );
+  }, testOn: '!windows');
+
+  group('atsc services, on disk', () {
+    test('npt is given a passphrase only when the settings file sets one',
+        () async {
+      final DiskEndpoint withOne = DiskEndpoint(passPhrase: testPassPhrase);
+      final String withConfig = withOne.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', withConfig], withOne.host()),
+          0);
+      expect(await runServices(['tunnel', 'mqtt'], withOne.host()), 0);
+
+      final DiskEndpoint without = DiskEndpoint();
+      final String config = without.write('tunnels.json', version4());
+      expect(await runServices(['apply', '--file', config], without.host()), 0);
+      expect(await runServices(['tunnel', 'mqtt'], without.host()), 0);
+
+      expect(withOne.nptRuns.single.last, '--passPhrase=$testPassPhrase');
+      expect(withOne.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          hasLength(1));
+      expect(without.nptRuns.single.where((a) => a.startsWith('--passPhrase')),
+          isEmpty);
+      expect(without.nptRuns.single, isNotEmpty);
+    }, testOn: '!windows');
+  });
+}
+
+class _MockAtClient extends Mock implements AtClient {}
+
+class _MockAtClientImpl extends Mock implements AtClientImpl {}

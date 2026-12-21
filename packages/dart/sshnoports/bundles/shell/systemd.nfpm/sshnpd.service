@@ -1,6 +1,8 @@
 [Unit]
 Description=NoPorts Daemon
 After=network-online.target
+After=nss-user-lookup.target
+OnFailure=sshnpd-retry.timer
 
 [Install]
 WantedBy=multi-user.target
@@ -9,6 +11,7 @@ WantedBy=multi-user.target
 Type=simple
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=78 217
 KillMode=process
 
 # The line below runs the sshnpd service, with the config from

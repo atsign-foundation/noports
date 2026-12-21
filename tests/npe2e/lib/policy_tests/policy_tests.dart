@@ -7,16 +7,21 @@ import 'package:npe2e/client_binary.dart';
 import 'package:npe2e/client_binary_utils.dart';
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
+import 'package:npe2e/policy_tests/policy_flow_shared.dart';
 import 'package:npe2e/policy_tests/policy_test_case.dart';
 import 'package:npe2e/policy_tests/policy_tests_print_utils.dart';
 import 'package:npe2e/policy_tests/policy_tests_context.dart';
 import 'package:npe2e/policy_tests/policy_tests_docker_utils.dart';
 import 'package:npe2e/policy_tests/policy_tests_params.dart';
 import 'package:npe2e/policy_tests/policy_tests_test_result.dart';
+import 'package:npe2e/policy_tests/tests/narrow_device_test.dart';
 import 'package:npe2e/policy_tests/tests/npp_atserver_test.dart';
 import 'package:npe2e/policy_tests/tests/npp_test.dart';
 import 'package:npe2e/print_test_utils.dart';
+import 'package:npe2e/relay_tests/isolation.dart'
+    show isProductionAtDirectory, productionAtDirectory;
 import 'package:npe2e/test_result.dart';
 import 'package:npe2e/transcript.dart';
 import 'package:npe2e/utils.dart';
@@ -39,6 +44,12 @@ Future<void> _policyTests(
   ApkamRevocations revocations,
 ) async {
   final Stopwatch overallStopwatch = Stopwatch()..start();
+
+  if (isProductionAtDirectory(params.rootDomain)) {
+    throw ArgumentError(
+      'root-domain must not be the production atDirectory $productionAtDirectory',
+    );
+  }
 
   // 1. Parse versions
   final List<NoPortsVersion> clientVersions = _parseVersions(
@@ -98,7 +109,10 @@ Future<void> _policyTests(
   // 4. Set up Flow 1
   // Set up `clientBinariesToDownload` List of tuples e.g. (d:current, sshnp),...
   final List<(NoPortsVersion, ClientBinaryType)> clientBinariesToDownload = [];
-  for (final NoPortsVersion clientVersion in clientVersions) {
+  for (final NoPortsVersion clientVersion in {
+    ...clientVersions,
+    ...narrowDeviceClientVersions(daemonVersions),
+  }) {
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.sshnp));
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.npt));
     clientBinariesToDownload.add((clientVersion, ClientBinaryType.srv));
@@ -123,6 +137,21 @@ Future<void> _policyTests(
         binariesDirectory: binariesDirectory,
       );
 
+  final String narrowDeviceName = getNarrowDeviceName(testRunId);
+  // NOTE: a v6 enrollment of an Atsign has its released programs sent what
+  // they cannot read, so the npp_atserver Atsign gets one only when a v6
+  // program runs as it
+  final bool v6RunsAsNppAtServer =
+      nppAtServerVersions.any(runsNoPortsV6) ||
+      narrowDeviceCasesRunV6EventsReceiver(
+        clientVersions: clientVersions,
+        daemonVersions: daemonVersions,
+        nppVersions: nppVersions,
+      );
+  late final Map<String, File> legacyApkamKeys;
+  late final File narrowDaemonApkamKeysFile;
+  late final File legacyNarrowDaemonApkamKeysFile;
+  late final File readOnlyDaemonApkamKeysFile;
   final Future<Map<String, File>> apkamKeysFuture = Future.microtask(() async {
     final List<ClientBinary> clientBinaries = await clientBinariesFuture;
     final ClientBinary atActivateClientBinary = clientBinaries.firstWhere(
@@ -140,20 +169,25 @@ Future<void> _policyTests(
     // 2. daemonAtsign: for the daemon to use in tests
     // 3. nppAtsign: for the NPP to use in tests
     // 4. nppAtServerAtsign: for the NPP atServer
-    final List<ApkamAtsign> apkamAtsigns = [
+    final List<ApkamAtsign> legacyAtsigns = [
       (which: 'client', atsign: params.clientAtsign),
       (which: 'daemon', atsign: params.daemonAtsign),
       (which: 'npp', atsign: params.nppAtsign),
       (which: 'npp_atserver', atsign: params.nppAtServerAtsign),
     ];
+    final List<ApkamAtsign> apkamAtsigns = [
+      for (final ApkamAtsign a in legacyAtsigns)
+        if (a.atsign != params.nppAtServerAtsign || v6RunsAsNppAtServer) a,
+    ];
     revocations.add(
       atActivateClientBinary: atActivateClientBinary,
-      atsigns: apkamAtsigns,
+      atsigns: [...apkamAtsigns, ...legacyTwins(legacyAtsigns)],
       rootDomain: params.rootDomain,
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
     );
-    return setUpApkamKeysParallel(
+    final Map<String, File> keys = await setUpApkamKeysParallel(
       atActivateClientBinary: atActivateClientBinary,
       atsigns: apkamAtsigns,
       rootDomain: params.rootDomain,
@@ -161,12 +195,73 @@ Future<void> _policyTests(
       testRunId: testRunId,
       apkamApp: policyTestsApkamApp,
     );
+    legacyApkamKeys = await setUpLegacyApkamKeysParallel(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: legacyAtsigns,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+    );
+    final ApkamAtsign narrow = (
+      which: narrowDaemonApkamWhich,
+      atsign: params.daemonAtsign,
+    );
+    final ApkamAtsign readOnly = (
+      which: readOnlyDaemonApkamWhich,
+      atsign: params.daemonAtsign,
+    );
+    revocations.add(
+      atActivateClientBinary: atActivateClientBinary,
+      atsigns: [narrow, readOnly, ...legacyTwins([narrow])],
+      rootDomain: params.rootDomain,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      apkamKeysDirectory: apkamKeysDirectory,
+    );
+    narrowDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: narrow.atsign,
+      which: narrow.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: narrowDeviceNamespaces(narrowDeviceName),
+    );
+    legacyNarrowDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: narrow.atsign,
+      which: legacyTwins([narrow]).single.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: narrowDeviceNamespaces(narrowDeviceName),
+      posture: legacyPosture,
+    );
+    readOnlyDaemonApkamKeysFile = await setUpApkamKeyForAtsign(
+      atActivateClientBinary: atActivateClientBinary,
+      atsign: readOnly.atsign,
+      which: readOnly.which,
+      rootDomain: params.rootDomain,
+      apkamKeysDirectory: apkamKeysDirectory,
+      testRunId: testRunId,
+      apkamApp: policyTestsApkamApp,
+      namespaces: readOnlyDeviceNamespaces(narrowDeviceName),
+    );
+    return keys;
   });
 
   // 5. Set up Flow 2
   final Future<List<DockerImage>> dockerImagesFuture =
       ensureDockerImagesVersionBuiltParallel(
-        versions: [...daemonVersions, ...nppVersions, ...nppAtServerVersions],
+        versions: [
+          ...daemonVersions,
+          ...nppVersions,
+          ...nppAtServerVersions,
+          ...narrowDeviceImageVersions(daemonVersions),
+        ],
       );
 
   // 6. Run Flow 1 and Flow 2 in parallel
@@ -189,9 +284,18 @@ Future<void> _policyTests(
   }
 
   transcript.info('APKAM keys ready:');
-  for (final String atsign in apkamKeys.keys) {
-    transcript.info('    $atsign: ${apkamKeys[atsign]!.path}');
+  for (final String atsign in legacyApkamKeys.keys) {
+    transcript.info('    $atsign: ${apkamKeys[atsign]?.path ?? 'no v6 enrollment'}');
+    transcript.info('    $atsign (legacy): ${legacyApkamKeys[atsign]!.path}');
   }
+  transcript.info(
+    '    ${params.daemonAtsign} narrow, device $narrowDeviceName: '
+    '${narrowDaemonApkamKeysFile.path}',
+  );
+  transcript.info(
+    '    ${params.daemonAtsign} read-only, device $narrowDeviceName: '
+    '${readOnlyDaemonApkamKeysFile.path}',
+  );
 
   transcript.info('Docker images ready (${allDockerImages.length}):');
   for (final DockerImage dockerImage in allDockerImages) {
@@ -207,6 +311,11 @@ Future<void> _policyTests(
     nppLogsDirectory: nppLogsDirectory,
     nppAtServerLogsDirectory: nppAtServerLogsDirectory,
     apkamKeys: apkamKeys,
+    legacyApkamKeys: legacyApkamKeys,
+    narrowDeviceName: narrowDeviceName,
+    narrowDaemonApkamKeysFile: narrowDaemonApkamKeysFile,
+    legacyNarrowDaemonApkamKeysFile: legacyNarrowDaemonApkamKeysFile,
+    readOnlyDaemonApkamKeysFile: readOnlyDaemonApkamKeysFile,
     clientBinaries: clientBinaries,
     dockerImages: allDockerImages,
     clientAtsign: params.clientAtsign,
@@ -229,19 +338,29 @@ Future<void> _policyTests(
         daemonVersions: daemonVersions,
         nppVersions: nppVersions,
       );
+  final List<PolicyTestCase> narrowTestCases = getNarrowDeviceTestCases(
+    context: context,
+    clientVersions: clientVersions,
+    daemonVersions: daemonVersions,
+    nppVersions: nppVersions,
+  );
   final List<PolicyTestCase> nppAtServerTestCases = getNppAtServerTestFactories(
     context: context,
     clientVersions: clientVersions,
     daemonVersions: daemonVersions,
     nppAtServerVersions: nppAtServerVersions,
+    v6RunsAsNppAtServer: v6RunsAsNppAtServer,
   );
 
+  final int nppTestCount = nppTestCaseBatches.fold<int>(
+    0,
+    (sum, batch) => sum + batch.length,
+  );
   final int plannedTestCount =
-      nppTestCaseBatches.fold<int>(0, (sum, batch) => sum + batch.length) +
-      nppAtServerTestCases.length;
+      nppTestCount + narrowTestCases.length + nppAtServerTestCases.length;
   transcript.info(
     'planned tests: $plannedTestCount '
-    '(npp: ${plannedTestCount - nppAtServerTestCases.length}, '
+    '(npp: $nppTestCount, narrow device: ${narrowTestCases.length}, '
     'npp_atserver: ${nppAtServerTestCases.length}); '
     'batchSize=${params.batchSize} maxRetries=${params.maxRetries} '
     'testTimeout=${params.testTimeoutSeconds}s',
@@ -263,6 +382,13 @@ Future<void> _policyTests(
         maxRetries: params.maxRetries,
         testTimeout: testTimeout,
       );
+  final List<PolicyTestResult> narrowResults = await runPolicyTestCases(
+    narrowTestCases,
+    transcript: transcript,
+    batchSize: params.batchSize,
+    maxRetries: params.maxRetries,
+    testTimeout: testTimeout,
+  );
   final List<PolicyTestResult> nppAtServerResults = await runPolicyTestCases(
     nppAtServerTestCases,
     transcript: transcript,
@@ -272,6 +398,7 @@ Future<void> _policyTests(
   );
   final List<PolicyTestResult> testResults = [
     ...nppResults,
+    ...narrowResults,
     ...nppAtServerResults,
   ];
   testExecutionStopwatch.stop();
@@ -339,6 +466,20 @@ Future<void> _policyTests(
   print('Transcript: ${transcriptLogFile.path}');
   print('Logs: ${logsDirectory.path}');
 
+  checkPolicyRunOutcome(totalTests: totalTests, failedCount: failedCount);
+}
+
+/// Throws unless the run tested something and nothing failed.
+void checkPolicyRunOutcome({
+  required int totalTests,
+  required int failedCount,
+}) {
+  if (totalTests == 0) {
+    throw Exception(
+      'no policy tests ran: every (client, daemon, policy) permutation was '
+      'filtered out',
+    );
+  }
   if (failedCount > 0) {
     throw Exception('$failedCount policy test(s) failed');
   }

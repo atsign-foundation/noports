@@ -1,0 +1,15 @@
+# Local build output and the files the platform generates when it rebuilds the
+# framework libraries for custom_sdkconfig. Copied into the image, a host
+# sdkconfig.defaults makes the platform skip that rebuild, and the firmware
+# then has no TLS 1.3 (tools/check_tls13.py fails the build).
+**/.pio/
+**/.dummy/
+**/managed_components/
+**/sdkconfig.defaults
+**/sdkconfig.cyd*
+**/sdkconfig.crowpanel*
+**/sdkconfig.esp32*
+**/sdkconfig.test_*
+**/dependencies.lock
+packages/*/CMakeLists.txt
+dist/

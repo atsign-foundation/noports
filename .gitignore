@@ -38,6 +38,7 @@ compose-dev.yaml
 *.hive
 *.hash
 *.atKeys
+*.atKeys.*
 
 # Ignore root pubspec.lock only
 /pubspec.lock

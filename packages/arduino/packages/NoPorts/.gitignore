@@ -3,3 +3,10 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+# Written by the platform when it rebuilds the framework for custom_sdkconfig
+sdkconfig.defaults
+sdkconfig.esp32dev
+managed_components/
+.dummy/
+dependencies.lock
+CMakeLists.txt

@@ -5,6 +5,7 @@ import 'package:meta/meta.dart';
 import 'package:noports_core/src/srv/relay_authenticators.dart';
 import 'package:noports_core/src/srv/srv_impl.dart';
 import 'package:noports_core/utils.dart';
+import 'package:path/path.dart' as path;
 import 'package:socket_connector/socket_connector.dart';
 
 abstract class Srv<T> {
@@ -166,32 +167,39 @@ abstract class Srv<T> {
   @visibleForTesting
   static String? localBinaryPathOverride;
 
+  /// The srv binary to run: [localBinaryPathOverride] when set, or else the
+  /// srv beside this executable.
   static Future<String?> getLocalBinaryPath() async {
     if (localBinaryPathOverride != null) return localBinaryPathOverride;
-    List<String> binaryNames = ['srv', 'sshrv'];
-    for (var name in binaryNames) {
-      var binary = await _getBinaryPathByName(name);
-      if (binary != null) return binary;
-    }
-    return null;
+    return getBinaryPathBeside(Platform.resolvedExecutable);
   }
 
-  static Future<String?> _getBinaryPathByName(String name) async {
-    String postfix = Platform.isWindows ? '.exe' : '';
-    List<String> pathList = Platform.resolvedExecutable.split(
-      Platform.pathSeparator,
+  /// The srv binary in the same directory as [executable] when [executable]
+  /// is an absolute path to atsc, or null.
+  @visibleForTesting
+  static Future<String?> getBinaryPathBeside(String executable) async {
+    final String? srv = srvPathBeside(executable, windows: Platform.isWindows);
+    if (srv == null || !await File(srv).exists()) return null;
+    return srv;
+  }
+
+  /// The path of srv beside [executable] when [executable] is an absolute
+  /// path to atsc, or null. When [windows] is true, Windows paths are read,
+  /// and atsc is atsc.exe spelt in any case.
+  @visibleForTesting
+  static String? srvPathBeside(String executable, {required bool windows}) {
+    final path.Context context = windows ? path.windows : path.posix;
+    if (!context.isAbsolute(executable) || context.isRootRelative(executable)) {
+      return null;
+    }
+    final String name = context.basename(executable);
+    final bool isAtsc = windows
+        ? name.toLowerCase() == 'atsc.exe'
+        : name == 'atsc';
+    if (!isAtsc) return null;
+    return context.join(
+      context.dirname(executable),
+      windows ? 'srv.exe' : 'srv',
     );
-    bool isExe =
-        (pathList.last == 'sshnp$postfix' ||
-        pathList.last == 'sshnpd$postfix' ||
-        pathList.last == 'npt$postfix');
-
-    pathList
-      ..removeLast()
-      ..add('$name$postfix');
-
-    File binaryName = File(pathList.join(Platform.pathSeparator));
-    bool binaryExists = await binaryName.exists();
-    return (isExe && binaryExists) ? binaryName.absolute.path : null;
   }
 }

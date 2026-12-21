@@ -5,10 +5,13 @@ import 'package:noports_core/npa.dart';
 import 'package:noports_core/utils.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 
+/// Runs a policy service answering with [handler], configured by
+/// [commandLineArgs], whose client names [appName] as its app.
 Future<void> run(
   NPARequestHandler handler,
-  List<String> commandLineArgs,
-) async {
+  List<String> commandLineArgs, {
+  required String appName,
+}) async {
   AtSignLogger.root_level = 'SHOUT';
   AtSignLogger.defaultLoggingHandler = StdErrLoggingHandler();
   late final NPA sshnpa;
@@ -17,18 +20,28 @@ Future<void> run(
     sshnpa = await NPA.fromCommandLineArgs(
       commandLineArgs,
       handler: handler,
-      atClientGenerator: (NPAParams p) => createAtClientCli(
-        atsign: p.policyAtsign,
-        atKeysFilePath: p.atKeysFilePath,
-        rootDomain: p.rootDomain,
-        atServiceFactory: ServiceFactoryWithNoOpSyncService(),
-        namespace: DefaultArgs.namespace,
-        storagePath: standardAtClientStoragePath(
-            baseDir: p.homeDirectory,
-            atSign: p.policyAtsign,
-            progName: '.${DefaultArgs.namespace}',
-            uniqueID: 'single'),
-      ),
+      atClientGenerator: (NPAParams p) async {
+        final AtClient atClient = await createAtClientCli(
+          atsign: p.policyAtsign,
+          atKeysFilePath: p.atKeysFilePath,
+          rootDomain: p.rootDomain,
+          atServiceFactory: ServiceFactoryWithNoOpSyncService(),
+          namespace: DefaultArgs.namespace,
+          appName: appName,
+          postQuantum: p.postQuantum,
+          storagePath: standardAtClientStoragePath(
+              baseDir: p.homeDirectory,
+              atSign: p.policyAtsign,
+              progName: '.${DefaultArgs.namespace}',
+              uniqueID: 'single'),
+        );
+        await completePostQuantumStartUp(
+          atClient,
+          program: 'policy service',
+          publishes: policyServicePostQuantumNamespaces,
+        );
+        return atClient;
+      },
       usageCallback: (e, s) {
         stderr.write(formatCliHelp(
             description: 'NoPorts policy service.',
@@ -49,8 +62,10 @@ Future<void> run(
   await runZonedGuarded(() async {
     await sshnpa.run();
   }, (Object error, StackTrace stackTrace) async {
-    stderr.writeln('Error: ${error.toString()}');
-    stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    if (error is! StartRefusedException) {
+      stderr.writeln('Error: ${error.toString()}');
+      stderr.writeln('Stack Trace: ${stackTrace.toString()}');
+    }
     await stderr.flush().timeout(Duration(milliseconds: 100));
     exit(1);
   });

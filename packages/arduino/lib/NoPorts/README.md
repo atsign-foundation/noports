@@ -18,7 +18,7 @@ infrastructure.
 | Capability | Status | Notes |
 |---|---|---|
 | atProtocol authentication (PKAM) | **Working** | Via the at_client library |
-| Monitor for notifications | **Working** | Long-lived TLS connection with auto-reconnect and exponential backoff |
+| Monitor for notifications | **Working** | Long-lived TLS connection; dead sessions detected at once, silence probed with a heartbeat, reconnect with capped backoff (see [Staying connected](#staying-connected)) |
 | Ping/heartbeat responses | **Working** | JSON notify via atProtocol |
 | NPT (network port tunneling) | **Working** | Dual-connection relay via WiFiClient + FreeRTOS tasks; SSH tested |
 | AES-CTR end-to-end encryption | **Working** | Twin-key (C2D + D2C) via ESP-IDF mbedTLS; compatible with Dart NPT client |
@@ -62,7 +62,7 @@ project's `platformio.ini`:
 
 ```ini
 [env:esp32dev]
-platform = espressif32
+platform = https://github.com/pioarduino/.../platform-espressif32.zip
 board = esp32dev
 framework = arduino
 board_build.filesystem = littlefs
@@ -70,9 +70,22 @@ monitor_speed = 115200
 build_flags = -DARDUINO_LOOP_STACK_SIZE=32768
 lib_extra_dirs = ../../lib
 lib_deps =
-  atsign-foundation/at_client
+  atsign/at_client@^1.0.3
   NoPorts
+custom_sdkconfig =
+  CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
+  ...
 ```
+
+Copy the full `platform` and `custom_sdkconfig` lines from
+`packages/NoPorts/platformio.ini`. They give the firmware TLS 1.3, which the
+atServers will require and the stock `espressif32` platform cannot do.
+
+at_client 1.0.3 is the first that can read a session request from a client
+with post-quantum keys. Those requests are about 9 KB, and earlier versions
+dropped any line over 4 KB. It reads lines up to 32 KB by default; a build can
+change that with `-DATSDK_LINEBUF_MAX_SIZE=<bytes>` (see the at_client README,
+"Message size limit").
 
 ---
 
@@ -204,6 +217,9 @@ struct NoPortsConfig {
 | `NoPortsDaemonState getState()` | Get current state |
 | `uint8_t getActiveRelayCount()` | Number of active tunnel relays |
 | `const char* getLastError()` | Last error message |
+| `uint32_t getMonitorSilentSecs()` | Seconds since the atServer last sent anything on the monitor; normally under 20 |
+| `uint8_t getReconnectFailures()` | Consecutive failed reconnect attempts (monitor or worker); reboots at 10 |
+| `void notifyNetworkChanged()` | Call after a WiFi re-association or a new DHCP lease: reconnects the monitor at once and heartbeats the worker |
 
 ### Key Loading
 
@@ -215,6 +231,54 @@ struct NoPortsConfig {
 
 ---
 
+## Staying connected
+
+The daemon holds two TLS sessions to the atServer: the **monitor**, which the
+atServer pushes notifications down, and the **worker**, which the daemon uses
+to fetch keys and send replies. A ping is only answered if both are up, so the
+daemon watches both and never lets either stay dead quietly:
+
+- **Dead sessions fail fast.** The at_client socket layer (1.0.2 and later)
+  reports a closed TLS session as a read error rather than a timeout, keeps
+  TCP keepalive on every session (a half-open path errors within about a
+  minute), and caps the TLS handshake at 20 s.
+- **Monitor.** The atServer sends a stats notification every ~15 s, so a
+  healthy monitor is never silent for long. After 20 s of silence the daemon
+  sends it `noop:0`; the `data:ok` reply proves it alive. After 40 s of
+  silence, or on any read error, the monitor is torn down and reconnected,
+  and the worker is checked with a heartbeat.
+- **Worker.** A heartbeat every `setWorkerKeepaliveMs()` (default 4 min)
+  keeps NAT tables from expiring the session; a failed heartbeat or notify
+  reconnects it, and so does a failed public key lookup once a heartbeat
+  has shown the session dead (a lookup that fails on a live session is a
+  bad answer from the sender's atServer, and is refused rather than used as
+  a reason to reconnect).
+- **Escalation.** Reconnects back off 2.5, 5, 10 then 15 s and wait at most
+  10 s for heap, and `loop()` runs at most one reconnect per pass, so a pass
+  stays inside the sketch's 60 s task watchdog. The failure count covers both
+  sessions and is cleared when either reconnects; ten failures in a row
+  restart the ESP32: on a
+  microcontroller a reboot is the only reliable cure for heap fragmentation
+  or a wedged network stack, and the Linux sshnpd gets the same from
+  systemd.
+- **Health line.** Once a minute at INFO:
+
+  <!-- pyml disable-num-lines 3 md013-->
+  ```text
+  Health: heap=142880 largest=110592 monitor_silent=12s worker_idle=180s reconnect_failures=0 relays=0 pcbs=0/11
+  ```
+
+  `reconnect_failures` above 0 or `monitor_silent` past 20 s means recovery
+  is in progress; include a few of these lines in any bug report about a
+  device that stopped answering.
+
+The daemon also frees each session's resources itself before every reconnect,
+so it does not depend on the SDK for that (at_client before 1.0.2 leaked about
+6 KB on every reconnect that failed part-way, which eventually left too little
+heap for a TLS handshake while the monitor still looked connected).
+
+---
+
 ## Architecture
 
 ### How It Maps to the C sshnpd
@@ -223,6 +287,7 @@ struct NoPortsConfig {
 C sshnpd (Linux)                      Arduino NoPorts (ESP32)
 ─────────────────                      ──────────────────────
 main.c (main function)           -->   NoPortsDaemon::begin()
+main.c (monitor filter)          -->   noports_monitor_filter.c
 daemon.c (main_loop)             -->   NoPortsDaemon::loop()
 handle_ping.c                    -->   NoPortsDaemon::_handlePing()
 handle_npt_request.c             -->   NoPortsDaemon::_handleNptRequest()
@@ -310,6 +375,11 @@ cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 ```
 
+The monitor filter is also checked with Dart's RegExp, the engine the
+atServer uses, so that check needs `dart` on the PATH. Without it, configure
+warns and leaves the check out; `-DNOPORTS_REQUIRE_DART=ON`, which CI sets,
+makes configure fail instead.
+
 ## Troubleshooting
 
 ### "Monitor PKAM auth failed"
@@ -324,6 +394,15 @@ ctest --test-dir build/host-tests --output-on-failure
 - Use `ESP.getFreeHeap()` to monitor available RAM
 - Reduce `NOPORTS_MAX_RELAYS` to 2
 - Avoid running other memory-intensive tasks alongside the daemon
+
+### Device stops answering pings but still looks connected
+- Read the `Health:` line on serial (see
+  [Staying connected](#staying-connected)). `reconnect_failures` climbing
+  means the atServer cannot be reached on the
+  worker session; the daemon reboots at 10. A `heap` that only ever goes
+  down points at a leak: make sure the build uses at_client 1.0.2 or later.
+- The CYD dashboard shows the same thing as its state indicator: `quiet Ns`
+  or `retry n/10` instead of `running`.
 
 ### RSA operations are slow
 - RSA-2048 takes 1-2 seconds on ESP32 — this is expected

@@ -2,7 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:npt_flutter/features/logging/logging.dart';
 
 class EquatableDateTime extends DateTime
-    with EquatableMixin
+    with Equatable
     implements Loggable {
   EquatableDateTime(
     super.year, [

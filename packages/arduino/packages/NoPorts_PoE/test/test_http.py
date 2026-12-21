@@ -2,9 +2,9 @@
 """
 NoPorts PoE — HTTP endpoint test harness
 ==========================================
-Run against a device flashed with the test_esp32 build:
+Run against a device flashed with the test_esp32s3 build:
 
-    # 1. Flash: pio run -e test_esp32 --target upload
+    # 1. Flash: pio run -e test_esp32s3 --target upload
     # 2. Connect laptop to "NoPorts-Test" Wi-Fi AP (password: noports123)
     # 3. python test_http.py                        # default 192.168.4.1
     # 4. python test_http.py --host 10.0.0.42       # production IP

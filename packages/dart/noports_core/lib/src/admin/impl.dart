@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'package:at_client/at_client.dart';
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/admin.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show sendOrSayWhy, unaskedSendProvider;
+import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
+import 'package:noports_core/src/npa/heartbeat_device.dart';
 
 class PolicyServiceWithAtClient extends PolicyServiceInMem
     with AtClientBindings {
@@ -15,6 +19,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
 
   PolicyServiceWithAtClient({required this.atClient});
 
+  /// Loads this Atsign's groups and follows their changes.
   @override
   Future<void> init() async {
     await super.init();
@@ -56,6 +61,7 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
         e['timestamp'] = n.epochMillis;
         e['daemon'] = n.from;
         e['payload'] = v;
+        e['device'] = heartbeatDeviceName(n.key);
         await onDaemonEvent(jsonEncode(e));
       } catch (e) {
         logger.warning(
@@ -122,19 +128,23 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     if (group.id != null) {
       throw StateError('New groups must not already have an ID');
     }
+    _checkPermitOpens(group);
     group.id = '${_maxGroupId() + 1}';
 
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forUpdate(
         AtKey.fromString(
           '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
         ),
         value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
       ),
     );
     groups[group.id!] = group;
@@ -146,17 +156,24 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
     if (group.id == null) {
       throw StateError('Existing groups must already have an ID');
     }
+    _checkPermitOpens(group);
     await atClient.put(
       _groupAtKey(group.id!),
       jsonEncode(group),
-      putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+      putRequestOptions: PutRequestOptions()
+        ..useRemoteAtServer = true
+        ..cryptoProviderId = unaskedSendProvider(atClient),
     );
     AtKey notifKey = AtKey.fromString(
       '${atClient.getCurrentAtSign()}:${_groupAtKey(group.id!)}',
     );
     logger.info('[INFO] updateUserGroup: Sending notification $notifKey');
-    await atClient.notificationService.notify(
-      NotificationParams.forUpdate(notifKey, value: jsonEncode(group)),
+    await _notifyGroupChange(
+      NotificationParams.forUpdate(
+        notifKey,
+        value: jsonEncode(group),
+        cryptoProviderId: unaskedSendProvider(atClient),
+      ),
     );
     groups[group.id!] = group;
   }
@@ -167,12 +184,39 @@ class PolicyServiceWithAtClient extends PolicyServiceInMem
       _groupAtKey(id),
       deleteRequestOptions: DeleteRequestOptions()..useRemoteAtServer = true,
     );
-    await atClient.notificationService.notify(
+    await _notifyGroupChange(
       NotificationParams.forDelete(
         AtKey.fromString('${atClient.getCurrentAtSign()}:${_groupAtKey(id)}'),
       ),
     );
     return groups.remove(id) != null;
+  }
+
+  /// Tells this Atsign's other programs of a group change, as [params] says,
+  /// saying why when it is not sent.
+  Future<void> _notifyGroupChange(NotificationParams params) async {
+    await sendOrSayWhy(
+      logger,
+      atClient,
+      atClient.notificationService.notify(params),
+      what: '${params.atKey}',
+      peer: atClient.getCurrentAtSign()!,
+    );
+  }
+}
+
+/// Throws an [ArgumentError] when a permitOpen in [group] could never permit
+/// anything (see [UnixSocket.ruleProblem]), so that it is refused when it is
+/// written rather than stored and silently granting nothing.
+void _checkPermitOpens(UserGroup group) {
+  for (final String permitOpen in [
+    for (final Device d in group.devices) ...d.permitOpens,
+    for (final DeviceGroup dg in group.deviceGroups) ...dg.permitOpens,
+  ]) {
+    final String? problem = UnixSocket.ruleProblem(permitOpen);
+    if (problem != null) {
+      throw ArgumentError('Invalid permitOpen $problem');
+    }
   }
 }
 
@@ -211,7 +255,7 @@ class PolicyServiceInMem implements PolicyService {
       'timestamp': de['timestamp'],
       'type': 'DaemonHeartbeat',
       'daemon': de['daemon'],
-      'deviceName': de['payload']['devicename'],
+      'deviceName': de['device'],
       'deviceGroupName': de['payload']['deviceGroupName'],
     };
     esc.add(jsonEncode(e));
@@ -268,6 +312,7 @@ class PolicyServiceInMem implements PolicyService {
     if (group.id != null) {
       throw StateError('New groups must not already have an ID');
     }
+    _checkPermitOpens(group);
     group.id = '${_maxGroupId() + 1}';
 
     groups[group.id!] = group;
@@ -279,6 +324,7 @@ class PolicyServiceInMem implements PolicyService {
     if (group.id == null) {
       throw StateError('Existing groups must already have an ID');
     }
+    _checkPermitOpens(group);
     groups[group.id!] = group;
   }
 

@@ -4,7 +4,7 @@ import 'package:noports_core/npa.dart';
 import 'package:sshnoports/npa_bootstrapper.dart' as bootstrapper;
 
 void main(List<String> args) async {
-  await bootstrapper.run(AlwaysDeny(), args);
+  await bootstrapper.run(AlwaysDeny(), args, appName: 'npa_always_deny');
 }
 
 class AlwaysDeny implements NPARequestHandler {

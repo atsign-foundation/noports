@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:at_client_cli/at_client_cli.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 
 /// Params cases
 
@@ -39,6 +40,8 @@ class NPPParams {
   // -----------
   String? eventLoggingAtSign;
   String? policyDirectory;
+
+  late PostQuantumOptions postQuantum;
 
   static final ArgParser argParser = _createArgParser();
 
@@ -91,6 +94,7 @@ class NPPParams {
     // Case 3:
     nppParams.eventLoggingAtSign = argResults['event-logging-atsign'];
     nppParams.policyDirectory = argResults['policy-directory'];
+    nppParams.postQuantum = PostQuantumOptions.fromArgResults(argResults);
     // -------------------
 
     return nppParams;
@@ -205,6 +209,7 @@ class NPPParams {
         'file format.'
     );
 
+    PostQuantumOptions.addTo(argParser);
     return argParser;
   }
 }

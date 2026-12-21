@@ -15,7 +15,25 @@ information.
 ![sshnp](https://github.com/atsign-foundation/noports/assets/6131216/4ff005f1-230e-4621-9b33-f834caa9a1d1)
 
 
-There are five binaries:-
+A Linux or macOS release holds two binaries, `atsc` and `srv`, and a short
+`sh` script for each program, named after it. Each script runs `atsc` with
+the program's name, so `./sshnpd -a @device` runs `atsc sshnpd -a @device`.
+A script runs the `atsc` in its own directory, after following any symbolic
+links to the script, so keep `atsc`, `srv` and the scripts together. The
+`debug` directory holds a build of `atsc` whose `srvd` accepts `--snoop`,
+which logs the traffic it relays, and a `srvd` script that runs it.
+
+A Windows release holds `atsc.exe`, `srv.exe` and a small launcher `.exe` for
+each program but `srvd`, named after it, so `sshnp.exe -t @device` runs
+`atsc.exe sshnp -t @device`, and `atsc.exe srvd` runs the relay. A launcher
+runs the `atsc.exe` in its own folder, after following any symbolic link to
+the launcher, so keep them together. The `sshnpd` Windows service runs
+`atsc.exe sshnpd` directly.
+
+To run a program from source, give its name to `bin/atsc.dart`:
+`dart run bin/atsc.dart npt --help`.
+
+The main programs are:-
 
 `at_activate`  : Command line tool to "cut" your atSigns cryptographic keys and place them in ~/.atsign/keys with .atKeys extension
 
@@ -29,9 +47,9 @@ can then ssh to via your localhost interface
 `srv`  : This client is called by sshnp to connect the local sshd to the rendezvous point
 
 To get going you just need two (or three if you want to use your own srvd service) atSigns and their .atKeys files and the
-binaries (from the 
+programs (from the 
 [latest release](https://github.com/atsign-foundation/noports/releases)).
-Once you have the atSigns (free or paid atSigns from [atsign.com](https://atsign.com)), drop the binaries in place
+Once you have the atSigns (free or paid atSigns from [atsign.com](https://atsign.com)), unpack the release
 on each machine and put the keys in `~/.atsign/keys` directory. You will need
 a device atSign and a manager atSign, but each device can also have a unique
 device name using the --device argument.
@@ -48,14 +66,14 @@ The daemon machine has to be running sshd even if only listening on localhost on
 --device <iot_device_name> -u -s
 ```
 
-Once that has started up you can run the client code from another machine. The client machine has to be running sshd even if only listening on localhost on an open port.
+Once that has started up you can run the client code from another machine.
 
 ```
 ./sshnp --from <@your_manager_atsign> --to <@your_devices_atsign>  \
---host <atSign of srvd or FQDN/IP of client machine>  --device <iot_device_name> -s <>
+--host <atSign of srvd>  --device <iot_device_name> -s <>
 ```
 
-The --host specifies the atSign of the srvd or the DNS name of the openssh server of the client machine that the remote device can connect to. If everything goes to plan the client
+The --host specifies the atSign of the srvd, the NoPorts relay that both machines connect out to. If everything goes to plan the client
 will complete and tell you how to connect to the remote host for example.
 
 Example command would be:-
@@ -67,8 +85,8 @@ Which would output
 ssh -p 39011 cconstab@localhost -i /home/cconstab/.ssh/id_ed25519
 ```
 
-When you run this you will be connected to the remote machine via a reverse
-ssh tunnel from the remote device. 
+When you run this you will be connected to the remote machine through a
+NoPorts relay, which the remote device connects out to.
 
 If you want to do this in a single command use `$(<command>)` for example, note you can specify a ssh public key so you do not get asked for passwords. Use `ssh-keygen` to generate a new ssh key if you do not have one already to access the remote sshd.
 
@@ -78,10 +96,14 @@ $(./sshnp -f @myclient -t @myserver -d mymachine -h @myrz -s id_ed25519.pub)
 
 Atsign provides a srvd service but if you want to run your own `srvd` you will need a machine that has an internet IP and all ports 1024-65535 unfirewalled and an atSign for the daemon to use.
 
-To run your own rendezvous service, simply run the `srvd` binary.  You may omit the manager atSign to allow all atSigns to use your rendezvous service. There are also flags like `-s` to snoop on traffic passing through the service. 
+To run your own rendezvous service, simply run the `srvd` script, which runs `atsc srvd`.  You may omit the manager atSign to allow all atSigns to use your rendezvous service. To snoop on traffic passing through the service, run `debug/srvd` with `--snoop` (`-s`): only the debug build of `atsc` has that flag. 
 ```
 ./srvd --atsign <@your_srvd_atsign> --manager <@manager_atsign> --ip <FQDN/IP address sent to clients>  
 ```
+
+If the relay runs with an enrollment rather than its Atsign's primary keys, enroll it for `sshrvd:rw` and `relays.sshnp:rw`. From v6.0.0 a relay serves `relays.sshnp` as well as `sshrvd`. It learns its enrollment's grants when it starts, from its keys when they record them and otherwise from its atServer, and does not start if it cannot learn them or if they do not include `sshrvd:rw`. A relay enrolled without `relays.sshnp:rw` still starts, serves `sshrvd` alone, and logs which keys its enrollment cannot write.
+
+A daemon whose enrollment covers only its own device's namespaces sends each session's logging config to the relay under `relays.sshnp`, and every other daemon under `sshrvd`, so a relay that does not serve `relays.sshnp` logs no events for the sessions of daemons enrolled for their device alone.
 
 If you can now login using sshnp then you can now turn off sshd from listening on all external interfaces, and instead have ssh listen only on 127.0.0.1.
 
@@ -173,6 +195,22 @@ period of at least 15 seconds: `stop_grace_period: 15s` in a compose file, or
 `docker stop -t 15` by hand, since Docker's default of 10 seconds can end it
 mid-stop. systemd's default stop timeout of 90 seconds is long enough; a unit
 that sets its own needs `TimeoutStopSec=15` or more.
+
+## srvd half-closed connections
+
+A client that sends its request and then finishes sending, as `echo ping | nc -N`
+does, is still relayed the answer when its client and its daemon are both the
+Dart ones of v6.0.1 or later. Once either end of a relayed connection
+has finished sending, srvd keeps the connection open for the other end to
+answer, and closes it when that end finishes too or when nothing has been
+relayed for 120 seconds. `--half-close-timeout-secs` sets that wait: 120
+seconds by default, which is also how long the Dart client and daemon wait,
+and at most 120. With 0, srvd closes a connection as soon as either end
+finishes.
+
+The C and Arduino daemons close a connection as soon as either end finishes
+sending, so an answer that comes after the client has finished sending is not
+relayed to it through them, whatever srvd waits.
 
 ## srvd session telemetry
 

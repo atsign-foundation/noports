@@ -128,7 +128,15 @@ class FavoriteProfile extends Favorite<ProfileState> {
 
     var cache = context.read<ProfileCacheCubit>();
     var bloc = cache.getProfileBloc(uuid);
+    var queue = context.read<ProfileStartQueueCubit>();
+    if (queue.isWaiting(uuid)) {
+      queue.remove([uuid]);
+      return;
+    }
     switch (bloc.state) {
+      case ProfileInitial _:
+      case ProfileLoading _:
+        queue.add([uuid]);
       case ProfileLoaded _:
       case ProfileFailedSave _:
       case ProfileFailedStart _:

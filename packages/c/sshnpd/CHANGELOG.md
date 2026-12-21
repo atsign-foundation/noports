@@ -1,5 +1,52 @@
-## 1.1.2
+## 1.2.3
 
+- fix: sshnpd no longer uses a whole core, deaf to Ctrl-C, after its worker
+  connection to the atServer is reset. The atsdk tried a write that had
+  failed for good again and again without end; the write now fails, and the
+  daemon reconnects (at_c#750)
+- fix: sshnpd's monitor stays connected once it has been reconnected. From
+  at_c v0.4.5 a monitor that got no notification within its first read
+  timeout was closed again, so after one reconnect the daemon reconnected
+  round after round, backing off to 30 seconds, and heard requests for only
+  about 3 seconds in each round (at_c#751)
+
+## 1.2.2
+
+- fix: sshnpd accepts session requests from NoPorts v6 clients. It can't
+  verify their ML-DSA-65 enrollment signature, so it treats the request as it
+  does one with no enrollment signature: the session opens, and isn't ended
+  when the client's enrollment is revoked. With
+  `--require-enrollment-signature` it refuses them
+- build(deps): bump atsdk to at_c v0.4.5: a line from the atServer is capped
+  at 10,240,000 bytes (settable at build time) instead of being read until
+  memory runs out; a read that fails part-way through a line closes its
+  connection, so later commands don't read stale replies; an atKeys file
+  with a null field is read, not crashed on (at_c#745, at_c#747)
+- fix: a policy check whose monitor connection closes mid-wait denies at
+  once. It used to keep reading the closed connection, an error logged every
+  time round, until its wait ran out; at_c v0.4.5 closes the monitor after
+  any failed read, which made that spin easier to reach
+
+## 1.2.1
+
+- fix: sshnpd stopped answering requests, until restarted, once a reconnect
+  of its worker connection had failed: the atsdk took the reconnect hook off
+  and, when the attempt had timed out part-way through authenticating, left
+  the connection open, so every later command read the reply to the one
+  before it. Fixed by at_c v0.4.3 (at_c#737, #3122)
+- feat: `-S` / `--sshpublickey-permissions`, as in the Dart sshnpd
+- fix: sshnpd builds the `authorized_keys` line for a client's ssh public key
+  itself, and starts on a device with no `~/.ssh/authorized_keys`, creating
+  it when it first adds a key
+- build(deps): bump atsdk to at_c v0.4.4 to get Mbed-TLS 3.6.8
+
+## 1.2.0
+
+- fix: sshnpd backs off 1, 2, 4, 8, 16 then 30 s between monitor reconnect
+  attempts, counting one whose connection the atServer drops at once as
+  well as one it refuses, rather than retrying every second through an
+  outage; the main loop keeps reaping session children and answering the
+  policy service through the pause (#3082)
 - fix: refuse a session request whose session id isn't a UUID, as the Dart
   daemon does
 - fix: refuse a session request from a requester whose public key isn't
@@ -24,6 +71,10 @@
   of asking, however often it acknowledges
 - fix: keep the monitor connection when a notification can't be decrypted
 - fix: log a notification's key, not its content, at debug
+- build(deps): bump atsdk to at_c v0.4.2, so a connect that fails part-way
+  releases its TLS socket and fd instead of leaking them on every retry
+  (at_c#735, #3082)
+- build(deps): Bump libcurl to 8.23.0
 
 ## 1.1.1
 

@@ -188,13 +188,6 @@
 <div class="card">
   <h2>1 · Select your board</h2>
   <div class="board-grid">
-    <button class="board-btn"
-            data-manifest="manifest-cyd2usb.json"
-            onclick="selectBoard(this)">
-      <img class="board-img" src="board-cyd.svg" alt="CYD2USB board">
-      <span class="name">CYD2USB</span>
-      <span class="chip">ESP32 · micro-USB + USB-C</span>
-    </button>
     <button class="board-btn selected"
             data-manifest="manifest-cyd2usb_s3.json"
             onclick="selectBoard(this)">
@@ -215,6 +208,12 @@
 <!-- Install -->
 <div class="card">
   <h2>2 · Connect &amp; install</h2>
+
+  <p style="font-size:0.82rem;color:var(--muted);line-height:1.5;margin-bottom:1rem">
+    The original yellow CYD (ESP32-2432S028R and its USB-C v2) is no longer
+    supported: the atServers are moving to TLS 1.3 only, and the TLS 1.3
+    firmware needs more RAM than those boards have.
+  </p>
 
   <div class="install-row">
     <esp-web-install-button id="install-btn"

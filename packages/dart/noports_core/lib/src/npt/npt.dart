@@ -9,6 +9,7 @@ import 'package:noports_core/src/common/enrollment_signature.dart'
     show signAndWrapRequest;
 import 'package:noports_core/src/sshnp/util/srvd_channel/srvd_exec_channel.dart';
 import 'package:noports_core/sshnp.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:socket_connector/socket_connector.dart';
 import 'package:uuid/uuid.dart';
@@ -20,6 +21,7 @@ import '../common/streaming_logging_handler.dart';
 import '../sshnp/impl/notification_request_message.dart';
 import '../sshnp/util/srvd_channel/srvd_channel.dart';
 import '../sshnp/util/srvd_channel/srvd_dart_channel.dart';
+import '../sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import '../sshnp/util/sshnpd_channel/sshnpd_channel.dart';
 import '../sshnp/util/sshnpd_channel/sshnpd_default_channel.dart';
 
@@ -126,12 +128,6 @@ abstract class NptBase implements Npt {
       namespace = '${params.device}.${DefaultArgs.namespace}' {
     AtSignLogger.defaultLoggingHandler = _slh;
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 }
 
@@ -221,22 +217,14 @@ class _NptImpl extends NptBase
     /// Start the sshnpd payload handler
     await sshnpdChannel.callInitialization();
 
-    if (sshnpdChannel.cachedPingResponse != null) {
-      _srvdChannel.cachedDaemonPublicSigningKeyUri =
-          sshnpdChannel.cachedPingResponse!['publicSigningKeyUri'];
-    }
-
     List<DaemonFeature> requiredFeatures = [
       DaemonFeature.srAuth,
       DaemonFeature.srE2ee,
       DaemonFeature.supportsPortChoice,
       DaemonFeature.controlChannelHeartbeats,
     ];
-    // We deliberately do NOT require DaemonFeature.supportsRamEscr: a daemon that
-    // cannot do ESCR uses legacy on its own side and the relay reconciles it,
-    // even under an explicit --relay-auth-mode escr. The one unreconcilable case
-    // (explicit ESCR + non-auto-detecting relay + non-ESCR daemon) is rejected
-    // below. See sshnp_core.initialize for detail.
+    // NOTE: not DaemonFeature.supportsRamEscr: a daemon that cannot do ESCR
+    // uses legacy on its own side
     if (!(params.timeout == DefaultArgs.srvTimeout)) {
       requiredFeatures.add(DaemonFeature.adjustableTimeout);
     }
@@ -248,20 +236,34 @@ class _NptImpl extends NptBase
       requiredFeatures,
       timeout: params.daemonPingTimeout,
     );
-    // NOTE: this is awaited only once the relay has answered. A failure before
-    // then - or the relay step throwing, so it is never awaited at all - would
-    // otherwise be an unhandled error, which kills the npt binary. The await
-    // below still sees the error.
+    // NOTE: it can fail before the first await below reaches it, or never be
+    // awaited when an earlier step throws; an unhandled error kills the npt
+    // binary, and the awaits below still see it.
     featureCheckFuture.ignore();
+
+    final DaemonRelayAuthSupport? known = await sshnpdChannel
+        .knownRelayAuthSupport();
+    if (known == null) {
+      sendProgress('Waiting for daemon feature check response');
+      await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
+    }
+    _srvdChannel.daemonRelayAuthSupport =
+        known ?? sshnpdChannel.liveRelayAuthSupport;
 
     /// Retrieve the srvd host and port pair
     sendProgress('Fetching host and port from srvd');
     await _srvdChannel.callInitialization();
     sendProgress('Received host and port from srvd');
 
-    sendProgress('Waiting for daemon feature check response');
+    if (known != null) {
+      sendProgress('Waiting for daemon feature check response');
+    }
     List<(DaemonFeature, bool, String)> features = await featureCheckFuture;
     sendProgress('Received daemon feature check response');
+
+    final bool recordCurrent = await sshnpdChannel.refreshPingRecord();
 
     await Future.delayed(Duration(milliseconds: 1));
     for (final (DaemonFeature feature, bool supported, String reason)
@@ -287,11 +289,14 @@ class _NptImpl extends NptBase
 
     sendProgress('Required daemon features are supported');
 
-    // Reject an explicit --relay-auth-mode escr this session cannot honour (a
-    // non-auto-detecting relay + a non-ESCR daemon can never agree). Every other
-    // explicit-ESCR case degrades gracefully. See sshnp_core.initialize.
+    _srvdChannel.failIfDaemonContradictsRequest(
+      sshnpdChannel.liveRelayAuthSupport,
+      recordCurrent: recordCurrent,
+    );
+
     if (SrvdChannel.escrRequestedButUnreconcilable(
-      explicitEscr: params.relayAuthModeExplicit &&
+      explicitEscr:
+          params.relayAuthModeExplicit &&
           params.relayAuthMode == RelayAuthMode.escr,
       only443: params.only443,
       authenticateDeviceToRvd: params.authenticateDeviceToRvd,
@@ -306,11 +311,6 @@ class _NptImpl extends NptBase
       );
     }
 
-    // The daemon ping has now resolved, so we know which relay-auth mode each
-    // side will use. Tell the relay definitively (before the daemon session
-    // request, sent from _preRun) so it can skip the auto-detect window; if
-    // this loses the race to the daemon's socket, the relay just auto-detects.
-    // No-op against a relay that doesn't auto-detect.
     await _srvdChannel.sendDefinitiveAuthModes(
       daemonSupportsEscr: sshnpdChannel.daemonSupportsRelayAuthEscr,
     );
@@ -321,6 +321,13 @@ class _NptImpl extends NptBase
   /// Shared setup log for [run] and [runInline]
   /// returns [localRvPort]
   Future<int> _preRun() async {
+    final String? hostProblem =
+        UnixSocket.hostProblem(params.localHost) ??
+        UnixSocket.hostProblem(params.remoteHost);
+    if (hostProblem != null) {
+      throw SshnpError(hostProblem);
+    }
+
     /// Ensure that npt is initialized
     await callInitialization();
 
@@ -361,18 +368,29 @@ class _NptImpl extends NptBase
       'Sending npt_request for session $sessionId to ${params.sshnpdAtSign}',
     );
 
-    await notify(
+    final routing = daemonSendRouting(atClient, device: params.device);
+    final NotificationResult sent = await notify(
       AtKey()
         ..key = 'npt_request'
         ..namespace = namespace
         ..sharedBy = params.clientAtSign
         ..sharedWith = params.sshnpdAtSign
-        ..metadata = (Metadata()..ttl = 10000),
+        ..metadata = deviceSendMetadata(ttl: 10000),
       notifyPayload,
       checkForFinalDeliveryStatus: false,
       waitForFinalDeliveryStatus: false,
       ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
     );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+      device: params.device,
+    );
+    if (why != null) throw SshnpError(why);
 
     /// Wait for a response from sshnpd
     sendProgress('Waiting for response from the device daemon');
@@ -391,7 +409,13 @@ class _NptImpl extends NptBase
 
     int localRvPort;
 
-    if (params.localPort == 0) {
+    if (UnixSocket.isUnixHost(params.localHost)) {
+      // A unix socket has no port
+      sendProgress(
+        'Will use local socket ${UnixSocket.pathOf(params.localHost!)}',
+      );
+      localRvPort = 0;
+    } else if (params.localPort == 0) {
       sendProgress('Finding an available local port');
 
       /// Find a port to use - params.localHost is now a resolved IP address

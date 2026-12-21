@@ -2,8 +2,188 @@
 
 <!-- pyml disable md034-->
 
-## v5.18.3
+## v6.1.0
 
+* feat: NoPorts Configuration, a desktop app for the device side: edit
+  `sshnpd.yaml` with the daemon's own options and checks, start, stop and
+  watch the sshnpd service, enroll the device's keys through APKAM (approved
+  from NoPorts Desktop) or import a key file, and run diagnostics. The MSI
+  installs it with a Start Menu shortcut and an offer to open it when the
+  install finishes; the release build that ships it on Windows, Linux and
+  macOS is a separate change
+* chore: on Linux the app makes the sshnpd unit run as the user who enrolled,
+  as universal.sh does, and saves `/etc/noports/sshnpd.yaml` root-owned and
+  readable through that user's group only
+* build: at_client 4.7.0, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
+  0.5.0
+* feat: `atsc services` reads an endpoint's configuration from
+  `config.<device>.dev.fleet.atsc` and writes its status to
+  `status.<device>.ctl.fleet.atsc`
+* feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
+  keyfile pass phrase from a file or standard input (`--passcode-file`,
+  `--spp-file`, `--cramkey-file`, `--pass-phrase-file`), and at a terminal
+  asks for a passcode, or an encrypted keyfile's pass phrase, that it was
+  not given
+* fix: sshnpd and tunnels exit 78 for a configuration they cannot run with,
+  and the deb and rpm packages retry an unconfigured sshnpd every 5 minutes
+* fix: pqcrypto 0.5.0 fixes GHSA-j349-8cv6-8r5w and GHSA-r683-c652-7385
+* fix: the installer refuses a device name shorter than 2 characters typed
+  at its prompt
+* fix: at_activate refuses an `--expiry` that is negative, under a
+  millisecond or not a whole number of milliseconds
+* fix: in `at_activate interactive` at a terminal, a failed command no longer
+  ends the session; fed from a pipe or a file, the session stops at the first
+  line that fails and exits 1
+* fix: `at_activate otp` exits 1 when its request fails
+* fix: a program no longer retires a post-quantum key that its `--kems` list
+  omits
+
+## v6.0.1
+
+* feat: (experimental, Linux and macOS) npt tunnels can use unix sockets:
+  `npt --local-socket` listens on one instead of a TCP port, and
+  `npt --remote-socket` asks the daemon to connect to one. Off by default:
+  the daemon refuses every unix socket request unless started with
+  `--unix-sockets`, and `--permit-open` or policy must name the socket's
+  exact path as `unix:<path>` - no wildcard matches a unix socket
+* feat: on a deb or rpm install, `atsc services apply` starts and stops sshnpd
+  and the tunnels the endpoint's configuration on its atServer lists, every
+  5 minutes once `atsc-apply.timer` is enabled, and `atsc services status`
+  shows what each was doing at the last run
+* feat: a tunnel relays the answer a server sends after its client has
+  finished sending (`echo ping | nc -N`), when the device runs the Dart
+  daemon; a half-closed connection stays open for up to 2 minutes with
+  nothing relayed
+* feat: `srvd --half-close-timeout-secs` sets that wait at the relay, 0 to
+  120 seconds, 120 by default; 0 closes a connection as soon as either end
+  finishes
+* feat: every v6 program works with programs that have not been upgraded
+  unless started with `--no-allow-legacy-encryption`; daemons, relays, the
+  policy service and events receivers no longer need
+  `--allow-legacy-encryption` for that
+* feat: `allow-legacy-encryption: false` in `sshnpd.yaml` makes the daemon,
+  and the tunnels `atsc services apply` starts, strict
+* docs: a v6 client works with a C daemon newer than c1.2.1 and a
+  PlatformIO (Arduino) daemon newer than a1.2.3; a C daemon at c1.2.1 or
+  older, or a PlatformIO daemon at a1.2.3 or older, needs a v5 client
+* feat: the status that atsc services apply writes, and atsc services status
+  shows, says which NoPorts version is installed and when it was last
+  installed or upgraded
+* feat: at_activate enroll --approval-timeout <duration> stops waiting for
+  approval after that long
+* feat: at_activate enroll exits 75 when running it again will carry on: the
+  approval limit passed, or the atServer could not be reached
+* feat: at_activate enroll run again on a keyfile already enrolled for the
+  same app, device and namespaces confirms it and exits 0
+* feat: the copy of a v5 keyfile that v6 leaves beside it is named .pre-pq; a
+  keyfile that already has a .pre-v1 copy keeps it
+
+* fix: srvd no longer logs an error and a stack trace for a notification
+  that is not one of its requests; it logs one warning saying why it left
+  the notification alone
+* fix: on Linux and macOS, sshnpd and npt collect each srv they started once
+  it ends
+* fix: npt exits 0 on SIGTERM and 130 on Ctrl-C, where it exited 1, so systemd
+  records a stopped npt unit as stopped and not failed
+* fix: the warning for a keyfile without a post-quantum private key says to
+  start a program that shares the key, such as `at_activate conveyor`, then
+  restart
+* fix: `at_activate conveyor` waits up to 30 seconds for another client's
+  mint lock, where it used to stop
+* fix: srvd warns once, until a batch next goes out, when its telemetry
+  collector has no post-quantum key to seal to
+* fix: when sshnp cannot read a device's username record it says whether the
+  record was missing or unreadable, and why
+* build: at_client 4.5.0, at_auth 4.2.0, at_chops 3.9.0 and at_client_cli 1.2.0
+
+## v6.0.0
+
+* BREAKING CHANGE: every Dart program uses post-quantum encryption and
+  authentication by default
+* BREAKING CHANGE: a v6 client cannot yet reach a C or Arduino daemon; use a
+  v5 client for those
+* BREAKING CHANGE: sshnpd no longer answers the reverse ssh requests that
+  `sshnp --legacy-daemon` sent, up to v5.0.x
+* BREAKING CHANGE: sshnpd ignores `--ssh-client`
+* feat: sshnp and npt still reach daemons that have not been upgraded;
+  `--no-allow-legacy-encryption` turns that off
+* feat: daemons, relays and the policy service answer programs that have
+  not been upgraded when started with `--allow-legacy-encryption`
+* feat: `--kems` chooses the post-quantum key types a program uses
+* feat: `at_activate`, `noports activate` and `noports issue-keys` create
+  post-quantum keys
+* feat: `at_activate conveyor` shares an Atsign's post-quantum keys with its
+  other keyfiles
+* feat: the device listing shows a device whose details it cannot read,
+  where it used to leave it out
+* BREAKING CHANGE: srvd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them or
+  when they do not include `sshrvd:rw`
+* BREAKING CHANGE: sshnpd run with an enrollment learns that enrollment's
+  grants when it starts, and does not start when it cannot learn them
+* BREAKING CHANGE: npt and sshnp run with an enrollment learn that
+  enrollment's grants when they choose a relay, and stop when they cannot
+* feat: sshnpd's start log line names the session locks it takes
+* fix: sshnpd warns in each session when its atServer refuses it a session
+  lock that its enrollment's grants cover
+* fix: sshnpd given an option it does not know names that option in its error
+
+## v5.20.0
+
+* feat: on Linux and macOS each NoPorts program except srv now runs through a
+  single binary, atsc; the old program names are scripts that run it, so the
+  daemon's process is now `atsc sshnpd`
+* feat: on Windows each NoPorts program except srv now runs through a single
+  binary, atsc.exe; the old program names are small launchers, C# compiled
+  ahead of time to native code so they need no .NET runtime, that run the
+  atsc.exe in their own folder, and the sshnpd service runs `atsc.exe sshnpd`
+* BREAKING CHANGE: on Windows a NoPorts program's .exe must stay in the folder
+  with atsc.exe and srv.exe, and a firewall or application-control rule that
+  names an old `.exe` must name `atsc.exe`
+* fix: install.sh run as root installs the programs system-wide only, into
+  /usr/local/bin or a `-b` directory that only root can change, and puts
+  nothing in the sudo user's ~/.local/bin or ~/.profile
+* fix: install.sh run with sudo sets up the user's ~/.ssh/authorized_keys as
+  that user, for sshnpd only, and `-u` names another user
+* BREAKING CHANGE: install.sh run as root refuses a `-b` directory that an
+  account other than root can change
+* BREAKING CHANGE: install.sh refuses a headless or tmux job under sudo from
+  another user, and universal.sh refuses a headless or tmux device install
+  as root: run them as the user who will run the daemon
+* fix: re-installing a headless job stops the running one, and a job script
+  runs the programs from the directory they were installed into
+* fix: install.sh checks each command and option before it installs
+  anything, and refuses an option with no value or with no command after it
+* fix: universal.sh unpacks into a new directory made with mktemp, and exits
+  on an unsupported platform or option value
+
+## v5.19.0
+
+* feat: srvd decides each side's relay auth mode from what the client told it,
+  never from a timing window, so slow legacy clients and daemons are no longer
+  refused; `--relay-auth-detect-window-ms` has no effect, and srvd's usage
+  text no longer lists it
+* BREAKING CHANGE: against this srvd, a v5.18.0 to v5.18.2 client given
+  `--relay-auth-mode escr` fails at connect when its daemon authenticates to
+  the relay but cannot do ESCR, and a v5.18.0 to v5.18.2 client's default
+  session with an ESCR daemon fails if its auth_modes notification does not
+  arrive in time
+* fix: srvd fails a relay socket's authentication as soon as the socket
+  closes or errors, instead of holding it until the 30-second authentication
+  limit
+* feat: npt and sshnp tell srvd each side's relay auth mode, so against this
+  srvd `--relay-auth-mode escr` with a daemon that can't do ESCR uses ESCR on
+  the client's side and legacy on the daemon's
+* feat: npt and sshnp remember each daemon device's ping answer on the
+  client's own atServer; until one is recorded, a session waits for the
+  daemon's ping before asking srvd for ports
+* feat: a session whose daemon's relay auth support changed since it was last
+  seen fails with a message saying what changed and whether the client's
+  record of the daemon was updated, and the retry uses the daemon's current
+  answer
+* fix: npt, sshnp and NoPorts Desktop fail a session at once, naming the
+  daemon and device, when the daemon answers the ping with a heartbeat that
+  is not a JSON object
 * build: take socket_connector 2.7.0, so a tunnel connection closes once data
   has waited two minutes for one of its ends to read it, and a closing
   connection ends within 30 seconds even when an end has stopped reading
@@ -18,6 +198,15 @@
 * feat: srvd stops gracefully on SIGINT, or SIGTERM outside Windows, within 12
   seconds; give its container a 15-second stop grace period (Docker's default
   is 10)
+* fix: sshnpd creates `~/.ssh/authorized_keys` when it is missing, so an sshnp
+  session to a freshly installed device no longer fails with
+  `PathNotFoundException`, and an sshnpd run with `-s` no longer drops the
+  public key a client sends it
+* fix: sshnpd builds the `authorized_keys` line for a key a client sends with
+  `-s` itself, starting `from="127.0.0.1,::1"`, followed by any
+  `--sshpublickey-permissions`
+* fix: sshnpd leaves a `from=` option out of `--sshpublickey-permissions`,
+  with a warning at startup
 * fix: srvd refuses a session request whose session id is not a UUID
 * fix: srvd refuses a session request whose device-side Atsign is not a valid
   Atsign, and tells a client why it refused a malformed request, so the client
@@ -31,17 +220,19 @@
 * fix: npp answers a manager RPC delete whose value doesn't name its rule's id
   as a string, or a put or delete whose value isn't a JSON object, with an
   error saying what it must hold
-* feat: NoPorts Configuration, a desktop app for the device side: edit
-  `sshnpd.yaml` with the daemon's own options and checks, start, stop and
-  watch the sshnpd service, enroll the device's keys through APKAM (approved
-  from NoPorts Desktop) or import a key file, and run diagnostics. The MSI
-  installs it with a Start Menu shortcut and an offer to open it when the
-  install finishes; the release build that ships it on Windows, Linux and
-  macOS is a separate change
-* chore: on Linux the app makes the sshnpd unit run as the user who enrolled,
-  as universal.sh does, and saves `/etc/noports/sshnpd.yaml` root-owned and
-  readable through that user's group only
+* fix: universal.sh installs `/etc/noports/sshnpd.yaml` owned by root, mode
+  640, readable by the service user's group, since it can hold the keys
+  passphrase. A `--local` systemd install takes the unit and the config
+  template from `sshnp/systemd.nfpm` and `sshnp/config`, where the release
+  archive keeps them
+* fix: `sshnpd --doctor` no longer counts its own process as the running daemon
+* fix: `sshnpd --doctor` reports a check it cannot complete as a warning
+  naming the error, and runs the remaining checks
+* fix: the `sshnpd-slim` Docker image has a writable `/tmp`, so srv, which
+  sshnpd starts for each session, no longer exits at startup
 
+* ci: the Windows release job signs in to Azure only when it is about to
+  sign, after every build step, instead of first
 ## v5.18.2
 
 * feat: sshnpd and srvd take their session locks with at_client's server
