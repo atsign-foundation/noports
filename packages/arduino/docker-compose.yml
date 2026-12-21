@@ -10,7 +10,7 @@
 # bind below AND put it behind HTTPS (a plain-HTTP flasher on the LAN is unsafe).
 #
 # The router nginx serves a landing page and proxies:
-#   /cyd/  →  NoPorts CYD (ESP32 / ESP32-S3 display variants)
+#   /cyd/  →  NoPorts CYD (ESP32-S3 display variants)
 #   /poe/  →  NoPorts PoE (ESP32-P4 headless Ethernet variant)
 
 services:

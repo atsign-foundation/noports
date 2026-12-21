@@ -48,7 +48,7 @@ baseSshnpCommand=$(getBaseSshnpCommand "$clientBinaryPath")
 unset extraFlags
 if [[ $(versionIsAtLeast "$clientVersion" "d:5.3.0") == "true" ]]; then
   apkamApp=$(getApkamAppName)
-  apkamDev=$(getApkamDeviceName "client" "$commitId")
+  apkamDev=$(getApkamDeviceName "$(getApkamWhich client "$clientVersion")" "$commitId")
   keysFile=$(getApkamKeysFile "$clientAtSign" "$apkamApp" "$apkamDev")
   extraFlags="$extraFlags -k $keysFile"
 fi
@@ -105,7 +105,7 @@ case "$executionType" in
 esac
 
 # Let's put together the sshnp command we will execute
-sshnpCommand="$baseSshnpCommand -s ${additionalSshnpFlags} "
+sshnpCommand="$baseSshnpCommand -s ${extraFlags} ${additionalSshnpFlags} "
 
 # We will capture daemon log from now until end of test
 outputDir=$(getOutputDir)

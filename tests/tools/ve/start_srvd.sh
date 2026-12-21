@@ -11,30 +11,40 @@ ROOT_DOMAIN="$2"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/../../.."
-SRVD_DIR="/tmp/ve_srvd"
+SRVD_DIR="${VE_SRVD_DIR:-/tmp/ve_srvd}"
 mkdir -p "$SRVD_DIR"
 
-KEYS="$HOME/.atsign/keys/@${RELAY_ATSIGN#@}_key.atKeys"
-if [ ! -f "$KEYS" ]; then
-  echo "ERROR: atKeys not found at $KEYS"
+ATSIGN_KEYS="$HOME/.atsign/keys/@${RELAY_ATSIGN#@}_key.atKeys"
+if [ ! -f "$ATSIGN_KEYS" ]; then
+  echo "ERROR: atKeys not found at $ATSIGN_KEYS"
   exit 1
+fi
+# NOTE: srvd rewrites the keyfile it reads for NoPorts v6, after which every
+# legacy client of that keyfile runs at the post-quantum posture
+KEYS="$SRVD_DIR/@${RELAY_ATSIGN#@}_key.atKeys"
+if [ ! -f "$KEYS" ]; then
+  cp "$ATSIGN_KEYS" "$KEYS"
+  chmod 600 "$KEYS"
 fi
 
 cd "$REPO_ROOT"
 
-if [ ! -f "$SRVD_DIR/srvd" ]; then
-  echo "Compiling srvd..."
+if [ ! -f "$SRVD_DIR/atsc" ]; then
+  echo "Compiling atsc..."
   cd packages/dart/sshnoports
   dart pub get
-  dart compile exe bin/srvd.dart -o "$SRVD_DIR/srvd"
+  dart compile exe bin/atsc.dart -o "$SRVD_DIR/atsc"
   cd "$REPO_ROOT"
 fi
+cp packages/dart/sshnoports/launchers/srvd "$SRVD_DIR/srvd.new"
+mv -f "$SRVD_DIR/srvd.new" "$SRVD_DIR/srvd"
 
 RELAY_IP="${ROOT_DOMAIN%%:*}"
 LOG="$SRVD_DIR/srvd.log"
 
 echo "Starting srvd for $RELAY_ATSIGN..."
-"$SRVD_DIR/srvd" -a "$RELAY_ATSIGN" -k "$KEYS" --root-domain "$ROOT_DOMAIN" --ip "$RELAY_IP" -v >> "$LOG" 2>&1 &
+"$SRVD_DIR/srvd" -a "$RELAY_ATSIGN" -k "$KEYS" --root-domain "$ROOT_DOMAIN" --ip "$RELAY_IP" \
+  -v >> "$LOG" 2>&1 &
 SRVD_PID=$!
 echo "$SRVD_PID" > "$SRVD_DIR/srvd.pid"
 

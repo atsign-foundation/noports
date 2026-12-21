@@ -101,12 +101,25 @@ class MockSshnpParams extends Mock implements SshnpParams {
   bool get relayAuthModeExplicit => false;
 
   @override
+  String get relayNamespace => 'sshrvd';
+
+  @override
   bool get only443 => false;
 }
 
 class MockSshnpdChannel extends Mock implements SshnpdChannel {
   @override
   bool get daemonSupportsRelayAuthEscr => false;
+
+  /// What [knownRelayAuthSupport] answers.
+  DaemonRelayAuthSupport? knownSupport;
+
+  @override
+  Future<DaemonRelayAuthSupport?> knownRelayAuthSupport() async =>
+      knownSupport;
+
+  @override
+  Future<bool> refreshPingRecord() async => true;
 }
 
 class MockSrvdChannel extends Mock implements SrvdChannel {
@@ -119,6 +132,12 @@ class MockSrvdChannel extends Mock implements SrvdChannel {
   @override
   RelayAuthMode daemonRelayAuthMode({required bool daemonSupportsEscr}) =>
       RelayAuthMode.payload;
+
+  @override
+  void failIfDaemonContradictsRequest(
+    DaemonRelayAuthSupport? live, {
+    required bool recordCurrent,
+  }) {}
 }
 
 /// [dart:io] Mocks

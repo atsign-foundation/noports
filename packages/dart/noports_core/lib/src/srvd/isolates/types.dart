@@ -5,7 +5,7 @@ typedef PortPairIsolateParams = (
   bool, // logTraffic
   bool, // verbose
   String, // loggingTag
-  int, // relayAuthDetectWindowMs
+  Duration, // halfCloseTimeout
 );
 typedef SinglePortIsolateParams = (
   SendPort,
@@ -15,6 +15,7 @@ typedef SinglePortIsolateParams = (
   String, // address
   bool, // use TLS
   int, // port to bind to
+  Duration, // halfCloseTimeout
 );
 typedef PortPair = (int, int);
 

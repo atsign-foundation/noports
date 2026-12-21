@@ -30,10 +30,11 @@ enum noports_enrollment_signature {
   NOPORTS_ENROLLMENT_SIGNATURE_ABSENT,
   // It verifies against the `_apsk` record it names
   NOPORTS_ENROLLMENT_SIGNATURE_VERIFIED,
-  // It is malformed, names a record that isn't the requester's, is made with
-  // an algorithm this daemon can't verify, or doesn't verify
+  // It is malformed, names a record that isn't the requester's, or doesn't
+  // verify
   NOPORTS_ENROLLMENT_SIGNATURE_REFUSED,
-  // The record it names couldn't be looked up
+  // It is made with an algorithm other than rsa2048, or the record it names
+  // couldn't be looked up
   NOPORTS_ENROLLMENT_SIGNATURE_UNCHECKED,
 };
 
@@ -44,8 +45,7 @@ typedef enum noports_lookup_result (*noports_enrollment_signature_lookup_fn)(con
 // Verifies the NOPORTS_ENROLLMENT_SIGNATURE_FIELD of envelope, a request from
 // requester, against the `_apsk` record it names, looked up with lookup. On
 // NOPORTS_ENROLLMENT_SIGNATURE_VERIFIED, *signing_key is that record's
-// canonical uri (malloc'd); on _REFUSED and _UNCHECKED, why says why. ML-DSA
-// signatures are refused, since atchops can't verify them.
+// canonical uri (malloc'd); on _REFUSED and _UNCHECKED, why says why.
 enum noports_enrollment_signature noports_verify_enrollment_signature(const cJSON *envelope, const char *requester,
                                                                       noports_enrollment_signature_lookup_fn lookup,
                                                                       void *ctx, char **signing_key, char *why,

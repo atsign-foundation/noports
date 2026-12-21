@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:config/config.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:yaml/yaml.dart';
 
@@ -139,7 +140,24 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
           'Comma separated-list of host:port to which the daemon will permit'
           ' a connection from an authorized client. Hosts may be dns names or'
           ' ip addresses.'
+          ' A unix socket (Linux and macOS only) is permitted by listing it'
+          ' as unix:<path>, where <path> is its exact, absolute path with'
+          ' no symlinks in it; wildcards never match a unix socket.'
           ' Alias: --po',
+      group: accessControlGroup,
+    ),
+  ),
+
+  unixSockets(
+    FlagOption(
+      argName: 'unix-sockets',
+      configKey: '/access/unix-sockets',
+      helpText:
+          '(Experimental; Linux and macOS only) Permit connections to the'
+          ' unix sockets listed in --permit-open as unix:<path>. Without'
+          ' this flag every request for a unix socket is refused.',
+      hide: false,
+      defaultsTo: false,
       group: accessControlGroup,
     ),
   ),
@@ -209,8 +227,8 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       argAbbrev: 's',
       defaultsTo: false,
       helpText:
-          'When set, will update authorized_keys'
-          ' to include public key sent by manager',
+          'When set, adds the ssh public key an authorized Atsign sends to'
+          ' authorized_keys, on a line allowing logins only from loopback',
       group: sshGroup,
     ),
   ),
@@ -222,7 +240,9 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       configKey: '/ssh/ssh-client',
       mandatory: false,
       defaultsTo: DefaultSshnpdArgs.sshClient,
-      helpText: 'What to use for outbound ssh connections.',
+      helpText:
+          'Accepted so that existing command lines still start; sshnpd'
+          ' only logs it.',
       group: sshGroup,
     ),
   ),
@@ -247,8 +267,9 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       argAbbrev: 'S',
       defaultsTo: [],
       helpText:
-          'When --sshpublickey is enabled, will include the specified permissions'
-          ' in the public key entry in authorized_keys',
+          'When --sshpublickey is enabled, adds these authorized_keys options'
+          ' after the from="127.0.0.1,::1" option on each key\'s line;'
+          ' a from option is left out, with a warning',
       group: sshGroup,
     ),
   ),
@@ -309,7 +330,8 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
       configKey: '/runtime/client-key-check-secs',
       mandatory: false,
       defaultsTo: DefaultSshnpdArgs.clientKeyCheckSecs,
-      helpText: 'How often (seconds) to check that the enrollment each'
+      helpText:
+          'How often (seconds) to check that the enrollment each'
           ' client signed its session request with is still valid. A session'
           ' is ended once that enrollment is revoked, superseded, deleted or'
           ' expires. Only signed requests are checked (see'
@@ -325,12 +347,34 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
     FlagOption(
       argName: 'require-enrollment-signature',
       configKey: '/runtime/require-enrollment-signature',
-      helpText: 'Refuse session requests that aren\'t signed with the client\'s'
+      helpText:
+          'Refuse session requests that aren\'t signed with the client\'s'
           ' enrollment key, or whose signature can\'t be checked because the'
           ' client\'s atServer can\'t be reached. Older clients, and clients'
           ' whose enrollment holds no signing key, don\'t sign them.',
       hide: false,
       defaultsTo: false,
+      group: runtimeGroup,
+    ),
+  ),
+
+  allowLegacyEncryption(
+    FlagOption(
+      argName: PostQuantumOptions.allowLegacyEncryptionOption,
+      configKey: '/runtime/allow-legacy-encryption',
+      helpText: PostQuantumOptions.allowLegacyEncryptionHelp,
+      defaultsTo: PostQuantumOptions.defaultAllowLegacyEncryption,
+      group: runtimeGroup,
+    ),
+  ),
+
+  kems(
+    StringOption(
+      argName: PostQuantumOptions.kemsOption,
+      configKey: '/runtime/kems',
+      mandatory: false,
+      defaultsTo: PostQuantumOptions.defaultKemsValue,
+      helpText: PostQuantumOptions.kemsHelp,
       group: runtimeGroup,
     ),
   ),
@@ -410,21 +454,87 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
     ),
   );
 
-
   const SshnpdOption(this.option);
 
   @override
   final ConfigOptionBase<V> option;
 
   static ArgParser get argParser {
-    final parser = ArgParser(
-      usageLineLength: stdout.hasTerminal ? stdout.terminalColumns : null,
+    final receiver = _ArgParserReceiver(
+      ArgParser(
+        usageLineLength: stdout.hasTerminal ? stdout.terminalColumns : null,
+      ),
     );
-    values.prepareForParsing(parser);
-    return parser;
+    addOptionsToReceiver(values, receiver);
+    return receiver.parser;
   }
 
   static String get usage => argParser.usage;
+
+  /// Parses [args] as sshnpd's command line.
+  ///
+  /// Throws [FormatException] when [args] names an unknown option or leaves
+  /// one without its value.
+  static ParsedArgs parseArgs(Iterable<String> args) =>
+      legacyParsedArgs(values, args, allowTrailingOptions: true);
+}
+
+class _ArgParserReceiver implements OptionReceiver {
+  final ArgParser parser;
+
+  _ArgParserReceiver(this.parser);
+
+  @override
+  void addSeparator(String separator) => parser.addSeparator(separator);
+
+  @override
+  void addOption(OptionDefinition definition) {
+    final ConfigOptionBase option = definition.option;
+    final String name = option.argName!;
+    switch (option) {
+      case FlagOption():
+        parser.addFlag(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          defaultsTo: option.defaultValue(),
+          negatable: option.negatable,
+          hideNegatedUsage: option.hideNegatedUsage,
+          hide: option.hide,
+          aliases: option.argAliases ?? const [],
+        );
+      case MultiOption():
+        parser.addMultiOption(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          valueHelp: option.valueHelpString(),
+          allowed: option.allowedElementValues?.map(
+            option.multiParser.elementParser.format,
+          ),
+          allowedHelp: option.allowedHelp,
+          defaultsTo: option.defaultValue()?.map(
+            option.multiParser.elementParser.format,
+          ),
+          hide: option.hide,
+          splitCommas: option.multiParser.separator == ',',
+          aliases: option.argAliases ?? const [],
+        );
+      default:
+        parser.addOption(
+          name,
+          abbr: option.argAbbrev,
+          help: option.helpText,
+          valueHelp: option.valueHelpString(),
+          allowed: option.allowedValues?.map(option.valueParser.format),
+          allowedHelp: option.allowedHelp,
+          defaultsTo: option.defaultValueString(),
+          mandatory: option.mandatory,
+          hide: option.hide,
+          aliases: option.argAliases ?? const [],
+        );
+    }
+  }
 }
 
 class SshnpdConfigBroker implements ConfigurationBroker {

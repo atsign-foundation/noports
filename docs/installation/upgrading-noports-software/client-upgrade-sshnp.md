@@ -1,5 +1,23 @@
 ---
 icon: arrow-up-from-square
+layout:
+  width: default
+  title:
+    visible: true
+  description:
+    visible: true
+  tableOfContents:
+    visible: true
+  outline:
+    visible: true
+  pagination:
+    visible: false
+  metadata:
+    visible: true
+  tags:
+    visible: true
+  actions:
+    visible: true
 ---
 
 # NoPorts Client Upgrade
@@ -12,11 +30,11 @@ To upgrade, follow the [installation guide](../advanced-installation-guides/clie
 
 ### Verify the Upgrade
 
-To check the current version of sshnp installed on your machine simply execute the binary:
+To check the current version of sshnp installed on your machine simply run it:
 
 {% tabs %}
 {% tab title="Linux" %}
-<pre class="language-sh"><code class="lang-sh"><strong>sshnp
+<pre class="language-sh"><code class="lang-sh"><strong>sshnp --version
 </strong></code></pre>
 
 The first line of output should contain the version information:
@@ -28,7 +46,7 @@ Version : x.x.x
 
 {% tab title="macOS" %}
 ```bash
-sshnp
+sshnp --version
 ```
 
 The first line of output should contain the version information:
@@ -57,13 +75,13 @@ If you continue to get an old version number, it's likely that there's an old bi
 
 {% tabs %}
 {% tab title="Linux" %}
-First, use this command to locate the sshnp binary:
+First, use this command to locate sshnp:
 
 ```bash
 command -v sshnp
 ```
 
-The command should output the location of the binary which is on the `PATH`. Try deleting this binary then rerunning the installer.
+The command should output the location of the sshnp which is on the `PATH`. Try deleting it then rerunning the installer.
 
 ```sh
 rm "$(command -v sshnp)"
@@ -71,13 +89,13 @@ rm "$(command -v sshnp)"
 {% endtab %}
 
 {% tab title="macOS" %}
-First, use this command to locate the sshnp binary:
+First, use this command to locate sshnp:
 
 ```bash
 command -v sshnp
 ```
 
-The command should output the location of the binary which is on the `PATH`. Try deleting this binary then rerunning the installer.
+The command should output the location of the sshnp which is on the `PATH`. Try deleting it then rerunning the installer.
 
 ```sh
 rm "$(command -v sshnp)"

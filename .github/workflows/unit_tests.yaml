@@ -26,36 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/composite/verify_tls_verification
-  np_admin-unit-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
-        with:
-          sdk: stable
-      - name: dart pub get enforce lockfile
-        working-directory: apps/admin/admin_api
-        run: dart pub get --enforce-lockfile
-      - name: dart analyze
-        working-directory: apps/admin/admin_api
-        run: dart analyze
-      - name: dart test
-        working-directory: apps/admin/admin_api
-        run: dart test
-      # Runs osv-scanner to find any vulnerable Dart dependencies
-      # It needs to look at pubspec.lock files, which is why it's
-      # placed here, as the `dart pub get` above will create them
-      - name: Run osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
-        with:
-          scan-args: |-
-            --lockfile=./apps/admin/admin_api/pubspec.lock
-
   sshnoports-unit-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
       - name: dart pub get enforce lockfile
@@ -67,22 +42,27 @@ jobs:
       - name: dart test
         working-directory: packages/dart/sshnoports
         run: dart test
-      - name: compile each shipped binary and check --help
+      - name: compile atsc and srv, and check --help through each old name
         working-directory: packages/dart/sshnoports
         run: |
           dart run build_runner build --delete-conflicting-outputs
           mkdir -p "$RUNNER_TEMP/bin"
-          # NOTE: keep this list in step with BINS in multibuild.yaml, plus srvd
-          for b in at_activate noports npevents npp npp_atserver npp_file npt srv sshnp sshnpd srvd; do
+          dart compile exe bin/atsc.dart -o "$RUNNER_TEMP/bin/atsc"
+          dart compile exe bin/srv.dart -o "$RUNNER_TEMP/bin/srv"
+          find launchers -maxdepth 1 -type f -exec cp {} "$RUNNER_TEMP/bin/" \;
+          "$RUNNER_TEMP/bin/atsc" --help > /dev/null
+          "$RUNNER_TEMP/bin/srv" --help > /dev/null
+          for launcher in launchers/*; do
+            [ -f "$launcher" ] || continue
+            b=$(basename "$launcher")
             echo "$b"
-            dart compile exe "bin/$b.dart" -o "$RUNNER_TEMP/bin/$b"
             "$RUNNER_TEMP/bin/$b" --help > /dev/null
           done
       # Runs osv-scanner to find any vulnerable Dart dependencies
       # It needs to look at pubspec.lock files, which is why it's
       # placed here, as the `dart pub get` above will create them
       - name: Run osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --lockfile=./packages/dart/sshnoports/pubspec.lock
@@ -96,7 +76,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
       - name: dart pub get enforce lockfile
@@ -109,6 +89,28 @@ jobs:
         working-directory: tests/npe2e
         run: dart test
 
+  csharp-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: packages/csharp/global.json
+      - name: Windows launcher tests
+        working-directory: packages/csharp/AtscLauncher/test
+        run: dotnet test
+      - name: Windows service tests
+        working-directory: packages/csharp/WindowsBinaryService.Tests
+        run: dotnet test
+      - name: The Windows launcher compiles for win-x64
+        working-directory: packages/csharp/AtscLauncher/src
+        run: dotnet build --configuration Release
+      - name: The Windows service compiles for win-x64
+        working-directory: packages/csharp/WindowsBinaryService
+        run: >-
+          dotnet build WindowsBinaryService.csproj --configuration Release
+          --runtime win-x64 -p:DefineConstants=SSHNPD
+
   noports_core-unit_tests:
     runs-on: ubuntu-latest
     strategy:
@@ -117,7 +119,7 @@ jobs:
         dart-channel: [stable,beta]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: ${{ matrix.dart-channel}}
       - name: dart pub get
@@ -136,7 +138,36 @@ jobs:
       # It needs to look at pubspec.lock files, which is why it's
       # placed here, as the `dart pub get` above will create them
       - name: Run osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
             --lockfile=./packages/dart/noports_core/pubspec.lock
+
+  noports_services-unit_tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dart-channel: [stable,beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: ${{ matrix.dart-channel}}
+      - name: dart pub get
+        working-directory: packages/dart/noports_services
+        run: dart pub get
+      - name: dart analyze
+        working-directory: packages/dart/noports_services
+        run: dart analyze --fatal-warnings
+      - name: dart test
+        working-directory: packages/dart/noports_services
+        run: dart test
+      # Runs osv-scanner to find any vulnerable Dart dependencies
+      # It needs to look at pubspec.lock files, which is why it's
+      # placed here, as the `dart pub get` above will create them
+      - name: Run osv-scanner
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --lockfile=./packages/dart/noports_services/pubspec.lock

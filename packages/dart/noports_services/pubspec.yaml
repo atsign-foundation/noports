@@ -1,0 +1,14 @@
+name: noports_services
+description: The configuration and status records a NoPorts endpoint and its management service exchange, and the rules that check them.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  at_commons: ^5.21.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.24.4

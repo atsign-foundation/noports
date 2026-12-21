@@ -13,6 +13,7 @@ class RevocationTestsParams {
   late String baseDirectory;
   late String daemonVersions;
   late String unsignedClientVersion;
+  late String releasedVersion;
   late int withdrawnWithinSeconds;
   late String? testRunId;
 
@@ -33,6 +34,7 @@ class RevocationTestsParams {
     params.baseDirectory = r['base-directory'];
     params.daemonVersions = r['daemon-versions'];
     params.unsignedClientVersion = r['unsigned-client-version'];
+    params.releasedVersion = r['released-version'];
     params.withdrawnWithinSeconds = int.parse(r['withdrawn-within-seconds']);
     params.testRunId = r['test-run-id'];
     return params;
@@ -84,6 +86,12 @@ class RevocationTestsParams {
         defaultsTo: 'd:v5.17.0',
         help: 'A released client that does not sign its requests with its'
             ' enrollment key',
+      )
+      ..addOption(
+        'released-version',
+        defaultsTo: 'd:v5.20.0',
+        help: 'A released Dart daemon and client, which C daemons are'
+            ' reached with and which meet a v6 client and daemon',
       )
       ..addOption(
         'withdrawn-within-seconds',

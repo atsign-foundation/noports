@@ -10,13 +10,18 @@ import 'package:path/path.dart' as path;
 
 const String sshnpDeviceNameRegex = r'[a-z0-9_][a-z0-9_\-]{1,35}';
 const String invalidDeviceNameMsg =
-    'Device name must only contain alphanumeric characters, "-", or "_"'
-    'and may not start with "-". Maximum length of 36 characters.';
+    'Device name must be 2 to 36 characters, only alphanumeric characters,'
+    ' "-" or "_", and may not start with "-".';
 const String deviceNameFormatHelp =
-    'Alphanumeric characters, "-" or "_" allowed, max length 36.'
-    ' First character cannot be "-".';
+    '2 to 36 characters: letters, digits, "-" or "_"; the first cannot be "-".';
 const String invalidSshKeyPermissionsMsg =
     'Detected newline characters in the ssh public key permissions which malforms the authorized_keys file.';
+const String sshKeyPermissionsFromMsg =
+    'The ssh public key permissions may not hold a from= option:'
+    ' sshnpd sets the from= option itself.';
+const String sshKeyPermissionsFromLeftOutMsg =
+    'Leaving the from= option out of the ssh public key permissions:'
+    ' sshnpd sets the from= option itself.';
 
 /// [atSign] in canonical form, or null when it isn't a valid atSign.
 Atsign? canonicalAtsign(String? atSign) {
@@ -56,9 +61,37 @@ String snakifyDeviceName(String deviceName) {
   return deviceName.toLowerCase().replaceAll(RegExp(r'\s+'), '_');
 }
 
-/// Returns false if the device name does not match [sshnpDeviceNameRegex]
+/// Whether [test] is not, in full, a device name [sshnpDeviceNameRegex] allows.
 bool invalidDeviceName(String test) {
-  return RegExp(sshnpDeviceNameRegex).allMatches(test).first.group(0) != test;
+  return !RegExp('^$sshnpDeviceNameRegex\$').hasMatch(test);
+}
+
+/// The labels a device may not be named, since keys named for it would sit
+/// under a label another part of NoPorts reads.
+const Set<String> reservedDeviceNames = {
+  'policy',
+  '__rpcs',
+  'logging',
+  'relays',
+  'session_mutexes',
+  'profiles',
+  'cached_pks',
+  'policy_v2',
+  'heartbeat',
+};
+
+/// The rule [device], compared folded, breaks as a device name that cannot
+/// name a namespace of its own, or null when it breaks none. A daemon whose
+/// device name breaks one leaves its device name out of the names of its
+/// keys.
+String? reservedDeviceNameRule(String device) {
+  final folded = device.toLowerCase();
+  if (folded.contains('.')) return 'a device name may not hold a "."';
+  if (folded.startsWith('__')) return 'a device name may not start with "__"';
+  if (reservedDeviceNames.contains(folded)) {
+    return 'a device name may not be "$folded", a label NoPorts keys use';
+  }
+  return null;
 }
 
 /// Checks if the provided atSign's atServer has been properly activated with a public RSA key.

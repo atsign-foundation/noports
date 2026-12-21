@@ -13,12 +13,16 @@ description: |
 vendor: "Atsign"
 homepage: "http://noports.com"
 contents:
+  - src: ./sshnp/atsc
+    dst: /usr/bin/atsc
   - src: ./sshnp/at_activate
     dst: /usr/bin/at_activate
   - src: ./sshnp/noports
     dst: /usr/bin/noports
   - src: ./sshnp/np_admin
     dst: /usr/bin/np_admin
+  - src: ./sshnp/npevents
+    dst: /usr/bin/npevents
   - src: ./sshnp/npp
     dst: /usr/bin/npp
   - src: ./sshnp/npp_atserver
@@ -45,17 +49,49 @@ contents:
     type: config
   - src: ./bundles/shell/systemd.nfpm/sshnpd.service
     dst: /lib/systemd/system/sshnpd.service
+  - src: ./bundles/shell/systemd.nfpm/sshnpd-retry.timer
+    dst: /lib/systemd/system/sshnpd-retry.timer
   - src: ./bundles/shell/systemd.nfpm/sshnpd.service.d/override.conf
     dst: /etc/systemd/system/sshnpd.service.d/override.conf
     type: config
+  - src: ./bundles/shell/systemd.nfpm/npt@.service
+    dst: /lib/systemd/system/npt@.service
+  - src: ./bundles/shell/systemd.nfpm/npt@.service.d/override.conf
+    dst: /etc/systemd/system/npt@.service.d/override.conf
+    type: config
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.service
+    dst: /lib/systemd/system/atsc-apply.service
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.service.d/override.conf
+    dst: /etc/systemd/system/atsc-apply.service.d/override.conf
+    type: config
+  - src: ./bundles/shell/systemd.nfpm/atsc-apply.timer
+    dst: /lib/systemd/system/atsc-apply.timer
+  - src: ./bundles/shell/systemd.nfpm/50-noports-services.rules
+    dst: /usr/lib/noports/50-noports-services.rules
+  - src: ./bundles/shell/systemd.nfpm/set-services-user.sh
+    dst: /usr/lib/noports/set-services-user.sh
+    file_info:
+      mode: 0755
+  - src: ./bundles/shell/systemd.nfpm/install-note.sh
+    dst: /usr/lib/noports/install-note.sh
+    file_info:
+      mode: 0755
+  - dst: /var/lib/noports/services
+    type: dir
+    file_info:
+      mode: 0755
   - src: ./LICENSE
     dst: /usr/share/doc/noports/copyright
+  - src: ./sshnp/atsc.1.gz
+    dst: /usr/share/man/man1/atsc.1.gz
   - src: ./sshnp/at_activate.1.gz
     dst: /usr/share/man/man1/at_activate.1.gz
   - src: ./sshnp/noports.1.gz
     dst: /usr/share/man/man1/noports.1.gz
   - src: ./sshnp/np_admin.1.gz
     dst: /usr/share/man/man1/np_admin.1.gz
+  - src: ./sshnp/npevents.1.gz
+    dst: /usr/share/man/man1/npevents.1.gz
   - src: ./sshnp/npp.1.gz
     dst: /usr/share/man/man1/npp.1.gz
   - src: ./sshnp/npp_atserver.1.gz
@@ -81,6 +117,13 @@ overrides:
   deb:
     depends:
       - libc6
+    recommends:
+      - polkitd (>= 0.106)
+  rpm:
+    recommends:
+      - polkit >= 0.106
 rpm:
+  scripts:
+    posttrans: ./bundles/shell/systemd.nfpm/posttrans.sh
   signature:
     key_file: ./gpg.key

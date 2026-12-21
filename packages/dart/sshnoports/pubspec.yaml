@@ -1,7 +1,7 @@
 name: sshnoports
 publish_to: none
 
-version: 5.18.2
+version: 6.1.0
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -9,11 +9,13 @@ environment:
 dependencies:
   noports_core:
     path: "../noports_core"
+  noports_services:
+    path: "../noports_services"
   at_commons: ^5.21.0
-  at_client_cli: ^1.0.0
-  at_client: ^4.0.0
+  at_client_cli: ^1.4.0
+  at_client: ^4.7.0
   args: 2.7.0
-  socket_connector: 2.7.0
+  socket_connector: 2.8.1
   # Pinned: dartssh2 added SSHSocket.flush in the 2.22.2 minor release (a semver
   # slip that breaks `implements SSHSocket`), so pin it here rather than let this
   # app float to a surprise-breaking release.
@@ -23,15 +25,22 @@ dependencies:
   logging: 1.3.0
   chalkdart: ^2.3.3
   cli_menu: ^0.4.0+1
-  yaml: 3.1.3
-  config: ^0.8.4
+  yaml: 3.1.4
+  config: ^1.0.0
+  alfred: 1.1.2+1
+  path: ^1.9.1
 
 dependency_overrides:
   pointycastle: ^4.0.0
+  alfred:
+    git:
+      ref: cc-directory-4-windows
+      url: https://github.com/atsign-foundation/alfred
 
 dev_dependencies:
+  at_auth: ^4.2.1
   lints: ^6.1.0
   test: ^1.31.0
   mocktail: ^1.0.4
-  build_runner: 2.13.1
-  build_version: ^2.1.3
+  build_runner: 2.16.2
+  build_version: ^2.2.1

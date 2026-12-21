@@ -20,7 +20,9 @@ boilerplate uses @device_atsign @manager_atsign) as well as the devicename.
 Also change the username and make sure that username running sshnpd has the
 .atkeys file in place at '~/.atsign/keys'.
 
-Run the following command to view full usage information of the sshnpd binary:
+`sshnpd` is a script that runs the `atsc` installed beside it, and `sshnpd`
+starts the `srv` installed there too.
+Run the following command to view full usage information of sshnpd:
 ```sh
 /usr/local/bin/sshnpd
 ```
@@ -63,7 +65,8 @@ It should be edited to use the appropriate atSign,
 Also change the username and make sure that username running srvd has the
 .atkeys file in place at '~/.atsign/keys'.
 
-Run the following command to view full usage information of the srvd binary:
+`srvd` is a script that runs the `atsc` installed beside it.
+Run the following command to view full usage information of srvd:
 
 ```sh
 /usr/local/bin/srvd
@@ -89,3 +92,27 @@ To view the realtime logs, use journalctl:
 ```sh
 journalctl -u srvd -f
 ```
+
+## atsc services apply and the npt@ tunnels
+
+`atsc services apply` reads an endpoint's configuration from its own atServer
+and starts and stops `sshnpd` and the tunnels it lists, each as an
+`npt@<name>` unit. This managed mode is installed by the deb and rpm
+packages only, for now, from the unit files in `../systemd.nfpm`; `install.sh`
+does not install them.
+
+Managed mode reads the endpoint's identity (its Atsign, device name and
+keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
+folder does not use: it takes them from its `override.conf`. Each endpoint
+must have an Atsign of its own.
+
+Its tunnels allow legacy encryption unless that file says
+`allow-legacy-encryption: false` under `runtime`: `atsc services` reads
+nothing else, so a daemon made strict with `--no-allow-legacy-encryption` on
+its command line alone leaves its tunnels allowing legacy.
+
+`sshnpd` and `atsc services` must be given the same KEM list: both read it from
+`kems` under `runtime` in that file, and they differ only if `sshnpd`'s command
+line or environment is edited to give another. Each program's start-up brings
+the enrollment's keys into line with its own list, so two lists make them
+replace each other's keys at every start.

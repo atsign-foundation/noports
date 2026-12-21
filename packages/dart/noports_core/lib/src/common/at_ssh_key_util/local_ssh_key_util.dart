@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 import 'package:mutex/mutex.dart';
+import 'package:noports_core/src/common/at_ssh_key_util/authorized_public_key.dart';
 import 'package:noports_core/src/common/io_types.dart';
 import 'package:noports_core/sshnp.dart';
 import 'package:noports_core/utils.dart';
@@ -194,8 +197,9 @@ class LocalSshKeyUtil implements AtSshKeyUtil {
     // Check to see if the ssh Publickey is already in the authorized_keys file.
     // If not, then append it.
     await _editAuthorizedKeys((authKeys) async {
+      await _createAuthorizedKeysIfMissing(authKeys);
       var authKeysContent = await authKeys.readAsString();
-      if (!authKeysContent.endsWith('\n')) {
+      if (authKeysContent.isNotEmpty && !authKeysContent.endsWith('\n')) {
         await authKeys.writeAsString('\n', mode: FileMode.append);
       }
 
@@ -241,4 +245,66 @@ class LocalSshKeyUtil implements AtSshKeyUtil {
       );
     }
   }
+
+  /// Adds [key] to `authorized_keys` as one line allowing logins only from
+  /// the loopback address, followed by [permissions], unless a line there
+  /// already holds its key data; a missing `authorized_keys` is created
+  /// readable only by its owner.
+  ///
+  /// Throws an [ArgumentError] when [permissions] hold a newline or a `from`
+  /// option.
+  Future<PublicKeyAddition> addPublicKey({
+    required AuthorizedPublicKey key,
+    String permissions = '',
+  }) async {
+    final String line = key.line(permissions: permissions);
+    return _editAuthorizedKeys((authKeys) async {
+      await _createAuthorizedKeysIfMissing(authKeys);
+      final Uint8List content = await authKeys.readAsBytes();
+      for (final String l in latin1.decode(content).split('\n')) {
+        final held = authorizedKeysLineKey(l.replaceFirst(RegExp(r'\r+$'), ''));
+        if (held != null && held.keyData == key.keyData) {
+          return held.loopbackOnly
+              ? PublicKeyAddition.alreadyPresent
+              : PublicKeyAddition.alreadyPresentWithoutLoopback;
+        }
+      }
+      final String separator =
+          content.isEmpty || content.last == 0x0a ? '' : '\n';
+      await authKeys.writeAsString(
+        '$separator$line',
+        mode: FileMode.append,
+        flush: true,
+      );
+      return PublicKeyAddition.added;
+    });
+  }
+
+  Future<void> _createAuthorizedKeysIfMissing(File authKeys) async {
+    if (await authKeys.exists()) {
+      return;
+    }
+    await authKeys.create(recursive: true);
+    if (!Platform.isWindows) {
+      try {
+        chmod(authKeys.path, '600');
+      } on PosixException catch (e, s) {
+        throw SshnpError(e.toString(), error: e, stackTrace: s);
+      }
+    }
+  }
+}
+
+/// What [LocalSshKeyUtil.addPublicKey] did with a key.
+enum PublicKeyAddition {
+  /// It added the key's line.
+  added,
+
+  /// The key was already on a line allowing logins only from the loopback
+  /// address, which it left as it is.
+  alreadyPresent,
+
+  /// The key was already on a line without the loopback `from=` option,
+  /// which it left as it is.
+  alreadyPresentWithoutLoopback,
 }

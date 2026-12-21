@@ -17,7 +17,6 @@ const String _metadataNoFlags = 'noFlags';
 
 // 1. Run sshnp without `-u <username>` talking to device daemon which does not have `-u` flag enabled (expect to fail)
 // 2. Run sshnp without `-u <username>` talking to device daemon which does have `-u` flag enabled (expect to pass)
-// - Client: Dart (current) | Daemon: Dart (current)
 List<Future<CoreTestResult> Function()> runMinusUFlagTests({
   required final CoreTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -257,8 +256,7 @@ List<String> _generateBaseSshnpArgs({
     clientVersion,
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
-    args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.addAll(context.clientKeysArgs(clientVersion));
   }
   args.addAll([
     '-f',

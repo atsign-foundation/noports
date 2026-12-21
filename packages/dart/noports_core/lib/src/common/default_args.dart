@@ -25,9 +25,9 @@ class DefaultArgs {
   static const bool encryptRvdTraffic = true;
 
   /// Default relay auth mode. ESCR (the strongest) is the default: the relay
-  /// auto-detects each side's mode, so a client can use its best without
-  /// knowing the daemon's capabilities in advance. Legacy remains available as
-  /// an explicit override (`--relay-auth-mode payload`).
+  /// authenticates each side by its own mode, so a client can use its best
+  /// without knowing the daemon's capabilities in advance. Legacy remains
+  /// available as an explicit override (`--relay-auth-mode payload`).
   static const RelayAuthMode relayAuthMode = RelayAuthMode.escr;
 
   /// How long a daemon or relay holds the lock that makes one instance of
@@ -62,6 +62,11 @@ class DefaultArgs {
 
   /// namespace for event logging
   static const String eventLoggingNamespace = 'events.logging.sshnp';
+
+  /// The namespace of the events config shared for [device] alone, beneath
+  /// [namespace] so that the device's own grant covers it.
+  static String deviceEventLoggingNamespace(String device) =>
+      'events.logging.$device.$namespace';
 }
 
 class DefaultSshnpArgs {

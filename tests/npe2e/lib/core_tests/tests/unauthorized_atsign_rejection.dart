@@ -99,8 +99,7 @@ Future<CoreTestResult> _runUnauthorizedAtsignRejectionTest({
 
   // Run sshnp as the unauthorized atSign: not in the daemon's manager list, so
   // the request should be silently rejected — no response sent back. No APKAM
-  // keys are enrolled for it, so sshnp falls back to its default
-  // ~/.atsign/keys/<atsign>_key.atKeys lookup.
+  // keys are enrolled for it, so sshnp reads a copy of its own keyfile.
   final List<String> sshnpArgs = [
     '-f',
     context.unauthorizedAtsign,
@@ -120,6 +119,8 @@ Future<CoreTestResult> _runUnauthorizedAtsignRejectionTest({
     'openssh',
     '-s',
     '-x',
+    '-k',
+    context.unauthorizedKeysFile.path,
   ];
 
   logFragment.start();

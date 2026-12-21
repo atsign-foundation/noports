@@ -6,6 +6,7 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -21,14 +22,6 @@ const String testName = 'minus_r_flag';
 // 1. Run sshnp with `--host` (expect to pass)
 // 2. Run sshnp with `-h` invalid and `-r` valid (expect to pass)
 // 3. Run sshnp with `-h` valid and `-r` invalid (expect to fail)
-//
-// - Client: Dart (current) | Daemon: Dart (current)
-// - Client: Dart v5.9.4 | Daemon: Dart (current)
-// - Client: Dart v5.11.2 | Daemon: Dart (current)
-// - Client: Dart v5.13.0 | Daemon: Dart (current)
-// - Client: Dart (current) | Daemon: Dart v5.9.4
-// - Client: Dart (current) | Daemon: Dart v5.11.2
-// - Client: Dart (current) | Daemon: Dart v5.13.0
 List<Future<CoreTestResult> Function()> runMinusRFlagTests({
   required final CoreTestsContext context,
   required final List<NoPortsVersion> clientVersions,
@@ -274,8 +267,7 @@ List<String> _buildBaseSshnpArgs({
     clientBinary.noPortsVersion,
     NoPortsVersion(language: Language.dart, version: 'v5.3.0'),
   )) {
-    args.add('-k');
-    args.add(context.apkamKeys[context.clientAtsign]!.path);
+    args.addAll(context.clientKeysArgs(clientBinary.noPortsVersion));
   }
   args.addAll([
     '-f',
@@ -325,6 +317,9 @@ Set<(NoPortsVersion, NoPortsVersion)> _generateVersionCombinations({
             NoPortsVersion(language: Language.dart, version: 'v5.2.0'),
           )) {
         // -r was added in v5.2.0
+        continue;
+      }
+      if (!clientReachesDaemon(clientVersion, daemonVersion)) {
         continue;
       }
       combinations.add((clientVersion, daemonVersion));

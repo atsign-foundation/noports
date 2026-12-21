@@ -21,10 +21,13 @@
 
 #include "noports/noports_daemon.h"
 #include "noports/noports_log.h"
+#include "noports/noports_monitor_filter.h"
 #include <ctype.h>
 #include <stdarg.h>
 #include <sys/time.h>     // gettimeofday() for the policy reqId seed
 #include <mbedtls/platform_util.h> // mbedtls_platform_zeroize
+#include <mbedtls/ssl.h>   // mbedtls_ssl_get_version(), _get_ciphersuite()
+#include <WiFiClientSecure.h> // the client at_client's TLS socket wraps
 #include <esp_system.h>   // esp_restart(), esp_random()
 #include <esp_heap_caps.h> // heap_caps_get_largest_free_block()
 #include <esp_timer.h>     // esp_timer_get_time()
@@ -53,9 +56,11 @@ extern "C" {
 
 #define TAG "noports"
 
-// Policy-service RPC settings (used in loop(), _startMonitor(), and helpers)
-#define NOPORTS_POLICY_DOMAIN_NS   "auth_checks"
-// ATCLIENT_RPC_NS_RPCS ("__rpcs") is defined in atclient/rpc.h
+// Internal (DRAM) heap: the figure that matters for TLS and lwIP. On boards
+// with PSRAM, esp_get_free_heap_size() counts that too and hides a shrinking
+// DRAM behind megabytes of PSRAM.
+static inline unsigned _internal_free() { return (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+static inline unsigned _internal_largest() { return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL); }
 
 // Milliseconds since boot; unlike millis() it never wraps
 static int64_t _now_ms() { return esp_timer_get_time() / 1000; }
@@ -107,8 +112,11 @@ NoPortsDaemon::NoPortsDaemon()
   , _via_proxy(false)
   , _relay_count(0)
   , _timeout_counter(0)
+  , _monitor_noop_sent(false)
+  , _worker_check_due(false)
+  , _last_monitor_msg_ms(0)
+  , _last_health_log_ms(0)
   , _reconnect_failures(0)
-  , _monitor_fail_streak(0)
   , _worker_keepalive_ms(NOPORTS_WORKER_KEEPALIVE_MS)
   , _worker_last_used_ms(0)
   , _max_relays(2)
@@ -133,17 +141,61 @@ NoPortsDaemon::NoPortsDaemon()
   memset(_client_keys, 0, sizeof(_client_keys));
   _last_key_check_ms = 0;
   memset(&_policy_pending, 0, sizeof(_policy_pending));
+  _policy_ns = nullptr;
   noports_policy_cooldown_init(&_policy_cooldown);
   memset(&_policy_decisions, 0, sizeof(_policy_decisions));
 }
 
+// Frees the TLS client and read buffer an atclient's atServer connection
+// holds, whatever state the connection is in. at_client before 1.0.2 freed a
+// connection only once a connect had fully succeeded, so every reconnect that
+// failed part-way (TCP, TLS handshake) leaked about 6 KB when the next
+// reconnect zeroed it: enough, over a few dozen network blips, to leave the
+// heap unable to carry a TLS handshake while the monitor already up kept the
+// daemon looking connected. Freeing by what the connection holds makes the
+// daemon safe with either SDK.
+static void _freeAtServerConnection(atclient *ctx) {
+  if (ctx) atclient_connection_free(&ctx->atserver_connection);
+}
+
+// Reaches the Mbed TLS session inside a WiFiClientSecure, which keeps it
+// protected and has no accessor for what was negotiated. Naming the member
+// through a derived class is the access the language allows; no object is
+// cast to a type it is not.
+struct TlsClientSessionAccess : WiFiClientSecure {
+  static const mbedtls_ssl_context *of(WiFiClientSecure &client) {
+    auto &session = client.*(&TlsClientSessionAccess::sslclient);
+    return session ? &session->ssl_ctx : nullptr;
+  }
+};
+
+// Logs the TLS version and cipher suite an atclient's atServer connection
+// negotiated, once per connection. The atServers are to refuse TLS 1.2
+// (at_server#2896) and nothing here sets a minimum version, so this line is
+// what shows, on a device in the field, that TLS 1.3 was negotiated and not
+// only compiled in.
+// NOTE this reads at_client's Arduino socket (atsdk_socket.h), whose
+// wifi_client is the WiFiClientSecure the connection runs on. at_client has
+// no call for it; if it gains one, use that.
+static void _logTlsSession(const char *name, atclient *ctx) {
+  if (!ctx) return;
+  WiFiClientSecure *client =
+    (WiFiClientSecure *)ctx->atserver_connection._socket.wifi_client;
+  const mbedtls_ssl_context *ssl = client ? TlsClientSessionAccess::of(*client) : nullptr;
+  if (!ssl) return;
+  NOPORTS_LOGI(TAG, "%s connection: %s, %s", name, mbedtls_ssl_get_version(ssl),
+               mbedtls_ssl_get_ciphersuite(ssl));
+}
+
 void NoPortsDaemon::_freeResources() {
   if (_monitor_ctx) {
+    _freeAtServerConnection((atclient *)_monitor_ctx);
     atclient_monitor_free((atclient *)_monitor_ctx);
     free(_monitor_ctx);
     _monitor_ctx = nullptr;
   }
   if (_worker_ctx) {
+    _freeAtServerConnection((atclient *)_worker_ctx);
     atclient_free((atclient *)_worker_ctx);
     free(_worker_ctx);
     _worker_ctx = nullptr;
@@ -182,6 +234,8 @@ void NoPortsDaemon::_freeResources() {
     _monitor_regex = nullptr;
   }
   noports_policy_cache_free(&_policy_decisions);
+  free(_policy_ns);
+  _policy_ns = nullptr;
   // enrollment_id is strdup'd in begin() — free our copy
   if (_config.enrollment_id) {
     free((void *)_config.enrollment_id);
@@ -287,6 +341,16 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
     _state = DAEMON_ERROR;
     return false;
   }
+  {
+    const int ns_len = noports_policy_ask_namespace(nullptr, 0, _config.device_name);
+    _policy_ns = (char *)malloc((size_t)ns_len + 1);
+    if (!_policy_ns) {
+      _setError("Out of memory for the policy namespace");
+      _state = DAEMON_ERROR;
+      return false;
+    }
+    noports_policy_ask_namespace(_policy_ns, (size_t)ns_len + 1, _config.device_name);
+  }
   if (!_config.pkam_private_key_base64 ||
       !_config.encrypt_private_key_base64 ||
       !_config.encrypt_public_key_base64) {
@@ -298,6 +362,11 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
   // ---- Setup logging ----
   if (_config.verbose) {
     NOPORTS_LOGI(TAG, "Verbose mode enabled");
+  }
+  if (_config.policy_atsign && _config.policy_atsign[0] != '\0') {
+    char names[256];
+    noports_policy_names_line(names, sizeof(names), _config.device_name);
+    NOPORTS_LOGI(TAG, "%s", names);
   }
 
   // ---- Setup root host/port ----
@@ -536,6 +605,12 @@ bool NoPortsDaemon::begin(const NoPortsConfig &config) {
   _should_run = true;
   _state = DAEMON_MONITORING;
   _worker_last_used_ms = millis();  // start keepalive timer from now
+  _timeout_counter = 0;
+  _monitor_noop_sent = false;
+  _worker_check_due = false;
+  _reconnect_failures = 0;
+  _last_monitor_msg_ms = _now_ms();
+  _last_health_log_ms = _now_ms();
   NOPORTS_LOGI(TAG, "NoPorts daemon started for %s (device: %s)",
                _config.atsign, _config.device_name);
 
@@ -555,10 +630,10 @@ void NoPortsDaemon::loop() {
   if (_policy_pending.in_use &&
       noports_policy_wait_over(_policy_pending.started_at_ms,
                                _policy_pending.progress_at_ms, _now_ms())) {
-    NOPORTS_LOGW(TAG, "Policy RPC: timeout waiting for response "
-                      "(reqId=%lu, pending=%s) — clearing",
-                 (unsigned long)_policy_pending.req_id,
-                 _policy_pending.requesting_atsign);
+    char reason[96];
+    noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, true);
+    NOPORTS_LOGW(TAG, "Policy RPC: %s — refusing %s (reqId=%lu)", reason,
+                 _policy_pending.requesting_atsign, (unsigned long)_policy_pending.req_id);
     _cachePolicyDecision(_policy_pending.requesting_atsign, false, nullptr, 0);
     if (_policy_pending.type == NOPORTS_POLICY_NPT && _policy_pending.envelope) {
       cJSON *env_j  = (cJSON *)_policy_pending.envelope;
@@ -572,30 +647,17 @@ void NoPortsDaemon::loop() {
     _cleanupPolicyPending();
   }
 
-  // Worker TLS keep-alive: send a heartbeat if the worker connection has
-  // been idle for longer than the configured interval.  This prevents NAT/
-  // firewall tables from expiring the session between tunnel requests.
-  atclient *worker = (atclient *)_worker_ctx;
-  if (_worker_keepalive_ms > 0 &&
-      (millis() - _worker_last_used_ms) >= _worker_keepalive_ms) {
-    int hb = atclient_send_heartbeat(worker);
-    if (hb != 0) {
-      NOPORTS_LOGW(TAG, "Worker heartbeat failed (%d) — reconnecting worker", hb);
-      _reconnectWorker();
-    } else {
-      NOPORTS_LOGD(TAG, "Worker heartbeat OK (ka=%lums)", _worker_keepalive_ms);
-    }
-    _worker_last_used_ms = millis();
-  }
+  _logHealth();
 
   // Read next monitor message
   atclient_monitor_message message;
   atclient_monitor_message_init(&message);
 
   atclient *monitor = (atclient *)_monitor_ctx;
-  // (worker declared above for keepalive check)
+  atclient *worker = (atclient *)_worker_ctx;
 
-  // Check if we need to reconnect
+  // Reconnect the monitor once it has been silent too long, or its socket has
+  // died (which sets the counter past the limit at once)
   if (_timeout_counter * NOPORTS_MONITOR_READ_TIMEOUT_MS > NOPORTS_MONITOR_NOOP_TIMEOUT_MS) {
     if (!_reconnectMonitor()) {
       _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
@@ -603,6 +665,56 @@ void NoPortsDaemon::loop() {
       return;
     }
     _timeout_counter = 0;
+    _monitor_noop_sent = false;
+    _last_monitor_msg_ms = _now_ms();
+    // One reconnect per pass: the worker check, if due, runs on the next
+    // pass, after the sketch has fed the task watchdog, so a monitor
+    // reconnect followed by a worker reconnect can't add up past it.
+    atclient_monitor_message_free(&message);
+    return;
+  }
+
+  // Worker TLS keep-alive: send a heartbeat if the worker connection has
+  // been idle for longer than the configured interval, or whatever took the
+  // monitor down may have taken the worker too.  The interval keeps NAT/
+  // firewall tables from expiring the session between tunnel requests.
+  if (_worker_check_due ||
+      (_worker_keepalive_ms > 0 && (millis() - _worker_last_used_ms) >= _worker_keepalive_ms)) {
+    bool was_due = _worker_check_due;
+    _worker_check_due = false;
+    int hb = atclient_send_heartbeat(worker);
+    if (hb != 0) {
+      NOPORTS_LOGW(TAG, "Worker heartbeat failed (%d%s) — reconnecting worker", hb,
+                   was_due ? ", after a monitor loss" : "");
+      if (!_reconnectWorker()) {
+        // Try again next pass, with backoff, each failure counting toward
+        // the reboot; otherwise the worker would stay down until the next
+        // keepalive, refusing every tunnel request in between.
+        _worker_check_due = true;
+      }
+    } else {
+      NOPORTS_LOGD(TAG, "Worker heartbeat OK (ka=%lums)", _worker_keepalive_ms);
+      _worker_last_used_ms = millis();
+    }
+  }
+
+  // Prove a silent monitor alive: a noop it answers with data:ok, which
+  // arrives below as a data response and resets the silence counter. A failed
+  // write means the socket is gone, so the monitor is reconnected at once.
+  if (!_monitor_noop_sent &&
+      _timeout_counter * NOPORTS_MONITOR_READ_TIMEOUT_MS >= NOPORTS_MONITOR_HEARTBEAT_MS) {
+    _monitor_noop_sent = true;
+    static const char noop[] = "noop:0\r\n";
+    if (atclient_connection_write(&monitor->atserver_connection, (const unsigned char *)noop,
+                                  sizeof(noop) - 1) != 0) {
+      NOPORTS_LOGW(TAG, "Monitor silent %lu ms and its heartbeat could not be sent — reconnecting",
+                   (unsigned long)(_timeout_counter * NOPORTS_MONITOR_READ_TIMEOUT_MS));
+      _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
+      atclient_monitor_message_free(&message);
+      return;
+    }
+    NOPORTS_LOGD(TAG, "Monitor silent %lu ms — heartbeat sent",
+                 (unsigned long)(_timeout_counter * NOPORTS_MONITOR_READ_TIMEOUT_MS));
   }
 
   int ret = atclient_monitor_read(monitor, worker, &message, NULL);
@@ -629,15 +741,14 @@ void NoPortsDaemon::loop() {
     }
 
     // ATCLIENT_MONITOR_ERROR_READ (or unknown): could be either:
-    //   (a) OOM: atclient_tls_socket_read couldn't malloc its receive buffer
+    //   (a) OOM: atclient_tls_socket_read couldn't malloc the message copy
     //       because relay traffic exhausted the heap.  The TLS socket is fine.
-    //       Reconnecting the worker would waste ~30 s and achieve nothing.
-    //   (b) genuine TLS/network failure.  Worker reconnect is correct.
+    //       Reconnecting would waste seconds and achieve nothing.
+    //   (b) genuine TLS/network failure: the monitor's session has ended.
     //
     // Distinguish them by current heap: if total free is below the TLS
     // threshold, the malloc failure is the likely cause — wait briefly and
-    // retry without touching the worker.  Only do the worker-reconnect dance
-    // when heap is adequate (implies a true connection drop).
+    // retry.  Only reconnect when heap is adequate (a true connection drop).
     if (esp_get_free_heap_size() < NOPORTS_TLS_MIN_FREE_HEAP) {
       // Heap is depleted by relay traffic — the TLS socket is fine, the SDK's
       // malloc for its read buffer just failed.  Log at DEBUG (not WARN) since
@@ -652,33 +763,22 @@ void NoPortsDaemon::loop() {
       return;
     }
 
-    // Heap is adequate — this is a genuine read/TLS failure.
-    _monitor_fail_streak++;
-    NOPORTS_LOGW(TAG, "Monitor read error (ret: %d, type: %d, streak: %u, heap: %u)",
-                 ret, (int)message.type, (unsigned)_monitor_fail_streak,
-                 (unsigned)esp_get_free_heap_size());
-    if (_reconnectWorker()) {
-      if (_monitor_fail_streak >= 3) {
-        // Worker keeps reconnecting fine but monitor keeps failing —
-        // the monitor socket is dead (e.g. WiFi BEACON_TIMEOUT).
-        NOPORTS_LOGW(TAG, "Monitor fail streak %u — forcing full monitor reconnect",
-                     (unsigned)_monitor_fail_streak);
-        _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
-        _monitor_fail_streak = 0;
-      } else {
-        NOPORTS_LOGI(TAG, "Worker reconnected, will retry monitor read");
-      }
-    } else {
-      NOPORTS_LOGW(TAG, "Worker reconnect also failed (TLS failures: %d/%d), will reconnect monitor",
-                   _reconnect_failures, NOPORTS_MAX_RECONNECT_FAILURES);
-      _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
-    }
+    // Heap is adequate — the monitor's session is gone.  Reconnect it on the
+    // next pass rather than waiting out the silence timeout, and heartbeat
+    // the worker first thing after, since what took the monitor down (WiFi,
+    // NAT, the atServer) has usually taken the worker too.
+    NOPORTS_LOGW(TAG, "Monitor read error (ret: %d, type: %d, heap: %u) — reconnecting monitor",
+                 ret, (int)message.type, (unsigned)esp_get_free_heap_size());
+    _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
+    _worker_check_due = true;
     atclient_monitor_message_free(&message);
     return;
   }
 
-  // Monitor read succeeded — clear the fail streak
-  _monitor_fail_streak = 0;
+  if (message.type != ATCLIENT_MONITOR_MESSAGE_TYPE_EMPTY) {
+    _last_monitor_msg_ms = _now_ms();
+    _monitor_noop_sent = false;
+  }
 
   switch (message.type) {
     case ATCLIENT_MONITOR_MESSAGE_TYPE_EMPTY:
@@ -739,6 +839,40 @@ void NoPortsDaemon::stop() {
   NOPORTS_LOGI(TAG, "NoPorts daemon stopped");
 }
 
+void NoPortsDaemon::notifyNetworkChanged() {
+  if (_state != DAEMON_MONITORING) return;
+  NOPORTS_LOGI(TAG, "Network changed — reconnecting monitor, checking worker");
+  _timeout_counter = NOPORTS_MONITOR_NOOP_TIMEOUT_MS / NOPORTS_MONITOR_READ_TIMEOUT_MS + 1;
+  _worker_check_due = true;
+}
+
+void NoPortsDaemon::_logHealth() {
+  int64_t now = _now_ms();
+  if (now - _last_health_log_ms < NOPORTS_HEALTH_LOG_MS) return;
+  _last_health_log_ms = now;
+  uint8_t relays = 0;
+  for (int i = 0; i < NOPORTS_MAX_RELAYS; i++) {
+    if (noports_relay_is_running(&_relays[i])) relays++;
+  }
+  NOPORTS_LOGI(TAG, "Health: heap=%u largest=%u monitor_silent=%lus worker_idle=%lus"
+                    " reconnect_failures=%u relays=%u pcbs=%d/%d",
+               _internal_free(), _internal_largest(),
+               (unsigned long)((now - _last_monitor_msg_ms) / 1000),
+               (unsigned long)((millis() - _worker_last_used_ms) / 1000),
+               (unsigned)_reconnect_failures, (unsigned)relays,
+               noports_relay_get_pcb_count(), noports_relay_get_pcb_max());
+#ifdef NOPORTS_HEAP_TRACE
+  // Block census: how many blocks are allocated and how many bytes they
+  // hold, so what a session keeps can be counted and sized. (Not
+  // heap_caps_dump: it prints every block while holding the heap lock,
+  // which trips the interrupt watchdog over USB serial.)
+  multi_heap_info_t info;
+  heap_caps_get_info(&info, MALLOC_CAP_INTERNAL);
+  NOPORTS_LOGI(TAG, "HeapCensus: allocated_blocks=%u free_blocks=%u allocated_bytes=%u",
+               (unsigned)info.allocated_blocks, (unsigned)info.free_blocks, (unsigned)info.total_allocated_bytes);
+#endif
+}
+
 bool NoPortsDaemon::isRunning() const {
   return _state == DAEMON_MONITORING && _should_run;
 }
@@ -768,6 +902,11 @@ const char* NoPortsDaemon::getLastError() const {
 
 uint8_t NoPortsDaemon::getReconnectFailures() const {
   return _reconnect_failures;
+}
+
+uint32_t NoPortsDaemon::getMonitorSilentSecs() const {
+  if (_state != DAEMON_MONITORING) return 0;
+  return (uint32_t)((_now_ms() - _last_monitor_msg_ms) / 1000);
 }
 
 int NoPortsDaemon::getRelayPcbCount() const {
@@ -843,6 +982,7 @@ bool NoPortsDaemon::_authenticate() {
     return false;
   }
   NOPORTS_LOGI(TAG, "Monitor client authenticated");
+  _logTlsSession("Monitor", (atclient *)_monitor_ctx);
 
   // Set the monitor read timeout AFTER authentication, because
   // atclient_tls_socket_configure (called during pkam_authenticate) 
@@ -885,6 +1025,7 @@ bool NoPortsDaemon::_authenticate() {
     return false;
   }
   NOPORTS_LOGI(TAG, "Worker client authenticated");
+  _logTlsSession("Worker", (atclient *)_worker_ctx);
 
   return true;
 }
@@ -894,40 +1035,24 @@ bool NoPortsDaemon::_authenticate() {
 // ============================================================================
 
 bool NoPortsDaemon::_startMonitor() {
-  // Build monitor regex.
-  //
-  // The atProtocol monitor command does a substring match against notification
-  // keys — it does NOT interpret '|' as regex alternation.
-  //
-  //   Manager-only mode:
-  //     Inbound NoPorts requests:  "@device:npt_request.<id>.device.sshnp@client"
-  //     → anchor: ".sshnp@"
-  //
-  //   Policy mode:
-  //     Same inbound NoPorts requests plus policy-service RPC responses.
-  //     The Dart AtRpc server sets namespaceAware=false on response keys, so
-  //     the response key received has NO namespace suffix:
-  //       "@device:success.<id>.auth_checks.__rpcs@policy"
-  //     This does NOT contain ".sshnp@".
-  //
-  //     Solution: in policy mode send "monitor\r\n" (no filter) by using an
-  //     empty regex string.  atclient_monitor_start("") → "monitor\r\n"
-  //     which delivers ALL notifications addressed to this atsign.  Since
-  //     the device is a dedicated IoT node the traffic is minimal, so the
-  //     broader filter is safe.
-  //
   const bool policy_mode = (_config.policy_atsign && _config.policy_atsign[0] != '\0');
-  const char *regex = policy_mode ? "" : "." NOPORTS_NS "@";
-  _monitor_regex = (char *)malloc(strlen(regex) + 1);
+  const int regex_len = noports_monitor_filter(nullptr, 0, _config.device_name, NOPORTS_NS,
+                                               policy_mode);
+  if (regex_len < 0) {
+    _setError("Failed to build monitor regex");
+    return false;
+  }
+  _monitor_regex = (char *)malloc((size_t)regex_len + 1);
   if (!_monitor_regex) {
     _setError("Failed to allocate monitor regex");
     return false;
   }
-  strcpy(_monitor_regex, regex);
+  noports_monitor_filter(_monitor_regex, (size_t)regex_len + 1, _config.device_name, NOPORTS_NS,
+                         policy_mode);
 
   NOPORTS_LOGI(TAG, "Starting monitor with regex: '%s' (%s)",
                _monitor_regex,
-               policy_mode ? "policy mode — no filter" : "manager mode");
+               policy_mode ? "policy mode" : "manager mode");
 
   int res = atclient_monitor_start((atclient *)_monitor_ctx, _monitor_regex);
   if (res != 0) {
@@ -1072,16 +1197,6 @@ bool NoPortsDaemon::_publishDeviceInfo() {
 // Private: Notification handling (from daemon.c)
 // ============================================================================
 
-// Compare two atSigns for equality, tolerating an optional leading '@' on
-// either operand.  Returns false if either is NULL.  Used to authenticate the
-// sender of policy-service RPC responses.
-static bool _atsign_equals(const char *a, const char *b) {
-  if (a == nullptr || b == nullptr) return false;
-  if (*a == '@') a++;
-  if (*b == '@') b++;
-  return strcmp(a, b) == 0;
-}
-
 // Strictly parse a TCP port from a NUL-terminated string. Returns the port in
 // 1..65535, or -1 if the string is not a fully-numeric in-range port. atoi/atol
 // and strtoul-without-end-pointer silently wrap out-of-range values (70000 ->
@@ -1138,24 +1253,18 @@ void NoPortsDaemon::_handleNotification(void *msg) {
   atclient_monitor_message *message = (atclient_monitor_message *)msg;
 
   // -----------------------------------------------------------------------
-  // Fast-path: policy-service RPC response
-  // These notifications have keys like:
-  //   @device:<type>.<reqId>.auth_checks.__rpcs.sshnp@policy_atsign
+  // Fast-path: policy-service RPC response, under the namespace this daemon
+  // asks in (_policy_ns):
+  //   @device:<type>.<reqId>.auth_checks.__rpcs.<_policy_ns>@policy_atsign
   // They do NOT match the "device.sshnp@" tail pattern used by the rest of
   // the dispatch, so we intercept them here before that logic runs.
   // -----------------------------------------------------------------------
   if (_config.policy_atsign && _config.policy_atsign[0] != '\0' &&
       message->notification->key &&
-      atclient_rpc_is_response_key(message->notification->key,
-                                     NOPORTS_NS, NOPORTS_POLICY_DOMAIN_NS)) {
-    // SECURITY: only the configured policy atSign may answer auth-check RPCs.
-    // atclient_rpc_is_response_key matches on the namespace pattern ONLY — it
-    // does not bind the response to a sender.  The reqId is a predictable
-    // per-boot counter, so without this check any atSign could forge a
-    // "success" response (authorized=true, permitOpen=["*:*"]) that matches an
-    // in-flight reqId and bypass the policy decision entirely.  The atServer
-    // attests notification->from, so a spoofed sender cannot pass this gate.
-    if (!_atsign_equals(message->notification->from, _config.policy_atsign)) {
+      _policy_ns && noports_policy_is_answer_key(message->notification->key, _policy_ns)) {
+    // NOTE: only the policy atSign, which the atServer attests as the sender,
+    // may answer a policy check.
+    if (!noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
       NOPORTS_LOGW(TAG, "Policy RPC: dropping response-shaped notification from "
                         "non-policy atSign '%s' (expected '%s')",
                    message->notification->from ? message->notification->from : "null",
@@ -1163,6 +1272,17 @@ void NoPortsDaemon::_handleNotification(void *msg) {
       return;
     }
     _handlePolicyResponse(msg);
+    return;
+  }
+  if (_policy_ns && noports_policy_is_check_key(message->notification->key) &&
+      noports_atsign_equals(message->notification->from, _config.policy_atsign)) {
+    if (_policy_pending.in_use && noports_policy_names_check(message->notification->key, _policy_pending.req_id)) {
+      NOPORTS_LOGW(TAG, "Policy RPC: dropping response %s, which is not under __rpcs.%s where this daemon asks",
+                   message->notification->key, _policy_ns);
+    } else {
+      NOPORTS_LOGD(TAG, "Policy RPC: dropping response %s, which answers no check of this daemon's",
+                   message->notification->key);
+    }
     return;
   }
 
@@ -1323,6 +1443,7 @@ bool NoPortsDaemon::_isManagerAtsign(const char *atsign) {
 
 void NoPortsDaemon::_handlePing(void *msg) {
   atclient_monitor_message *message = (atclient_monitor_message *)msg;
+  NOPORTS_HEAP_LOG(TAG, "ping received");
 
   if (!_ping_response) {
     NOPORTS_LOGE(TAG, "Ping response not built");
@@ -1387,6 +1508,7 @@ void NoPortsDaemon::_handleNptRequest(void *msg) {
   atclient *worker = (atclient *)_worker_ctx;
   atchops_rsa_key_private_key *skey = (atchops_rsa_key_private_key *)_signing_key;
   int res = 0;
+  NOPORTS_HEAP_LOG(TAG, "npt received");
 
   // Per-sender throttle BEFORE any expensive work.  _verifyEnvelopeSignature
   // below fetches the sender's public key over the worker (a network round
@@ -1432,6 +1554,7 @@ void NoPortsDaemon::_handleNptRequest(void *msg) {
     cJSON_Delete(envelope);
     return;
   }
+  NOPORTS_HEAP_LOG(TAG, "npt signature verified");
 
   // Authorise the requesting atSign.
   // Two modes: manager-list check (default) or policy-service RPC.
@@ -1645,13 +1768,13 @@ void NoPortsDaemon::_sendPolicyRpcRequest(const char *client_atsign) {
     return;
   }
 
-  NOPORTS_LOGI(TAG, "Policy RPC: requesting auth for %s from %s (reqId=%lu)",
-               client_atsign, _config.policy_atsign, (unsigned long)req_id);
+  NOPORTS_LOGI(TAG, "Policy RPC: requesting auth for %s from %s under __rpcs.%s (reqId=%lu)",
+               client_atsign, _config.policy_atsign, _policy_ns, (unsigned long)req_id);
 
   int res = atclient_rpc_send_request(worker,
                                        _config.atsign,
                                        _config.policy_atsign,
-                                       NOPORTS_NS,
+                                       _policy_ns,
                                        NOPORTS_POLICY_DOMAIN_NS,
                                        req_id,
                                        payload_json,
@@ -1659,7 +1782,12 @@ void NoPortsDaemon::_sendPolicyRpcRequest(const char *client_atsign) {
   free(payload_json);
 
   if (res != 0) {
-    NOPORTS_LOGE(TAG, "Policy RPC: send failed (%d) — cancelling check", res);
+    char reason[96];
+    noports_policy_refusal_reason(reason, sizeof(reason), _policy_ns, false);
+    NOPORTS_LOGE(TAG, "Policy RPC: %s (%d) — cancelling the check for %s", reason, res, client_atsign);
+    if (noports_policy_hint_narrow(_config.device_name)) {
+      NOPORTS_LOGW(TAG, "%s", NOPORTS_POLICY_NARROW_HINT);
+    }
     _cleanupPolicyPending();
   }
 }
@@ -1672,15 +1800,6 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
 
-  // SECURITY (defense in depth): reject any response not sent by the configured
-  // policy atSign.  The primary gate is in _handleNotification, but this keeps
-  // the invariant local so the handler can never authorize on a forged sender.
-  if (!_atsign_equals(message->notification->from, _config.policy_atsign)) {
-    NOPORTS_LOGW(TAG, "Policy RPC: response from non-policy atSign '%s' — ignoring",
-                 message->notification->from ? message->notification->from : "null");
-    return;
-  }
-
   // Use the library to parse resp_type and req_id from the key.
   atclient_rpc_resp rpc_resp;
   if (atclient_rpc_parse_response_key(message->notification, &rpc_resp) != 0) {
@@ -1689,20 +1808,30 @@ void NoPortsDaemon::_handlePolicyResponse(void *msg) {
     return;
   }
 
-  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
-               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
-               message->notification->from ? message->notification->from : "?");
-
+  // NOTE an answer counts only from the policy atSign, and for the pending
+  // check's request id
+  const noports_policy_answer answer =
+      noports_policy_answer_of(message->notification->from, _config.policy_atsign, rpc_resp.req_id,
+                               _policy_pending.in_use ? _policy_pending.req_id : 0);
+  if (answer == NOPORTS_POLICY_ANSWER_NOT_POLICY) {
+    NOPORTS_LOGW(TAG, "Policy RPC: response from non-policy atSign '%s' — ignoring",
+                 message->notification->from ? message->notification->from : "null");
+    return;
+  }
   if (!_policy_pending.in_use) {
-    NOPORTS_LOGW(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
+    NOPORTS_LOGD(TAG, "Policy RPC: no pending request (ignoring reqId=%lu)",
                  (unsigned long)rpc_resp.req_id);
     return;
   }
-  if (_policy_pending.req_id != rpc_resp.req_id) {
-    NOPORTS_LOGW(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
+  if (answer != NOPORTS_POLICY_ANSWER_PENDING) {
+    NOPORTS_LOGD(TAG, "Policy RPC: reqId mismatch (pending=%lu got=%lu) — ignoring",
                  (unsigned long)_policy_pending.req_id, (unsigned long)rpc_resp.req_id);
     return;
   }
+
+  NOPORTS_LOGI(TAG, "Policy RPC: type=%d reqId=%lu from=%s",
+               (int)rpc_resp.resp_type, (unsigned long)rpc_resp.req_id,
+               message->notification->from ? message->notification->from : "?");
 
   // ACK = server received the request; reset timeout and wait for the decision.
   if (rpc_resp.resp_type == ATCLIENT_RPC_RESP_ACK) {
@@ -1844,6 +1973,13 @@ void NoPortsDaemon::_handlePingAuthorized(const char *from_atsign) {
   } else {
     NOPORTS_LOGI(TAG, "Ping: sent response to %s", from_atsign);
   }
+  // Neither was freed before: the notify's copies of the ping response and
+  // of the key, with the key's own strings, stayed behind on every ping,
+  // about 650 bytes each, until a CYD with a few hundred pings behind it
+  // could no longer open a TLS session (#3082)
+  atclient_notify_params_free(&notify_params);
+  atclient_atkey_free(&pingkey);
+  NOPORTS_HEAP_LOG(TAG, "ping answered");
 
   if (_config.on_ping) {
     _config.on_ping(from_atsign);
@@ -1889,6 +2025,7 @@ void NoPortsDaemon::_continueNptRequest(void *env,
     cJSON_Delete(envelope);
     return;
   }
+  NOPORTS_HEAP_LOG(TAG, "npt enrollment key checked");
 
   // Check permitopen — requestedHost and requestedPort are mandatory
   cJSON *requested_host = cJSON_GetObjectItem(payload, "requestedHost");
@@ -2353,11 +2490,21 @@ void NoPortsDaemon::_continueNptRequest(void *env,
         atclient_atkey_metadata_set_ttl(meta, 10000);
 
         // _verifyEnvelopeSignature used the worker to fetch the requester's
-        // public key.  A concurrent statsNotification push from the atServer
-        // can arrive in-band during that round-trip and leave garbage in the
-        // worker's read buffer, making the next atclient_notify fail with
-        // "no ':' token".  Reconnect here to guarantee a clean connection.
-        _reconnectWorker();
+        // public key, and anything left unread on the session after that
+        // round trip would make this notify's reply unreadable ("no ':'
+        // token"). This used to reconnect the worker unconditionally, a TLS
+        // and PKAM handshake per session whose long-lived buffers landed
+        // somewhere new in the heap each time (the largest free block fell
+        // 139 K -> 92 K -> 76 K over a run). A noop proves the session in
+        // sync in one round trip; only when it isn't is the worker rebuilt.
+        NOPORTS_HEAP_LOG(TAG, "npt keys made");
+        if (atclient_send_heartbeat(worker) != 0) {
+          NOPORTS_LOGW(TAG, "NPT: worker session out of sync or dead before the response — reconnecting");
+          _reconnectWorker();
+        } else {
+          _worker_last_used_ms = millis();
+        }
+        NOPORTS_HEAP_LOG(TAG, "npt worker checked");
 
         atclient_notify_params nparams;
         atclient_notify_params_init(&nparams);
@@ -2371,6 +2518,7 @@ void NoPortsDaemon::_continueNptRequest(void *env,
         } else {
           NOPORTS_LOGI(TAG, "NPT: sent success response to %s", requesting_atsign);
         }
+        NOPORTS_HEAP_LOG(TAG, "npt response sent");
 
         atclient_notify_params_free(&nparams);
         free(kname);
@@ -2445,6 +2593,7 @@ void NoPortsDaemon::_continueNptRequest(void *env,
   if (session_aes_key_d2c_b64) free(session_aes_key_d2c_b64);
   if (session_iv_d2c_b64) free(session_iv_d2c_b64);
   cJSON_Delete(envelope);
+  NOPORTS_HEAP_LOG(TAG, "npt relay started");
 }
 
 // ============================================================================
@@ -2487,10 +2636,32 @@ bool NoPortsDaemon::_verifyEnvelopeSignature(void *env, const char *from_atsign)
 
   char *pk_buffer = NULL;
   res = atclient_get_public_key(worker, &pubkey, &pk_buffer, NULL);
+  if (res != 0 || pk_buffer == NULL) {
+    // This runs before authorization, for any sender, and a sender's own
+    // atServer answers its publickey lookup: one that answers with an error
+    // fails the lookup on a perfectly good worker session. So prove the
+    // session dead with a heartbeat before tearing it down, as the monitor
+    // path does; otherwise any atSign could force a TLS and PKAM handshake
+    // per request. A lookup that fails on a live session is refused.
+    free(pk_buffer);
+    pk_buffer = NULL;
+    if (atclient_send_heartbeat(worker) != 0) {
+      NOPORTS_LOGW(TAG, "Public key lookup for %s failed (%d) on a dead worker session — reconnecting and retrying",
+                   from_atsign, res);
+      if (_reconnectWorker()) {
+        res = atclient_get_public_key(worker, &pubkey, &pk_buffer, NULL);
+      }
+    } else {
+      NOPORTS_LOGW(TAG, "Public key lookup for %s failed (%d) on a live worker session — refusing the request",
+                   from_atsign, res);
+      _worker_last_used_ms = millis();
+    }
+  }
   atclient_atkey_free(&pubkey);
 
   if (res != 0 || pk_buffer == NULL) {
     NOPORTS_LOGE(TAG, "Failed to get public key for %s", from_atsign);
+    free(pk_buffer);
     return false;
   }
 
@@ -2608,6 +2779,7 @@ void NoPortsDaemon::_cleanupFinishedRelays() {
         _relays[i].start_ms = 0;
         _relays[i].active_sessions = 0;
         memset(&_relays[i].config, 0, sizeof(NoPortsRelayConfig));
+        NOPORTS_HEAP_LOG(TAG, "relay cleaned up");
       }
     }
   }
@@ -2676,70 +2848,74 @@ bool NoPortsDaemon::_refreshAtServerCache() {
   return true;
 }
 
-bool NoPortsDaemon::_reconnectMonitor() {
-  // Too many consecutive failures — likely memory fragmentation preventing
-  // mbedTLS from allocating contiguous blocks for TLS handshake.
-  // A reboot is the only reliable fix on ESP32.
-  if (_reconnect_failures >= NOPORTS_MAX_RECONNECT_FAILURES) {
-    NOPORTS_LOGE(TAG, "Monitor reconnect failed %d times — rebooting (heap: %u, largest free: %u)",
-                 _reconnect_failures,
-                 (unsigned)esp_get_free_heap_size(),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-    delay(1000);  // brief pause for serial flush
-    esp_restart();
-  }
+void NoPortsDaemon::_rebootIfUnreachable(const char *which) {
+  // Too many consecutive failures: memory fragmentation that stops mbedTLS
+  // allocating for a handshake, or an atServer that can't be reached on the
+  // worker while the monitor still looks fine. Either way the daemon would
+  // otherwise sit here looking connected and answering nothing, and a reboot
+  // is the only reliable fix on ESP32.
+  if (_reconnect_failures < NOPORTS_MAX_RECONNECT_FAILURES) return;
+  NOPORTS_LOGE(TAG, "%s reconnect failed %d times — rebooting (heap: %u, largest free: %u)",
+               which, _reconnect_failures,
+               (unsigned)esp_get_free_heap_size(),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  delay(1000);  // brief pause for serial flush
+  esp_restart();
+}
 
-  // Exponential backoff: 5s, 10s, 20s, 30s, 30s, ...
-  if (_reconnect_failures > 0) {
-    unsigned long backoff_ms = 5000UL << (_reconnect_failures - 1);
-    if (backoff_ms > 30000) backoff_ms = 30000;
-    NOPORTS_LOGI(TAG, "Reconnect backoff: %lu ms (attempt %d, free heap: %u)",
-                 backoff_ms, _reconnect_failures + 1,
+void NoPortsDaemon::_prepareReconnect(const char *which) {
+  // Exponential backoff: 2.5 s, 5 s, 10 s, 15 s, 15 s, ...  Bounded, with the
+  // heap wait below, so one reconnect attempt stays well inside the sketch's
+  // task watchdog.
+  uint32_t backoff_ms = noports_reconnect_backoff_ms(_reconnect_failures);
+  if (backoff_ms > 0) {
+    NOPORTS_LOGI(TAG, "%s reconnect backoff: %lu ms (attempt %d, free heap: %u)",
+                 which, (unsigned long)backoff_ms, _reconnect_failures + 1,
                  (unsigned)esp_get_free_heap_size());
     delay(backoff_ms);
   }
 
-  NOPORTS_LOGI(TAG, "Reconnecting monitor...");
+  NOPORTS_LOGI(TAG, "Reconnecting %s...", which);
 
   // Wait for heap only when the relay has just stopped (pcbs <= 1).
   // When pcbs > 1 the relay is actively running and holds pbufs that fragment
   // the heap — those pbufs will NOT be released until sessions close, so
-  // waiting here is pointless and blocks notification delivery for up to 30s,
-  // which freezes all active SSH sessions.  Skip the wait; TLS will either
-  // succeed (brief lull between relay bursts) or fail and be retried quickly.
-  if (noports_relay_get_pcb_count() <= 1) {
-    uint32_t ws = millis();
-    while ((millis() - ws) < 30000) {
-      uint32_t total   = esp_get_free_heap_size();
-      uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-      int      pcbs    = noports_relay_get_pcb_count();
-      bool heap_ok = (total >= NOPORTS_TLS_MIN_FREE_HEAP) &&
-                     (largest >= NOPORTS_TLS_MIN_CONTIGUOUS_HEAP || pcbs <= 1);
-      if (heap_ok) break;
-      NOPORTS_LOGW(TAG, "Monitor reconnect: waiting for heap (total=%u, largest=%u, relay_pcbs=%d)",
-                   total, largest, pcbs);
-      delay(200);
-    }
-    {
-      uint32_t total   = esp_get_free_heap_size();
-      uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-      int      pcbs    = noports_relay_get_pcb_count();
-      bool heap_ok = (total >= NOPORTS_TLS_MIN_FREE_HEAP) &&
-                     (largest >= NOPORTS_TLS_MIN_CONTIGUOUS_HEAP || pcbs <= 1);
-      if (!heap_ok) {
-        NOPORTS_LOGW(TAG, "Monitor reconnect: heap not ready after 30s (total=%u, largest=%u, relay_pcbs=%d) — proceeding anyway",
-                     total, largest, pcbs);
-      }
-    }
-  } else {
-    NOPORTS_LOGD(TAG, "Monitor reconnect: relay active (pcbs=%d), skipping heap wait",
-                 noports_relay_get_pcb_count());
+  // waiting here is pointless and blocks notification delivery, which freezes
+  // all active SSH sessions.  Skip the wait; TLS will either succeed (brief
+  // lull between relay bursts) or fail and be retried quickly.
+  if (noports_relay_get_pcb_count() > 1) {
+    NOPORTS_LOGD(TAG, "%s reconnect: relay active (pcbs=%d), skipping heap wait",
+                 which, noports_relay_get_pcb_count());
+    return;
   }
+  uint32_t ws = millis();
+  for (;;) {
+    uint32_t total   = esp_get_free_heap_size();
+    uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    int      pcbs    = noports_relay_get_pcb_count();
+    bool heap_ok = (total >= NOPORTS_TLS_MIN_FREE_HEAP) &&
+                   (largest >= NOPORTS_TLS_MIN_CONTIGUOUS_HEAP || pcbs <= 1);
+    if (heap_ok) return;
+    if ((millis() - ws) >= NOPORTS_RECONNECT_HEAP_WAIT_MS) {
+      NOPORTS_LOGW(TAG, "%s reconnect: heap not ready after %u ms (total=%u, largest=%u, relay_pcbs=%d) — proceeding anyway",
+                   which, (unsigned)NOPORTS_RECONNECT_HEAP_WAIT_MS, total, largest, pcbs);
+      return;
+    }
+    NOPORTS_LOGW(TAG, "%s reconnect: waiting for heap (total=%u, largest=%u, relay_pcbs=%d)",
+                 which, total, largest, pcbs);
+    delay(200);
+  }
+}
+
+bool NoPortsDaemon::_reconnectMonitor() {
+  _rebootIfUnreachable("Monitor");
+  _prepareReconnect("monitor");
 
   atclient *monitor = (atclient *)_monitor_ctx;
   atclient_atkeys *keys = (atclient_atkeys *)_atkeys;
 
   // Fully tear down the old monitor connection before re-auth
+  _freeAtServerConnection(monitor);
   atclient_monitor_free(monitor);
   atclient_monitor_init(monitor);
 
@@ -2753,6 +2929,7 @@ bool NoPortsDaemon::_reconnectMonitor() {
     // change).  If a new address is found, retry auth once before giving up.
     if (_refreshAtServerCache()) {
       NOPORTS_LOGI(TAG, "Retrying monitor auth with refreshed atServer address");
+      _freeAtServerConnection(monitor);
       atclient_monitor_free(monitor);
       atclient_monitor_init(monitor);
       res = atclient_monitor_pkam_authenticate(
@@ -2780,47 +2957,22 @@ bool NoPortsDaemon::_reconnectMonitor() {
   atclient_monitor_set_read_timeout(monitor, NOPORTS_MONITOR_READ_TIMEOUT_MS);
 
   _reconnect_failures = 0;
+  _monitor_noop_sent = false;
+  _last_monitor_msg_ms = _now_ms();
   NOPORTS_LOGI(TAG, "Monitor reconnected (TLS failure counter reset)");
+  _logTlsSession("Monitor", monitor);
   return true;
 }
 
 bool NoPortsDaemon::_reconnectWorker() {
-  NOPORTS_LOGI(TAG, "Reconnecting worker...");
-
-  // Same logic as monitor reconnect: skip heap wait when relay is active.
-  if (noports_relay_get_pcb_count() <= 1) {
-    uint32_t ws = millis();
-    while ((millis() - ws) < 30000) {
-      uint32_t total   = esp_get_free_heap_size();
-      uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-      int      pcbs    = noports_relay_get_pcb_count();
-      bool heap_ok = (total >= NOPORTS_TLS_MIN_FREE_HEAP) &&
-                     (largest >= NOPORTS_TLS_MIN_CONTIGUOUS_HEAP || pcbs <= 1);
-      if (heap_ok) break;
-      NOPORTS_LOGW(TAG, "Worker reconnect: waiting for heap (total=%u, largest=%u, relay_pcbs=%d)",
-                   total, largest, pcbs);
-      delay(200);
-    }
-    {
-      uint32_t total   = esp_get_free_heap_size();
-      uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-      int      pcbs    = noports_relay_get_pcb_count();
-      bool heap_ok = (total >= NOPORTS_TLS_MIN_FREE_HEAP) &&
-                     (largest >= NOPORTS_TLS_MIN_CONTIGUOUS_HEAP || pcbs <= 1);
-      if (!heap_ok) {
-        NOPORTS_LOGW(TAG, "Worker reconnect: heap not ready after 30s (total=%u, largest=%u, relay_pcbs=%d) — proceeding anyway",
-                     total, largest, pcbs);
-      }
-    }
-  } else {
-    NOPORTS_LOGD(TAG, "Worker reconnect: relay active (pcbs=%d), skipping heap wait",
-                 noports_relay_get_pcb_count());
-  }
+  _rebootIfUnreachable("Worker");
+  _prepareReconnect("worker");
 
   atclient *worker = (atclient *)_worker_ctx;
   atclient_atkeys *keys = (atclient_atkeys *)_atkeys;
 
   // Fully tear down the old worker connection
+  _freeAtServerConnection(worker);
   atclient_free(worker);
   atclient_init(worker);
 
@@ -2835,6 +2987,7 @@ bool NoPortsDaemon::_reconnectWorker() {
     // If a new address is found, retry auth once before giving up.
     if (_refreshAtServerCache()) {
       NOPORTS_LOGI(TAG, "Retrying worker auth with refreshed atServer address");
+      _freeAtServerConnection(worker);
       atclient_free(worker);
       atclient_init(worker);
       res = atclient_pkam_authenticate(
@@ -2846,13 +2999,33 @@ bool NoPortsDaemon::_reconnectWorker() {
     }
     if (res != 0) {
       if (_reconnect_failures < 255) _reconnect_failures++;
+      NOPORTS_LOGW(TAG, "Worker reconnect failed (%d/%d consecutive atServer connection failures)",
+                   _reconnect_failures, NOPORTS_MAX_RECONNECT_FAILURES);
+      // An attempt that failed after its TLS connect leaves the connection
+      // open (at_client up to 1.0.2), and the atServer may yet send the reply
+      // the attempt stopped waiting for. A notify sent on it would read that
+      // reply as its own, and report a response delivered that the atServer
+      // refused. Close it, so that whatever uses the worker next fails
+      // cleanly, and have the main loop reconnect on its next pass whichever
+      // caller this attempt was made for.
+      _freeAtServerConnection(worker);
+      atclient_free(worker);
+      atclient_init(worker);
+      _worker_check_due = true;
       return false;
     }
     NOPORTS_LOGI(TAG, "Worker reconnect succeeded after atServer address refresh");
   }
 
   NOPORTS_LOGI(TAG, "Worker reconnected");
+  _logTlsSession("Worker", worker);
   _worker_last_used_ms = millis();
+  _worker_check_due = false;
+  // The counter is consecutive failures across both sessions, so a success on
+  // either clears it; left set, one failed attempt would make every later
+  // worker reconnect back off, show "retry" on the dashboard, and count
+  // toward the reboot for the life of the monitor session.
+  _reconnect_failures = 0;
   return true;
 }
 

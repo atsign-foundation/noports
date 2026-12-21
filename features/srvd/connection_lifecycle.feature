@@ -24,7 +24,9 @@ Feature: srvd reports each connection's life to its main isolate and stops in bo
   refused, as today; nothing here adds a message that can be resent.
   DoS: a peer that stops reading holds a side for at most socket_connector's
   close flush bound once a side closes, and for at most its stall bound
-  before that; a worker that has not exited 5 seconds after a stop asks it
+  before that; a side that has half-closed is held for at most the half-close
+  timeout (`--half-close-timeout-secs`, 120 seconds by default) with nothing
+  relayed; a worker that has not exited 5 seconds after a stop asks it
   to is killed; a stop takes at most 12 seconds whatever the sessions do. A
   refused request costs each srvd instance at most one NACK, sent to its
   sender, and a relay with a manager reads and answers no one else's
@@ -101,6 +103,11 @@ Feature: srvd reports each connection's life to its main isolate and stops in bo
     Given connection 1 of S has unsent data for a device peer that has stopped reading
     When the relay closes the session's connector
     Then both sides are destroyed within socket_connector's close flush bound and main receives connectionClosed for S
+
+  Scenario: A half-closed connection is closed once nothing has been relayed for the half-close timeout
+    Given connection 1 of S, on a relay whose half-close timeout is 2 seconds, has a side that has finished sending
+    When nothing is relayed on connection 1 for 2 seconds
+    Then both sides are destroyed and main receives connectionClosed for S
 
   # The device name
 

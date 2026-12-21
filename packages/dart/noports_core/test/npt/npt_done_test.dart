@@ -6,11 +6,25 @@ import 'package:at_chops/at_chops.dart';
 import 'package:at_client/at_client.dart';
 import 'package:noports_core/npt.dart';
 import 'package:noports_core/srvd.dart';
+import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:socket_connector/socket_connector.dart';
 import 'package:test/test.dart';
 
+/// The client's own record of `@device`'s `test_device`, so a startup asks the
+/// relay without waiting for the daemon's ping.
+const _pingRecordKey = 'cached.ping.device.test_device.sshnp@alice';
+
+final _pingRecord = DaemonPingRecord(
+  storedAt: DateTime.now(),
+  support: const DaemonRelayAuthSupport(
+    supportsRamEscr: true,
+    publicSigningKeyUri: null,
+  ),
+).encode();
+
 /// Minimal stand-in - these tests only exercise the startup failure path, so
-/// the only calls that must succeed are the ones [NptBase]'s constructor makes.
+/// the only calls that must succeed are the ones [NptBase]'s constructor makes,
+/// and the read of the daemon's ping record.
 class _FailingAtClient implements AtClient {
   AtClientPreference _preference = AtClientPreference()
     ..rootDomain = 'root.atsign.org';
@@ -34,6 +48,15 @@ class _FailingAtClient implements AtClient {
       noSuchMethod(Invocation.getter(#notificationService));
 
   @override
+  Future<AtValue> get(
+    AtKey key, {
+    bool isDedicated = false,
+    GetRequestOptions? getRequestOptions,
+  }) async => key.toString() == _pingRecordKey
+      ? (AtValue()..value = _pingRecord)
+      : throw UnimplementedError('get $key is not available');
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not available');
 }
@@ -50,6 +73,26 @@ class _FakeNotificationService implements NotificationService {
   }) => controllers
       .putIfAbsent(regex!, () => StreamController.broadcast())
       .stream;
+
+  /// Sends the daemon its ping, and nothing else.
+  @override
+  Future<NotificationResult> notify(
+    NotificationParams notificationParams, {
+    bool waitForFinalDeliveryStatus = true,
+    bool checkForFinalDeliveryStatus = true,
+    bool encryptValue = true,
+    Function(NotificationResult)? onSuccess,
+    Function(NotificationResult)? onError,
+    Function(NotificationResult)? onSentToSecondary,
+  }) async {
+    final AtKey key = notificationParams.atKey;
+    if (key.key != 'ping' || key.namespace != 'test_device.sshnp') {
+      throw UnimplementedError('notify $key is not available');
+    }
+    return NotificationResult()
+      ..notificationID = 'ping'
+      ..notificationStatusEnum = NotificationStatusEnum.delivered;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -81,7 +124,9 @@ class _StartableAtClient extends _FailingAtClient {
     AtKey key, {
     bool isDedicated = false,
     GetRequestOptions? getRequestOptions,
-  }) async => throw AtKeyNotFoundException('$key does not exist');
+  }) async => key.toString() == _pingRecordKey
+      ? (AtValue()..value = _pingRecord)
+      : throw AtKeyNotFoundException('$key does not exist');
 
   @override
   Future<bool> put(
@@ -249,15 +294,13 @@ void main() {
 
         // Fails asking the relay for a session: by then the daemon session
         // listener, the ping listener and the relay ack listener are all up.
-        // The ping's own notify fails too, after the relay's - which must not
-        // surface as an unhandled error.
         await expectLater(npt.runInline(), throwsA(isA<Object>()));
 
         expect(
           notifications.controllers.keys,
           unorderedEquals([
             '${npt.sessionId}.${npt.namespace}@device\$',
-            'heartbeat.test_device.sshnp',
+            r'heartbeat\.test_device\.sshnp@device$',
             '${npt.sessionId}.${Srvd.namespace}@',
           ]),
           reason:

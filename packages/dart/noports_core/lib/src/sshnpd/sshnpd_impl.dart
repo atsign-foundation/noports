@@ -6,17 +6,17 @@ import 'package:at_chops/at_chops.dart';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
 import 'package:noports_core/events.dart';
-import 'package:dartssh2/dartssh2.dart';
 import 'package:file/local.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
+import 'package:noports_core/src/common/at_ssh_key_util/authorized_public_key.dart';
 import 'package:noports_core/src/common/features.dart';
 import 'package:noports_core/src/common/handle_server_events.dart';
-import 'package:noports_core/src/common/openssh_binary_path.dart';
 import 'package:noports_core/src/common/relay_latency_checker.dart';
 import 'package:noports_core/src/common/session_crypto.dart';
 import 'package:noports_core/src/events/noports_event_types.dart';
 import 'package:noports_core/src/srv/relay_authenticators.dart';
+import 'package:noports_core/src/common/enrollment_grants.dart';
 import 'package:noports_core/src/common/enrollment_signature.dart'
     show ApskSignatureException, verifyEnrollmentSignature;
 import 'package:noports_core/src/common/public_lookup.dart';
@@ -26,10 +26,10 @@ import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
 import 'package:noports_core/srvd.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/npa.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_core/src/version.dart';
 import 'package:socket_connector/socket_connector.dart';
-import 'package:uuid/uuid.dart';
 
 @protected
 class SshnpdImpl
@@ -60,7 +60,7 @@ class SshnpdImpl
   final Atsign? policyManagerAtsign;
 
   @override
-  final SupportedSshClient sshClient;
+  final SupportedSshClient? sshClient;
 
   @override
   final bool makeDeviceInfoVisible;
@@ -75,7 +75,6 @@ class SshnpdImpl
 
   @override
   final String sshPublicKeyPermissions;
-  final String _sshPublicKeySeparator; // ' ' if there are permissions else ''
 
   @override
   final String ephemeralPermissions;
@@ -109,18 +108,43 @@ class SshnpdImpl
   @override
   final bool requireEnrollmentSignature;
 
+  @override
+  final bool unixSockets;
+
   /// How this daemon looks up the `_apsk` records clients sign requests with.
   final PublicLookup publicLookup;
 
   final Map<String, _ClientSession> _clientSessions = {};
   final Set<String> _keysBeingChecked = {};
 
-  /// State variables used by [clientRequestNotificationHandler]
-  String _privateKey = '';
+  static const Set<String> _requestTypes = {
+    'sshpublickey',
+    'ping',
+    'ssh_request',
+    'npt_request',
+    'relay_latency_request',
+  };
 
-  static const String commandToSend = 'sshd';
-
+  /// Decides whether a client that is not a manager may connect. A test seam:
+  /// when none is given and there is a [policyManagerAtsign], [run] builds one
+  /// that asks that policy service.
   AuthChecker? authChecker;
+
+  /// Whether this daemon takes a session lock named for its device and
+  /// learns its own grants in [init]: false only for a device name
+  /// [reservedDeviceNameRule] refuses.
+  late final bool deviceNamed = reservedDeviceNameRule(device) == null;
+
+  /// Whether this daemon names its report, policy asks, events, events config
+  /// and relay logging config for its device: only when [deviceNamed] and the
+  /// grants [init] learns show its enrollment narrow; false until then.
+  bool get narrow => _narrow;
+  bool _narrow = false;
+
+  /// Whether this daemon takes the session lock every device shares: false
+  /// only for a [deviceNamed] daemon whose grants, learnt by [init], do not
+  /// let it write that lock.
+  bool _takesSharedLock = true;
 
   late final Map<String, dynamic> pingResponse;
 
@@ -133,6 +157,18 @@ class SshnpdImpl
 
   final List<Timer> _timers = [];
 
+  Timer? _configRetry;
+
+  /// How often this daemon shares its device info with its managers again.
+  /// Only a test changes it.
+  @visibleForTesting
+  Duration deviceInfoInterval = const Duration(hours: 1);
+
+  /// Called with `direct ssh` before this daemon starts that session for a
+  /// request; a throw stops it starting. Only a test sets it.
+  @visibleForTesting
+  void Function(String session)? beforeSshSession;
+
   final List<StreamSubscription> _subscriptions = [];
 
   final Map<String, ({Timer timer, Future<void> Function() deauthorize})>
@@ -142,8 +178,7 @@ class SshnpdImpl
 
   bool _stopped = false;
 
-  void _addTimer(Timer timer) =>
-      _stopped ? timer.cancel() : _timers.add(timer);
+  void _addTimer(Timer timer) => _stopped ? timer.cancel() : _timers.add(timer);
 
   void _addSubscription(StreamSubscription subscription) => _stopped
       ? unawaited(subscription.cancel())
@@ -171,7 +206,7 @@ class SshnpdImpl
     this.makeDeviceInfoVisible = false,
     this.addSshPublicKeys = false,
     this.localSshdPort = DefaultSshnpdArgs.localSshdPort,
-    this.sshPublicKeyPermissions = DefaultSshnpdArgs.sshPublicKeyPermissions,
+    String sshPublicKeyPermissions = DefaultSshnpdArgs.sshPublicKeyPermissions,
     required this.ephemeralPermissions,
     required this.sshAlgorithm,
     required this.deviceGroup,
@@ -183,23 +218,32 @@ class SshnpdImpl
     required this.strict,
     required this.clientKeyCheckInterval,
     required this.requireEnrollmentSignature,
+    this.unixSockets = false,
     PublicLookup? publicLookup,
-  })  : _sshPublicKeySeparator = (sshPublicKeyPermissions.isEmpty ? "" : " "),
-        publicLookup = publicLookup ?? DirectPublicLookup(atClient) {
+  }) : publicLookup = publicLookup ?? DirectPublicLookup(atClient),
+       sshPublicKeyPermissions = _permissionsLeavingOutFrom(
+         sshPublicKeyPermissions,
+       ) {
     this.inline = inline ?? Platform.environment['SRV_INLINE'] == 'true';
     if (invalidDeviceName(device)) {
       throw ArgumentError(invalidDeviceNameMsg);
     }
+    for (final String entry in permitOpen) {
+      final String? problem = UnixSocket.ruleProblem(entry);
+      if (problem != null) {
+        throw ArgumentError('Invalid --permit-open entry $problem');
+      }
+    }
     logger.hierarchicalLoggingEnabled = true;
 
-    if (authChecker == null && policyManagerAtsign != null) {
-      authChecker = _NPAAuthChecker(this);
+    if (sshKeyPermissionsLeavingOutFrom(sshPublicKeyPermissions).fromLeftOut) {
+      logger.warning(sshKeyPermissionsFromLeftOutMsg);
     }
 
     if (addSshPublicKeys) {
       logger.info(
         "Starting sshnpd with addSshPublicKeys on, using permissions: "
-        "'$sshPublicKeyPermissions'",
+        "'${this.sshPublicKeyPermissions}'",
       );
     }
 
@@ -220,10 +264,25 @@ class SshnpdImpl
       },
       'authModes': RelayAuthMode.values.map((c) => c.name).toList(),
       'allowedServices': permitOpen,
+      'unixSockets': unixSockets,
       'npCpVersion': DaemonFeature.latestVersion.toString(),
       'publicSigningKeyUri': publicSigningKeyUri,
     };
   }
+
+  static String _permissionsLeavingOutFrom(String permissions) {
+    if (RegExp(r'[\r\n]').hasMatch(permissions)) {
+      throw ArgumentError(invalidSshKeyPermissionsMsg);
+    }
+    return sshKeyPermissionsLeavingOutFrom(permissions).permissions;
+  }
+
+  static String _describe(Object error) => switch (error) {
+    AtException(:final message) => message,
+    FormatException(:final message) => message,
+    ArgumentError(:final message) => '$message',
+    _ => '$error',
+  };
 
   static Future<Sshnpd> fromCommandLineArgs(
     List<String> args, {
@@ -245,8 +304,10 @@ class SshnpdImpl
           versionCallback: versionCallback,
           doctorCallback: doctorCallback,
         );
-      } on FormatException catch (e) {
-        throw ArgumentError(e.message);
+      } on SshnpdConfigurationError {
+        rethrow;
+      } catch (e) {
+        throw SshnpdConfigurationError(_describe(e));
       }
 
       // Check atKeyFile selected exists
@@ -287,6 +348,7 @@ class SshnpdImpl
         strict: p.strict,
         clientKeyCheckInterval: Duration(seconds: p.clientKeyCheckSecs),
         requireEnrollmentSignature: p.requireEnrollmentSignature,
+        unixSockets: p.unixSockets,
         notifPreProcessor: notifPreProcessor,
       );
 
@@ -321,11 +383,73 @@ class SshnpdImpl
       throw StateError('Cannot init() - already initialized');
     }
 
+    if (deviceNamed) await _learnGrants();
+    await completePostQuantumStartUp(
+      atClient,
+      program: 'daemon',
+      publishes: postQuantumNamespaces,
+    );
+    final String? warning = _deviceKeyWarning;
+    if (warning != null) logger.shout(warning);
+
     await publishPublicSigningKey();
     await _loadEnvelopeSigningKey();
 
     initialized = true;
   }
+
+  /// The namespaces this daemon publishes the post-quantum keys its peers
+  /// seal to: its device's, and `sshnp` as well unless it is [narrow]; `sshnp`
+  /// alone when it is not [deviceNamed].
+  List<String> get postQuantumNamespaces => [
+        if (deviceNamed) '$device.${DefaultArgs.namespace}',
+        if (!narrow) DefaultArgs.namespace,
+      ];
+
+  /// What [init] warns when this daemon's posture configures post-quantum
+  /// providers but it is not [deviceNamed], so it publishes no key at
+  /// [deviceKeyNamespace], the only one clients seal to; null otherwise.
+  String? get _deviceKeyWarning {
+    final String? rule = reservedDeviceNameRule(device);
+    if (rule == null) return null;
+    if (!atClient.getPreferences()!.posture.configuresPqProviders) return null;
+    const String flag = PostQuantumOptions.allowLegacyEncryptionOption;
+    return 'This daemon\'s device name "$device" cannot name a post-quantum'
+        ' key ($rule), so v6 clients reach it only while this daemon and they'
+        ' allow legacy encryption (--no-$flag turns that off); re-enrol it under another device name;'
+        ' see the v6 upgrade guide';
+  }
+
+  /// Sets [narrow] and whether this daemon takes the session lock every
+  /// device shares from its own grants; throws when they cannot be learnt.
+  Future<void> _learnGrants() async {
+    final grants = await learnOwnGrants(atClient, program: 'daemon');
+    bool writes(String key) => writesAll(
+          grants.namespaces,
+          [key],
+          atSign: deviceAtsign,
+        );
+    _narrow = writes(_askKey('$device.${DefaultArgs.namespace}')) &&
+        !writes(_askKey(DefaultArgs.namespace));
+    _takesSharedLock = writes(_sharedLockKey);
+    final String holding = grants.isPrimary
+        ? 'it runs on its Atsign\'s primary keys'
+        : 'its enrollment holds ${grants.namespaces}';
+    final String names = _narrow
+        ? 'Naming keys for device $device'
+        : 'Using the key names every device shares';
+    final String locks = _takesSharedLock
+        ? 'taking the session lock for device $device, then the one every'
+            ' device shares'
+        : 'taking the session lock for device $device alone';
+    logger.info('$names; $locks: $holding');
+  }
+
+  static String _askKey(String namespace) =>
+      'request.1.auth_checks.__rpcs.$namespace';
+
+  static const String _sharedLockKey =
+      '1.session_mutexes.${DefaultArgs.namespace}';
 
   Future<void> _loadEnvelopeSigningKey() async {
     try {
@@ -341,8 +465,19 @@ class SshnpdImpl
       throw StateError('Cannot run() - not initialized');
     }
 
+    if (policyManagerAtsign != null) {
+      authChecker ??= _NPAAuthChecker(this);
+    }
+
     await _shareUsername();
 
+    final SupportedSshClient? sshClientGiven = sshClient;
+    if (sshClientGiven != null) {
+      logger.warning(
+        'Not using --ssh-client ${sshClientGiven.name}: sshnpd opens no ssh'
+        ' connection of its own',
+      );
+    }
     logger.info('Starting heartbeat');
     startHeartbeats();
 
@@ -369,20 +504,22 @@ class SshnpdImpl
           ),
     );
 
-    // Refresh the device entry now, and every hour
     await _refreshDeviceEntry();
     if (makeDeviceInfoVisible) {
       _addTimer(
-        Timer.periodic(
-          const Duration(hours: 1),
-          (_) async => await _refreshDeviceEntry(),
-        ),
+        Timer.periodic(deviceInfoInterval, (_) async {
+          await _refreshDeviceEntry();
+          if (_usernameNotSent.isNotEmpty) {
+            await _shareUsername([..._usernameNotSent]);
+          }
+        }),
       );
     }
 
     await subscribeToPolicyUpdates();
+    await _subscribeToEventLoggingConfigShares();
 
-    await _policyCycle();
+    if (policyManagerAtsign != null) unawaited(_startPolicyCycles());
     _addTimer(
       Timer.periodic(
         DefaultSshnpdArgs.policyHeartbeatFrequency,
@@ -400,6 +537,8 @@ class SshnpdImpl
       timer.cancel();
     }
     _timers.clear();
+    _configRetry?.cancel();
+    _configRetry = null;
     publicLookup.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
@@ -491,6 +630,32 @@ class SshnpdImpl
           // keys to lower case when received
           .toLowerCase();
 
+      // NOTE: only a type the switch below handles names a request.
+      if (!_requestTypes.contains(messageType)) {
+        if (_isOwnTraffic(notification, messageType)) {
+          logger.finer(
+            'Leaving $messageType from ${notification.from} to the listener'
+            ' it is for',
+          );
+          return;
+        }
+        logger.warning(
+          'Ignoring $messageType from ${notification.from},'
+          ' which names no request this daemon handles',
+        );
+        return;
+      }
+
+      if (notification.receivedUnder == legacyCryptoProviderId &&
+          refusesLegacyAnswers(atClient)) {
+        _warnLegacyRequestDropped(notification, messageType);
+        return;
+      }
+      if (!answersUnder(atClient, notification)) {
+        _warnUnknownEncryption(notification, messageType);
+        return;
+      }
+
       NPAAuthCheckResponse auth = await authCheck(notification);
       if (!auth.authorized) {
         // TODO IF $someConditions apply then send a 'nice' error
@@ -504,7 +669,7 @@ class SshnpdImpl
       }
 
       // For session-based requests, try to acquire mutex before processing
-      if (['ssh_request', 'npt_request', 'sshd'].contains(messageType)) {
+      if (['ssh_request', 'npt_request'].contains(messageType)) {
         if (!hasValidSessionId(notification, messageType)) {
           logger.warning(
             'Refusing $messageType request ${notification.id}'
@@ -517,27 +682,13 @@ class SshnpdImpl
           messageType,
         );
         if (!mutexAcquired) {
-          return; // Another sshnpd instance will handle this request
+          return;
         }
       }
 
       switch (messageType) {
-        case 'privatekey':
-          logger.info(
-            'Private Key received from ${notification.from} notification id : ${notification.id}',
-          );
-          _privateKey = notification.value!;
-          break;
-
         case 'sshpublickey':
           await _handlePublicKeyNotification(notification);
-          break;
-
-        case 'sshd':
-          logger.info(
-            'LEGACY $messageType request received from ${notification.from}',
-          );
-          _handleLegacySshRequestNotification(notification, auth);
           break;
 
         case 'ping':
@@ -559,11 +710,6 @@ class SshnpdImpl
           logger.info('$messageType received from ${notification.from}');
           await _handleRelayLatencyCheckRequest(notification);
           break;
-
-        default:
-          logger.warning(
-            'unknown "$messageType" request received from ${notification.from}',
-          );
       }
     } catch (e, st) {
       logger.shout(
@@ -574,13 +720,71 @@ class SshnpdImpl
     }
   }
 
+  /// When this daemon has said it dropped a legacy request from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings legacyRequestWarnings = LegacyRequestWarnings();
+
+  void _warnLegacyRequestDropped(
+    AtNotification notification,
+    String messageType,
+  ) {
+    final Atsign from = notification.from.toAtsign();
+    if (!legacyRequestWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which was sent with the'
+      ' encryption earlier releases use; this daemon does not allow'
+      ' legacy encryption'
+      ' (--no-${PostQuantumOptions.allowLegacyEncryptionOption}), so it does'
+      ' not answer it',
+    );
+  }
+
+  /// When this daemon has said it dropped a request naming an encryption it
+  /// does not have, from each sender.
+  @visibleForTesting
+  LegacyRequestWarnings unknownEncryptionWarnings = LegacyRequestWarnings();
+
+  void _warnUnknownEncryption(AtNotification notification, String messageType) {
+    final Atsign from = notification.from.toAtsign();
+    if (!unknownEncryptionWarnings.shouldWarn(from)) return;
+    logger.shout(
+      'Not answering $messageType from $from, which named an encryption this'
+      ' daemon does not have ("${shownEncryption(notification)}")',
+    );
+  }
+
+  /// Whether [messageType] from [notification]'s sender is traffic this
+  /// daemon's device-named keys bring to its request subscription: its policy
+  /// service's answers and events config share, or events it sends itself.
+  bool _isOwnTraffic(AtNotification notification, String messageType) {
+    final Atsign? from = canonicalAtsign(notification.from);
+    if (from == null) return false;
+    if (from == policyManagerAtsign &&
+        (messageType.endsWith('.auth_checks.__rpcs') ||
+            messageType == 'config.events.logging')) {
+      return true;
+    }
+    return from == deviceAtsign && messageType.endsWith('.events.logging');
+  }
+
   Future<void> _logEvent(Map<String, dynamic> event) async {
     if (elc != null) {
-      // Log the session requested event
-      await logEvent(elc!, event);
+      await logEvent(
+        narrow
+            ? AtEventConfig(
+                atSign: elc!.atSign,
+                topic: deviceEventTopic(elc!.topic, device),
+                ttln: elc!.ttln,
+              )
+            : elc!,
+        event,
+      );
     }
   }
 
+  /// Whether [notification]'s sender may use this daemon: a manager without
+  /// asking, otherwise the policy service's answer, denied when it cannot be
+  /// asked or does not answer within 10 seconds.
   Future<NPAAuthCheckResponse> authCheck(AtNotification notification) async {
     const authTimeoutSeconds = 10;
     String clientAtsign = notification.from;
@@ -591,90 +795,123 @@ class SshnpdImpl
         message:
             'Approved without policy check;'
             ' client atSign $clientAtsign is a manager of this daemon',
-        permitOpen: ['*:*'],
+        // No wildcard permits a unix socket, so a manager is granted, by
+        // name, each one which this daemon permits
+        permitOpen: ['*:*', ...permitOpen.where(UnixSocket.isUnixHost)],
       );
     }
 
-    if (authChecker != null) {
-      late NPAAuthCheckResponse resp;
-      try {
-        logger.info(
-          'Asking $policyManagerAtsign'
-          ' whether $clientAtsign may connect to this daemon',
-        );
-        resp = await authChecker!
-            .mayConnect(clientAtsign: clientAtsign)
-            .timeout(const Duration(seconds: authTimeoutSeconds));
-      } on TimeoutException {
-        resp = NPAAuthCheckResponse(
-          authorized: false,
-          message: 'Timed out waiting for authorizer response',
-          permitOpen: [],
-        );
-      }
-
-      return resp;
+    if (authChecker == null) {
+      return _denied('$clientAtsign is not in --managers list');
     }
 
-    return NPAAuthCheckResponse(
-      authorized: false,
-      message: '$clientAtsign is not in --managers list',
-      permitOpen: [],
+    logger.info(
+      'Asking $policyManagerAtsign'
+      ' whether $clientAtsign may connect to this daemon',
     );
+    try {
+      return await authChecker!
+          .mayConnect(clientAtsign: clientAtsign)
+          .timeout(
+            const Duration(seconds: authTimeoutSeconds),
+            onTimeout: () => _denied(
+              'Timed out waiting for authorizer response$_noAnswerUnder',
+            ),
+          );
+    } on Exception catch (e) {
+      return _denied('Could not ask the authorizer: $e');
+    }
   }
 
+  static NPAAuthCheckResponse _denied(String message) =>
+      NPAAuthCheckResponse(authorized: false, message: message, permitOpen: []);
+
+  /// Where the policy check this daemon builds itself asks, for a refusal
+  /// with no answer; empty for any other [AuthChecker].
+  String get _noAnswerUnder => switch (authChecker) {
+    _NPAAuthChecker(:final under) =>
+      ': no answer came from $policyManagerAtsign under $under',
+    _ => '',
+  };
+
   /// Attempts to acquire a session-based mutex for load balancing between multiple sshnpd instances.
-  /// Returns true if mutex was acquired (this instance should handle the request),
-  /// false if another instance already acquired the mutex (this instance should ignore the request),
-  /// and true when the mutex could not be taken for any other reason.
+  /// A [deviceNamed] daemon takes the lock named for its device, then, when
+  /// the grants [init] learnt let it write it, the lock named for no device,
+  /// which an instance that names no lock for its device also takes; any
+  /// other daemon takes only the second.
+  /// Returns true if every lock was acquired (this instance should handle the request),
+  /// false if another instance already holds one (this instance should ignore the request)
+  /// or the atServer refused the first lock as unauthorized,
+  /// and true when any later lock could not be taken for another reason.
   @visibleForTesting
   Future<bool> tryAcquireSessionMutex(
     AtNotification notification,
     String notificationKey,
   ) async {
-    try {
-      // Extract session ID from the notification payload
-      String? sessionId = await extractSessionId(notification, notificationKey);
-      if (sessionId == null) {
-        logger.warning(
-          'Could not extract session ID from $notificationKey notification, proceeding without mutex',
-        );
-        return true; // Proceed without mutex for backward compatibility
-      }
-
-      var mutexKey = AtKey.fromString(
-        '$sessionId'
-        '.session_mutexes.${DefaultArgs.namespace}'
-        '${atClient.getCurrentAtSign()!}',
-      );
-      final lease = await atClient.tryAcquireServerMutex(
-        mutexKey,
-        ttl: DefaultArgs.sessionMutexTtl,
-      );
-      if (lease == null) {
-        logger.info(
-          '🤷‍♂️ Will not handle $notificationKey request from ${notification.from}'
-          '; did not acquire session mutex (another sshnpd instance will handle this)',
-        );
-        return false;
-      }
-      logger.info(
-        '😎 Will handle $notificationKey request from ${notification.from}'
-        '; acquired mutex $mutexKey',
-      );
-      return true;
-    } catch (err) {
+    // Extract session ID from the notification payload
+    String? sessionId = await extractSessionId(notification, notificationKey);
+    if (sessionId == null) {
       logger.warning(
-        'Will handle $notificationKey request from ${notification.from}'
-        ' without a session mutex, which could not be taken: $err',
+        'Could not extract session ID from $notificationKey notification, proceeding without mutex',
       );
-      return true;
+      return true; // Proceed without mutex for backward compatibility
     }
+
+    final String atSign = atClient.getCurrentAtSign()!;
+    final List<AtKey> mutexKeys = [
+      if (deviceNamed)
+        AtKey.fromString(
+          '$sessionId.session_mutexes.$device.${DefaultArgs.namespace}$atSign',
+        ),
+      if (_takesSharedLock)
+        AtKey.fromString(
+          '$sessionId.session_mutexes.${DefaultArgs.namespace}$atSign',
+        ),
+    ];
+    final List<AtKey> held = [];
+    for (int i = 0; i < mutexKeys.length; i++) {
+      final AtKey mutexKey = mutexKeys[i];
+      final bool first = i == 0;
+      try {
+        final lease = await atClient.tryAcquireServerMutex(
+          mutexKey,
+          ttl: DefaultArgs.sessionMutexTtl,
+        );
+        if (lease == null) {
+          logger.info(
+            '🤷 Will not handle $notificationKey request from ${notification.from}'
+            '; did not acquire session mutex $mutexKey (another sshnpd instance will handle this)',
+          );
+          return false;
+        }
+        held.add(mutexKey);
+      } catch (err) {
+        if (first && err is UnAuthorizedException) {
+          logger.shout(
+            'Will not handle $notificationKey request from ${notification.from}'
+            '; the atServer refused its session mutex $mutexKey as'
+            ' unauthorized: $err',
+          );
+          return false;
+        }
+        logger.warning(
+          'Will handle $notificationKey request from ${notification.from}'
+          ' without session mutex $mutexKey, which could not be taken: $err',
+        );
+      }
+    }
+    final String locks = held.isEmpty
+        ? ' without a session mutex'
+        : '; acquired mutex ${held.join(' and ')}';
+    logger.info(
+      '😎 Will handle $notificationKey request from ${notification.from}'
+      '$locks',
+    );
+    return true;
   }
 
   /// Returns false if session request [notification], of type [messageType],
-  /// lacks a client-supplied sessionId or carries one which is not a UUID. A
-  /// legacy `sshd` request without one passes, since the daemon generates it.
+  /// lacks a client-supplied sessionId or carries one which is not a UUID.
   @visibleForTesting
   bool hasValidSessionId(AtNotification notification, String messageType) {
     try {
@@ -683,9 +920,6 @@ class SshnpdImpl
         case 'npt_request':
           final envelope = jsonDecode(notification.value!);
           return isValidSessionId(envelope['payload']['sessionId']);
-        case 'sshd':
-          List<String> sshList = notification.value!.split(' ');
-          return sshList.length < 5 || isValidSessionId(sshList[4]);
         default:
           return true;
       }
@@ -707,17 +941,6 @@ class SshnpdImpl
         final envelope = jsonDecode(notification.value!);
         final Map<String, dynamic> params = envelope['payload'];
         return params['sessionId'] as String?;
-      } else if (notificationKey == 'sshd') {
-        // Legacy format: notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-        List<String> sshList = notification.value!.split(' ');
-        if (sshList.length >= 5) {
-          // sshnp >=2.0.0 clients send sessionId as the 5th parameter
-          return sshList[4];
-        } else {
-          // sshnp <2.0.0 clients do not send sessionId - generate one based on notification ID
-          // This ensures the same sessionId is generated consistently for the same notification
-          return 'legacy_${notification.id}';
-        }
       }
       return null;
     } catch (e) {
@@ -744,7 +967,13 @@ class SshnpdImpl
         ..namespaceAware = true);
 
     /// send a heartbeat back
-    unawaited(_notify(atKey: atKey, value: jsonEncode(pingResponse)));
+    unawaited(
+      _notify(
+        answering: notification,
+        atKey: atKey,
+        value: jsonEncode(pingResponse),
+      ),
+    );
   }
 
   Future<void> _handleRelayLatencyCheckRequest(
@@ -779,7 +1008,11 @@ class SshnpdImpl
         ..isEncrypted = true
         ..namespaceAware = true);
 
-    await _notify(atKey: atKey, value: jsonEncode(rvLatencyMap));
+    await _notify(
+      answering: notification,
+      atKey: atKey,
+      value: jsonEncode(rvLatencyMap),
+    );
   }
 
   Future<void> _handlePublicKeyNotification(AtNotification notification) async {
@@ -790,38 +1023,44 @@ class SshnpdImpl
       return;
     }
 
+    logger.info(
+      'ssh Public Key received from ${notification.from} notification id : ${notification.id}',
+    );
+    final String value = notification.value ?? '';
+    final AuthorizedPublicKey key;
     try {
-      final String sshPublicKey;
-      logger.info(
-        'ssh Public Key received from ${notification.from} notification id : ${notification.id}',
+      key = AuthorizedPublicKey.parse(value);
+    } on FormatException catch (e) {
+      logger.warning(
+        'Refusing the sshpublickey from ${notification.from}, as ${e.message}:'
+        ' "${oneLineForLog(value)}"',
       );
-      sshPublicKey = notification.value!;
-
-      // Check to see if the ssh public key is
-      // supported keys by the dartssh2 package
-      if (!sshPublicKey.startsWith(
-        RegExp(
-          r'^(ecdsa-sha2-nistp)|(rsa-sha2-)|(ssh-rsa)|(ssh-ed25519)|(ecdsa-sha2-nistp)',
-        ),
-      )) {
-        throw ('$sshPublicKey does not look like a public key');
-      }
-
-      // Check to see if the ssh Publickey is already in the file if not append to the ~/.ssh/authorized_keys file
-      var authKeysFilePath = [
-        homeDirectory,
-        '.ssh',
-        'authorized_keys',
-      ].join(Platform.pathSeparator);
-      var authKeys = File(authKeysFilePath);
-
-      var authKeysContent = await authKeys.readAsString();
-
-      if (!authKeysContent.contains(sshPublicKey)) {
-        authKeys.writeAsStringSync(
-          '$sshPublicKeyPermissions$_sshPublicKeySeparator$sshPublicKey',
-          mode: FileMode.append,
-        );
+      return;
+    }
+    try {
+      final PublicKeyAddition addition = await LocalSshKeyUtil(
+        homeDirectory: homeDirectory,
+      ).addPublicKey(key: key, permissions: sshPublicKeyPermissions);
+      switch (addition) {
+        case PublicKeyAddition.alreadyPresent:
+          logger.info(
+            'The ssh public key from ${notification.from} is already in'
+            ' authorized_keys',
+          );
+        case PublicKeyAddition.alreadyPresentWithoutLoopback:
+          logger.warning(
+            'The ssh public key from ${notification.from} is already in'
+            ' authorized_keys on a line without the loopback from= option,'
+            ' which sshnpd leaves as it is',
+          );
+        case PublicKeyAddition.added when key.commentLeftOut:
+          logger.info(
+            'Added the ssh public key from ${notification.from} without its'
+            ' comment, which held a character outside ASCII or was over'
+            ' ${AuthorizedPublicKey.maxCommentLength} characters',
+          );
+        case PublicKeyAddition.added:
+          logger.info('Added the ssh public key from ${notification.from}');
       }
     } catch (e) {
       logger.severe(
@@ -884,6 +1123,7 @@ class SshnpdImpl
 
     if (strict) {
       bool verified = await verifyRequestSignature(
+        notification,
         requestingAtsign,
         req.sessionId,
         envelope,
@@ -894,6 +1134,7 @@ class SshnpdImpl
     }
 
     final (:refused, :signingKey) = await _clientSigningKey(
+      notification,
       requestingAtsign,
       req.sessionId,
       envelope,
@@ -901,8 +1142,9 @@ class SshnpdImpl
     if (refused) return;
 
     String requested = '${req.requestedHost}:${req.requestedPort}';
+    final String? resolvedUnixHost = _resolveUnixExit(req);
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -916,6 +1158,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -929,7 +1172,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, resolvedUnixHost)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -943,6 +1186,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -966,14 +1210,17 @@ class SshnpdImpl
     // Start our side of the tunnel
     try {
       await startNpt(
+        request: notification,
         requestingAtsign: requestingAtsign,
         req: req,
+        exitHost: resolvedUnixHost ?? req.requestedHost,
         clientSigningKey: signingKey,
       );
     } catch (e) {
       logger.severe('startNpt failed with unexpected error : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -991,23 +1238,80 @@ class SshnpdImpl
         'relayAtsign ${req.relayAtsign}'
         ' eventLoggingConfig $elc',
       );
-      final keyForRelay = AtKey.fromString(
-        '${req.relayAtsign}:logging.${req.sessionId}.sessions.${Srvd.namespace}$deviceAtsign',
-      )..metadata.namespaceAware = false;
+      final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.info('Sending session logging config to relay : $keyForRelay');
-      await notify(
-        keyForRelay,
-        jsonEncode(elc!.toJson()),
-        checkForFinalDeliveryStatus: false,
-        waitForFinalDeliveryStatus: false,
-        ttln: Duration(minutes: 1),
-      );
+      await _sendLoggingConfig(keyForRelay, req.relayAtsign!);
     }
   }
 
+  /// The key this daemon sends [relayAtsign] the logging config for session
+  /// [sessionId] under: in [Srvd.sshnpNamespace], named for its device, when
+  /// [narrow], whatever namespaces the relay serves.
+  AtKey _relayLoggingKey(Atsign relayAtsign, String sessionId) => AtKey()
+    // NOTE: at_client seals the record to the relay's key at the longest
+    // namespace that the full name ends with and the relay publishes a key at.
+    ..key = narrow
+        ? 'logging.$sessionId.$device.sessions.relays'
+        : 'logging.$sessionId.sessions'
+    ..namespace = narrow ? DefaultArgs.namespace : Srvd.namespace
+    ..sharedWith = relayAtsign
+    ..sharedBy = deviceAtsign
+    ..metadata = (Metadata()..namespaceAware = false);
+
+  /// For a request to a unix socket, the `unix:<real path>` host of the socket
+  /// it resolves to, resolved once, for every check of the request and for the
+  /// connection; null when [req] is for a network host, or when this daemon
+  /// does not permit unix sockets, or there is no such socket.
+  String? _resolveUnixExit(NptSessionRequest req) {
+    if (!UnixSocket.isUnixHost(req.requestedHost)) return null;
+    if (!unixSockets) {
+      logger.warning(
+        'unix socket denied: ${req.requestedHost} :'
+        ' this daemon was not started with --unix-sockets',
+      );
+      return null;
+    }
+    final String? path = UnixSocket.resolveExit(
+      req.requestedHost,
+      onDenied: (why) => logger.warning('unix socket denied: $why'),
+    );
+    return path == null ? null : UnixSocket.hostFor(path);
+  }
+
   /// request can be a [NptSessionRequest] or [SshnpSessionRequest]
-  bool _permittedToOpen(List<String> po, dynamic req) {
+  ///
+  /// [po] is the daemon's own list, or the list this client is authorized for.
+  /// [resolvedUnixHost] is what [_resolveUnixExit] gave for [req], or null for
+  /// a request which is not for a unix socket.
+  ///
+  /// A unix socket is permitted only when [po] lists `unix:<real path>`
+  /// exactly. No wildcard matches a unix socket: some (docker.sock) are
+  /// root-equivalent. That holds for the daemon's own list and for the list a
+  /// policy service grants a client alike, so a `*:*` written when it could
+  /// only mean TCP never comes to mean a socket as well.
+  bool _permittedToOpen(
+    List<String> po,
+    dynamic req,
+    String? resolvedUnixHost,
+  ) {
     if (req is NptSessionRequest) {
+      final String? hostProblem = UnixSocket.hostProblem(req.requestedHost);
+      if (hostProblem != null) {
+        logger.warning('denied: $hostProblem');
+        return false;
+      }
+      if (UnixSocket.isUnixHost(req.requestedHost)) {
+        if (resolvedUnixHost == null) return false;
+        // Exact path only: no wildcard, in the daemon's list or in the one
+        // the client was granted, permits a unix socket
+        if (po.contains(resolvedUnixHost)) return true;
+        logger.warning(
+          'unix socket denied: ${req.requestedHost} : $resolvedUnixHost is'
+          ' not in permit-open (unix sockets must be listed by their exact,'
+          ' symlink-free path)',
+        );
+        return false;
+      }
       String requested = '${req.requestedHost}:${req.requestedPort}';
       // Check if this daemon allows connections to the requested host / port
       return (po.contains(requested) ||
@@ -1028,22 +1332,25 @@ class SshnpdImpl
     return false;
   }
 
+  /// Starts this daemon's side of the tunnel for [req], connecting to
+  /// [exitHost], the host the request's permit-open checks were made against.
   Future<void> startNpt({
+    required AtNotification request,
     required String requestingAtsign,
     required NptSessionRequest req,
+    required String exitHost,
     String? clientSigningKey,
   }) async {
     logger.info(
-      'Setting up ports for tunnel session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: ${req.sessionId}',
+      'Setting up ports for tunnel session from: $requestingAtsign session: ${req.sessionId}',
     );
 
     RelayAuthenticator? relayAuthenticator;
 
     if (req.authenticateToRvd) {
-      // Use the mode the client told us to use. The client computes the mode
-      // this session's relay can reconcile: legacy against a relay that does not
-      // auto-detect (so both sides stay legacy and interoperate with any peer),
-      // ESCR only where the whole path is known to support it.
+      // Use the mode the client told us to use. The client picks it from the
+      // user's choice, the relay's response and whether this daemon supports
+      // ESCR.
       switch (req.relayAuthMode) {
         case RelayAuthMode.payload:
           relayAuthenticator = RelayAuthenticatorLegacy(
@@ -1093,7 +1400,7 @@ class SshnpdImpl
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -1119,7 +1426,7 @@ class SshnpdImpl
         req.rvdPort,
         localPort: req.requestedPort,
         bindLocalPort: false,
-        localHost: req.requestedHost,
+        localHost: exitHost,
         relayAuthenticator: relayAuthenticator,
         aesC2D: c2dBundle?.aesKey,
         ivC2D: c2dBundle?.iv,
@@ -1144,6 +1451,7 @@ class SshnpdImpl
       ivC2DName = 'sessionIV';
     }
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: req.sessionId,
@@ -1163,14 +1471,8 @@ class SshnpdImpl
     await _logEvent(SessionEvent.daemonConnecting(sessionId: req.sessionId));
   }
 
-  /// If json['direct'] is true, bridge the rvd connection to this device's
-  /// [localSshdPort] so that the client can do a 'direct' ssh via the rvd
-  ///
-  /// **LEGACY behaviour** If json['direct'] is false, start a reverse ssh to
-  /// the client device using the `username`, `host`, `port` and `privateKey`
-  /// which are also provided in the json payload, and requesting a remote
-  /// port forwarding of the provided `remoteForwardPort` to this device's
-  /// [localSshdPort].
+  /// Bridges the rvd connection to this device's [localSshdPort] so that the
+  /// client can do a 'direct' ssh via the rvd.
   void _handleSshRequestNotification(
     AtNotification notification,
     NPAAuthCheckResponse auth,
@@ -1211,6 +1513,7 @@ class SshnpdImpl
 
     if (strict) {
       bool verified = await verifyRequestSignature(
+        notification,
         requestingAtsign,
         req.sessionId,
         envelope,
@@ -1221,6 +1524,7 @@ class SshnpdImpl
     }
 
     final (:refused, :signingKey) = await _clientSigningKey(
+      notification,
       requestingAtsign,
       req.sessionId,
       envelope,
@@ -1229,7 +1533,7 @@ class SshnpdImpl
 
     String requested = '$localSshdHost:$localSshdPort';
     // Check if this *daemon* allows connections to the requested host / port
-    if (!_permittedToOpen(permitOpen, req)) {
+    if (!_permittedToOpen(permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1243,6 +1547,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1255,7 +1560,7 @@ class SshnpdImpl
     }
 
     // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
+    if (!_permittedToOpen(auth.permitOpen, req, null)) {
       await _logEvent(
         SessionEvent.denied(
           sessionId: req.sessionId,
@@ -1269,6 +1574,7 @@ class SshnpdImpl
 
       // Notify noports client that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1288,23 +1594,18 @@ class SshnpdImpl
       ),
     );
 
-    String which = req.direct ? 'startDirectSsh' : 'startReverseSsh';
     try {
-      if (req.direct) {
-        // direct ssh requested
-        await startDirectSsh(
-          requestingAtsign: requestingAtsign,
-          req: req,
-          clientSigningKey: signingKey,
-        );
-      } else {
-        // reverse ssh requested
-        await startReverseSsh(requestingAtsign: requestingAtsign, req: req);
-      }
+      await startDirectSsh(
+        request: notification,
+        requestingAtsign: requestingAtsign,
+        req: req,
+        clientSigningKey: signingKey,
+      );
     } catch (e) {
-      logger.severe('$which failed with unexpected error : $e');
+      logger.severe('startDirectSsh failed with unexpected error : $e');
       // Notify sshnp that this session is NOT connected
       await _notify(
+        answering: notification,
         atKey: _createResponseAtKey(
           requestingAtsign: requestingAtsign,
           sessionId: req.sessionId,
@@ -1318,89 +1619,28 @@ class SshnpdImpl
     }
 
     if (req.relayAtsign != null && elc != null) {
-      final keyForRelay = AtKey.fromString(
-        '${req.relayAtsign}:logging.${req.sessionId}.sessions.${Srvd.namespace}$deviceAtsign',
-      )..metadata.namespaceAware = false;
+      final keyForRelay = _relayLoggingKey(req.relayAtsign!, req.sessionId);
       logger.shout('Sending session logging config to relay : $keyForRelay');
-      await notify(
+      await _sendLoggingConfig(keyForRelay, req.relayAtsign!);
+    }
+  }
+
+  /// Sends [relayAtsign] this daemon's events config as [keyForRelay],
+  /// saying why when it is not sent.
+  Future<void> _sendLoggingConfig(AtKey keyForRelay, String relayAtsign) async {
+    await sendOrSayWhy(
+      logger,
+      atClient,
+      notify(
         keyForRelay,
         jsonEncode(elc!.toJson()),
         checkForFinalDeliveryStatus: false,
         waitForFinalDeliveryStatus: false,
         ttln: Duration(minutes: 1),
-      );
-    }
-  }
-
-  /// ssh through to the remote device with the information we've received
-  void _handleLegacySshRequestNotification(
-    AtNotification notification,
-    NPAAuthCheckResponse auth,
-  ) async {
-    String requestingAtsign = notification.from;
-
-    /// notification value is `$remoteForwardPort $remotePort $username $remoteHost $sessionId`
-    List<String> sshList = notification.value!.split(' ');
-    var remoteForwardPort = sshList[0];
-    var port = sshList[1];
-    var username = sshList[2];
-    var host = sshList[3];
-    late String sessionId;
-    if (sshList.length == 5) {
-      // sshnp >=2.0.0 clients send sessionId
-      sessionId = sshList[4];
-    } else {
-      // sshnp <2.0.0 clients do not send sessionId, it's generated here
-      sessionId = Uuid().v4();
-    }
-    if (requireEnrollmentSignature) {
-      await _refuse(requestingAtsign, sessionId, _unsignedRefused);
-      return;
-    }
-    SshnpSessionRequest req = SshnpSessionRequest(
-      direct: false,
-      sessionId: sessionId,
-      username: username,
-      host: host,
-      port: int.parse(port),
-      privateKey: _privateKey,
-      remoteForwardPort: int.parse(remoteForwardPort),
-      relayAuthMode: RelayAuthMode.payload,
-      relayAuthAesKey: null,
-      twinKeys: false,
-      relayAtsign: null,
+      ),
+      what: '$keyForRelay',
+      peer: relayAtsign,
     );
-
-    String requested = '$localSshdHost:$localSshdPort';
-    if (!_permittedToOpen(permitOpen, req)) {
-      // Notify noports client that this session is NOT connected
-      await _notify(
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: req.sessionId,
-        ),
-        value: 'Daemon does not permit connections to $requested',
-        sessionId: req.sessionId,
-      );
-
-      return;
-    }
-
-    // Check if this *client* is allowed connections to the requested host / port
-    if (!_permittedToOpen(auth.permitOpen, req)) {
-      // Notify noports client that this session is NOT connected
-      await _notify(
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: req.sessionId,
-        ),
-        value: 'Client is not permitted connections to $requested',
-        sessionId: req.sessionId,
-      );
-
-      return;
-    }
-    await startReverseSsh(requestingAtsign: requestingAtsign, req: req);
   }
 
   /// - Starts an srv process bridging the rvd to localhost:$localSshdPort
@@ -1412,17 +1652,19 @@ class SshnpdImpl
   /// - starts a timer to remove the ephemeral key from `authorized_keys`
   ///   after 15 seconds
   Future<void> startDirectSsh({
+    required AtNotification request,
     required String requestingAtsign,
     required SshnpSessionRequest req,
     String? clientSigningKey,
   }) async {
+    beforeSshSession?.call('direct ssh');
     bool? authenticateToRvd = req.authenticateToRvd;
     bool? encryptRvdTraffic = req.encryptRvdTraffic;
     req.clientEphemeralPK;
     req.clientEphemeralPKType;
 
     logger.info(
-      'Setting up ports for direct ssh session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: ${req.sessionId}',
+      'Setting up ports for direct ssh session from: $requestingAtsign session: ${req.sessionId}',
     );
 
     authenticateToRvd ??= false;
@@ -1430,10 +1672,9 @@ class SshnpdImpl
 
     RelayAuthenticator? relayAuthenticator;
     if (authenticateToRvd) {
-      // Use the mode the client told us to use. The client computes the mode
-      // this session's relay can reconcile: legacy against a relay that does not
-      // auto-detect (so both sides stay legacy and interoperate with any peer),
-      // ESCR only where the whole path is known to support it.
+      // Use the mode the client told us to use. The client picks it from the
+      // user's choice, the relay's response and whether this daemon supports
+      // ESCR.
       switch (req.relayAuthMode) {
         case RelayAuthMode.payload:
           relayAuthenticator = RelayAuthenticatorLegacy(
@@ -1536,6 +1777,7 @@ class SshnpdImpl
       ivC2DName = 'sessionIV';
     }
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: req.sessionId,
@@ -1560,100 +1802,6 @@ class SshnpdImpl
     deauthorizeAfter(const Duration(seconds: 15), req.sessionId, keyUtil);
   }
 
-  Future<void> startReverseSsh({
-    required String requestingAtsign,
-    required SshnpSessionRequest req,
-  }) async {
-    if (req.direct) {
-      throw ArgumentError(
-        "req.direct = true was passed to startReverseSsh, this is not allowed, use startDirectSsh instead.",
-      );
-    }
-
-    String sessionId = req.sessionId;
-    String host = req.host;
-    int port = req.port;
-    String username = req.username!;
-    String privateKey = req.privateKey!;
-    int remoteForwardPort = req.remoteForwardPort!;
-
-    logger.info(
-      'Starting reverse ssh session for $username to $host on port $port with forwardRemote of $remoteForwardPort',
-    );
-    logger.shout(
-      'Starting reverse ssh session using ${sshClient.name} ($sshClient) from: $requestingAtsign session: $sessionId',
-    );
-
-    try {
-      bool success = false;
-      String? errorMessage;
-
-      switch (sshClient) {
-        case SupportedSshClient.openssh:
-          (success, errorMessage) = await reverseSshViaExec(
-            host: host,
-            port: port,
-            sessionId: sessionId,
-            username: username,
-            remoteForwardPort: remoteForwardPort,
-            requestingAtsign: requestingAtsign,
-            privateKey: privateKey,
-          );
-          break;
-        case SupportedSshClient.dart:
-          (success, errorMessage) = await reverseSshViaSSHClient(
-            host: host,
-            port: port,
-            sessionId: sessionId,
-            username: username,
-            remoteForwardPort: remoteForwardPort,
-            requestingAtsign: requestingAtsign,
-            privateKey: privateKey,
-          );
-          break;
-      }
-
-      if (!success) {
-        errorMessage ??= 'Failed to forward remote port $remoteForwardPort';
-        logger.warning(errorMessage);
-        // Notify sshnp that this session is NOT connected
-        await _notify(
-          atKey: _createResponseAtKey(
-            requestingAtsign: requestingAtsign,
-            sessionId: sessionId,
-          ),
-          value: '$errorMessage (use --local-port to specify unused port)',
-          sessionId: sessionId,
-        );
-      } else {
-        await _logEvent(
-          SessionEvent.daemonConnecting(sessionId: req.sessionId),
-        );
-
-        /// Notify sshnp that the connection has been made
-        await _notify(
-          atKey: _createResponseAtKey(
-            requestingAtsign: requestingAtsign,
-            sessionId: sessionId,
-          ),
-          value: 'connected',
-          sessionId: sessionId,
-        );
-      }
-    } catch (e) {
-      logger.severe('SSH Client failure : $e');
-      // Notify sshnp that this session is NOT connected
-      await _notify(
-        atKey: _createResponseAtKey(
-          requestingAtsign: requestingAtsign,
-          sessionId: sessionId,
-        ),
-        value: 'Remote SSH Client failure : $e',
-        sessionId: sessionId,
-      );
-    }
-  }
-
   AtKey _createResponseAtKey({
     required String requestingAtsign,
     required String sessionId,
@@ -1671,257 +1819,66 @@ class SshnpdImpl
     return atKey;
   }
 
-  /// Reverse ssh using SSHClient.
-  /// We will ssh outwards with a remote port forwarding to allow a client on
-  /// the other side to ssh to [localSshdPort] here.
-  Future<(bool, String?)> reverseSshViaSSHClient({
-    required String host,
-    required int port,
-    required String sessionId,
-    required String username,
-    required int remoteForwardPort,
-    required String requestingAtsign,
-    required String privateKey,
-  }) async {
-    late final SSHSocket socket;
-    try {
-      socket = await SSHSocket.connect(host, port);
-    } catch (e) {
-      return (false, 'Failed to open socket to $host:$port : $e');
-    }
-
-    late final SSHClient client;
-    try {
-      client = SSHClient(
-        socket,
-        username: username,
-        identities: [
-          // A single private key file may contain multiple keys.
-          ...SSHKeyPair.fromPem(privateKey),
-        ],
-      );
-    } catch (e) {
-      return (
-        false,
-        'Failed to create SSHClient for $username@$host:$port : $e',
-      );
-    }
-
-    try {
-      await client.authenticated;
-    } catch (e) {
-      return (false, 'Failed to authenticate as $username@$host:$port : $e');
-    }
-
-    /// Do the port forwarding
-    final SSHRemoteForward? forward;
-    try {
-      forward = await client.forwardRemote(port: remoteForwardPort);
-    } catch (e) {
-      return (false, 'Failed to request forwardRemote : $e');
-    }
-
-    if (forward == null) {
-      return (false, 'Failed to forward remote port $remoteForwardPort');
-    }
-
-    int counter = 0;
-    bool shouldStop = false;
-
-    /// Set up time to check to see if all connections are down
-    Timer.periodic(Duration(seconds: 15), (timer) async {
-      if (counter == 0) {
-        client.close();
-        await client.done;
-        shouldStop = true;
-        timer.cancel();
-        logger.shout('$sessionId | ssh session complete');
-      }
-    });
-
-    /// Answer ssh requests until none are left open
-    unawaited(
-      Future.delayed(Duration(milliseconds: 0), () async {
-        await for (final connection in forward!.connections) {
-          counter++;
-          final socket = await Socket.connect('localhost', localSshdPort);
-
-          unawaited(
-            connection.stream.cast<List<int>>().pipe(socket).whenComplete(
-              () async {
-                counter--;
-              },
-            ),
-          );
-          unawaited(socket.cast<List<int>>().pipe(connection.sink));
-          if (shouldStop) break;
-        }
-      }).catchError((e) {
-        logger.shout(
-          '$sessionId | reverseSshViaSSHClient | error from forward connections handler $e',
-        );
-      }),
-    );
-
-    return (true, null);
-  }
-
-  /// Reverse ssh by executing ssh directly on the host.
-  /// We will ssh outwards with a remote port forwarding to allow a client on
-  /// the other side to ssh to [localSshdPort] here.
-  Future<(bool, String?)> reverseSshViaExec({
-    required String host,
-    required int port,
-    required String sessionId,
-    required String username,
-    required int remoteForwardPort,
-    required String requestingAtsign,
-    required String privateKey,
-  }) async {
-    final pemFile = File('/tmp/.${Uuid().v4()}');
-    if (!privateKey.endsWith('\n')) {
-      privateKey += '\n';
-    }
-    pemFile.writeAsStringSync(privateKey);
-    await Process.run('chmod', ['go-rwx', pemFile.absolute.path]);
-
-    // When we receive notification 'sshd', WE are going to ssh to the host and port provided by sshnp
-    // which could be the host and port of a client machine, or the host and port of an srvd which is
-    // joined via socket connector to the client machine. Let's call it targetHostName/Port
-    //
-    // so: ssh username@targetHostName -p targetHostPort
-    //
-    // We need to use the private key which the client sent to us (and we just stored in a tmp file)
-    // This is done by adding '-i <pemFile>' to the ssh command
-    //
-    // When we make the connection (remember we are the client) we want to tell the client
-    // to listen on some port and forward all connections to that port to sshnpd's [localSshdPort]
-    // The incantation for that is -R $clientHostPort:localhost:$localSshdPort
-    //
-    // We will disable strict host checking since we don't know what hosts we're going to be
-    // connecting to. Instead, we'll accept new hostnames but the checks will still be executed
-    // if the host identity has changed.
-    // -o StrictHostKeyChecking=accept-new
-    //
-    // We don't want keyboard interactive: we add -o BatchMode=yes
-    //
-    // For convenience of this Sshnpd, we would like to know as quickly
-    // as possible if the ssh connection has succeeded or not.
-    // So we will add options 'ForkAfterAuthentication=yes' and also
-    // 'ExitOnForwardFailure=yes' so that it won't fork until after
-    // all of the forwarding has been successfully set up.
-    // This allows us to do a simple Process.start() knowing we will get an exit
-    // code 0 promptly if the ssh connection has succeeded, and the actual ssh
-    // connection can run happily in the background.
-    //
-    // Lastly, we want to ensure that if the connection isn't used then it closes after 15 seconds
-    // or once the last connection via the remote port has ended. For that we append 'sleep 15' to
-    // the ssh command.
-    List<String> args =
-        '$username@$host'
-                ' -p $port'
-                ' -i ${pemFile.absolute.path}'
-                ' -R $remoteForwardPort:localhost:$localSshdPort'
-                ' -o LogLevel=VERBOSE'
-                ' -t -t'
-                ' -o StrictHostKeyChecking=accept-new'
-                ' -o IdentitiesOnly=yes'
-                ' -o BatchMode=yes'
-                ' -o ExitOnForwardFailure=yes'
-                ' -f' // fork after authentication
-                ' sleep 15'
-            .split(' ');
-    logger.info('$sessionId | Executing $opensshBinaryPath ${args.join(' ')}');
-
-    // Because of the options we are using, we can wait for this process
-    // to complete, because it will exit with exitCode 0 once it has connected
-    // successfully
-    late int sshExitCode;
-    final soutBuf = StringBuffer();
-    final serrBuf = StringBuffer();
-    try {
-      Process process = await Process.start(opensshBinaryPath, args);
-      process.stdout.listen((List<int> l) {
-        var s = utf8.decode(l);
-        soutBuf.write(s);
-        logger.info('$sessionId | sshStdOut | $s');
-      }, onError: (e) {});
-      process.stderr.listen((List<int> l) {
-        var s = utf8.decode(l);
-        serrBuf.write(s);
-        logger.info('$sessionId | sshStdErr | $s');
-      }, onError: (e) {});
-      sshExitCode = await process.exitCode.timeout(Duration(seconds: 10));
-      // ignore: unused_catch_clause
-    } on TimeoutException catch (e) {
-      sshExitCode = 6464;
-    }
-    cleanupPemFile(pemFile);
-
-    String? errorMessage;
-    if (sshExitCode != 0) {
-      if (sshExitCode == 6464) {
-        logger.shout(
-          '$sessionId | Command timed out: $opensshBinaryPath ${args.join(' ')}',
-        );
-        errorMessage = 'Failed to establish connection - timed out';
-      } else {
-        logger.shout(
-          '$sessionId | Exit code $sshExitCode from'
-          ' $opensshBinaryPath ${args.join(' ')}',
-        );
-        errorMessage =
-            'Failed to establish connection - exit code $sshExitCode';
-      }
-    }
-
-    return (sshExitCode == 0, errorMessage);
-  }
-
-  void cleanupPemFile(File pemFile) {
-    /// Clean up tmp file
-    if (pemFile.existsSync()) {
-      try {
-        pemFile.deleteSync();
-      } catch (e) {
-        logger.shout('Failed to clean up a pem : $e');
-      }
-    }
-  }
-
-  /// This function sends a notification given an atKey and value
-  Future<void> _notify({
+  /// Sends [value] as [atKey], as an answer to [answering] when it is not
+  /// null, sealed as [answerRouting] says, and otherwise as [unasked] says
+  /// when it is given; says why, as [sentOrSaidWhy] does, when it is not
+  /// sent, and answers whether it was.
+  Future<bool> _notify({
     required AtKey atKey,
     required String value,
+    required AtNotification? answering,
+    ({String? cryptoProviderId, String? sealToNamespace})? unasked,
     bool checkForFinalDeliveryStatus = false,
     bool waitForFinalDeliveryStatus = false,
     Duration ttln = const Duration(minutes: 1),
     String sessionId = '',
   }) async {
-    await atClient.notificationService.notify(
-      NotificationParams.forUpdate(
-        atKey,
-        value: value,
-        notificationExpiry: ttln,
+    final ({String? cryptoProviderId, String? sealToNamespace})? routing =
+        answering == null
+        ? unasked
+        : answerRouting(answering, askerNamespace: DefaultArgs.namespace);
+    return sendOrSayWhy(
+      logger,
+      atClient,
+      atClient.notificationService.notify(
+        NotificationParams.forUpdate(
+          atKey,
+          value: value,
+          notificationExpiry: ttln,
+          cryptoProviderId: routing?.cryptoProviderId,
+          sealToNamespace: routing?.sealToNamespace,
+        ),
+        checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
+        waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
+        onSuccess: (notification) {
+          logger.info('SUCCESS:$notification for: $sessionId');
+        },
+        onError: (notification) {
+          logger.info('ERROR:$notification');
+        },
       ),
-      checkForFinalDeliveryStatus: checkForFinalDeliveryStatus,
-      waitForFinalDeliveryStatus: waitForFinalDeliveryStatus,
-      onSuccess: (notification) {
-        logger.info('SUCCESS:$notification for: $sessionId');
-      },
-      onError: (notification) {
-        logger.info('ERROR:$notification');
-      },
+      what: '$atKey',
+      peer: '${atKey.sharedWith}',
     );
   }
 
-  /// This function shares or un-shares the username with each of the
-  /// [managerAtsigns]
+  /// How this daemon sends a record no request asked for to a manager, its
+  /// own Atsign included: as [unaskedSendRouting] says for that manager's key
+  /// at [DefaultArgs.namespace].
+  ({String? cryptoProviderId, String? sealToNamespace}) get _unaskedRouting =>
+      unaskedSendRouting(atClient, namespace: DefaultArgs.namespace);
+
+  /// The managers this daemon has not yet sent its username to.
+  final Set<String> _usernameNotSent = {};
+
+  /// This function shares or un-shares the username with each of [managers],
+  /// by default the [managerAtsigns]
   /// - if [makeDeviceInfoVisible] is true, shares a
-  ///   'username.$device.sshnp' record with each managerAtsign
+  ///   'username.$device.sshnp' record with each managerAtsign, remembering
+  ///   in [_usernameNotSent] each it was not sent to
   /// - if [makeDeviceInfoVisible] is false, deletes any
   ///   'username.$device.sshnp' records
-  Future<void> _shareUsername() async {
+  Future<void> _shareUsername([Iterable<String>? managers]) async {
     var metaData = Metadata()
       ..isPublic = false
       ..isEncrypted = true
@@ -1931,7 +1888,7 @@ class SshnpdImpl
           true // we want cached copies to be deleted if the key is deleted
       ..namespaceAware = true;
 
-    for (final managerAtsign in managerAtsigns) {
+    for (final managerAtsign in managers ?? managerAtsigns) {
       var atKey = AtKey()
         ..key = 'username.$device'
         ..sharedBy = deviceAtsign
@@ -1941,15 +1898,20 @@ class SshnpdImpl
 
       // Only share this information if configured to do so
       if (makeDeviceInfoVisible) {
+        _usernameNotSent.add(managerAtsign);
         try {
           logger.info('Sharing username $username with $managerAtsign');
-          await _notify(
+          if (await _notify(
+            answering: null,
+            unasked: _unaskedRouting,
             atKey: atKey,
             value: username,
             ttln: Duration(minutes: 1),
             waitForFinalDeliveryStatus: false,
             checkForFinalDeliveryStatus: false,
-          );
+          )) {
+            _usernameNotSent.remove(managerAtsign);
+          }
         } catch (e) {
           stderr.writeln(e.toString());
         }
@@ -1996,15 +1958,21 @@ class SshnpdImpl
         ..metadata = metaData;
 
       if (makeDeviceInfoVisible) {
+        final routing = _unaskedRouting;
         try {
           logger.info('Sharing device info for $device with $managerAtsign');
           await atClient.put(
             atKey,
             jsonEncode(pingResponse),
-            putRequestOptions: PutRequestOptions()..useRemoteAtServer = true,
+            putRequestOptions: PutRequestOptions()
+              ..useRemoteAtServer = true
+              ..cryptoProviderId = routing.cryptoProviderId
+              ..sealToNamespace = routing.sealToNamespace,
           );
         } catch (e) {
-          stderr.writeln(e.toString());
+          final String why =
+              postQuantumRefusal(atClient, e, peer: managerAtsign) ?? '$e';
+          logger.shout('Did not send $atKey: $why');
         }
       } else {
         logger.info('Un-sharing device info for $device from $managerAtsign');
@@ -2054,6 +2022,9 @@ class SshnpdImpl
       case 'config':
         await handlePolicyConfigNotification(notification);
         break;
+      case 'report' when canonicalAtsign(notification.from) == deviceAtsign:
+        logger.finer('Leaving this daemon\'s own report to its policy service');
+        break;
       default:
         logger.warning(
           'unknown "$messageType" message received from ${notification.from}'
@@ -2079,26 +2050,64 @@ class SshnpdImpl
       logger.warning('Ignoring policy config ${n.key}: $e');
       return;
     }
+    if (_stopped) return;
     elc = config;
   }
 
   static const _configRetryDelay = Duration(seconds: 5);
 
-  Future<void> _policyCycle() async {
-    if (policyManagerAtsign == null) return;
-    await _sendHeartbeatToPolicy();
-    if (elc != null) return;
-
-    await Future.delayed(_configRetryDelay);
-    await _fetchEventLoggingConfig();
+  /// When using a policy service, subscribe to its sharing this daemon's
+  /// event logging config, and fetch the config each time it does. The
+  /// notification's value is never read.
+  Future<void> _subscribeToEventLoggingConfigShares() async {
+    if (policyManagerAtsign == null) {
+      return;
+    }
+    final String regex =
+        ':config\\.${RegExp.escape(_eventLoggingNamespace)}'
+        '${RegExp.escape('$policyManagerAtsign')}\$';
+    logger.info('Subscribing to $regex');
+    _addSubscription(
+      subscribe(regex: regex, shouldDecrypt: false).listen(
+        (_) => unawaited(_fetchEventLoggingConfig()),
+        onError: (e) => logger.severe('Notification Failed:$e'),
+      ),
+    );
   }
 
+  Future<void> _startPolicyCycles() async {
+    await _fetchEventLoggingConfig();
+    await _policyCycle();
+  }
+
+  Future<void> _policyCycle() async {
+    if (policyManagerAtsign == null || _stopped) return;
+    await _sendHeartbeatToPolicy();
+    if (elc == null) _scheduleConfigRetry();
+  }
+
+  void _scheduleConfigRetry() {
+    _configRetry?.cancel();
+    _configRetry = _stopped
+        ? null
+        : Timer(_configRetryDelay, () {
+            if (elc == null) unawaited(_fetchEventLoggingConfig());
+          });
+  }
+
+  String get _eventLoggingNamespace => narrow
+      ? DefaultArgs.deviceEventLoggingNamespace(device)
+      : DefaultArgs.eventLoggingNamespace;
+
   Future<void> _fetchEventLoggingConfig() async {
+    if (_stopped) return;
     try {
-      elc = await getEventLoggingConfig(
+      final AtEventConfig fetched = await getEventLoggingConfig(
         atSign: policyManagerAtsign!,
-        namespace: DefaultArgs.eventLoggingNamespace,
+        namespace: _eventLoggingNamespace,
       );
+      if (_stopped) return;
+      elc = fetched;
       _loggedElcMiss = false;
       logger.info('Fetched event logging config: $elc');
     } on AtKeyNotFoundException {
@@ -2116,7 +2125,9 @@ class SshnpdImpl
       return;
     }
     var atKey = AtKey()
-      ..key = '$device.devices.policy'
+      ..key = narrow
+          ? 'report.$device.devices.policy'
+          : '$device.devices.policy'
       ..sharedBy = deviceAtsign
       ..sharedWith = policyManagerAtsign
       ..namespace = DefaultArgs.namespace
@@ -2128,11 +2139,10 @@ class SshnpdImpl
     logger.info('Sending heartbeat to policy service $policyManagerAtsign');
 
     final Map<String, dynamic> heartbeatPayload = Map.of(pingResponse);
-    if (elc == null) {
-      heartbeatPayload['needEventLoggingConfig'] = true;
-    }
+    heartbeatPayload['needEventLoggingConfig'] = true;
 
     await _notify(
+      answering: null,
       atKey: atKey,
       value: jsonEncode(heartbeatPayload),
       ttln: DefaultSshnpdArgs.policyHeartbeatFrequency,
@@ -2144,12 +2154,13 @@ class SshnpdImpl
   /// the request, telling the client why, when the signature doesn't verify,
   /// or when it is missing and [requireEnrollmentSignature] is set.
   Future<({bool refused, String? signingKey})> _clientSigningKey(
+    AtNotification request,
     Atsign requestingAtsign,
     String sessionId,
     Map envelope,
   ) async {
     Future<({bool refused, String? signingKey})> refuse(String why) async {
-      await _refuse(requestingAtsign, sessionId, why);
+      await _refuse(request, requestingAtsign, sessionId, why);
       return (refused: true, signingKey: null);
     }
 
@@ -2182,17 +2193,20 @@ class SshnpdImpl
     return (refused: false, signingKey: signingKey);
   }
 
-  static const _unsignedRefused = 'This daemon requires session requests'
+  static const _unsignedRefused =
+      'This daemon requires session requests'
       ' signed with the client\'s enrollment key';
 
   /// Tells [requestingAtsign] that this daemon refuses [sessionId], and [why].
   Future<void> _refuse(
+    AtNotification request,
     String requestingAtsign,
     String sessionId,
     String why,
   ) async {
     logger.warning('Refusing session $sessionId from $requestingAtsign: $why');
     await _notify(
+      answering: request,
       atKey: _createResponseAtKey(
         requestingAtsign: requestingAtsign,
         sessionId: sessionId,
@@ -2319,6 +2333,7 @@ class SshnpdImpl
   }
 
   Future<bool> verifyRequestSignature(
+    AtNotification request,
     Atsign requestingAtsign,
     String sessionId,
     Map envelope,
@@ -2337,6 +2352,7 @@ class SshnpdImpl
       try {
         // Notify noports client that this session is NOT connected
         await _notify(
+          answering: request,
           atKey: _createResponseAtKey(
             requestingAtsign: requestingAtsign,
             sessionId: sessionId,
@@ -2359,16 +2375,26 @@ abstract interface class AuthChecker {
   Future<NPAAuthCheckResponse> mayConnect({required String clientAtsign});
 }
 
+/// Asks the policy service whether a client may connect, under [under].
 class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
-  final Sshnpd sshnpd;
+  final SshnpdImpl sshnpd;
   late final AtRpc rpc;
   final Map<String, int> authCheckCache = {};
   final Map<int, Completer<NPAAuthCheckResponse>> completerMap = {};
 
+  /// Where this checker asks: `__rpcs.<device>.sshnp` for a
+  /// [SshnpdImpl.narrow] daemon, else `__rpcs.sshnp`.
+  late final String under = '__rpcs.$_baseNameSpace';
+
+  late final String _baseNameSpace = sshnpd.narrow
+      ? '${sshnpd.device}.${DefaultArgs.namespace}'
+      : DefaultArgs.namespace;
+
   _NPAAuthChecker(this.sshnpd) {
     rpc = AtRpc(
       atClient: sshnpd.atClient,
-      baseNameSpace: DefaultArgs.namespace,
+      baseNameSpace: _baseNameSpace,
+      answererNameSpace: sshnpd.narrow ? DefaultArgs.namespace : null,
       domainNameSpace: 'auth_checks',
       allowList: {sshnpd.policyManagerAtsign!},
       callbacks: this,
@@ -2382,7 +2408,7 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
   Future<NPAAuthCheckResponse> mayConnect({
     required String clientAtsign,
   }) async {
-    // We're caching auth checks for 30 seconds so we don't bombard the
+    // We're caching auth checks for 15 seconds so we don't bombard the
     // auth server unnecessarily.
     if (authCheckCache.containsKey(clientAtsign)) {
       return completerMap[authCheckCache[clientAtsign]!]!.future;
@@ -2396,7 +2422,8 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
       ).toJson(),
     );
 
-    completerMap[request.reqId] = Completer<NPAAuthCheckResponse>();
+    final completer = Completer<NPAAuthCheckResponse>();
+    completerMap[request.reqId] = completer;
     authCheckCache[clientAtsign] = request.reqId;
 
     // To keep memory tidy, we'll clear this request and its cached response
@@ -2407,13 +2434,20 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
     });
 
     sshnpd.logger.info(
-      'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign} : $request',
+      'Sending auth check request to sshnpa at ${sshnpd.policyManagerAtsign}'
+      ' under $under : $request',
     );
-    await rpc.sendRequest(
-      toAtSign: sshnpd.policyManagerAtsign!,
-      request: request,
+    unawaited(
+      rpc
+          .sendRequest(toAtSign: sshnpd.policyManagerAtsign!, request: request)
+          .then<void>(
+            (_) {},
+            onError: (Object e, StackTrace st) {
+              if (!completer.isCompleted) completer.completeError(e, st);
+            },
+          ),
     );
-    return completerMap[request.reqId]!.future;
+    return completer.future;
   }
 
   /// We only send requests
@@ -2424,16 +2458,16 @@ class _NPAAuthChecker implements AuthChecker, AtRpcCallbacks {
 
   @override
   Future<void> handleResponse(AtRpcResp response) async {
-    sshnpd.logger.info('Got response ${response.payload}');
-
     if (!completerMap.containsKey(response.reqId)) {
-      sshnpd.logger.warning(
-        'Ignoring auth check response (completerMap has been cleared)'
-        ' from ${sshnpd.policyManagerAtsign}'
-        ' : $response',
+      sshnpd.logger.finer(
+        'Ignoring auth check response from ${sshnpd.policyManagerAtsign}'
+        ' : this daemon holds no check with request id ${response.reqId};'
+        ' it answers another daemon\'s check on this Atsign, or one of its'
+        ' own that has already ended : $response',
       );
       return;
     }
+    sshnpd.logger.info('Got response ${response.payload}');
 
     Completer<NPAAuthCheckResponse> completer = completerMap[response.reqId]!;
 

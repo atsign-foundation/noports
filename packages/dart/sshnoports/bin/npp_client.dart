@@ -63,7 +63,9 @@ Future<void> main(List<String> args) async {
   try {
     atClient = await openNppClient(nppCLIParams);
   } catch (e) {
-    stderr.writeln('Error: ${e is AtException ? e.message : e}');
+    if (e is! StartRefusedException) {
+      stderr.writeln('Error: ${e is AtException ? e.message : e}');
+    }
     exit(1);
   }
 
@@ -75,8 +77,23 @@ Future<void> main(List<String> args) async {
   );
 
 
-  while(true) {
-  final String option = showMenuAndGetSelection();
+  while (true) {
+    await runMenuOption(showMenuAndGetSelection(), nppClient);
+    print('');
+  }
+}
+
+/// Runs menu [option] against [nppClient], printing a failed request and its
+/// cause rather than throwing, so the menu can be shown again.
+Future<void> runMenuOption(String option, NppClient nppClient) async {
+  try {
+    await _runMenuOption(option, nppClient);
+  } catch (e) {
+    print(chalk.red('\n✗ Request failed: $e'));
+  }
+}
+
+Future<void> _runMenuOption(String option, NppClient nppClient) async {
   switch(option) {
     case '1': { // ping
       print(chalk.blue('\nSending ping request...'));
@@ -719,8 +736,6 @@ Future<void> main(List<String> args) async {
       break;
     }
   }
-  print('');
-}
 }
 
 String showMenuAndGetSelection() {
@@ -757,20 +772,29 @@ String showMenuAndGetSelection() {
   return (result.index + 1).toString();
 }
 
-/// Opens the atSign [nppCLIParams] names from its keyfile, once it is online,
-/// as the manager's current client; throws as [createAtClientCli] does,
-/// saying why, when the atServer refuses it, the atDirectory has no atServer
-/// for it, or its atServer cannot be reached.
-Future<AtClient> openNppClient(NPPCLIParams nppCLIParams) {
+/// Opens the atSign [nppCLIParams] names from its keyfile, once it is online
+/// and its post-quantum start-up is complete, as the manager's current
+/// client; throws as [createAtClientCli] does, saying why, when the atServer
+/// refuses it, the atDirectory has no atServer for it, or its atServer cannot
+/// be reached, and as [completePostQuantumStartUp] does.
+Future<AtClient> openNppClient(NPPCLIParams nppCLIParams) async {
   final atSign = nppCLIParams.atSign.toAtsign();
-  return createAtClientCli(
+  final AtClient atClient = await createAtClientCli(
     atsign: atSign,
     atKeysFilePath: nppCLIParams.atKeysFilePath,
     rootDomain: nppCLIParams.rootServer,
     atServiceFactory: ServiceFactoryWithNoOpSyncService(),
     namespace: nppCLIParams.baseNamespace,
+    appName: 'npp_client',
+    postQuantum: nppCLIParams.postQuantum,
     storagePath: nppCLIParams.storagePath ??
         path.join(getHomeDirectory(throwIfNull: true)!, '.atsign',
             'at_onboarding_cli', 'storage', atSign, 'hive'),
   );
+  await completePostQuantumStartUp(
+    atClient,
+    program: 'policy client',
+    publishes: const [],
+  );
+  return atClient;
 }

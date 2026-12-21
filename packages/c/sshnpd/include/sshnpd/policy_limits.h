@@ -23,6 +23,10 @@
 #define POLICY_WAIT_MS 10000
 #define POLICY_WAIT_CAP_MS 30000
 
+// The shortest monitor read a policy check makes: a read that times out
+// drops a notification it has partly read
+#define POLICY_READ_MIN_MS 1000
+
 typedef struct {
   bool used;
   char atsign[SSHNPD_ATSIGN_BUFFER_LEN];

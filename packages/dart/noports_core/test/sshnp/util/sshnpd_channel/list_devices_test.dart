@@ -78,6 +78,9 @@ void main() {
         ),
       ).thenAnswer((invocation) async {
         final key = invocation.positionalArguments.first as AtKey;
+        if (key.key == 'device_info.sealed') {
+          throw Exception('no key to open it with');
+        }
         return AtValue()
           ..value = jsonEncode(
               {'devicename': key.key.replaceFirst('device_info.', '')});
@@ -141,6 +144,24 @@ void main() {
       );
 
       expect(devices.activeDevices, {'dev1'});
+      expect(uncaught, isEmpty);
+    });
+
+    test(
+        "when @daemon's device sealed has device info this client cannot open,"
+        ' then it is listed, saying so in words of its own', () async {
+      final devices = await list(
+        channel({
+          '@daemon': ['dev1', 'sealed'],
+        }),
+        [],
+      );
+
+      expect(devices.info['sealed'], {
+        'devicename': 'sealed',
+        SshnpDeviceList.unreadableField: 'could not be opened',
+      });
+      expect(devices.info['dev1'], {'devicename': 'dev1'});
       expect(uncaught, isEmpty);
     });
 

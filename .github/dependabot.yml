@@ -8,6 +8,9 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
     groups:
       github-actions:
         patterns:
@@ -27,27 +30,64 @@ updates:
       default-days: 7
       exclude:
       - "atsigncompany/*"
+    commit-message:
+      prefix: "build"
+      include: "scope"
     groups:
       docker:
         patterns:
           - "*"
+    ignore:
+      # The Arduino flasher images build on pioarduino's platform, whose
+      # installer supports Python 3.10 - 3.14 and fails on anything newer.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
   - package-ecosystem: "pub"
     directories:
       - "/packages/dart/sshnoports/"
       - "/packages/dart/noports_core/"
+      - "/packages/dart/noports_services/"
       - "/packages/dart/npt_flutter/"
-      - "/apps/admin/admin_api/"
     schedule:
       interval: "daily"
     cooldown:
       default-days: 7
       exclude:
       - "at_*"
+    commit-message:
+      prefix: "build"
+      include: "scope"
     ignore:
       # NOTE at_lookup 3.7.0 needs at_client 4.0.0
       - dependency-name: "at_lookup"
+      # NOTE npt_flutter has not moved to these packages' rewrites
+      - dependency-name: "pin_code_fields"
+        versions: [">=9.0.0"]
+      - dependency-name: "tray_manager"
+        versions: [">=0.6.0"]
+      - dependency-name: "window_manager"
+        versions: [">=0.5.0"]
     groups:
       pub:
+        patterns:
+          - "*"
+  - package-ecosystem: "nuget"
+    directories:
+      - "/packages/csharp/AtscLauncher/src/"
+      - "/packages/csharp/AtscLauncher/test/"
+      - "/packages/csharp/WindowsBinaryService/"
+      - "/packages/csharp/WindowsBinaryService.Tests/"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    groups:
+      nuget:
         patterns:
           - "*"
   - package-ecosystem: 'npm'
@@ -56,6 +96,9 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
     groups:
       npm:
         patterns:
@@ -66,6 +109,9 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
     groups:
       pip:
         patterns:

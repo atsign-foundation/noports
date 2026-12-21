@@ -11,8 +11,6 @@ class AtEventConfig {
   /// The topic for the notifications - e.g. `abcdefg.events.logging.sshnp`
   final String topic;
 
-  String get topicListenRegex => topic.split('.').join('\\.');
-
   /// Since events are logged using ephemeral notifications, they will
   /// generally have a short lifetime, as the expectation is that the receiver
   /// will be up and running most of the time. However we don't want to

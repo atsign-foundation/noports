@@ -8,8 +8,6 @@ import 'package:at_client/at_client.dart';
 import 'package:at_client/src/client/remote_secondary.dart';
 import 'package:at_commons/at_builders.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:noports_core/src/srvd/relay_auth_verifiers.dart'
-    show defaultRelayAuthDetectWindowMs;
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/srvd.dart';
 import 'package:test/test.dart';
@@ -36,6 +34,9 @@ void main() {
       String relayAtSign = '@relay';
 
       MockAtClient mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       MockNotificationService mockNotificationService =
           MockNotificationService();
 
@@ -79,7 +80,6 @@ void main() {
         verbose: false,
         bind443: false,
         localBindPort443: 443,
-        relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
         signingKeyCheckInterval: Duration.zero,
       );
 
@@ -107,7 +107,7 @@ void main() {
       ).thenAnswer((i) {
         final regex = i.namedArguments[Symbol('regex')];
         switch (regex) {
-          case '\\.sshrvd@':
+          case '\\.(?:sshrvd|relays\\.sshnp)@':
             print(
               '.subscribe mock handler returning streamController.stream for regex $regex',
             );
@@ -150,6 +150,9 @@ void main() {
 
       setUp(() {
         mockAtClient = MockAtClient();
+        when(
+          () => mockAtClient.getPreferences(),
+        ).thenReturn(AtClientPreference());
         mockNotificationService = MockNotificationService();
         notificationReceived = Completer<NotificationParams>();
         sshrvdStream = StreamController<AtNotification>();
@@ -177,7 +180,7 @@ void main() {
             ..notificationStatusEnum = NotificationStatusEnum.delivered;
         });
 
-        // run() makes two subscribe calls: the relay's own `\.sshrvd@` regex
+        // run() makes two subscribe calls: the relay's own relay-namespace regex
         // and a public-key-change listener with a different regex. Non-broadcast
         // streams can only be listened to once, so each subscribe call needs
         // its own stream. We only care about the sshrvd one; the rest get empty.
@@ -188,7 +191,7 @@ void main() {
           ),
         ).thenAnswer((i) {
           final regex = i.namedArguments[Symbol('regex')];
-          if (regex == '\\.sshrvd@') {
+          if (regex == '\\.(?:sshrvd|relays\\.sshnp)@') {
             return sshrvdStream.stream;
           }
           return const Stream<AtNotification>.empty();
@@ -210,7 +213,6 @@ void main() {
           verbose: false,
           bind443: bind443,
           localBindPort443: localBindPort443,
-          relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
           signingKeyCheckInterval: Duration.zero,
         );
       }

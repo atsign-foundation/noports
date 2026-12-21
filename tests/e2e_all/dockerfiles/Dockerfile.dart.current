@@ -1,4 +1,4 @@
-FROM dart:3.13.7@sha256:854f3c50b1cbd4a5a54c9fa67d4f5b6702ac49b4a26d21a80e7712a72528b215 AS buildimage
+FROM dart:3.14.3@sha256:31b42c0bb0560957418577584c6f4d58f18dd418732a44e44e37b87799e67222 AS buildimage
 
 ENV REPO_DIR=/app/repo
 ENV OUTPUT_DIR=/output
@@ -9,17 +9,11 @@ RUN set -eux ; \
     mkdir -p ${REPO_DIR} ${OUTPUT_DIR} ; \
     cd ${REPO_DIR}/packages/dart/sshnoports ; \
     dart pub get ; \
-    dart compile exe bin/at_activate.dart -o ${OUTPUT_DIR}/at_activate ; \
-    dart compile exe bin/npp_atserver.dart -o ${OUTPUT_DIR}/npp_atserver ; \
-    dart compile exe bin/npp_file.dart -o ${OUTPUT_DIR}/npp_file ; \
-    dart compile exe bin/npt.dart -o ${OUTPUT_DIR}/npt ; \
-    dart compile exe bin/sshnp.dart -o ${OUTPUT_DIR}/sshnp ; \
-    dart compile exe bin/sshnpd.dart -o ${OUTPUT_DIR}/sshnpd ; \
+    dart compile exe bin/atsc.dart -o ${OUTPUT_DIR}/atsc ; \
     dart compile exe bin/srv.dart -o ${OUTPUT_DIR}/srv ; \
-    dart compile exe bin/srvd.dart -o ${OUTPUT_DIR}/srvd ; \
-    dart compile exe bin/npevents.dart -o ${OUTPUT_DIR}/npevents
+    find launchers -maxdepth 1 -type f -exec cp {} ${OUTPUT_DIR}/ ';'
 
-FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:f6e93726f6cea3d269dfac1085d585b62559efa595315ff60e0a943f6cd8ba4c AS runtime
+FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:ef5fdae64babc79e89fed47fa186406044539ed346e4dc4a529ff59815b1bc0e AS runtime
 
 ENV USER=atsign
 ENV HOMEDIR=/${USER}

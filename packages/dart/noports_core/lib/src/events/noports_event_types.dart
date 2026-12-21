@@ -138,7 +138,7 @@ enum PolicyEventType {
   clientAdmitted, // policy check authorised the client
   clientRejected, // policy check refused the client
   policyCheckFailed, // policy check threw; the client was refused
-  requestRefused, // a daemon asked about another daemon; nothing was checked
+  requestRefused, // a daemon or device asked about another; nothing checked
   rulesLoaded, // the policy service loaded its rules and is answering checks
   heartbeat, // the policy service is still running and answering checks
   stopped, // the policy service is shutting down
@@ -212,14 +212,18 @@ abstract class PolicyEvent {
     "error": error,
   };
 
-  /// A daemon asked about a different daemon, so the request was refused
-  /// without a policy check and no client was evaluated. `fromAtsign` is the
-  /// daemon that asked; `daemonAtsign` is the one it asked about.
+  /// A daemon asked about a different daemon, or asked under its device's
+  /// name about a different device, so the request was refused without a
+  /// policy check and no client was evaluated. `fromAtsign` is the daemon
+  /// that asked; `daemonAtsign` and `daemonDeviceName` are what it asked
+  /// about. `arrivedUnder`, present only for a request asked under a device's
+  /// name, is the namespace it was asked under, folded.
   static Map<String, dynamic> requestRefused({
     required Atsign policyAtsign,
     required Atsign fromAtsign,
     required NPAAuthCheckRequest request,
     required NPAAuthCheckResponse response,
+    String? arrivedUnder,
   }) => {
     ..._policyCheckFields(
       PolicyEventType.requestRefused,
@@ -228,6 +232,7 @@ abstract class PolicyEvent {
       request,
     ),
     "message": response.message,
+    if (arrivedUnder != null) "arrivedUnder": arrivedUnder,
   };
 
   /// The policy service has loaded its rules and is answering checks.

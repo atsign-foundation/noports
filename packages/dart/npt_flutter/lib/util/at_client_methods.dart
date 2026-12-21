@@ -1,13 +1,21 @@
 import 'package:at_client_flutter/at_client_flutter.dart';
 import 'package:npt_flutter/util/constants.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class AtClientMethods {
+  /// The preference the app's client opens with: the atDirectory at
+  /// [rootDomain], the app's namespace, and atsc.desktop, at the app's
+  /// version, as the app it names to its atServer.
   static Future<AtClientPreference> loadAtClientPreference(
     String rootDomain,
   ) async {
+    final PackageInfo packageInfo = await PackageInfo.fromPlatform();
     return AtClientPreference()
       ..rootDomain = rootDomain
-      ..namespace = Constants.namespace;
+      ..namespace = Constants.namespace
+      ..atClientParticulars = (AtClientParticulars()
+        ..appName = 'atsc.desktop'
+        ..appVersion = packageInfo.version);
   }
 
   /// The client the app is using, or null before one has been adopted.

@@ -40,6 +40,22 @@ getApkamKeysFile() {
   echo "$keysDir"/"$atSign"."$apkamApp"."$apkamDev".atKeys
 }
 
+# Whether $1, a <type>:<version>, is a NoPorts v6 program: this checkout's
+# Dart build, or a Dart release from 6.0.0 on
+runsNoPortsV6() {
+  [[ "$1" == d:* ]] && [[ $(versionIsAtLeast "$1" "d:6.0.0") == "true" ]]
+}
+
+# The enrollment a client or daemon of version $2 reads: $1 ("client" or
+# "daemon") for a v6 program, "${1}_legacy" for a v5 release or a C daemon
+getApkamWhich() {
+  if runsNoPortsV6 "$2"; then
+    echo "$1"
+  else
+    echo "${1}_legacy"
+  fi
+}
+
 getBaseSshnpCommand() {
   if (($# != 1)); then
     logErrorAndExit "getBaseSshnpCommand requires 1 argument (clientBinaryPath)"
@@ -423,7 +439,7 @@ buildCurrentDartBinaries() {
 
   if [ "$recompile" = "true" ]; then
     cd "$binaryOutputDir" || exit 1
-    rm -f at_activate srv sshnpd srvd sshnp npt
+    rm -f atsc srv at_activate sshnpd srvd sshnp npt npevents
   fi
 
   binarySourceDir="$repoRootDir/packages/dart/sshnoports"
@@ -436,11 +452,11 @@ buildCurrentDartBinaries() {
   logInfo "    dart pub get"
   dart pub get || exit 1
 
-  if [ -f "$binaryOutputDir/at_activate" ]; then
-    logInfo "        $binaryOutputDir/at_activate has already been compiled"
+  if [ -f "$binaryOutputDir/atsc" ]; then
+    logInfo "        $binaryOutputDir/atsc has already been compiled"
   else
-    logInfo "        Compiling at_activate"
-    dart compile exe --verbosity "$compileVerbosity" bin/at_activate.dart -o "$binaryOutputDir/at_activate"
+    logInfo "        Compiling atsc"
+    dart compile exe --verbosity "$compileVerbosity" bin/atsc.dart -o "$binaryOutputDir/atsc"
   fi
 
   if [ -f "$binaryOutputDir/srv" ]; then
@@ -450,40 +466,8 @@ buildCurrentDartBinaries() {
     dart compile exe --verbosity "$compileVerbosity" bin/srv.dart -o "$binaryOutputDir/srv"
   fi
 
-  if [ -f "$binaryOutputDir/sshnpd" ]; then
-    logInfo "        $binaryOutputDir/sshnpd has already been compiled"
-  else
-    logInfo "        Compiling sshnpd"
-    dart compile exe --verbosity "$compileVerbosity" bin/sshnpd.dart -o "$binaryOutputDir/sshnpd"
-  fi
-
-  if [ -f "$binaryOutputDir/srvd" ]; then
-    logInfo "        $binaryOutputDir/srvd has already been compiled"
-  else
-    logInfo "        Compiling srvd"
-    dart compile exe --verbosity "$compileVerbosity" bin/srvd.dart -o "$binaryOutputDir/srvd"
-  fi
-
-  if [ -f "$binaryOutputDir/sshnp" ]; then
-    logInfo "        $binaryOutputDir/sshnp has already been compiled"
-  else
-    logInfo "        Compiling sshnp"
-    dart compile exe --verbosity "$compileVerbosity" bin/sshnp.dart -o "$binaryOutputDir/sshnp"
-  fi
-
-  if [ -f "$binaryOutputDir/npt" ]; then
-    logInfo "        $binaryOutputDir/npt has already been compiled"
-  else
-    logInfo "        Compiling npt"
-    dart compile exe --verbosity "$compileVerbosity" bin/npt.dart -o "$binaryOutputDir/npt"
-  fi
-
-  if [ -f "$binaryOutputDir/npevents" ]; then
-    logInfo "        $binaryOutputDir/npevents has already been compiled"
-  else
-    logInfo "        Compiling npevents"
-    dart compile exe --verbosity "$compileVerbosity" bin/npevents.dart -o "$binaryOutputDir/npevents"
-  fi
+  logInfo "        Copying the launchers"
+  find launchers -maxdepth 1 -type f -exec cp {} "$binaryOutputDir/" \;
 
   cp "$testScriptsDir/srv.sh" "$binaryOutputDir/srv.sh"
 }

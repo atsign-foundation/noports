@@ -26,13 +26,15 @@ jobs:
     if: ${{ github.event.pull_request.head.repo.fork == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      relayLogFile: /tmp/ve_srvd/srvd.log
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
@@ -80,6 +82,7 @@ jobs:
         if: always()
         run: |
           tests/tools/ve/stop_srvd.sh
+          cp "$relayLogFile" /tmp/e2e_all/srvd.log || true
 
       - name: Teardown VE
         if: always()
@@ -90,7 +93,7 @@ jobs:
         if: ${{ always() }}
         run: |
           # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-          zip -r tmp_e2e_all_artifacts.zip /tmp/e2e_all -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+          zip -r tmp_e2e_all_artifacts.zip /tmp/e2e_all -x '*.atKeys' '*.atKeys.*'
 
       - name: Upload /tmp/e2e_all as artifact
         if: ${{ always() }}
@@ -100,100 +103,19 @@ jobs:
           path: tmp_e2e_all_artifacts.zip
 
   npe2e_core_tests:
-    if:
-      ${{ github.event.pull_request.head.repo.fork == false && github.actor !=
-      'dependabot[bot]'}}
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
     name: npe2e (core_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_core_tests
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-
-      - name: Install expect
-        run: |
-          sudo apt-get install -y expect
-
-      - name: Set up atKeys from GitHub secrets
-        run: |
-          mkdir -p ~/.atsign/keys/
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_CLIENT01_JTTEST }}' > ~/.atsign/keys/@npe2e_org_client01_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_CLIENT02_JTTEST }}' > ~/.atsign/keys/@npe2e_org_client02_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_DAEMON01_JTTEST }}' > ~/.atsign/keys/@npe2e_org_daemon01_jttest_key.atKeys
-
-      - name: dart pub get (tests/npe2e)
-        working-directory: tests/npe2e
-        run: |
-          dart pub get
-
-      - name: dart pub get (packages/dart/sshnoports)
-        working-directory: packages/dart/sshnoports
-        run: |
-          dart pub get
-
-      - name: Env variables
-        run: |
-          echo "LOGS_DIR=npe2e_core_tests" >> $GITHUB_ENV
-          echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
-
-      - name: Run npe2e core_tests
-        run: |
-          dart run tests/npe2e/bin/core_tests.dart \
-            --client-atsign "@npe2e_org_client01_jttest" \
-            --daemon-atsign "@npe2e_org_daemon01_jttest" \
-            --relay-atsign "@rv_am" \
-            --unauthorized-atsign "@npe2e_org_client02_jttest" \
-            --root-domain "root.atsign.org" \
-            --base-directory "$LOGS_DIR" \
-            --test-run-id "$TEST_RUN_ID" \
-            --batch-size 5
-
-      - name: Zip npe2e artifacts
-        if: always()
-        run: |
-          if [ -d "$LOGS_DIR" ]; then
-            # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_core_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
-            echo "Zipped $LOGS_DIR directory contents into npe2e_core_tests_artifacts.zip"
-          else
-            echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
-          fi
-
-      - name: Upload npe2e artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: npe2e_core_tests_artifacts
-          path: npe2e_core_tests_artifacts.zip
-          if-no-files-found: warn
-
-  npe2e_policy_tests:
-    if: ${{ github.event.pull_request.head.repo.fork == false }}
-    name: npe2e (policy_tests, ${{ matrix.daemon }} daemon)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - daemon: dart
-            daemon_versions: "d:current"
-          - daemon: c
-            daemon_versions: "c:current"
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
@@ -222,32 +144,30 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_policy_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Start srvd relay
         run: |
           tests/tools/ve/start_srvd.sh "@relay1" "vip.ve.atsign.zone"
 
-      - name: Run npe2e policy_tests
+      - name: Run npe2e core_tests
         run: |
-          dart run tests/npe2e/bin/policy_tests.dart \
-            --client-atsign "@denise" \
-            --daemon-atsign "@don" \
+          dart run tests/npe2e/bin/core_tests.dart \
+            --client-atsign "@colin" \
+            --daemon-atsign "@barbara" \
             --relay-atsign "@relay1" \
-            --npp-atsign "@xavier" \
-            --npp-atserver-atsign "@jeremy" \
+            --unauthorized-atsign "@curtly" \
             --root-domain "vip.ve.atsign.zone" \
             --base-directory "$LOGS_DIR" \
             --test-run-id "$TEST_RUN_ID" \
-            --test-timeout-seconds 480 \
-            --daemon-versions "${{ matrix.daemon_versions }}" \
-            --batch-size 2
+            --batch-size 5
 
       - name: Stop srvd relay
         if: always()
         run: |
           tests/tools/ve/stop_srvd.sh
+          mkdir -p "$LOGS_DIR"
+          cp /tmp/ve_srvd/srvd.log "$LOGS_DIR/srvd.log" || true
 
       - name: Teardown VE
         if: always()
@@ -259,7 +179,162 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_policy_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_core_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
+            echo "Zipped $LOGS_DIR directory contents into npe2e_core_tests_artifacts.zip"
+          else
+            echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
+          fi
+
+      - name: Upload npe2e artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npe2e_core_tests_artifacts
+          path: npe2e_core_tests_artifacts.zip
+          if-no-files-found: warn
+
+  npe2e_policy_tests:
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
+    name: npe2e (policy_tests, ${{ matrix.released_client && 'released client, ' || '' }}${{ matrix.daemon_versions }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_policy_tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - daemon_versions: "d:v5.18.2"
+            shard: d-v5.18.2
+          - daemon_versions: "d:v5.20.0"
+            shard: d-v5.20.0
+          - daemon_versions: "d:v6.0.1"
+            shard: d-v6.0.1
+          - daemon_versions: "d:current"
+            shard: d-current
+          - daemon_versions: "c:released"
+            shard: released-client-c-released
+            released_client: true
+            released_c_daemon: true
+          - daemon_versions: "c:current"
+            shard: c-current
+          - daemon_versions: "d:current"
+            shard: released-client-d-current
+            released_client: true
+          - daemon_versions: "c:current"
+            shard: released-client-c-current
+            released_client: true
+
+    steps:
+      - name: Resolve the highest released v client
+        id: released
+        if: ${{ matrix.released_client }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: atsign-foundation/noports
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | last | .tag_name // ""')
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no full v release among the newest 100 releases of $REPO"
+            exit 1
+          fi
+          echo "client_versions=d:$tag" >> "$GITHUB_OUTPUT"
+          echo "Released client: $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve the highest released c daemon
+        id: released_c
+        if: ${{ matrix.released_c_daemon }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: atsign-foundation/noports
+        run: |
+          set -euo pipefail
+          # NOTE a c release's source tarball is uploaded minutes after it is published
+          tag=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            '[.[] | . as $r | select($r.draft == false and $r.prerelease == false and ($r.tag_name | test("^c[0-9]+\\.[0-9]+\\.[0-9]+$")) and any($r.assets[]; .name == "csshnpd-\($r.tag_name).tar.gz"))] | sort_by(.tag_name | ltrimstr("c") | split(".") | map(tonumber)) | last | .tag_name // ""')
+          if [[ ! "$tag" =~ ^c[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no full c release with its source tarball among the newest 100 releases of $REPO"
+            exit 1
+          fi
+          echo "daemon_versions=c:$tag" >> "$GITHUB_OUTPUT"
+          echo "Released C daemon: $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+
+      - name: Add VE host entry
+        run: |
+          echo '127.0.0.1 vip.ve.atsign.zone' | sudo tee -a /etc/hosts
+
+      - name: Setup VE
+        run: |
+          tests/tools/ve/setup_ve.sh
+
+      - name: dart pub get (tests/npe2e)
+        working-directory: tests/npe2e
+        run: |
+          dart pub get
+
+      - name: dart pub get (packages/dart/sshnoports)
+        working-directory: packages/dart/sshnoports
+        run: |
+          dart pub get
+
+      - name: Env variables
+        run: |
+          echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
+
+      - name: Start srvd relay
+        run: |
+          tests/tools/ve/start_srvd.sh "@relay1" "vip.ve.atsign.zone"
+
+      - name: Run npe2e policy_tests
+        env:
+          CLIENT_VERSIONS: ${{ steps.released.outputs.client_versions || 'd:current' }}
+          DAEMON_VERSIONS: ${{ steps.released_c.outputs.daemon_versions || matrix.daemon_versions }}
+        run: |
+          dart run tests/npe2e/bin/policy_tests.dart \
+            --client-atsign "@denise" \
+            --daemon-atsign "@don" \
+            --relay-atsign "@relay1" \
+            --npp-atsign "@xavier" \
+            --npp-atserver-atsign "@jeremy" \
+            --root-domain "vip.ve.atsign.zone" \
+            --base-directory "$LOGS_DIR" \
+            --test-run-id "$TEST_RUN_ID" \
+            --test-timeout-seconds 480 \
+            --daemon-versions "$DAEMON_VERSIONS" \
+            --client-versions "$CLIENT_VERSIONS" \
+            --batch-size 2
+
+      - name: Stop srvd relay
+        if: always()
+        run: |
+          tests/tools/ve/stop_srvd.sh
+          mkdir -p "$LOGS_DIR"
+          cp /tmp/ve_srvd/srvd.log "$LOGS_DIR/srvd.log" || true
+
+      - name: Teardown VE
+        if: always()
+        run: |
+          tests/tools/ve/teardown_ve.sh
+
+      - name: Zip npe2e artifacts
+        if: always()
+        run: |
+          if [ -d "$LOGS_DIR" ]; then
+            # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
+            zip -r npe2e_policy_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_policy_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
@@ -269,7 +344,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npe2e_policy_tests_${{ matrix.daemon }}_daemon_artifacts
+          name: npe2e_policy_tests_${{ matrix.shard }}_artifacts
           path: npe2e_policy_tests_artifacts.zip
           if-no-files-found: warn
 
@@ -278,13 +353,15 @@ jobs:
     name: npe2e (revocation_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      LOGS_DIR: npe2e_revocation_tests
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
@@ -309,7 +386,6 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_revocation_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
 
       - name: Run npe2e revocation_tests
@@ -332,7 +408,7 @@ jobs:
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_revocation_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_revocation_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_revocation_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."
@@ -347,46 +423,43 @@ jobs:
           if-no-files-found: warn
 
   npe2e_relay_tests:
-    if:
-      ${{ github.event.pull_request.head.repo.fork == false && github.actor !=
-      'dependabot[bot]'}}
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
     name: npe2e (relay_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    concurrency:
-      group: npe2e-relay-atsigns
-      cancel-in-progress: false
+    env:
+      LOGS_DIR: npe2e_relay_tests
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
-
-      - name: Install expect
-        run: |
-          sudo apt-get install -y expect
-
-      - name: Set up atKeys from GitHub secrets
-        run: |
-          mkdir -p ~/.atsign/keys/
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_CLIENT03_JTTEST }}' > ~/.atsign/keys/@npe2e_org_client03_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_DAEMON03_JTTEST }}' > ~/.atsign/keys/@npe2e_org_daemon03_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY01_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay01_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY02_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay02_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY03_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay03_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY04_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay04_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY05_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay05_jttest_key.atKeys
-          echo '${{ secrets.ATKEYS_NPE2E_ORG_RELAY06_JTTEST }}' > ~/.atsign/keys/@npe2e_org_relay06_jttest_key.atKeys
 
       - name: dart pub get (tests/npe2e)
         working-directory: tests/npe2e
         run: |
           dart pub get
+
+      - name: Resolve the builds under test
+        id: resolve
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          dart run tests/npe2e/bin/resolve_builds.dart
+
+      - name: Add VE host entry
+        run: |
+          echo '127.0.0.1 vip.ve.atsign.zone' | sudo tee -a /etc/hosts
+
+      - name: Setup VE
+        run: |
+          tests/tools/ve/setup_ve.sh
 
       - name: dart pub get (packages/dart/sshnoports)
         working-directory: packages/dart/sshnoports
@@ -395,30 +468,50 @@ jobs:
 
       - name: Env variables
         run: |
-          echo "LOGS_DIR=npe2e_relay_tests" >> $GITHUB_ENV
           echo "TEST_RUN_ID=$(echo "${{ github.run_id }}-${{ github.run_attempt }}" | md5sum | cut -c1-8)" >> $GITHUB_ENV
+
+      - name: Start srvd relay
+        run: |
+          tests/tools/ve/start_srvd.sh "@relay1" "vip.ve.atsign.zone"
 
       - name: Run npe2e relay_tests
         run: |
           dart run tests/npe2e/bin/relay_tests.dart \
-            --client-atsign "@npe2e_org_client03_jttest" \
-            --daemon-atsign "@npe2e_org_daemon03_jttest" \
-            --prod-relay "@rv_am" \
-            --self-relay-atsigns "@npe2e_org_relay01_jttest,@npe2e_org_relay02_jttest,@npe2e_org_relay03_jttest,@npe2e_org_relay04_jttest,@npe2e_org_relay05_jttest,@npe2e_org_relay06_jttest" \
-            --root-domain "root.atsign.org" \
+            --client-atsign "@chris" \
+            --daemon-atsign "@gareth" \
+            --bootstrap-relay "@relay1" \
+            --self-relay-atsigns "@policy2,@cloudvm1,@colin,@barbara" \
+            --production-relay-atsigns "@curtly,@denise" \
+            --production-relay-digest "${{ steps.resolve.outputs.production_relay_digest }}" \
+            --released-version "${{ steps.resolve.outputs.released_version }}" \
+            --pq-client-atsign "@don" \
+            --pq-daemon-atsign "@jeremy" \
+            --root-domain "vip.ve.atsign.zone" \
             --base-directory "$LOGS_DIR" \
-            --client-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --daemon-versions "d:v5.13.0,d:v5.14.13,d:current" \
-            --self-relay-versions "d:v5.10.0,d:v5.14.13,d:current" \
+            --client-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+            --daemon-versions "d:v5.13.0,d:v5.20.0,d:v6.0.1,d:current" \
+            --self-relay-versions "d:v5.20.0,d:current" \
             --test-run-id "$TEST_RUN_ID" \
             --batch-size 3
+
+      - name: Stop srvd relay
+        if: always()
+        run: |
+          tests/tools/ve/stop_srvd.sh
+          mkdir -p "$LOGS_DIR"
+          cp /tmp/ve_srvd/srvd.log "$LOGS_DIR/srvd.log" || true
+
+      - name: Teardown VE
+        if: always()
+        run: |
+          tests/tools/ve/teardown_ve.sh
 
       - name: Zip npe2e artifacts
         if: always()
         run: |
           if [ -d "$LOGS_DIR" ]; then
             # NOTE keyfiles hold live APKAM private keys: keep them out of the artifact
-            zip -r npe2e_relay_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.bak' '*.atKeys.pre-v1' '*.atKeys.tmp'
+            zip -r npe2e_relay_tests_artifacts.zip "$LOGS_DIR" -x '*.atKeys' '*.atKeys.*'
             echo "Zipped $LOGS_DIR directory contents into npe2e_relay_tests_artifacts.zip"
           else
             echo "No $LOGS_DIR directory found. Skipping zipping artifacts."

@@ -16,8 +16,10 @@
 # ---------------------------------------------------------------------------
 # Stage 1: build firmware
 # ---------------------------------------------------------------------------
-# Using Python 3.14 as espressif32@55.3.312 specifies Python 3.10 - 3.14
-FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS builder
+# Python 3.14: the pioarduino platform supports 3.10 - 3.14 and its installer
+# fails on 3.15 ("Failed to install Python dependencies into penv").
+# .github/dependabot.yml holds this image back from minor bumps.
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
@@ -56,7 +58,8 @@ WORKDIR /build
 # ---------------------------------------------------------------------------
 COPY packages/NoPorts_PoE/platformio.ini      packages/NoPorts_PoE/platformio.ini
 COPY packages/NoPorts_PoE/partitions_16mb.csv packages/NoPorts_PoE/partitions_16mb.csv
-COPY packages/NoPorts_PoE/sdkconfig.defaults  packages/NoPorts_PoE/sdkconfig.defaults
+# The post-build check platformio.ini names (extra_scripts)
+COPY tools/check_tls13.py tools/check_tls13.py
 
 # Stub so lib_extra_dirs (../../lib) resolves during pkg install without
 # copying the full library yet (keeps this expensive layer cached).
@@ -95,7 +98,7 @@ RUN BOOT=$(find /root/.platformio/packages -name "boot_app0.bin" | head -1) && \
 # ---------------------------------------------------------------------------
 # Stage 2: minimal nginx web server
 # ---------------------------------------------------------------------------
-FROM nginx:stable-alpine@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
 RUN rm /etc/nginx/conf.d/default.conf
 COPY packages/NoPorts_PoE/web/nginx.conf /etc/nginx/conf.d/noports.conf

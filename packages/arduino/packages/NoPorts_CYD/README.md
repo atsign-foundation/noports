@@ -2,7 +2,7 @@
 
 ## Overview
 
-NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-2432S028R board.
+NoPorts daemon with touchscreen UI for **CYD (Cheap Yellow Display)** style ESP32-S3 boards.
 
 ### Features
 
@@ -18,8 +18,6 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
 
 ### Hardware Support
 
-- **ESP32-2432S028R** (CYD) - standard version with micro-USB
-- **ESP32-2432S028Rv2** (CYD2USB) - newer version with micro-USB + USB-C
 - **Freenove FNK0104** (ESP32-S3, 2.8" IPS, FT6336U capacitive touch) -
   `cyd2usb_s3`
 - **Elecrow CrowPanel Advance 7.0-HMI** (ESP32-S3-N16R8, 7" 800x480 IPS, GT911
@@ -29,6 +27,19 @@ NoPorts daemon with touchscreen UI for the **CYD (Cheap Yellow Display)** ESP32-
   than V1.3 need `-DCROWPANEL_ADVANCE_REV=120` (V1.2) and V1.0 is not
   supported.
 
+#### No longer supported: the original CYD
+
+The **ESP32-2432S028R** (CYD) and **ESP32-2432S028Rv2** (CYD2USB) are no longer
+supported, from firmware 1.3.0.
+
+- **Why:** the atServers are moving to TLS 1.3 only
+  ([at_server#2896](https://github.com/atsign-foundation/at_server/issues/2896)),
+  and the TLS 1.3 firmware needs more RAM. The S3 boards keep their TLS
+  buffers in PSRAM; these boards have none, and the firmware only just fitted
+  before.
+- **What remains:** nothing to build. The `cyd` and `cyd2usb` environments
+  were removed from `platformio.ini`; they were never run on the new platform.
+
 ## Memory Optimization
 
 This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
@@ -37,26 +48,26 @@ This project uses **TFT_eSPI** instead of LVGL for maximum memory efficiency:
 |-----------|--------------|
 | GUI Framework | 5-10 KB (vs 32-48 KB LVGL) |
 | Stack Size | 16 KB (vs 32 KB) |
-| **Free Heap** | **~150-180 KB** |
+| **Free internal heap** | **~165 KB** (Freenove FNK0104, connected, TLS 1.3 firmware) |
 
-See [MIGRATION.md](MIGRATION.md) for full details on the memory optimization work.
+TLS buffers live in PSRAM and each connection's output buffer is 4 KB, not
+16 KB (see `custom_sdkconfig` in `platformio.ini`); without both, the internal
+heap runs out during a session.
+
+[MIGRATION.md](MIGRATION.md) has the history of this work, done on the original
+CYD.
 
 ## Building
 
 ### Prerequisites
 
-- PlatformIO CLI or PlatformIO IDE
+- PlatformIO CLI or PlatformIO IDE, Core 6.2 or newer. The first build takes
+  several minutes; see the [build notes](../../README.md#build-notes).
 - NoPorts library (in `../../lib/NoPorts`)
 
 ### Compile and Upload
 
 ```bash
-# For standard CYD (micro-USB)
-pio run -e cyd -t upload
-
-# For CYD2USB (micro-USB + USB-C)
-pio run -e cyd2usb -t upload
-
 # For Freenove FNK0104 (ESP32-S3, native USB)
 pio run -e cyd2usb_s3 -t upload
 
@@ -77,6 +88,23 @@ pio device monitor -b 115200
 2. **WiFi Setup** - scan for networks, select SSID, enter password
 3. **Enrollment** - enter atSign, device name, OTP, and manager atSign
 4. **Dashboard** - view live tunnel/ping events and system status
+
+### Reading the dashboard
+
+The state indicator at the top left tells you whether the device can
+actually be reached, not just whether the daemon is running:
+
+| Indicator | Meaning |
+|---|---|
+| `running` (green) | Both atServer sessions are up; the monitor heard from the atServer within the last 20 s |
+| `quiet 23s` (orange) | Nothing from the atServer for 20 s or more; the daemon has sent a heartbeat and reconnects at 40 s |
+| `retry 3/10` (orange) | Reconnecting to the atServer; the count is consecutive failures, the device reboots at 10 |
+| `auth` (orange) / `error` (red) | Authenticating / the daemon failed to start |
+
+The second row shows relay TCP sockets in use, relay CPU, and free heap. The
+same figures, plus how long the monitor has been silent and when the worker
+session last succeeded, are logged on serial once a minute as a `Health:`
+line.
 
 ## Project Structure
 
@@ -155,15 +183,43 @@ Custom partition table in `partitions.csv` allocates:
   it further if it persists; raise it back toward 16000000 if you see flicker.
 
 ### Memory Issues
-Monitor free heap in serial output:
-```
-Free heap: XXXXX bytes
+Watch the heap on the dashboard's second row, or on serial once a minute:
+
+<!-- pyml disable-num-lines 4 md013-->
+```text
+[mem] free=XXXXX min=XXXXX largest=XXXXX
+Health: heap=XXXXX largest=XXXXX monitor_silent=12s worker_idle=180s reconnect_failures=0 relays=0 pcbs=0/11
 ```
 
-Should remain >100 KB during operation. If lower:
-- Check for memory leaks
-- Reduce buffer sizes
-- Disable debug logging
+Free heap should settle back to roughly its post-boot value after every
+session. A value that only ever goes down is a leak: check that the build
+pulled at_client 1.0.2 or later (earlier versions leaked ~6 KB on every
+reconnect that failed part-way). The sketch reboots itself after 30 s under
+12 KB, and the daemon reboots after ten consecutive failed reconnects, so a
+device never stays unreachable; the serial banner on boot says why it
+restarted.
+
+### Finding a heap leak
+
+A build with `-DNOPORTS_HEAP_TRACE` logs the internal heap at each stage of a
+ping and a session (`Heap[stage]: internal=… largest=…`) and a block census
+on every `Health:` line. To find *which* allocation is kept, add the
+allocation tracer in `src/heap_trace_hook.cpp`, which wraps every libc
+allocation at link time:
+
+<!-- pyml disable-num-lines 6 md013-->
+```bash
+PLATFORMIO_BUILD_FLAGS="-DNOPORTS_HEAP_TRACE -Wl,--wrap=malloc -Wl,--wrap=free \
+  -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=_malloc_r -Wl,--wrap=_free_r \
+  -Wl,--wrap=_calloc_r -Wl,--wrap=_realloc_r" pio run -e cyd2usb_s3 -t upload
+```
+
+Whenever the device has been idle for two minutes, a `HeapTrace:` report lists
+the blocks allocated since the previous idle report that are still live,
+grouped by call stack, so a batch of sessions between two idle points leaves
+exactly its leaks on the list. Decode the addresses with the toolchain's
+`xtensa-esp32s3-elf-addr2line -pfiC -e .pio/build/cyd2usb_s3/firmware.elf`.
+The tracer costs about 30 KB of RAM and is never part of a normal build.
 
 ### WiFi Connection Fails
 - Verify SSID/password
@@ -246,10 +302,12 @@ for the threat model and mitigations.
 
 - **Frame Rate**: 60 FPS (flicker-free partial updates)
 - **Touch Latency**: <50ms
-- **RAM Usage**: ~17% (56 KB / 328 KB)
-- **Flash Usage**: ~36% (901 KB / 2.5 MB)
+- **Static RAM**: ~22% (72 KB / 328 KB)
+- **Flash Usage**: ~23% (1.5 MB of the 6.5 MB app partition)
 - **Relay Throughput**: Real-time bps display with color-coded RX (cyan) / TX (green)
 - **CPU Monitoring**: Per-core usage displayed on dashboard
+- **Liveness**: dashboard state reflects the atServer sessions; `Health:`
+  line on serial every minute
 
 ## License
 
@@ -261,6 +319,6 @@ For issues specific to the CYD package, please open an issue on GitHub.
 
 ---
 
-**Last Updated**: July 2025  
-**Tested Platform**: ESP32-2432S028R (CYD), ESP32-2432S028Rv2 (CYD2USB)  
-**Framework**: TFT_eSPI (memory-optimized)
+**Last Updated**: December 2026  
+**Tested Platform**: Freenove FNK0104 (ESP32-S3), Elecrow CrowPanel Advance 7.0  
+**Framework**: arduino-esp32 3.3.x, TFT_eSPI / LovyanGFX

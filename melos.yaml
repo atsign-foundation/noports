@@ -2,10 +2,10 @@ name: noports
 
 packages:
   - packages/dart/noports_core
+  - packages/dart/noports_services
   - packages/dart/sshnoports
   - packages/dart/npt_flutter
   - packages/dart/noports_config
-  - apps/admin/admin_api
 
 command:
   bootstrap:
@@ -16,5 +16,4 @@ command:
         --scope="noports_core" \
         --scope="sshnoports" \
         --scope="npt_flutter" \
-        --scope="admin_api" \
         -- "dart run build_runner build --delete-conflicting-outputs"

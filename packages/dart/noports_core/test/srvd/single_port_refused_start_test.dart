@@ -11,8 +11,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/src/common/types.dart';
 import 'package:noports_core/src/srvd/isolates/shared_single_port_isolate.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
-import 'package:noports_core/src/srvd/relay_auth_verifiers.dart'
-    show defaultRelayAuthDetectWindowMs;
 import 'package:noports_core/src/srvd/session_info.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
 import 'package:noports_core/src/srvd/srvd_session_params.dart';
@@ -44,6 +42,7 @@ SrvdSessionParams params443({
       authenticateSocketB: authenticateSocketB,
       rvdNonce: 'rvd nonce',
       relayAuthMode: relayAuthMode,
+      relayAuthModes: null,
       only443: only443,
       multipleAcksOk: true,
       preFetch: const [],
@@ -62,6 +61,7 @@ void main() {
       if (m is IIRequest) sentToMain.add(m);
     });
     worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,
@@ -160,6 +160,7 @@ void main() {
 
     setUp(() async {
       atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       notificationService = MockNotificationService();
       notified = [];
       when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
@@ -202,7 +203,6 @@ void main() {
         verbose: false,
         bind443: true,
         localBindPort443: 0,
-        relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
         signingKeyCheckInterval: Duration.zero,
       );
       await srvd.init();
@@ -246,6 +246,8 @@ void main() {
             'authenticateSocketA': true,
             'authenticateSocketB': authenticateSocketB,
             'relayAuthMode': relayAuthMode.name,
+            if (relayAuthMode == RelayAuthMode.escr)
+              'relayAuthAesKey': 'relay auth key',
             'only443': true,
             'multipleAcksOk': multipleAcksOk,
           }),

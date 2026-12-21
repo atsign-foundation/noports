@@ -12,8 +12,6 @@ import 'package:noports_core/src/events/event_mixins.dart'
     show CompressionScheme, EncodingScheme;
 import 'package:noports_core/src/events/event_models.dart' show AtEventConfig;
 import 'package:noports_core/src/srvd/isolates/types.dart';
-import 'package:noports_core/src/srvd/relay_auth_verifiers.dart'
-    show defaultRelayAuthDetectWindowMs;
 import 'package:noports_core/src/srvd/session_info.dart';
 import 'package:noports_core/src/srvd/srvd.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
@@ -51,7 +49,6 @@ class _SlowLoggingSrvd extends SrvdImpl {
     required super.verbose,
     required super.bind443,
     required super.localBindPort443,
-    required super.relayAuthDetectWindowMs,
     required super.signingKeyCheckInterval,
   });
 
@@ -88,6 +85,30 @@ class _Capture implements LoggingHandler {
   void call(LogRecord record) => messages.add(record.message);
 }
 
+/// A relay's telemetry against a collector whose sends fail with [failure],
+/// or succeed when it is null.
+class _CollectorRig {
+  final List<String> logged = [];
+  final Set<String> refused = {};
+  final List<String> delivered = [];
+  Object Function()? failure;
+  int sends = 0;
+  int _produced = 0;
+  late final RelayTelemetry telemetry;
+
+  /// How many times the relay said its telemetry batches are not sent.
+  int get shouts => logged.where((m) => m.contains('telemetry batches')).length;
+
+  /// Opens a session, so the relay has another batch, and waits for the send.
+  Future<void> sendsAnother() async {
+    final int before = sends;
+    final String id = 'session-${_produced++}';
+    telemetry.connectionOpened(
+        id, sessionInfo(sessionParams(sessionId: id)), opened(1));
+    await until(() => sends > before, what: 'another send');
+  }
+}
+
 void main() {
   late MockAtClient atClient;
   late MockNotificationService notificationService;
@@ -100,6 +121,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
@@ -130,18 +152,18 @@ void main() {
         verbose: false,
         bind443: false,
         localBindPort443: 0,
-        relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
         signingKeyCheckInterval: Duration.zero,
         telemetry: telemetry,
       );
 
-  Future<Srvd> fromArgs(List<String> extra) async {
+  Future<Srvd> fromArgs(List<String> extra, {String? version}) async {
     final Directory dir = await Directory.systemTemp.createTemp('srvd-tel');
     addTearDown(() => dir.delete(recursive: true));
     final File keys = File('${dir.path}/@relay_key.atKeys')..writeAsStringSync('{}');
     return Srvd.fromCommandLineArgs(
       ['-a', '@relay', '-k', keys.path, '-i', '127.0.0.1', ...extra],
       atClient: atClient,
+      version: version,
     );
   }
 
@@ -158,6 +180,16 @@ void main() {
       fromArgs(['--telemetry-collector-atsign', 'not an atsign']),
       throwsArgumentError,
     );
+  });
+
+  test('srvd reports the version it is given as its telemetry service version',
+      () async {
+    final relay = await fromArgs(
+      ['--telemetry-collector-atsign', '@telemetry'],
+      version: 'srvd 9.9.9 (core 9.9.9)',
+    ) as SrvdImpl;
+
+    expect(relay.telemetry!.serviceVersion, 'srvd 9.9.9 (core 9.9.9)');
   });
 
   test('A batch goes out within a second of its first record', () async {
@@ -211,7 +243,13 @@ void main() {
     expect(idAndNamespace, 'logs.at_telemetry');
     final records = const AtTelemetryLogsCodec().decode(body).single.records;
     expect(records.first.eventName, N.lifecycleStarted);
-    expect(records, hasLength(1));
+    expect(
+        records
+            .map((r) => r.eventName)
+            .where((name) => name != N.lifecycleHeartbeat),
+        [N.lifecycleStarted],
+        reason: 'the first heartbeat falls anywhere in its interval, so it may'
+            ' join this batch; no other record may');
   });
 
   test('Records go to the collector as batched notifications', () async {
@@ -310,6 +348,131 @@ void main() {
 
     expect(logged.where((m) => m.contains('Could not read the opted-in list')),
         isNotEmpty);
+  });
+
+  Future<_CollectorRig> collectorRig() async {
+    final String rootLevel = AtSignLogger.root_level;
+    final LoggingHandler previousHandler = AtSignLogger.defaultLoggingHandler;
+    final rig = _CollectorRig();
+    AtSignLogger.defaultLoggingHandler = _Capture(rig.logged);
+    AtSignLogger.root_level = 'SHOUT';
+    addTearDown(() {
+      AtSignLogger.root_level = rootLevel;
+      AtSignLogger.defaultLoggingHandler = previousHandler;
+    });
+    when(() => atClient.get(any(),
+            getRequestOptions: any(named: 'getRequestOptions')))
+        .thenAnswer((i) async {
+      final AtKey key = i.positionalArguments.first as AtKey;
+      final Object obj = key.key == CollectionOptedInListSource.manifestId
+          ? {
+              'builtAt': DateTime.timestamp().toUtc().toIso8601String(),
+              'chunks': 1,
+              'window': '30d',
+            }
+          : {
+              'atsigns': ['@alice'],
+            };
+      return AtValue()..value = jsonEncode({'type': 'n/a', 'obj': obj});
+    });
+    when(
+      () => notificationService.send(
+        to: any(named: 'to'),
+        idAndNamespace: any(named: 'idAndNamespace'),
+        body: any(named: 'body'),
+        shouldEncrypt: any(named: 'shouldEncrypt'),
+      ),
+    ).thenAnswer((i) async {
+      rig.sends++;
+      final String body = i.namedArguments[#body] as String;
+      final Object Function()? failure = rig.failure;
+      if (failure != null) {
+        rig.refused.add(body);
+        throw failure();
+      }
+      rig.delivered.add(body);
+      return 'notification id';
+    });
+    rig.telemetry = SrvdImpl.relayTelemetryFor(
+      atClient: atClient,
+      collector: '@telemetry',
+      version: 'srvd 9.9.9',
+    );
+    rig.telemetry.start();
+    addTearDown(rig.telemetry.stop);
+    await rig.telemetry.list.firstGoodRead.timeout(const Duration(seconds: 2));
+    return rig;
+  }
+
+  void refusedTelemetryTest(
+      String name, Object Function() refusal, String shout) {
+    test(name, () async {
+      final rig = await collectorRig();
+      rig.failure = refusal;
+
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+
+      expect(rig.shouts, 1,
+          reason: 'refused sends after the first log nothing');
+      expect(rig.logged.singleWhere((m) => m.contains('@telemetry')), shout);
+
+      rig.failure = null;
+      await rig.sendsAnother();
+      await until(() => rig.delivered.toSet().containsAll(rig.refused),
+          what: 'the batches the collector refused, sent once it accepts');
+      rig.failure = refusal;
+      await rig.sendsAnother();
+      await rig.sendsAnother();
+
+      expect(rig.shouts, 2,
+          reason: 'a send that succeeded re-arms the log, once');
+    });
+  }
+
+  refusedTelemetryTest(
+    'A relay started with "--no-allow-legacy-encryption" that cannot seal'
+    ' telemetry to its collector says why, once',
+    () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry'),
+    'The telemetry collector @telemetry has no post-quantum key, so nothing'
+    ' was sent to it; this program does not allow legacy encryption'
+    ' (--no-allow-legacy-encryption), so it does not send'
+    ' with the encryption earlier releases use.'
+    ' This relay\'s telemetry batches, sealed to'
+    ' "at_telemetry", are not sent and, past the backlog limit, the oldest'
+    ' are dropped',
+  );
+
+  refusedTelemetryTest(
+    'A relay whose collector offers no key under a KEM it shares says why,'
+    ' once',
+    () => SealingSchemeMismatchException('no shared KEM'),
+    'The telemetry collector @telemetry offers no post-quantum key under a KEM'
+    ' in --kems ${AtClientPreference().sealsToKeyAlgorithms.join(',')}, so'
+    ' nothing was sent to it; give every program a --kems list they share.'
+    ' This relay\'s telemetry batches, sealed to "at_telemetry", are not sent'
+    ' and, past the backlog limit, the oldest are dropped',
+  );
+
+  test('A send that fails for another reason is not said to be a post-quantum'
+      ' refusal', () async {
+    final rig = await collectorRig();
+    rig.failure = () => Exception('connection reset');
+    await rig.sendsAnother();
+    await rig.sendsAnother();
+    expect(rig.shouts, 0, reason: 'only a refusal about keys is shouted here');
+
+    rig.failure =
+        () => NamespaceKeyUnavailableException('@telemetry', 'at_telemetry');
+    await rig.sendsAnother();
+    expect(rig.shouts, 1);
+    rig.failure = () => Exception('connection reset');
+    await rig.sendsAnother();
+    await rig.sendsAnother();
+
+    expect(rig.shouts, 1,
+        reason: 'a failure that is not a refusal says nothing');
   });
 
   test('A session ended for a withdrawn client data signing key says so',
@@ -432,7 +595,6 @@ void main() {
       verbose: false,
       bind443: false,
       localBindPort443: 0,
-      relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
       signingKeyCheckInterval: Duration.zero,
     );
     relay.sessions[theSession] = sessionInfo(sessionParams())

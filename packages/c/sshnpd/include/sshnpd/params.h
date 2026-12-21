@@ -32,6 +32,9 @@ typedef struct {
   bool should_free_permitopen_str;
 
   bool sshpublickey;
+  // authorized_keys options added after from= on each line --sshpublickey
+  // adds, or NULL for none
+  char *sshpublickey_permissions;
   bool hide;
   bool verbose;
 
@@ -52,6 +55,17 @@ typedef struct {
 } sshnpd_params;
 
 void apply_default_values_to_sshnpd_params(sshnpd_params *params);
+
+// The labels other keys use, which a device's name may not be
+extern const char *const sshnpd_reserved_device_names[];
+extern const size_t sshnpd_reserved_device_names_len;
+
+/**
+ * @brief Whether device's name cannot name a namespace of its own: true
+ * when the name, compared lower-cased, holds a '.', starts
+ * with "__", or is one of sshnpd_reserved_device_names.
+ */
+bool sshnpd_device_uses_shared_names(const char *device);
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv);
 
 #endif
