@@ -354,12 +354,13 @@ journalctl -u atsc-apply
   why a unit could not be stopped, is in the local status, which `atsc services
   status` prints, and in the journal. A service asked off that could not be
   stopped is reported `failing`.
-- `atsc services apply` exits 0 whenever it ran, whatever state the
-  services are in, a configuration on the atServer turned down included. It
-  exits 1 when it could not run, when `/services/config-atsign` is not a valid
-  Atsign or is the endpoint's own, when the settings file names no config
-  Atsign and no `--file` was given, or when a configuration given with
-  `--file` was turned down.
+- `atsc services apply` exits 1 when it could not run, such as when another
+  run holds the lock or the settings cannot be read (a
+  `/services/config-atsign` that is not a valid Atsign or is the endpoint's own
+  included), when the settings file names no config Atsign and no `--file` was
+  given, and when a configuration given with `--file` was turned down.
+  Otherwise it exits 0, whatever state the services are in, a configuration on
+  the atServer turned down included.
 - `atsc services tunnel` exits 78 when the saved configuration gives it no
   tunnel to run, and 1 when it could not run for any other reason.
 - Removing the package leaves the polkit rule in
