@@ -186,6 +186,25 @@ void main() {
       expect(m.adoptUserScript(), isNot(contains('Al Ice')));
     });
 
+    test("on the real unit path the package's set-services-user.sh is "
+        'preferred, with the by-hand edit as the fallback', () {
+      // No dropInDir override: the real /etc path, where the script works.
+      final m = LinuxServiceManager(
+        runner: runner,
+        appUser: (uid: 1234, name: 'alice', group: 'alice'),
+        unitUid: () => 1000,
+      );
+      final script = m.adoptUserScript();
+      expect(script, contains(LinuxServiceManager.setServicesUserScript));
+      expect(script, contains("'alice'"));
+      expect(script, contains('User=alice'), reason: 'fallback stays');
+      // A test directory never reaches the script, which only knows /etc.
+      expect(
+        managerFor(unitUid: 1000).adoptUserScript(),
+        isNot(contains(LinuxServiceManager.setServicesUserScript)),
+      );
+    });
+
     test('the combined save carries the adoption in the one call', () async {
       final m = managerFor(unitUid: 1000);
       final cubit = ConfigCubit(repo);

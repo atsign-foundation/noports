@@ -156,8 +156,20 @@ class ConfigSchema {
       description:
           'host:port pairs clients may reach through this device. '
           'Empty means localhost:22 and localhost:3389, or *:* when a policy '
-          'atsign is set.',
+          'atsign is set. A unix socket (Linux and macOS) is listed as '
+          'unix:<absolute path>; wildcards never match one.',
       placeholder: 'localhost:3389',
+    ),
+    ConfigField(
+      option: SshnpdOption.unixSockets,
+      label: 'Permit unix sockets',
+      kind: FieldKind.boolean,
+      section: ConfigSection.access,
+      description:
+          'Experimental; Linux and macOS only. Allow connections to the '
+          'unix sockets listed above as unix:<path>. Off refuses every '
+          'unix socket request.',
+      advanced: true,
     ),
 
     // Device
@@ -211,17 +223,6 @@ class ConfigSchema {
           'shared or enterprise settings.',
     ),
     ConfigField(
-      option: SshnpdOption.sshClient,
-      label: 'SSH client',
-      kind: FieldKind.choice,
-      section: ConfigSection.ssh,
-      choices: ['openssh', 'dart'],
-      description:
-          'openssh uses the ssh binary on PATH (recommended). dart '
-          'uses the built-in client.',
-      advanced: true,
-    ),
-    ConfigField(
       option: SshnpdOption.sshAlgorithm,
       label: 'SSH key algorithm',
       kind: FieldKind.choice,
@@ -267,6 +268,40 @@ class ConfigSchema {
       label: 'Strict request verification',
       kind: FieldKind.triStateBoolean,
       section: ConfigSection.runtime,
+      advanced: true,
+    ),
+    ConfigField(
+      option: SshnpdOption.allowLegacyEncryption,
+      label: 'Allow legacy encryption',
+      kind: FieldKind.boolean,
+      section: ConfigSection.runtime,
+      description:
+          'Also answer clients that have no post-quantum key, with the '
+          'encryption earlier releases use. Turn off to refuse them and '
+          'run post-quantum only.',
+    ),
+    ConfigField(
+      option: SshnpdOption.kems,
+      label: 'Post-quantum KEMs',
+      kind: FieldKind.text,
+      section: ConfigSection.runtime,
+      description:
+          'The key-establishment algorithms this daemon mints keys for and '
+          'seals to, preferred first: a comma-separated list of ml-kem-1024 '
+          'and x-wing, which must hold ml-kem-1024. Give every program on '
+          'one atsign the same list.',
+      advanced: true,
+      placeholder: 'ml-kem-1024,x-wing',
+    ),
+    ConfigField(
+      option: SshnpdOption.requireEnrollmentSignature,
+      label: 'Require enrollment signature',
+      kind: FieldKind.boolean,
+      section: ConfigSection.runtime,
+      description:
+          'Refuse session requests not signed with the client\'s enrollment '
+          'key. Older clients, and enrollments without a signing key, do '
+          'not sign them.',
       advanced: true,
     ),
     ConfigField(

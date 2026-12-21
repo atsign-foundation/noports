@@ -126,22 +126,38 @@ class LinuxServiceManager extends ServiceManager {
     return appUser.name;
   }
 
-  /// Shell that sets `User=` in `override.conf` under [dropInDir] (editing
-  /// an existing `User=` line in place, as universal.sh does, or adding
-  /// one) and reloads systemd. Empty when there is nothing to change.
+  /// The script the noports deb and rpm ship to name the account sshnpd,
+  /// the npt tunnels and atsc run as: it also rewrites their drop-ins, the
+  /// polkit rule and the state directory's owner, which editing one
+  /// override.conf would leave behind.
+  static const setServicesUserScript = '/usr/lib/noports/set-services-user.sh';
+
+  /// Shell that makes the daemon run as [appUser]: the package's
+  /// [setServicesUserScript] where a 6.x install shipped it, else setting
+  /// `User=` in `override.conf` under [dropInDir] by hand (editing an
+  /// existing `User=` line in place, as universal.sh does, or adding one).
+  /// Empty when there is nothing to change.
   String adoptUserScript() {
     if (adoptedUser == null) return '';
     final dir = PrivilegedRunner.q(dropInDir);
     final file = PrivilegedRunner.q('$dropInDir/override.conf');
     final user = _systemdUser(appUser);
-    // No `sed -i`: GNU and BSD differ, and writing through `cat >` keeps
-    // the file's owner and mode.
-    return 'mkdir -p $dir && '
+    // By-hand edit of the unit's override.conf. No `sed -i`: GNU and BSD
+    // differ, and writing through `cat >` keeps the file's owner and mode.
+    final byHand =
+        'mkdir -p $dir && '
         "if [ -f $file ] && grep -q '^User=' $file; then "
         'tmp=\$(mktemp) && '
         "sed 's/^User=.*/User=$user/' $file > \"\$tmp\" && "
         'cat "\$tmp" > $file && rm -f "\$tmp"; else '
         "printf '[Service]\\nUser=%s\\n' '$user' >> $file; fi";
+    // The script works on the real /etc paths only, and insists on an
+    // override.conf with a User= line, as the package installs it; the
+    // by-hand branch covers a test directory and everything else.
+    if (_dropInDir != null) return byHand;
+    final script = PrivilegedRunner.q(setServicesUserScript);
+    return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
+        "then $script '$user'; else $byHand; fi";
   }
 
   String _withAdoption(String command) {
