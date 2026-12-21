@@ -76,8 +76,8 @@ void main() {
     expect(code, 1, reason: said);
     expect(
       said,
-      contains('--namespaces item "sshrvd" names no access level; give each'
-          ' item as namespace:access, such as sshrvd:rw'),
+      contains('--namespaces item "sshrvd" names no access; give each item'
+          ' as namespace:access, such as sshrvd:rw'),
     );
     expect(said, isNot(contains('RangeError')));
   });

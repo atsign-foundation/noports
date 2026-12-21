@@ -2,10 +2,31 @@
 
 <!-- pyml disable md034-->
 
-## v6.0.2
+## v6.1.0
 
-* fix: built with pqcrypto 0.5.0 (at_chops 3.10.1, at_client 4.5.1), which
-  fixes GHSA-j349-8cv6-8r5w and GHSA-r683-c652-7385
+* build: at_client 4.7.0, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
+  0.5.0
+* feat: `atsc services` reads an endpoint's configuration from
+  `config.<device>.dev.fleet.atsc` and writes its status to
+  `status.<device>.ctl.fleet.atsc`
+* feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
+  keyfile pass phrase from a file or standard input (`--passcode-file`,
+  `--spp-file`, `--cramkey-file`, `--pass-phrase-file`), and at a terminal
+  asks for a passcode, or an encrypted keyfile's pass phrase, that it was
+  not given
+* fix: sshnpd and tunnels exit 78 for a configuration they cannot run with,
+  and the deb and rpm packages retry an unconfigured sshnpd every 5 minutes
+* fix: pqcrypto 0.5.0 fixes GHSA-j349-8cv6-8r5w and GHSA-r683-c652-7385
+* fix: the installer refuses a device name shorter than 2 characters typed
+  at its prompt
+* fix: at_activate refuses an `--expiry` that is negative, under a
+  millisecond or not a whole number of milliseconds
+* fix: in `at_activate interactive` at a terminal, a failed command no longer
+  ends the session; fed from a pipe or a file, the session stops at the first
+  line that fails and exits 1
+* fix: `at_activate otp` exits 1 when its request fails
+* fix: a program no longer retires a post-quantum key that its `--kems` list
+  omits
 
 ## v6.0.1
 
