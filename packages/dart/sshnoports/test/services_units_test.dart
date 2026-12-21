@@ -3049,6 +3049,48 @@ void main() {
           isEmpty);
       expect(without.nptRuns.single, isNotEmpty);
     }, testOn: '!windows');
+
+    for (final (String value, String says) in [
+      ('"not an atsign"', '/services/config-atsign is not a valid Atsign'),
+      (
+        '"@endpoint_1"',
+        'the config Atsign at /services/config-atsign must be another Atsign '
+            "than the endpoint's own",
+      ),
+    ]) {
+      test(
+          'a config Atsign set to $value stops apply but neither a tunnel nor '
+          'status: the tunnel runs the saved configuration, and status shows '
+          'it and what is wrong', () async {
+        final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
+        File(path.join(disk.dir.path, 'sshnpd.yaml')).writeAsStringSync(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n'
+          'services:\n  config-atsign: $value\n',
+        );
+        final Endpoint before = Endpoint();
+        await before.running(version4());
+        File(path.join(disk.state, appliedFile))
+            .writeAsStringSync(before.state.files[appliedFile]!);
+
+        expect(await runServices(['apply'], disk.host()), 1);
+        expect('${disk.err}', contains(says));
+        disk.err.clear();
+
+        expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0,
+            reason: '${disk.err}');
+        expect(disk.nptRuns.single, contains('--local-port=11883'));
+
+        expect(await runServices(['status'], disk.host()), 0);
+        expect(
+          '${disk.out}'.split('\n'),
+          containsAllInOrder([
+            'Configuration: version 4, from config Atsign @vault',
+            allOf(startsWith('Config Atsign: none in use; '), endsWith(says)),
+          ]),
+        );
+      }, testOn: '!windows');
+    }
   });
 }
 

@@ -152,16 +152,17 @@ abstract class _ServicesCommand extends Command<int> {
     } on FileSystemException {
       applied = null;
     }
-    DaemonSettings? settings;
+    SettingsRead? read;
     try {
-      settings = readDaemonSettings(host.settingsPath);
+      read = readDaemonSettingsLeniently(host.settingsPath);
     } on SettingsException {
-      settings = null;
+      read = null;
     }
     return describeServices(
       appliedText: applied,
       statusText: await state.read(statusFile),
-      settings: settings,
+      settings: read?.settings,
+      configAtsignProblem: read?.configAtsignProblem,
     );
   }
 }
@@ -303,7 +304,8 @@ final class _Tunnel extends _ServicesCommand {
     final List<String> args;
     final String? passPhrase;
     try {
-      final DaemonSettings settings = readDaemonSettings(host.settingsPath);
+      final DaemonSettings settings =
+          readDaemonSettingsLeniently(host.settingsPath).settings;
       passPhrase = settings.passPhrase;
       args = tunnelNptArgs(
         appliedText: await state.read(appliedFile),

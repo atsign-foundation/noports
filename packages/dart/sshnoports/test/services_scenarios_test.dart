@@ -2115,7 +2115,7 @@ void main() {
       );
 
       expect(shown.split('\n'), [
-        'Configuration: version 5, from the config Atsign',
+        'Configuration: version 5, from config Atsign @vault',
         'Config Atsign: @vault',
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',

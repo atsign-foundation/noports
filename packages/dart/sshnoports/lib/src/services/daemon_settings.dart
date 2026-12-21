@@ -114,7 +114,20 @@ String? _configAtsign(
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
 /// is not valid, names no keys file when the home directory is not known, or
 /// names a config Atsign that is not a valid Atsign or is the endpoint's own.
-DaemonSettings readDaemonSettings(String path) {
+DaemonSettings readDaemonSettings(String path) =>
+    _readDaemonSettings(path, strict: true).settings;
+
+/// The daemon's settings, and what is wrong with the config Atsign the
+/// settings file names when it was set aside; null when it was not.
+typedef SettingsRead = ({DaemonSettings settings, String? configAtsignProblem});
+
+/// Reads the daemon's settings as [readDaemonSettings] does, except that a
+/// config Atsign that is not a valid Atsign or is the endpoint's own is
+/// treated as unset, and the read says what is wrong with it.
+SettingsRead readDaemonSettingsLeniently(String path) =>
+    _readDaemonSettings(path, strict: false);
+
+SettingsRead _readDaemonSettings(String path, {required bool strict}) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');
   }
@@ -151,19 +164,30 @@ DaemonSettings readDaemonSettings(String path) {
   } on ArgumentError catch (e) {
     throw SettingsException('$path: ${e.message}');
   }
-  return DaemonSettings(
-    atsign: atsign,
-    device: device,
-    configAtsign: _configAtsign(
+  String? configAtsign;
+  String? configAtsignProblem;
+  try {
+    configAtsign = _configAtsign(
       path,
       broker.valueOrNull(configAtsignSettingsKey, c),
       atsign: atsign,
+    );
+  } on SettingsException catch (e) {
+    if (strict) rethrow;
+    configAtsignProblem = e.message;
+  }
+  return (
+    settings: DaemonSettings(
+      atsign: atsign,
+      device: device,
+      configAtsign: configAtsign,
+      keysFile: c.optionalValue(SshnpdOption.keyfile) ??
+          _defaultKeysFile(path, atsign),
+      passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
+      rootServer: c.value(SshnpdOption.rootServer),
+      allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
+      kems: kems,
     ),
-    keysFile: c.optionalValue(SshnpdOption.keyfile) ??
-        _defaultKeysFile(path, atsign),
-    passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-    rootServer: c.value(SshnpdOption.rootServer),
-    allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-    kems: kems,
+    configAtsignProblem: configAtsignProblem,
   );
 }
