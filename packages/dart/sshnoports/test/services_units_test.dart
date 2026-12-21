@@ -2604,6 +2604,17 @@ void main() {
       expect('$out', contains('Exit codes: 0 when'));
     });
 
+    test('apply takes no configuration from a file', () async {
+      final File file = File(path.join(scratch.path, 'tunnels.json'))
+        ..writeAsStringSync(version4());
+
+      expect(await runServices(['apply', '--file', file.path], host()), 1);
+
+      expect('$err', contains('Could not find an option named'));
+      expect(calls, isEmpty);
+      expect(records.reads, 0);
+    });
+
     test('refuses arguments it does not take', () async {
       for (final List<String> args in [
         <String>[],
@@ -2611,7 +2622,6 @@ void main() {
         ['apply', 'extra'],
         ['apply', '--config', 'other.yaml'],
         ['apply', '--state-dir', '/tmp/x'],
-        ['apply', '--file', 'tunnels.json'],
         ['status', '--file', 'x'],
         ['tunnel'],
         ['tunnel', 'mqtt', 'database'],
