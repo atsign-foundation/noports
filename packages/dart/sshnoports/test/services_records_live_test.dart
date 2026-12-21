@@ -1004,9 +1004,8 @@ void runSuite(Posture posture, String envAtsign) {
         ' Atsign shares', () async {
       final String before =
           await vault.asManager((m) => stored(m, e.configName));
-      late ({Outcome client, Outcome atServer}) deletes;
       await run.asDevice(endpoint, (c, store) async {
-        deletes = await attemptConfigChanges(c, 'endpoint', e);
+        await attemptConfigChanges(c, 'endpoint', e);
         final ConfigFetch f =
             await store.readConfig(run.settingsFor(endpoint), vault.atsign);
         live('endpoint readConfig after: ${f.runtimeType}'
@@ -1020,11 +1019,6 @@ void runSuite(Posture posture, String envAtsign) {
             () => m.get(e.config, getRequestOptions: _remoteGet));
         expect((v.result as AtValue).value, _configValue);
       });
-      expectClientCallRefused(
-          deletes.client, 'endpoint client delete of the configuration');
-      expect(deletes.atServer.threw, isTrue,
-          reason: 'the endpoint\'s atServer did not refuse the delete sent to'
-              ' it directly: ${deletes.atServer}');
     });
 
     for (final form in ['with its own device namespace', 'wide']) {

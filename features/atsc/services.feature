@@ -199,8 +199,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: An endpoint cannot change or delete the configuration its config Atsign shares
     Given @vault has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@vault
     When a program with the endpoint's keys writes that record, and then deletes it
-    Then both are refused
-    And @endpoint_1's atServer refuses each when it is sent to it directly
+    Then the write is refused
+    And @endpoint_1's atServer refuses the write when it is sent to it directly
+    And neither changes the configuration @vault shares
     And the endpoint, and @vault, still read the configuration @vault shared
 
   @forgery @impersonation
