@@ -1,8 +1,6 @@
 import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart';
-import 'package:at_client_cli/src/commands/auth_cli.dart'
-    show awaitStartupTail;
 import 'package:meta/meta.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/activate/activate_params.dart';

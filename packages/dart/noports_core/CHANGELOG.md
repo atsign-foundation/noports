@@ -17,7 +17,7 @@
   `loggingAtsign` to `eventLoggingAtsign`; removed `daemonAtsigns`,
   `getLocallyCachedPK` (use `getRemotePK`) and the channels' cached key
   members
-- **BREAKING CHANGE** build: at_client 4.5.1 and at_client_cli 1.2.1
+- **BREAKING CHANGE** build: at_client 4.7.0 and at_client_cli 1.4.0
 - feat: `PostQuantumOptions` sets the post-quantum key types and whether a
   program works with programs not yet upgraded
 - feat: new libraries `commands.dart`, `npp.dart` and `events.dart`

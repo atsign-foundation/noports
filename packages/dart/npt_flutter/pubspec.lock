@@ -77,18 +77,18 @@ packages:
     dependency: transitive
     description:
       name: at_client
-      sha256: "87bb22986a55d63e19806d5f2d13f95390e4bd00a4aef44ddd45a4977f5692eb"
+      sha256: "64b8edc0031199989aa42d9662b0b50342e16febb7c4de50cb86fd67e45862b8"
       url: "https://pub.dev"
     source: hosted
-    version: "4.5.1"
+    version: "4.7.0"
   at_client_cli:
     dependency: transitive
     description:
       name: at_client_cli
-      sha256: "15a0fd5ece049af434fb1e98e5a1f149688e2f5f13b81e97b806e16626af0f2a"
+      sha256: "5955ac1453be61cccd48a0f5c4f3ba019004b90b506a7f0d2e01837ad7602c58"
       url: "https://pub.dev"
     source: hosted
-    version: "1.2.1"
+    version: "1.4.0"
   at_client_flutter:
     dependency: "direct main"
     description:

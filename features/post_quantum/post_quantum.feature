@@ -55,7 +55,7 @@ Feature: NoPorts programs use post-quantum encryption
   write. A wide enrollment on @d can, as it can already read and write
   every device's keys.
 
-  The conveyor (scenarios 44 to 50) answers a request for a key's private
+  The conveyor (scenarios 44 to 55) answers a request for a key's private
   half only when an approved enrollment of its own Atsign with access to
   the key's namespace signed it, and seals the answer to that enrollment's
   own key. A replayed request gets the same answer, sealed to the same
@@ -547,3 +547,38 @@ Feature: NoPorts programs use post-quantum encryption
     Given a running conveyor
     When it receives an interrupt or a termination signal
     Then it exits with status 0
+
+  Scenario: 51. The conveyor tries again when it cannot reach the atServer that holds its keyfile's grants
+    Given a keyfile of @c that records no grants, whose enrollment has read-write access to "sshnp" and "sshrvd"
+    And @c's atServer cannot be reached for the conveyor's first two tries
+    When "at_activate conveyor" starts on that keyfile
+    Then it says on stderr, after each of those tries, that it will try again in 3 seconds
+    And at its third try it reads the keyfile's grants and carries on as scenario 44 describes
+    And it prints that other keyfiles of @c can now start NoPorts v6
+
+  Scenario: 52. The conveyor makes no more tries to read its keyfile's grants than "--mca" allows
+    Given a keyfile of @c that records no grants
+    And @c's atServer is never reached
+    When "at_activate conveyor" starts on that keyfile with "--mca 2"
+    Then it makes two tries to read the keyfile's grants
+    And it exits with status 1
+    And it opens no client and writes nothing
+
+  Scenario: 53. The conveyor does not try again when the atServer refuses its keyfile's credential
+    Given a keyfile of @c that records no grants, whose enrollment @c's atServer has revoked
+    When "at_activate conveyor" starts on that keyfile
+    Then it makes one try
+    And it exits with status 1, saying the atServer refused the keys
+
+  Scenario: 54. The conveyor stops when interrupted while it waits to try again
+    Given a conveyor of @c that has said it will try again to reach @c's atServer
+    When it receives an interrupt or a termination signal
+    Then it exits with status 0
+    And it makes no further try
+
+  Scenario: 55. The conveyor does not try again when the atDirectory has no atServer for its Atsign
+    Given a keyfile of @c that records no grants
+    And the atDirectory has no atServer for @c
+    When "at_activate conveyor" starts on that keyfile
+    Then it makes one try
+    And it exits with status 1
