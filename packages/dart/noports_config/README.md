@@ -75,7 +75,13 @@ Desktop, never here.
   rewrite a legacy one that passes settings as command line flags (those
   override the YAML), so the daemon runs with `--config <yaml>`. An
   existing system-wide `/Library/Application Support/NoPorts/sshnpd.yaml`
-  is used to seed the per-user file. Not sandboxed.
+  is used to seed the per-user file. Not sandboxed. The first NoPorts
+  session may show a one-time macOS consent dialog on the device's desktop
+  (the application firewall asking to let `srv` accept connections, or on
+  Sequoia the Local Network prompt): click Allow once and it is remembered,
+  since the binaries are Developer ID signed. A Mac with no one at the
+  desktop can be pre-approved in System Settings > Privacy & Security, or
+  with `socketfilterfw --add`.
 * **Linux.** Installed from the package manager, never as loose binaries:
   `sudo apt install noports-config` or `sudo dnf install noports-config`
   from apt.noports.com / rpm.noports.com. `nfpm.yaml` here builds the deb
