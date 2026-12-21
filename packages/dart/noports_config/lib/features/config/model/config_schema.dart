@@ -75,8 +75,16 @@ class ConfigField {
 
   Object? get defaultValue => option.option.defaultsTo;
 
-  int? get min => option == SshnpdOption.localSshdPort ? 1 : null;
-  int? get max => option == SshnpdOption.localSshdPort ? 65535 : null;
+  int? get min => switch (option) {
+    SshnpdOption.localSshdPort => 1,
+    SshnpdOption.clientKeyCheckSecs => 0,
+    _ => null,
+  };
+  int? get max => switch (option) {
+    SshnpdOption.localSshdPort => 65535,
+    SshnpdOption.clientKeyCheckSecs => 86400,
+    _ => null,
+  };
 }
 
 /// The whole form, in display order. Add a row here to expose a new daemon
@@ -302,6 +310,17 @@ class ConfigSchema {
           'Refuse session requests not signed with the client\'s enrollment '
           'key. Older clients, and enrollments without a signing key, do '
           'not sign them.',
+      advanced: true,
+    ),
+    ConfigField(
+      option: SshnpdOption.clientKeyCheckSecs,
+      label: 'Client enrollment re-check (seconds)',
+      kind: FieldKind.integer,
+      section: ConfigSection.runtime,
+      description:
+          'How often a running session\'s client enrollment is checked; a '
+          'session ends once its enrollment is revoked. Only signed '
+          'requests are checked. 0 turns the check off.',
       advanced: true,
     ),
     ConfigField(
