@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:noports_core/utils.dart';
+import 'package:sshnoports/src/commands/apkam_to_tpm.dart' as apkam_to_tpm;
 import 'package:sshnoports/src/commands/at_activate.dart' as at_activate;
 import 'package:sshnoports/src/commands/noports.dart' as noports;
 import 'package:sshnoports/src/commands/np_admin.dart' as np_admin;
@@ -16,6 +17,7 @@ import 'package:sshnoports/src/commands/sshnpd.dart' as sshnpd;
 import 'package:sshnoports/src/print_version.dart';
 
 const Map<String, Future<void> Function(List<String>)> _commands = {
+  'apkam_to_tpm': apkam_to_tpm.main,
   'at_activate': at_activate.main,
   'noports': noports.main,
   'np_admin': np_admin.main,

@@ -31,6 +31,15 @@ dependencies:
   path: ^1.9.1
 
 dependency_overrides:
+  # SPIKE: the at_client_sdk branch spike/hardware-apkam-signer-for-noports,
+  # checked out as at_client_sdk_for_noports beside
+  # this repository. Remove with the spike.
+  at_auth:
+    path: ../../../../at_client_sdk_for_noports/packages/at_auth
+  at_client:
+    path: ../../../../at_client_sdk_for_noports/packages/at_client
+  at_client_cli:
+    path: ../../../../at_client_sdk_for_noports/packages/at_client_cli
   pointycastle: ^4.0.0
   alfred:
     git:

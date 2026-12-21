@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:at_utils/at_utils.dart';
 import 'package:noports_core/utils.dart';
@@ -25,6 +27,7 @@ Future<AtClient> createAtClientCli({
   required PostQuantumOptions postQuantum,
   String rootDomain = DefaultArgs.rootDomain,
   Duration onlineBudget = const Duration(seconds: 15),
+  ApkamHardware? apkamHardware,
 }) async {
   atsign = AtUtils.fixAtSign(atsign);
   final AtClientPreference preference = cliPreference(
@@ -46,6 +49,8 @@ Future<AtClient> createAtClientCli({
         atsign,
         path: atKeysFilePath,
         passPhrase: passPhrase,
+        // SPIKE: signs for a keyfile whose APKAM key is held in hardware.
+        apkamHardware: apkamHardware ?? apkamHardwareFromEnvironment(),
       ),
       preference: preference,
       storage: HiveAtClientStorage(
@@ -141,3 +146,24 @@ SecondaryNotFoundException _notInAtDirectory(
       '$atsign is not in the atDirectory at $rootDomain: check the atSign,'
       ' and that it has been activated',
     );
+
+/// SPIKE. The environment variable that names where this device's APKAM key
+/// is held. `tpm2` is the only value.
+const String apkamCustodyEnvironmentVariable = 'NOPORTS_APKAM_CUSTODY';
+
+/// SPIKE. The key store [apkamCustodyEnvironmentVariable] names, or null
+/// when it is unset.
+///
+/// An environment variable so that every command picks it up without each
+/// growing an option; a release would make it an option, or read the
+/// custody the keyfile already records.
+ApkamHardware? apkamHardwareFromEnvironment() {
+  final custody = Platform.environment[apkamCustodyEnvironmentVariable];
+  if (custody == null || custody.isEmpty) return null;
+  if (custody == 'tpm2') return Tpm2ApkamHardware();
+  throw ArgumentError.value(
+    custody,
+    apkamCustodyEnvironmentVariable,
+    'the only key store is tpm2',
+  );
+}

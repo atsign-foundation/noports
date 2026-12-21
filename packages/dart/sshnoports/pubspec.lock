@@ -61,10 +61,9 @@ packages:
   at_auth:
     dependency: "direct dev"
     description:
-      name: at_auth
-      sha256: a2fb50972d6aa88a7d0080baa631ab81e3d85fe23d85a32258816d5e9ecb62e2
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../../../at_client_sdk_for_noports/packages/at_auth"
+      relative: true
+    source: path
     version: "4.2.1"
   at_base2e15:
     dependency: transitive
@@ -85,18 +84,16 @@ packages:
   at_client:
     dependency: "direct main"
     description:
-      name: at_client
-      sha256: "87bb22986a55d63e19806d5f2d13f95390e4bd00a4aef44ddd45a4977f5692eb"
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../../../at_client_sdk_for_noports/packages/at_client"
+      relative: true
+    source: path
     version: "4.5.1"
   at_client_cli:
     dependency: "direct main"
     description:
-      name: at_client_cli
-      sha256: "15a0fd5ece049af434fb1e98e5a1f149688e2f5f13b81e97b806e16626af0f2a"
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../../../at_client_sdk_for_noports/packages/at_client_cli"
+      relative: true
+    source: path
     version: "1.2.1"
   at_commons:
     dependency: "direct main"
