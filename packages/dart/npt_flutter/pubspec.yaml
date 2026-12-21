@@ -49,7 +49,7 @@ dependencies:
   flutter_dotenv: ^6.0.2
   flutter_localizations:
     sdk: flutter
-  flutter_svg: ^2.0.10+1
+  flutter_svg: ^2.5.1
   http: ^1.7.0
   intl: ^0.20.2
   json_annotation: ^4.9.0
