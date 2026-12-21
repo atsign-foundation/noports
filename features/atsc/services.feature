@@ -49,9 +49,10 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
-  Forgery (configuration): the endpoint's own keys cannot write or delete
-  what its config Atsign shares, because @endpoint_1's atServer refuses a
-  record whose sharer is another Atsign, and another device enrolled on
+  Forgery (configuration): the endpoint's own keys cannot change what its
+  config Atsign shares, because @endpoint_1's atServer refuses a write of a
+  record whose sharer is another Atsign, and a delete reaches only the
+  endpoint's own storage, never @vault's; another device enrolled on
   @endpoint_1 cannot read it. A record another Atsign shares is a different
   record, which the endpoint never reads. Only root on the endpoint can
   change config-atsign, and root already holds the endpoint's keys.
