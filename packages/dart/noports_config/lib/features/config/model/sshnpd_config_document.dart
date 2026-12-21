@@ -2,6 +2,7 @@ import 'package:noports_config/platform/atsigns.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
 import 'package:noports_core/sshnpd.dart';
+import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
@@ -223,7 +224,8 @@ class SshnpdConfigDocument {
         problems.add(
           ConfigProblem(
             SshnpdOption.permitOpen,
-            '"$po" must be host:port, or *:* for everything.',
+            '"$po" must be host:port, *:* for everything, or '
+            'unix:<absolute path> for a unix socket.',
           ),
         );
       }
@@ -245,6 +247,15 @@ class SshnpdConfigDocument {
     if (dn != null && !DeviceNames.isValid(DeviceNames.snakify(dn))) {
       problems.add(ConfigProblem(SshnpdOption.device, DeviceNames.rule));
     }
+    final kems = getOption(SshnpdOption.kems);
+    if (kems != null) {
+      // As the daemon does: the list must parse and hold ml-kem-1024.
+      try {
+        PostQuantumOptions.parseKems(kems.toString());
+      } on ArgumentError catch (e) {
+        problems.add(ConfigProblem(SshnpdOption.kems, e.message.toString()));
+      }
+    }
     return problems;
   }
 
@@ -253,6 +264,11 @@ class SshnpdConfigDocument {
   static bool isValidPermitOpen(String s) {
     final t = s.trim();
     if (t == '*:*') return true;
+    // A unix socket, permitted by its exact absolute path (Linux and macOS).
+    if (t.startsWith('unix:')) {
+      final p = t.substring('unix:'.length);
+      return p.startsWith('/') && p.length > 1;
+    }
     final i = t.lastIndexOf(':');
     if (i <= 0 || i == t.length - 1) return false;
     final port = t.substring(i + 1);

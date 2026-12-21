@@ -139,5 +139,28 @@ void main() {
       expect(msgs, isNot(contains('"host:80"')));
       expect(msgs, contains('Port must be'));
     });
+
+    test('permitopen takes a unix socket by its absolute path only', () {
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      doc.permitOpen = ['unix:/run/app.sock', 'unix:relative/path', 'unix:'];
+      final msgs = doc.validate().map((p) => p.message).join('\n');
+      expect(msgs, isNot(contains('"unix:/run/app.sock"')));
+      expect(msgs, contains('"unix:relative/path"'));
+      expect(msgs, contains('"unix:"'));
+    });
+
+    test('kems must parse and hold ml-kem-1024', () {
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      doc.setOption(SshnpdOption.kems, 'ml-kem-1024,x-wing');
+      expect(doc.validate(), isEmpty);
+      doc.setOption(SshnpdOption.kems, 'x-wing');
+      expect(doc.validate().map((p) => p.option), contains(SshnpdOption.kems));
+      doc.setOption(SshnpdOption.kems, 'ml-kem-1024,rot13');
+      expect(doc.validate().map((p) => p.message).join(), contains('rot13'));
+    });
   });
 }
