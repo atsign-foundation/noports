@@ -23,9 +23,8 @@ final class DaemonSettings {
   final String device;
 
   /// The Atsign that shares the endpoint's configuration with it and is
-  /// shared its status, in canonical form; null when the settings file
-  /// names none. Never the endpoint's own Atsign.
-  final String? configAtsign;
+  /// shared its status, in canonical form. Never the endpoint's own Atsign.
+  final String configAtsign;
 
   /// The path of the Atsign's keys file.
   final String keysFile;
@@ -85,14 +84,13 @@ String _defaultKeysFile(String path, String atsign) {
   return getDefaultAtKeysFilePath(home, atsign);
 }
 
-/// The config Atsign the settings file at [path] names under
-/// [configAtsignSettingsKey], in canonical form, or null when it names none.
-String? _configAtsign(
-  String path,
-  Object? value, {
-  required String atsign,
-}) {
-  if (value == null) return null;
+/// The config Atsign the settings file at [path] of the endpoint [atsign]
+/// names as [value] under [configAtsignSettingsKey], in canonical form.
+String _configAtsign(String path, Object? value, {required String atsign}) {
+  if (value == null) {
+    throw SettingsException('$path: the settings file names no config Atsign'
+        ' at $configAtsignSettingsKey');
+  }
   final String? configAtsign =
       value is String ? canonicalAtsign(value) : null;
   if (configAtsign == null) {
@@ -113,21 +111,9 @@ String? _configAtsign(
 /// Throws [SettingsException] when the file does not exist or cannot be read,
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
 /// is not valid, names no keys file when the home directory is not known, or
-/// names a config Atsign that is not a valid Atsign or is the endpoint's own.
-DaemonSettings readDaemonSettings(String path) =>
-    _readDaemonSettings(path, strict: true).settings;
-
-/// The daemon's settings, and what is wrong with the config Atsign the
-/// settings file names when it was set aside; null when it was not.
-typedef SettingsRead = ({DaemonSettings settings, String? configAtsignProblem});
-
-/// Reads the daemon's settings as [readDaemonSettings] does, except that a
-/// config Atsign that is not a valid Atsign or is the endpoint's own is
-/// treated as unset, and the read says what is wrong with it.
-SettingsRead readDaemonSettingsLeniently(String path) =>
-    _readDaemonSettings(path, strict: false);
-
-SettingsRead _readDaemonSettings(String path, {required bool strict}) {
+/// names no config Atsign, one that is not a valid Atsign, or the endpoint's
+/// own.
+DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');
   }
@@ -164,30 +150,19 @@ SettingsRead _readDaemonSettings(String path, {required bool strict}) {
   } on ArgumentError catch (e) {
     throw SettingsException('$path: ${e.message}');
   }
-  String? configAtsign;
-  String? configAtsignProblem;
-  try {
-    configAtsign = _configAtsign(
+  return DaemonSettings(
+    atsign: atsign,
+    device: device,
+    configAtsign: _configAtsign(
       path,
       broker.valueOrNull(configAtsignSettingsKey, c),
       atsign: atsign,
-    );
-  } on SettingsException catch (e) {
-    if (strict) rethrow;
-    configAtsignProblem = e.message;
-  }
-  return (
-    settings: DaemonSettings(
-      atsign: atsign,
-      device: device,
-      configAtsign: configAtsign,
-      keysFile: c.optionalValue(SshnpdOption.keyfile) ??
-          _defaultKeysFile(path, atsign),
-      passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-      rootServer: c.value(SshnpdOption.rootServer),
-      allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-      kems: kems,
     ),
-    configAtsignProblem: configAtsignProblem,
+    keysFile:
+        c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
+    passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
+    rootServer: c.value(SshnpdOption.rootServer),
+    allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
+    kems: kems,
   );
 }

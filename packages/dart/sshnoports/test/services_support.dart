@@ -32,18 +32,6 @@ const DaemonSettings endpoint1 = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
-/// [endpoint1] with no config Atsign in its settings file.
-const DaemonSettings noConfigAtsign = DaemonSettings(
-  atsign: '@endpoint_1',
-  device: 'endpoint_1',
-  configAtsign: null,
-  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
-  passPhrase: null,
-  rootServer: 'root.atsign.org',
-  allowLegacyEncryption: false,
-  kems: ['ml-kem-1024', 'x-wing'],
-);
-
 /// The package version the fakes report, one no release has.
 const String testPackageVersion = '9.8.7-test.1+build.5';
 
@@ -622,10 +610,7 @@ class DiskEndpoint {
   /// What systemctl says every unit is: active, or else inactive.
   bool active = false;
 
-  /// The config Atsign the settings file names; none when null.
-  final String? configAtsign;
-
-  DiskEndpoint({String? passPhrase, this.configAtsign = '@vault'}) {
+  DiskEndpoint({String? passPhrase}) {
     addTearDown(() => dir.deleteSync(recursive: true));
     Directory(state).createSync();
     writeSettings(passPhrase);
@@ -636,10 +621,13 @@ class DiskEndpoint {
   /// Where this endpoint's install note is, when the package wrote one.
   late String installNote = path.join(dir.path, 'installed');
 
+  /// The settings file.
+  String get settings => path.join(dir.path, 'sshnpd.yaml');
+
   /// Writes the settings file, with [passPhrase] when given, and
-  /// [configAtsign].
-  void writeSettings(String? passPhrase) =>
-      File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
+  /// [configAtsign], or none when it is null.
+  void writeSettings(String? passPhrase, {String? configAtsign = '@vault'}) =>
+      File(settings).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
         'device:\n  name: endpoint_1\n'
@@ -669,7 +657,7 @@ class DiskEndpoint {
     RecordStore Function(String storagePath)? records,
   }) =>
       ServicesHost(
-        settingsPath: path.join(dir.path, 'sshnpd.yaml'),
+        settingsPath: settings,
         stateDir: state,
         services: SystemctlServiceManager(run: (exe, args) async {
           systemctl.add(args);

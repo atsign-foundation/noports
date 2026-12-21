@@ -293,7 +293,7 @@ final class Run {
       DaemonSettings(
         atsign: atsign,
         device: d.name,
-        configAtsign: configAtsign ?? _configAtsign,
+        configAtsign: configAtsign ?? _configAtsign!,
         keysFile: d.keysFile,
         passPhrase: null,
         rootServer: rootServer,
@@ -579,7 +579,7 @@ final class Host {
   /// Writes the settings file naming [configAtsign], and [policy] and [kems]
   /// when given.
   Host(this.run, this.d, String label,
-      {required String? configAtsign, String? policy, String? kems})
+      {required String configAtsign, String? policy, String? kems})
       : dir = '${run.dir}/hosts/$label-${d.name}' {
     Directory(state).createSync(recursive: true);
     File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
@@ -588,8 +588,7 @@ final class Host {
         'access:\n  managers:\n    - "$_managerName"\n'
         '${policy == null ? '' : '  policy: "$policy"\n'}'
         '${kems == null ? '' : 'runtime:\n  kems: $kems\n'}'
-        '${configAtsign == null ? '' : 'services:\n'
-            '  config-atsign: "$configAtsign"\n'}');
+        'services:\n  config-atsign: "$configAtsign"\n');
   }
 
   String get settings => '$dir/sshnpd.yaml';

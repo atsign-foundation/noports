@@ -76,8 +76,9 @@ Future<void> _npt(List<String> args) {
   return npt.main(args);
 }
 
-/// The exit code of `atsc services tunnel` when the configuration in force
-/// gives it no tunnel to run, which the `npt@` unit does not restart on.
+/// The exit code of `atsc services tunnel` when it cannot use the settings
+/// file or the configuration in force gives it no tunnel to run, which the
+/// `npt@` unit does not restart on.
 const int tunnelRefusedExitCode = 78;
 
 /// Runs `atsc services` with [args] on [host], and answers the exit code.
@@ -117,8 +118,9 @@ final class _Runner extends CommandRunner<int> {
   @override
   String get usageFooter =>
       '\nExit codes: 0 when the command did its job, whatever state the'
-      ' services are in (the status says that); 1 when it could not run, or'
-      ' when apply finds no config Atsign in the settings file.';
+      ' services are in (the status says that); 1 when it could not run,'
+      ' such as when apply cannot use the settings file; 78 when tunnel'
+      ' cannot use it or has no tunnel to run.';
 
   @override
   void printUsage() => host.out.writeln(usage);
@@ -143,7 +145,8 @@ abstract class _ServicesCommand extends Command<int> {
   }
 
   /// What `status` prints. A user other than the state directory's owner
-  /// can read only the status, so the saved configuration is optional.
+  /// can read only the status, so the saved configuration is optional. When
+  /// the settings file cannot be used, says why on [ServicesHost.err].
   Future<String> describe() async {
     final StateDir state = FileStateDir(host.stateDir);
     String? applied;
@@ -152,17 +155,16 @@ abstract class _ServicesCommand extends Command<int> {
     } on FileSystemException {
       applied = null;
     }
-    SettingsRead? read;
+    DaemonSettings? settings;
     try {
-      read = readDaemonSettingsLeniently(host.settingsPath);
-    } on SettingsException {
-      read = null;
+      settings = readDaemonSettings(host.settingsPath);
+    } on SettingsException catch (e) {
+      host.err.writeln(e.message);
     }
     return describeServices(
       appliedText: applied,
       statusText: await state.read(statusFile),
-      settings: read?.settings,
-      configAtsignProblem: read?.configAtsignProblem,
+      settings: settings,
     );
   }
 }
@@ -200,8 +202,11 @@ final class _Apply extends _ServicesCommand {
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
       ).apply();
-      if (result.error != null) host.err.writeln(result.error);
-      if (result.ran) host.out.write(await describe());
+      if (result.error case final String error) {
+        host.err.writeln(error);
+      } else {
+        host.out.write(await describe());
+      }
       return result.exitCode;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
@@ -287,8 +292,7 @@ final class _Tunnel extends _ServicesCommand {
     final List<String> args;
     final String? passPhrase;
     try {
-      final DaemonSettings settings =
-          readDaemonSettingsLeniently(host.settingsPath).settings;
+      final DaemonSettings settings = readDaemonSettings(host.settingsPath);
       passPhrase = settings.passPhrase;
       args = tunnelNptArgs(
         appliedText: await state.read(appliedFile),
@@ -298,7 +302,7 @@ final class _Tunnel extends _ServicesCommand {
       await state.write(startedFile(tunnel), jsonEncode(args));
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
-      return 1;
+      return tunnelRefusedExitCode;
     } on TunnelException catch (e) {
       host.err.writeln(e.message);
       return tunnelRefusedExitCode;

@@ -14,16 +14,13 @@ import 'state_dir.dart';
 /// What a run of [Reconciler.apply] ended with.
 final class ApplyResult {
   /// The process exit code: 0 when the run did its job, 1 when it could not
-  /// run or when the settings file names no config Atsign.
+  /// run.
   final int exitCode;
 
   /// Why the exit code is 1; null when it is 0.
   final String? error;
 
-  /// Whether the run got as far as writing a status.
-  final bool ran;
-
-  const ApplyResult._(this.exitCode, this.error, {this.ran = false});
+  const ApplyResult._(this.exitCode, this.error);
 }
 
 enum _Action { started, retried, restarted, failed }
@@ -39,9 +36,6 @@ const int maxProblemLength = 200;
 
 final List<int> _readsSchemas = supportedSchemas.toList()..sort();
 
-const String _namesNoConfigAtsign =
-    'The settings file names no config Atsign at $configAtsignSettingsKey';
-
 /// The warning for a saved configuration that is not for the endpoint
 /// [settings] describe.
 String _notForThisEndpoint(SavedConfig saved, DaemonSettings settings) {
@@ -55,8 +49,8 @@ String _notForThisEndpoint(SavedConfig saved, DaemonSettings settings) {
   }
   final String? from = saved.configAtsign;
   return from == null
-      ? '$appliedFile names no config Atsign, so an earlier NoPorts saved it'
-          ' or the settings file named none then; it is removed'
+      ? '$appliedFile names no config Atsign, so an earlier NoPorts saved it;'
+          ' it is removed'
       : '$appliedFile is from config Atsign $from, not'
           ' ${settings.configAtsign}; it is removed';
 }
@@ -107,9 +101,8 @@ final class Reconciler {
   /// Runs once: takes the lock, reads the configuration from the record the
   /// config Atsign shares, saves it when it is new and valid, starts and stops
   /// units to match the configuration in force, and shares the status with the
-  /// config Atsign. With no config Atsign it reads and shares nothing and
-  /// keeps the saved configuration in force. Closes the record store before it
-  /// lets the next run start.
+  /// config Atsign. With settings it cannot use it does none of these. Closes
+  /// the record store before it lets the next run start.
   Future<ApplyResult> apply() async {
     if (!await _takeLock()) {
       return ApplyResult._(
@@ -127,10 +120,7 @@ final class Reconciler {
       }
       _problems.clear();
       await _run(settings);
-      if (settings.configAtsign == null) {
-        return const ApplyResult._(1, _namesNoConfigAtsign, ran: true);
-      }
-      return const ApplyResult._(0, null, ran: true);
+      return const ApplyResult._(0, null);
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
       try {
@@ -156,30 +146,24 @@ final class Reconciler {
   }
 
   Future<void> _run(DaemonSettings settings) async {
-    final String? configAtsign = settings.configAtsign;
+    final String configAtsign = settings.configAtsign;
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
-    bool setAside = false;
     if (savedText != null && saved == null) {
       _warn('$appliedFile could not be read; it is ignored');
-      setAside = true;
     } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
       _warn(_notForThisEndpoint(saved, settings));
       saved = null;
-      setAside = true;
     }
 
-    final ConfigFetch? fetch = configAtsign == null
-        ? null
-        : await _records.readConfig(settings, configAtsign);
+    final ConfigFetch fetch =
+        await _records.readConfig(settings, configAtsign);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
     ConfigUnreadable? configUnreadable;
     switch (fetch) {
-      case null:
-        break;
       case ConfigText(:final text):
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
@@ -218,12 +202,7 @@ final class Reconciler {
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
 
-    if (configAtsign == null) {
-      _warn('$_namesNoConfigAtsign; no configuration was read and no status'
-          ' was shared');
-    }
-
-    if (inForce == null && (fetch != null || setAside)) {
+    if (inForce == null) {
       await _stopTunnels();
       if (fetch is NoConfigRecord) await _startDaemon(settings);
     }
@@ -247,8 +226,7 @@ final class Reconciler {
           );
 
     // NOTE sealing the status looks up the config Atsign's key on its atServer
-    if (configAtsign != null &&
-        fetch is! AtServerUnreachable &&
+    if (fetch is! AtServerUnreachable &&
         fetch is! ConfigAtsignUnreachable &&
         fetch is! NoAnswerInTime) {
       try {

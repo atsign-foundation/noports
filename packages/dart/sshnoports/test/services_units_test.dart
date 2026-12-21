@@ -35,6 +35,18 @@ TunnelConfig _tunnel({List<String> relays = const ['@relay']}) => TunnelConfig(
       relays: relays,
     );
 
+/// [endpoint1] with @vault2 as its config Atsign.
+const DaemonSettings _vault2 = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'endpoint_1',
+  configAtsign: '@vault2',
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+);
+
 void main() {
   late Directory scratch;
 
@@ -279,9 +291,11 @@ void main() {
   });
 
   group('readDaemonSettings', () {
-    String write(String yaml) {
+    const String vault = 'services:\n  config-atsign: "@vault"\n';
+
+    String write(String yaml, {String services = vault}) {
       final File file = File(path.join(scratch.path, 'sshnpd.yaml'))
-        ..writeAsStringSync(yaml);
+        ..writeAsStringSync('$yaml$services');
       return file.path;
     }
 
@@ -303,23 +317,30 @@ void main() {
       final DaemonSettings s = readDaemonSettings(write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         'device:\n  name: endpoint_1\n'
-        'access:\n  policy: "@policy"\n'
-        'services:\n  config-atsign: Vault\n',
+        'access:\n  policy: "@policy"\n',
+        services: 'services:\n  config-atsign: Vault\n',
       ));
 
       expect(s.configAtsign, '@vault');
     });
 
-    test('reads no config Atsign from a file that names none', () {
+    test('refuses a file that names no config Atsign', () {
       for (final String services in ['', 'services:\n  config-atsign:\n']) {
-        final DaemonSettings s = readDaemonSettings(write(
+        final String file = write(
           'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
           'device:\n  name: endpoint_1\n'
-          'access:\n  policy: "@vault"\n$services',
-        ));
-
-        expect(s.configAtsign, isNull,
-            reason: 'the policy Atsign is not the config Atsign: "$services"');
+          'access:\n  policy: "@vault"\n',
+          services: services,
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having(
+              (e) => e.message,
+              'message',
+              '$file: the settings file names no config Atsign at '
+                  '/services/config-atsign')),
+          reason: 'the policy Atsign is not the config Atsign: "$services"',
+        );
       }
     });
 
@@ -328,8 +349,8 @@ void main() {
         expect(
           () => readDaemonSettings(write(
             'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
-            'device:\n  name: endpoint_1\n'
-            'services:\n  config-atsign: $value\n',
+            'device:\n  name: endpoint_1\n',
+            services: 'services:\n  config-atsign: $value\n',
           )),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
               contains('/services/config-atsign is not a valid Atsign'))),
@@ -343,8 +364,8 @@ void main() {
         expect(
           () => readDaemonSettings(write(
             'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
-            'device:\n  name: endpoint_1\n'
-            'services:\n  config-atsign: $value\n',
+            'device:\n  name: endpoint_1\n',
+            services: 'services:\n  config-atsign: $value\n',
           )),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
               contains('must be another Atsign than the endpoint\'s own'))),
@@ -1742,8 +1763,8 @@ void main() {
       expect(endpoint.services.actions, ['stop npt@mqtt.service']);
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(endpoint.status['problems'], [
-        'applied.json names no config Atsign, so an earlier NoPorts saved it '
-            'or the settings file named none then; it is removed',
+        'applied.json names no config Atsign, so an earlier NoPorts saved it; '
+            'it is removed',
         startsWith("The endpoint's atServer could not be reached"),
       ]);
     });
@@ -1759,20 +1780,7 @@ void main() {
           SavedConfig.decode(endpoint.state.files[appliedFile]!)!;
       expect(saved.configAtsign, '@vault');
       expect(saved.isFor(endpoint1), isTrue);
-      expect(saved.isFor(noConfigAtsign), isTrue,
-          reason: 'with no config Atsign the saved configuration stays in '
-              'force');
-      final DaemonSettings vault2 = DaemonSettings(
-        atsign: endpoint1.atsign,
-        device: endpoint1.device,
-        configAtsign: '@vault2',
-        keysFile: endpoint1.keysFile,
-        passPhrase: null,
-        rootServer: endpoint1.rootServer,
-        allowLegacyEncryption: false,
-        kems: endpoint1.kems,
-      );
-      expect(saved.isFor(vault2), isFalse);
+      expect(saved.isFor(_vault2), isFalse);
       expect(
         SavedConfig(saved.config, atsign: saved.atsign, device: saved.device)
             .isFor(endpoint1),
@@ -1783,57 +1791,6 @@ void main() {
           saved,
           isNot(SavedConfig(saved.config,
               atsign: saved.atsign, device: saved.device)));
-    });
-
-    test(
-        'with no config Atsign, a saved configuration for another Atsign or '
-        'device is removed and its tunnels stop', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.running(configText(version: 2, tunnels: [tunnel('echo')]));
-      endpoint.settings = () => const DaemonSettings(
-            atsign: '@endpoint_2',
-            device: 'valve',
-            configAtsign: null,
-            keysFile: '/home/np/.atsign/keys/@endpoint_2_key.atKeys',
-            passPhrase: null,
-            rootServer: 'root.atsign.org',
-            allowLegacyEncryption: false,
-            kems: ['ml-kem-1024', 'x-wing'],
-          );
-
-      final ApplyResult result = await endpoint.apply();
-
-      expect(result.exitCode, 1);
-      expect(endpoint.services.actions, ['stop npt@echo.service']);
-      expect(endpoint.state.files, isNot(contains(appliedFile)));
-      expect(endpoint.state.files, isNot(contains('npt@echo.args')));
-      expect(endpoint.records.reads, 1, reason: 'only the first run read');
-      expect(endpoint.status['running'], isNull);
-      expect(endpoint.status['problems'], [
-        'applied.json is for another Atsign or device; it is removed',
-        startsWith(
-            'The settings file names no config Atsign at /services/config-atsign'),
-      ]);
-    });
-
-    test(
-        'with no config Atsign, a saved configuration that cannot be read is '
-        'ignored and the tunnels it left running stop', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.running(version4());
-      endpoint.state.files[appliedFile] = 'not json';
-      endpoint.settings = () => noConfigAtsign;
-
-      final ApplyResult result = await endpoint.apply();
-
-      expect(result.exitCode, 1);
-      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
-      expect(endpoint.status['running'], isNull);
-      expect(endpoint.status['problems'], [
-        'applied.json could not be read; it is ignored',
-        startsWith(
-            'The settings file names no config Atsign at /services/config-atsign'),
-      ]);
     });
 
     test('reads from, and shares the status with, the config Atsign the '
@@ -1952,6 +1909,58 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
     });
+
+    for (final (String how, ConfigFetch fetch) in [
+      ('finds no configuration', const NoConfigRecord()),
+      ('cannot reach the atServer', const AtServerUnreachable('no route')),
+      ('cannot read the record', const RecordReadFailed('cannot decrypt')),
+    ]) {
+      test(
+          'given no configuration in force and a tunnel an earlier run could '
+          'not stop, when a run $how, then it stops the tunnel', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint
+            .running(configText(version: 2, tunnels: [tunnel('echo')]));
+        endpoint.settings = () => _vault2;
+        endpoint.records.fetch = fetch;
+        endpoint.services.failingStop.add('npt@echo.service');
+        await endpoint.apply();
+        expect(endpoint.services.actions, ['stop npt@echo.service']);
+        expect(
+            endpoint.services.unit('npt@echo.service').activeState, 'active');
+        expect(endpoint.state.files, isNot(contains(appliedFile)));
+        endpoint.services.failingStop.clear();
+        endpoint.events.clear();
+
+        await endpoint.apply();
+
+        expect(endpoint.services.actions, ['stop npt@echo.service']);
+        expect(
+            endpoint.services.unit('npt@echo.service').activeState, 'inactive');
+      });
+
+      test(
+          'given no configuration in force and a tunnel systemd could not '
+          'report on in an earlier run, when a run $how, then it stops the '
+          'tunnel', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint
+            .running(configText(version: 2, tunnels: [tunnel('echo')]));
+        endpoint.settings = () => _vault2;
+        endpoint.records.fetch = fetch;
+        endpoint.services.unreadable.add('npt@echo.service');
+        await endpoint.apply();
+        expect(endpoint.services.actions, isEmpty);
+        expect(endpoint.status['problems'].toString(), contains('no answer'));
+        endpoint.services.unreadable.clear();
+
+        await endpoint.apply();
+
+        expect(endpoint.services.actions, ['stop npt@echo.service']);
+        expect(
+            endpoint.services.unit('npt@echo.service').activeState, 'inactive');
+      });
+    }
 
     test(
         'given no configuration in force, when a tunnel unit is failed, then '
@@ -2513,6 +2522,24 @@ void main() {
       expect(nptRuns, hasLength(1));
     }, testOn: '!windows');
 
+    test(
+        'with a settings file that names no device, tunnel exits 78 and '
+        'status exits 0, each saying what is wrong', () async {
+      final String settings = path.join(scratch.path, 'sshnpd.yaml');
+      File(settings).writeAsStringSync(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'services:\n  config-atsign: "@vault"\n',
+      );
+
+      expect(await runServices(['tunnel', 'mqtt'], host()), 78);
+      expect('$err', '$settings names no device at /device/name\n');
+      expect(nptRuns, isEmpty);
+
+      err.clear();
+      expect(await runServices(['status'], host()), 0);
+      expect('$err', '$settings names no device at /device/name\n');
+    }, testOn: '!windows');
+
     test('tunnel refuses a state directory this user cannot write', () async {
       final String state = path.join(scratch.path, 'state');
       Directory(state).createSync();
@@ -2524,24 +2551,6 @@ void main() {
       expect('$err', contains('not writable'));
       expect(nptRuns, isEmpty);
     }, testOn: '!windows', skip: _root ? 'root can write any directory' : null);
-
-    test(
-        'apply with no config Atsign exits 1, says what is missing, and '
-        'reads and shares nothing', () async {
-      final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
-
-      expect(await runServices(['apply'], disk.host()), 1);
-
-      expect(
-          '${disk.err}',
-          'The settings file names no config Atsign at '
-              '/services/config-atsign\n');
-      expect('${disk.out}',
-          contains('Config Atsign: none; the settings file names none at'));
-      expect(disk.records.reads, 0);
-      expect(disk.records.written, isEmpty);
-      expect(disk.changes, isEmpty);
-    }, testOn: '!windows');
 
     test('apply reports any failure it did not expect, and exits 1', () async {
       records.failWith = StateError('the record store broke');
@@ -2847,48 +2856,6 @@ void main() {
           isEmpty);
       expect(without.nptRuns.single, isNotEmpty);
     }, testOn: '!windows');
-
-    for (final (String value, String says) in [
-      ('"not an atsign"', '/services/config-atsign is not a valid Atsign'),
-      (
-        '"@endpoint_1"',
-        'the config Atsign at /services/config-atsign must be another Atsign '
-            "than the endpoint's own",
-      ),
-    ]) {
-      test(
-          'a config Atsign set to $value stops apply but neither a tunnel nor '
-          'status: the tunnel runs the saved configuration, and status shows '
-          'it and what is wrong', () async {
-        final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
-        File(path.join(disk.dir.path, 'sshnpd.yaml')).writeAsStringSync(
-          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
-          'device:\n  name: endpoint_1\n'
-          'services:\n  config-atsign: $value\n',
-        );
-        final Endpoint before = Endpoint();
-        await before.running(version4());
-        File(path.join(disk.state, appliedFile))
-            .writeAsStringSync(before.state.files[appliedFile]!);
-
-        expect(await runServices(['apply'], disk.host()), 1);
-        expect('${disk.err}', contains(says));
-        disk.err.clear();
-
-        expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0,
-            reason: '${disk.err}');
-        expect(disk.nptRuns.single, contains('--local-port=11883'));
-
-        expect(await runServices(['status'], disk.host()), 0);
-        expect(
-          '${disk.out}'.split('\n'),
-          containsAllInOrder([
-            'Configuration: version 4, from config Atsign @vault',
-            allOf(startsWith('Config Atsign: none in use; '), endsWith(says)),
-          ]),
-        );
-      }, testOn: '!windows');
-    }
   });
 }
 

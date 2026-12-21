@@ -47,9 +47,6 @@ const DaemonSettings vault2 = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
-const String _namesNoConfigAtsign =
-    'The settings file names no config Atsign at /services/config-atsign';
-
 const DaemonSettings pump = DaemonSettings(
   atsign: '@endpoint_1',
   device: 'pump',
@@ -1011,126 +1008,88 @@ void main() {
   });
 
   group('The config Atsign setting', () {
-    test(
-        'With no config Atsign, the endpoint keeps its last configuration and '
-        'says what is missing', () async {
-      await endpoint.running(version4());
-      final int written = endpoint.records.written.length;
-      final int reads = endpoint.records.reads;
-      endpoint.settings = () => noConfigAtsign;
-      final JournalHandler journal = JournalHandler();
-      journalTo(journal);
-
-      final ApplyResult result = await endpoint.apply();
-
-      expect(result.exitCode, 1);
-      expect(result.error, _namesNoConfigAtsign);
-      expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
-      expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, 4);
-      expect(endpoint.state.files, contains(appliedFile));
-      expect(endpoint.records.reads, reads, reason: 'no configuration read');
-      expect(endpoint.records.written, hasLength(written),
-          reason: 'no status shared');
-      expect(journal.messages, [startsWith(_namesNoConfigAtsign)]);
-      final String shown = describeServices(
-        settings: noConfigAtsign,
-        appliedText: endpoint.state.files[appliedFile],
-        statusText: endpoint.state.files[statusFile],
-      );
-      expect(shown, contains('Problem: $_namesNoConfigAtsign'));
-      expect(
-          shown,
-          contains('Config Atsign: none; the settings file names none at '
-              '/services/config-atsign\n'));
-      expect(shown, contains('Configuration: version 4'));
-    });
-
-    test(
-        'After a restart with no config Atsign, the endpoint runs its last '
-        'configuration', () async {
-      await endpoint.running(version4());
-      for (final FakeUnit unit in endpoint.services.units.values) {
-        unit
-          ..activeState = 'inactive'
-          ..restarts = 0;
-      }
-      final int reads = endpoint.records.reads;
-      endpoint.settings = () => noConfigAtsign;
-
-      final ApplyResult result = await endpoint.apply();
-
-      expect(result.exitCode, 1);
-      expect(endpoint.services.actions, [
-        'start sshnpd.service',
-        'start npt@mqtt.service',
-      ]);
-      expect(endpoint.records.reads, reads);
-      expect(
-        tunnelNptArgs(
-          appliedText: endpoint.state.files[appliedFile],
-          settings: noConfigAtsign,
-          name: 'mqtt',
-        ),
-        contains('--local-port=11883'),
-        reason: 'npt@mqtt runs the saved configuration when it restarts',
-      );
-    });
-
-    test('A new endpoint with no config Atsign starts and stops nothing',
-        () async {
-      endpoint.services.unit('npt@echo.service').activeState = 'active';
-      endpoint.settings = () => noConfigAtsign;
-      final JournalHandler journal = JournalHandler();
-      journalTo(journal);
-
-      final ApplyResult result = await endpoint.apply();
-
-      expect(result.exitCode, 1);
-      expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
-      expect(endpoint.services.unit('npt@echo.service').activeState, 'active');
-      expect(endpoint.records.reads, 0);
-      expect(endpoint.records.written, isEmpty);
-      expect(endpoint.status['running'], isNull);
-      expect(endpoint.status['problems'], [startsWith(_namesNoConfigAtsign)]);
-      expect(journal.messages, [startsWith(_namesNoConfigAtsign)]);
-    });
-
-    for (final (String title, String value, String says) in [
+    for (final (String how, String? value, String says) in [
       (
-        'A config Atsign that is not a valid Atsign is refused',
-        '"not an atsign"',
+        'is missing',
+        null,
+        'the settings file names no config Atsign at /services/config-atsign',
+      ),
+      (
+        'is not a valid Atsign',
+        'not an atsign',
         '/services/config-atsign is not a valid Atsign',
       ),
       (
-        "The endpoint's own Atsign is refused as its config Atsign",
-        '"@endpoint_1"',
+        'is @endpoint_1',
+        '@endpoint_1',
         'the config Atsign at /services/config-atsign must be another Atsign '
             "than the endpoint's own",
       ),
     ]) {
-      test(title, () async {
-        final DiskEndpoint disk = DiskEndpoint(configAtsign: null);
-        File(path.join(disk.dir.path, 'sshnpd.yaml')).writeAsStringSync(
-          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
-          'device:\n  name: endpoint_1\n'
-          'services:\n  config-atsign: $value\n',
-        );
-        final Endpoint before = Endpoint();
-        await before.running(version4());
-        final String applied = before.state.files[appliedFile]!;
-        File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
+      group('when /services/config-atsign $how', () {
+        late DiskEndpoint disk;
+        late Map<String, String> kept;
 
-        expect(await runServices(['apply'], disk.host()), 1);
+        setUp(() async {
+          disk = DiskEndpoint();
+          disk.records.fetch = ConfigText(version4());
+          expect(await runServices(['apply'], disk.host()), 0,
+              reason: '${disk.err}');
+          expect(disk.changes, [
+            ['start', 'sshnpd.service'],
+            ['start', 'npt@mqtt.service'],
+          ]);
+          kept = disk.keptFiles;
+          disk
+            ..writeSettings(null, configAtsign: value)
+            ..systemctl.clear()
+            ..out.clear()
+            ..records.reads = 0
+            ..records.written.clear();
+        });
 
-        expect('${disk.err}', contains(says));
-        expect(disk.changes, isEmpty);
-        expect(disk.records.reads, 0);
-        expect(disk.records.written, isEmpty);
-        expect(disk.keptFiles[appliedFile], applied);
-        expect(disk.keptFiles, isNot(contains(statusFile)));
+        test(
+            'Without a usable config Atsign, atsc services apply does nothing '
+            'and says why', () async {
+          expect(await runServices(['apply'], disk.host()), 1);
+
+          expect('${disk.err}', '${disk.settings}: $says\n');
+          expect('${disk.out}', isEmpty);
+          expect(disk.systemctl, isEmpty);
+          expect(disk.records.reads, 0);
+          expect(disk.records.written, isEmpty);
+          expect(disk.keptFiles, kept);
+        });
+
+        test('Without a usable config Atsign, a tunnel does not start',
+            () async {
+          expect(await runServices(['tunnel', 'mqtt'], disk.host()), 78);
+
+          expect('${disk.err}', '${disk.settings}: $says\n');
+          expect(disk.nptRuns, isEmpty);
+          expect(
+            File(path.join(packageScripts, 'npt@.service')).readAsStringSync(),
+            contains('\nRestartPreventExitStatus=78\n'),
+          );
+
+          disk.writeSettings(null);
+          expect(await runServices(['apply'], disk.host()), 0);
+          expect(disk.changes, contains(equals(['start', 'npt@mqtt.service'])));
+          expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
+          expect(disk.nptRuns.single, contains('--local-port=11883'));
+        });
+
+        test(
+            'Without a usable config Atsign, atsc services status says what is '
+            'wrong', () async {
+          expect(await runServices(['status'], disk.host()), 0);
+
+          expect('${disk.err}', '${disk.settings}: $says\n');
+          expect('${disk.out}',
+              startsWith('Configuration: version 4, from the config Atsign\n'));
+          expect('${disk.out}', isNot(contains('Config Atsign:')));
+          expect(disk.systemctl, isEmpty);
+        });
       }, testOn: '!windows');
     }
 

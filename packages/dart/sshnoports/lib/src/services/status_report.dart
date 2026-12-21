@@ -12,13 +12,11 @@ import 'saved_config.dart';
 /// ([SavedConfig.isFor]), or any when [settings] is null, counts as absent.
 /// Without the saved configuration it shows the status alone, with no column
 /// for what the configuration asks. With [settings] it names the config
-/// Atsign, or says the settings file names none, or, when
-/// [configAtsignProblem] is given, what is wrong with the one it names.
+/// Atsign.
 String describeServices({
   String? appliedText,
   String? statusText,
   required DaemonSettings? settings,
-  String? configAtsignProblem,
 }) {
   final SavedConfig? decoded =
       appliedText == null ? null : SavedConfig.decode(appliedText);
@@ -45,10 +43,7 @@ String describeServices({
     out.writeln('Configuration: version $version, from $from');
   }
   if (settings != null) {
-    final String none = configAtsignProblem == null
-        ? 'none; the settings file names none at $configAtsignSettingsKey'
-        : 'none in use; $configAtsignProblem';
-    out.writeln('Config Atsign: ${settings.configAtsign ?? none}');
+    out.writeln('Config Atsign: ${settings.configAtsign}');
   }
   if (status == null) {
     out.writeln(statusText == null
