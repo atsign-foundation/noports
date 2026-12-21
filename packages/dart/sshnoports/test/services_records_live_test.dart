@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:at_client/src/client/pq_client_bootstrap.dart'
+    show PqStartupGates;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
@@ -195,6 +197,35 @@ PutRequestOptions get _remotePut =>
 DeleteRequestOptions get _remoteDelete =>
     DeleteRequestOptions()..useRemoteAtServer = true;
 
+/// The start-up with the two asks for namespace privates a client lacks
+/// off, every other step as it is.
+const PqStartupGates withoutAsks = PqStartupGates(
+  requestMissingPrivates: false,
+  askOnReadMiss: false,
+);
+
+/// [p] with its start-up steps set to [gates], every other option as it is.
+AtClientPreference withGates(AtClientPreference p, PqStartupGates gates) {
+  final AtClientPreference g = AtClientPreference(
+    posture: p.posture,
+    pqStartupGates: gates,
+    authenticationKeyAlgorithm: p.authenticationKeyAlgorithm,
+    dataSigningKeyAlgorithms: p.dataSigningKeyAlgorithms,
+    sealsToKeyAlgorithms: p.sealsToKeyAlgorithms,
+    keyEstablishmentAlgorithms: p.keyEstablishmentAlgorithms,
+  )
+    ..namespace = p.namespace
+    ..rootDomain = p.rootDomain
+    ..rootPort = p.rootPort
+    ..notificationReplay = p.notificationReplay
+    ..atClientParticulars = p.atClientParticulars
+    ..allowLegacyCryptoFallback = p.allowLegacyCryptoFallback
+    ..seedNamespaceKeys = p.seedNamespaceKeys;
+  expect(g.rolloutDifferencesFrom(p), hasLength(1),
+      reason: 'only the start-up steps differ');
+  return g;
+}
+
 /// The posture a run's Atsign, enrollments and clients use.
 enum Posture { pqActive, legacy }
 
@@ -273,11 +304,12 @@ final class Run {
 
   /// The preference a device opens with: the daemon's at pqActive, or the
   /// legacy posture's. [services] gives the preference `atsc services` opens
-  /// with, which cannot fall back to legacy encryption.
+  /// with, which cannot fall back to legacy encryption. [gates] sets the
+  /// post-quantum start-up's steps when given.
   AtClientPreference devicePreference(Device d,
-      {bool seed = true, bool services = false}) {
+      {bool seed = true, bool services = false, PqStartupGates? gates}) {
     if (pq) {
-      return cliPreference(
+      final AtClientPreference p = cliPreference(
         namespace: DefaultArgs.namespace,
         rootDomain: rootServer,
         appName: 'atsc.services',
@@ -285,6 +317,7 @@ final class Run {
             ? recordStorePostQuantum(settingsFor(d))
             : settingsFor(d).postQuantum,
       )..seedNamespaceKeys = seed;
+      return gates == null ? p : withGates(p, gates);
     }
     return AtClientPreference()
       ..rootDomain = root.rootDomain
@@ -308,17 +341,21 @@ final class Run {
 
   /// Opens [d] as `atsc services` opens its client, through [clientOpener],
   /// whose options are [recordStorePostQuantum]'s with namespace-key seeding
-  /// on. [seed] false opens it with the same options but seeding off, which
-  /// [clientOpener] does not give.
-  Future<AtClient> openDevice(Device d, {bool seed = true}) async {
-    final String storage = storageOf(d);
-    if (seed) return clientOpener(storage)(settingsFor(d));
+  /// on. [seed] false opens it with the same options but seeding off, and
+  /// [gates] with the same options but those start-up steps, which
+  /// [clientOpener] does not give; [storagePath] is where it keeps its files
+  /// when it is not [storageOf] [d].
+  Future<AtClient> openDevice(Device d,
+      {bool seed = true, PqStartupGates? gates, String? storagePath}) async {
+    final String storage = storagePath ?? storageOf(d);
+    if (seed && gates == null) return clientOpener(storage)(settingsFor(d));
     for (final live in AtClientImpl.liveClientsFor(atsign)) {
       await live.stop();
     }
     final AtClient c = await Atsign(atsign).open(
       keys: CliKeys.fileFor(atsign, path: d.keysFile, passPhrase: ''),
-      preference: devicePreference(d, seed: seed, services: true),
+      preference:
+          devicePreference(d, seed: seed, services: true, gates: gates),
       storage: HiveAtClientStorage(
         atSign: atsign,
         storagePath: storage,
@@ -400,12 +437,15 @@ final class Run {
   /// Enrolls [d] with the manager's passcode, approves it as the manager,
   /// and completes its keys, minting first each namespace in [mintFirst] as
   /// the manager, as Control Center does; answers the device's enrollment
-  /// id. [seed] says whether the device's first client seeds namespace keys.
+  /// id. [seed] says whether the device's first client seeds namespace keys,
+  /// and [gates] sets its start-up steps when given.
   Future<String> enroll(Device d,
       {List<String> mintFirst = const [],
       bool seed = true,
+      PqStartupGates? gates,
       EnrollmentKeyExchangeMode? keyExchange}) async {
-    final AtClientPreference pref = devicePreference(d, seed: seed);
+    final AtClientPreference pref =
+        devicePreference(d, seed: seed, gates: gates);
     final PendingEnrollment pending = await asManager((m) async {
       for (final ns in mintFirst) {
         final r = await m.ensureReachable(ns);
@@ -583,8 +623,10 @@ typedef Applied = ({
 
 /// Runs `atsc services apply` once on [h], on the real record store, with
 /// systemd replaced by a stub that reports every unit active when [active]
-/// and inactive otherwise.
-Future<Applied> runApply(Host h, {bool active = false}) async {
+/// and inactive otherwise. [gates] sets the post-quantum start-up steps of
+/// the client the store opens, when given.
+Future<Applied> runApply(Host h,
+    {bool active = false, PqStartupGates? gates}) async {
   final StringBuffer out = StringBuffer();
   final StringBuffer err = StringBuffer();
   final List<List<String>> calls = [];
@@ -593,6 +635,12 @@ Future<Applied> runApply(Host h, {bool active = false}) async {
     ServicesHost(
       settingsPath: h.settings,
       stateDir: h.state,
+      records: (String path) => AtServerRecordStore(
+        storagePath: path,
+        opener: gates == null
+            ? null
+            : (_) => h.run.openDevice(h.d, gates: gates, storagePath: path),
+      ),
       services: SystemctlServiceManager(run: (exe, args) async {
         calls.add(args);
         return ProcessResult(
@@ -1480,14 +1528,16 @@ void runSuite(Posture posture, String envAtsign) {
         final Device u = run.newDevice(endpointGrants);
         live('endpoint enrolled with legacy key exchange, so its enrollment'
             ' is given no namespace key: ${u.name}');
+        // NOTE the asks are off so no holder of the namespace's key answers
         await run.enroll(u,
             mintFirst: controlCenter(u.name),
             seed: false,
+            gates: withoutAsks,
             keyExchange: EnrollmentKeyExchangeMode.legacy);
         final Records r = Records(run, u);
         await shareConfig(u, 5);
         final Host h = Host(run, u, 'unkeyed', configAtsign: vault.atsign);
-        final Applied a = await runApply(h);
+        final Applied a = await runApply(h, gates: withoutAsks);
         expect(a.code, 0);
         expect(a.changes, isEmpty);
         expect(a.local['running'], isNull);
