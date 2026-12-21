@@ -4,15 +4,6 @@ import 'checker.dart';
 import 'limits.dart';
 import 'problem.dart';
 
-/// Where the configuration in force was read from.
-enum ConfigSource {
-  /// The record the endpoint's config Atsign shares with it.
-  atserver,
-
-  /// A file on the endpoint.
-  file,
-}
-
 /// How a service is doing.
 enum ServiceState {
   /// Running.
@@ -43,9 +34,6 @@ final class RunningConfig {
   /// The version of the configuration in force.
   final int version;
 
-  /// Where that configuration was read from.
-  final ConfigSource from;
-
   /// The endpoint's own daemon.
   final ServiceStatus sshnpd;
 
@@ -55,7 +43,6 @@ final class RunningConfig {
   /// Creates a running-configuration record; [tunnels] is copied.
   RunningConfig({
     required this.version,
-    required this.from,
     required this.sshnpd,
     List<TunnelStatus> tunnels = const [],
   }) : tunnels = List.unmodifiable(tunnels);
@@ -63,7 +50,6 @@ final class RunningConfig {
   /// The record as a JSON map.
   Map<String, Object?> _toJson() => {
     'version': version,
-    'from': from.name,
     'sshnpd': sshnpd._toJson(),
     'tunnels': [for (final t in tunnels) t._toJson()],
   };
@@ -295,18 +281,11 @@ RunningConfig? _readRunning(Checker c, Object? v, String path) {
   if (map == null) return null;
   final start = c.problems.length;
   final version = c.read(map, path, 'version', c.version);
-  final from = c.read(
-    map,
-    path,
-    'from',
-    (v, p) => c.enumValue(v, p, ConfigSource.values),
-  );
   final sshnpd = c.read(map, path, 'sshnpd', (v, p) => _readService(c, v, p));
   final tunnels = c.read(map, path, 'tunnels', (v, p) => _readTunnels(c, v, p));
   if (c.problems.length != start) return null;
   return RunningConfig(
     version: version!,
-    from: from!,
     sshnpd: sshnpd!,
     tunnels: tunnels!,
   );

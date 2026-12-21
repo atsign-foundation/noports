@@ -34,22 +34,15 @@ String describeServices({
   final StringBuffer out = StringBuffer();
 
   final RunningConfig? inForce = status?.running;
-  final ({int version, ConfigSource from})? running = saved != null
-      ? (version: saved.config.version, from: saved.from)
-      : inForce == null
-          ? null
-          : (version: inForce.version, from: inForce.from);
-  if (running == null) {
+  final int? version = saved?.config.version ?? inForce?.version;
+  if (version == null) {
     out.writeln('Configuration: none yet');
   } else {
-    final String from = switch (running.from) {
-      ConfigSource.atserver => switch (saved?.configAtsign) {
-          final String configAtsign => 'config Atsign $configAtsign',
-          null => 'the config Atsign',
-        },
-      ConfigSource.file => 'a file on the endpoint',
+    final String from = switch (saved?.configAtsign) {
+      final String configAtsign => 'config Atsign $configAtsign',
+      null => 'the config Atsign',
     };
-    out.writeln('Configuration: version ${running.version}, from $from');
+    out.writeln('Configuration: version $version, from $from');
   }
   if (settings != null) {
     final String none = configAtsignProblem == null

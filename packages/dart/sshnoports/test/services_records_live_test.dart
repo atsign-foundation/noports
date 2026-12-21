@@ -14,7 +14,6 @@ import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
     show
-        ConfigSource,
         Parsed,
         ServicesConfig,
         deviceNamespace,
@@ -602,7 +601,6 @@ final class Host {
     final Object parsed = ServicesConfig.parse(configText(version));
     File('$state/$appliedFile').writeAsStringSync(SavedConfig(
       (parsed as Parsed<ServicesConfig>).value,
-      ConfigSource.atserver,
       atsign: run.atsign,
       device: d.name,
       configAtsign: configAtsign,
@@ -1043,7 +1041,6 @@ void runSuite(Posture posture, String envAtsign) {
       final Applied a = await runApply(h);
       expect(a.code, 0);
       expect(runningVersion(a.local), 4);
-      expect((a.local['running'] as Map)['from'], 'atserver');
       expect(a.changes, [
         ['start', sshnpdUnit]
       ]);

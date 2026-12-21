@@ -21,12 +21,12 @@ ParseResult<ServicesStatus> parseStatus({
   ),
 );
 
-/// A status as NoPorts v6.0.1 writes it, before `configUnreadable` existed.
+/// A status with every required field and no `configUnreadable`.
 const wire =
     '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
     '"packageVersion":"6.0.1",'
     '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
-    '"running":{"version":5,"from":"atserver",'
+    '"running":{"version":5,'
     '"sshnpd":{"state":"running","restarts":0},'
     '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
     '"turnedDown":null}';
@@ -41,7 +41,6 @@ void main() {
       expect(s.packageVersion, '6.0.1');
       expect(s.packageInstalledAt, DateTime.utc(2026, 12, 9, 11, 30));
       expect(s.running!.version, 5);
-      expect(s.running!.from, ConfigSource.atserver);
       expect(s.turnedDown, isNull);
       expect(s.running!.sshnpd.state, ServiceState.running);
       expect(s.running!.sshnpd.restarts, 0);
@@ -113,6 +112,22 @@ void main() {
         ServicesStatus.parse(jsonEncode(statusMap())).parsed.encode(),
       );
     });
+    for (final from in ['"atserver"', '"file"', '7']) {
+      test('when running holds a from of $from, then it is ignored', () {
+        final r = ServicesStatus.parse(
+          '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
+          '"packageVersion":"6.0.1",'
+          '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
+          '"running":{"version":5,"from":$from,'
+          '"sshnpd":{"state":"running","restarts":0},'
+          '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
+          '"turnedDown":null}',
+        );
+        expectAccepted(r);
+        expect(r.parsed.running!.version, 5);
+        expect(r.parsed.encode(), wire);
+      });
+    }
     test('when one is inside turnedDown, then it is ignored', () {
       expectAccepted(
         parseStatus(
@@ -151,7 +166,7 @@ void main() {
         );
       });
     }
-    for (final key in ['version', 'from', 'sshnpd', 'tunnels']) {
+    for (final key in ['version', 'sshnpd', 'tunnels']) {
       test('when running.$key is missing, then it is refused', () {
         expectRefused(
           parseStatus(removeRunning: [key]),
@@ -230,18 +245,6 @@ void main() {
         parseStatus(set: {'running': 'x'}),
         'running',
         ConfigProblemCode.wrongType,
-      );
-    });
-    test('when running.from is "network", then it is refused', () {
-      expectRefused(
-        parseStatus(setRunning: {'from': 'network'}),
-        'running.from',
-        ConfigProblemCode.unknownValue,
-      );
-    });
-    test('when running.from is "file", then it is accepted', () {
-      expectAccepted(
-        parseStatus(setRunning: {'from': 'file'}),
       );
     });
     for (final state in ['running', 'starting', 'failing', 'off']) {
@@ -396,7 +399,7 @@ void main() {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"packageVersion":"6.0.1","packageInstalledAt":null,'
-          '"running":{"version":5,"from":"file",'
+          '"running":{"version":5,'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":"x"},"turnedDown":null}',
         );
@@ -440,7 +443,7 @@ void main() {
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"packageVersion":"6.0.1","packageInstalledAt":null,'
-          '"running":{"version":5,"from":"file",'
+          '"running":{"version":5,'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":[{"name":"mqtt","state":"off","restarts":-1}]},'
           '"turnedDown":null}',
@@ -475,7 +478,7 @@ void main() {
         ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"packageVersion":"6.0.1","packageInstalledAt":null,'
-          '"running":{"version":5,"from":"file",'
+          '"running":{"version":5,'
           '"sshnpd":{"state":"off","restarts":0},'
           '"tunnels":[{"name":"mqtt","state":"off","restarts":2147483648}]},'
           '"turnedDown":null}',
@@ -489,7 +492,7 @@ void main() {
         final r = ServicesStatus.parse(
           '{"schema":1,"at":"2026-12-09T12:00:00Z","readsSchemas":[1],'
           '"packageVersion":"6.0.1","packageInstalledAt":null,'
-          '"running":{"version":5,"from":"file",'
+          '"running":{"version":5,'
           '"sshnpd":{"state":"off","restarts":$big},'
           '"tunnels":[]},"turnedDown":null}',
         );
@@ -978,7 +981,6 @@ void main() {
         configUnreadable: null,
         running: RunningConfig(
           version: 5,
-          from: ConfigSource.atserver,
           sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
           tunnels: [
             for (var i = 0; i < 65; i++)
@@ -1049,7 +1051,7 @@ void main() {
       () {
         final tree = statusMap(
           set: {'at': 'yesterday'},
-          setRunning: {'from': 'elsewhere'},
+          setRunning: {'version': 0},
         );
         final text = jsonEncode(tree);
         final parsed = ServicesStatus.parse(text);

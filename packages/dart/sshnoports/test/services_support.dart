@@ -551,10 +551,10 @@ class Endpoint {
         installedAt: () => installedAt,
       );
 
-  /// Runs `atsc services apply` once, with [file] as `--file` gives it, and
-  /// throws unless every status it wrote passes the record's own checks.
-  Future<ApplyResult> apply({ConfigFile? file}) async {
-    final ApplyResult result = await reconciler().apply(file: file);
+  /// Runs `atsc services apply` once, and throws unless every status it wrote
+  /// passes the record's own checks.
+  Future<ApplyResult> apply() async {
+    final ApplyResult result = await reconciler().apply();
     for (final String? text in [
       state.files[statusFile],
       if (records.written.isNotEmpty) records.written.last,
@@ -580,13 +580,10 @@ class Endpoint {
   Map<String, Object?> get status =>
       jsonDecode(state.files[statusFile]!) as Map<String, Object?>;
 
-  /// The version and source of the configuration the last run saved as
-  /// running, or null when none was.
-  Map<String, Object?>? get inForce => switch (status['running']) {
-        final Map<String, Object?> running => {
-            'version': running['version'],
-            'from': running['from'],
-          },
+  /// The version of the configuration the last run saved as running, or null
+  /// when none was.
+  Object? get inForce => switch (status['running']) {
+        final Map<String, Object?> running => running['version'],
         _ => null,
       };
 
@@ -649,13 +646,6 @@ class DiskEndpoint {
         '${configAtsign == null ? '' : 'services:\n'
             '  config-atsign: "$configAtsign"\n'}',
       );
-
-  /// Writes [text] to the file [name] beside the state directory.
-  String write(String name, String text) {
-    final String file = path.join(dir.path, name);
-    File(file).writeAsStringSync(text);
-    return file;
-  }
 
   /// The text of every file under the state directory, by relative path.
   Map<String, String> get keptFiles => {

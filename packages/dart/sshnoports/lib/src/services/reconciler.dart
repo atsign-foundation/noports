@@ -11,15 +11,10 @@ import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
 
-/// A configuration given by hand, from the file at [path].
-typedef ConfigFile = ({String path, String text});
-
 /// What a run of [Reconciler.apply] ended with.
 final class ApplyResult {
   /// The process exit code: 0 when the run did its job, 1 when it could not
-  /// run, when the settings file names no config Atsign and no configuration
-  /// was given by hand, or when the configuration given by hand was turned
-  /// down.
+  /// run or when the settings file names no config Atsign.
   final int exitCode;
 
   /// Why the exit code is 1; null when it is 0.
@@ -109,13 +104,13 @@ final class Reconciler {
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
-  /// Runs once: takes the lock, reads the configuration from [file] when
-  /// given or else from the record the config Atsign shares, saves it when
-  /// it is new and valid, starts and stops units to match the configuration
-  /// in force, and shares the status with the config Atsign. With no config
-  /// Atsign it reads and shares nothing and keeps the saved configuration in
-  /// force. Closes the record store before it lets the next run start.
-  Future<ApplyResult> apply({ConfigFile? file}) async {
+  /// Runs once: takes the lock, reads the configuration from the record the
+  /// config Atsign shares, saves it when it is new and valid, starts and stops
+  /// units to match the configuration in force, and shares the status with the
+  /// config Atsign. With no config Atsign it reads and shares nothing and
+  /// keeps the saved configuration in force. Closes the record store before it
+  /// lets the next run start.
+  Future<ApplyResult> apply() async {
     if (!await _takeLock()) {
       return ApplyResult._(
         1,
@@ -131,11 +126,8 @@ final class Reconciler {
         return ApplyResult._(1, e.message);
       }
       _problems.clear();
-      final TurnedDown? turnedDown = await _run(settings, file);
-      if (file != null && turnedDown != null) {
-        return ApplyResult._(1, 'Turned down: ${turnedDown.reason}', ran: true);
-      }
-      if (file == null && settings.configAtsign == null) {
+      await _run(settings);
+      if (settings.configAtsign == null) {
         return const ApplyResult._(1, _namesNoConfigAtsign, ran: true);
       }
       return const ApplyResult._(0, null, ran: true);
@@ -163,7 +155,7 @@ final class Reconciler {
     _problems.add(message);
   }
 
-  Future<TurnedDown?> _run(DaemonSettings settings, ConfigFile? file) async {
+  Future<void> _run(DaemonSettings settings) async {
     final String? configAtsign = settings.configAtsign;
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
@@ -179,11 +171,9 @@ final class Reconciler {
       setAside = true;
     }
 
-    final ConfigFetch? fetch = file != null
-        ? ConfigText(file.text)
-        : configAtsign == null
-            ? null
-            : await _records.readConfig(settings, configAtsign);
+    final ConfigFetch? fetch = configAtsign == null
+        ? null
+        : await _records.readConfig(settings, configAtsign);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
     ConfigUnreadable? configUnreadable;
@@ -191,13 +181,10 @@ final class Reconciler {
       case null:
         break;
       case ConfigText(:final text):
-        final ConfigSource from =
-            file != null ? ConfigSource.file : ConfigSource.atserver;
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
             inForce = SavedConfig(
               value,
-              from,
               atsign: settings.atsign,
               device: settings.device,
               configAtsign: configAtsign,
@@ -208,8 +195,7 @@ final class Reconciler {
           case Refused(:final problems, :final version):
             turnedDown = TurnedDown(
               version: version,
-              reason: '${file == null ? '' : '${file.path}: '}'
-                  '${problems.join('; ')}',
+              reason: problems.join('; '),
             );
         }
       case NoConfigRecord():
@@ -233,12 +219,8 @@ final class Reconciler {
     }
 
     if (configAtsign == null) {
-      final String fileWas = turnedDown == null ? 'applied' : 'turned down';
-      _warn(file == null
-          ? '$_namesNoConfigAtsign; no configuration was read and no status'
-              ' was shared'
-          : '$_namesNoConfigAtsign; ${file.path} was $fileWas and no status'
-              ' was shared');
+      _warn('$_namesNoConfigAtsign; no configuration was read and no status'
+          ' was shared');
     }
 
     if (inForce == null && (fetch != null || setAside)) {
@@ -290,7 +272,6 @@ final class Reconciler {
         ],
       }),
     );
-    return turnedDown;
   }
 
   Future<ServicesStatus> _converge(
@@ -402,7 +383,6 @@ final class Reconciler {
       packageInstalledAt: installedAt,
       running: RunningConfig(
         version: config.version,
-        from: inForce.from,
         sshnpd: ServiceStatus(state: daemonState, restarts: daemonRestarts),
         tunnels: tunnels,
       ),

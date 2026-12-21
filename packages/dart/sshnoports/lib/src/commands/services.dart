@@ -117,9 +117,8 @@ final class _Runner extends CommandRunner<int> {
   @override
   String get usageFooter =>
       '\nExit codes: 0 when the command did its job, whatever state the'
-      ' services are in (the status says that); 1 when it could not run,'
-      ' when apply finds no config Atsign in the settings file, or when a'
-      ' configuration given with --file was turned down.';
+      ' services are in (the status says that); 1 when it could not run, or'
+      ' when apply finds no config Atsign in the settings file.';
 
   @override
   void printUsage() => host.out.writeln(usage);
@@ -169,14 +168,7 @@ abstract class _ServicesCommand extends Command<int> {
 }
 
 final class _Apply extends _ServicesCommand {
-  _Apply(super.host) {
-    argParser.addOption(
-      'file',
-      help: 'Apply the configuration in this file, for demos, instead of'
-          ' reading the one the config Atsign shares. The next run that finds'
-          ' a configuration shared by the config Atsign follows that one.',
-    );
-  }
+  _Apply(super.host);
 
   @override
   final String name = 'apply';
@@ -190,16 +182,6 @@ final class _Apply extends _ServicesCommand {
   @override
   Future<int> run() async {
     rest(0);
-    ConfigFile? file;
-    final String? filePath = argResults!['file'];
-    if (filePath != null) {
-      try {
-        file = (path: filePath, text: File(filePath).readAsStringSync());
-      } on FileSystemException catch (e) {
-        host.err.writeln('$filePath could not be read: ${e.osError ?? e}');
-        return 1;
-      }
-    }
     final String? problem =
         await prepareStateDir(host.stateDir, root: host.root());
     if (problem != null) {
@@ -217,7 +199,7 @@ final class _Apply extends _ServicesCommand {
         settings: () => readDaemonSettings(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
-      ).apply(file: file);
+      ).apply();
       if (result.error != null) host.err.writeln(result.error);
       if (result.ran) host.out.write(await describe());
       return result.exitCode;

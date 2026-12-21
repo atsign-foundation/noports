@@ -277,7 +277,7 @@ void main() {
       expect(endpoint.services.actions, ['restart npt@mqtt.service']);
       expect(
         endpoint.state.files[appliedFile],
-        '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '{"atsign":"@endpoint_1","device":"endpoint_1",'
         '"configAtsign":"@vault",'
         '"config":${jsonEncode(jsonDecode(version4()))}}',
       );
@@ -295,7 +295,7 @@ void main() {
         'Nothing the endpoint keeps about a tunnel holds the keys passphrase',
         () async {
       final DiskEndpoint disk = DiskEndpoint(passPhrase: testPassPhrase);
-      final String config = disk.write('tunnels.json', version4());
+      disk.records.fetch = ConfigText(version4());
       void expectNoneKept() {
         expect(disk.keptFiles, contains('npt@mqtt.args'));
         for (final MapEntry<String, String> kept in disk.keptFiles.entries) {
@@ -303,7 +303,7 @@ void main() {
         }
       }
 
-      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+      expect(await runServices(['apply'], disk.host()), 0,
           reason: '${disk.err}');
       expectNoneKept();
 
@@ -316,14 +316,14 @@ void main() {
 
     test('A new passphrase is used when a tunnel next starts', () async {
       final DiskEndpoint disk = DiskEndpoint(passPhrase: testPassPhrase);
-      final String config = disk.write('tunnels.json', version4());
-      expect(await runServices(['apply', '--file', config], disk.host()), 0);
+      disk.records.fetch = ConfigText(version4());
+      expect(await runServices(['apply'], disk.host()), 0);
       disk.active = true;
       expect(await runServices(['tunnel', 'mqtt'], disk.host()), 0);
       disk.systemctl.clear();
       disk.writeSettings('a new pass phrase');
 
-      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+      expect(await runServices(['apply'], disk.host()), 0,
           reason: '${disk.err}');
 
       expect(disk.changes, isEmpty);
@@ -333,11 +333,10 @@ void main() {
 
       // The same harness sees a restart when a non-passphrase argument moves.
       disk.systemctl.clear();
-      disk.write(
-        'tunnels.json',
+      disk.records.fetch = ConfigText(
         configText(version: 5, tunnels: [tunnel('mqtt', localPort: 12345)]),
       );
-      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+      expect(await runServices(['apply'], disk.host()), 0,
           reason: '${disk.err}');
       expect(disk.changes, [
         ['restart', 'npt@mqtt.service'],
@@ -355,7 +354,7 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.inForce, 5);
       expect((endpoint.applied['config'] as Map)['version'], 5);
       expect(endpoint.services.actions, ['start npt@database.service']);
     });
@@ -371,7 +370,7 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(atServer.asked, [_configKey]);
-      expect(endpoint.inForce, {'version': 3, 'from': 'atserver'});
+      expect(endpoint.inForce, 3);
       expect(endpoint.applied['configAtsign'], '@vault');
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
     });
@@ -418,7 +417,7 @@ void main() {
 
       expect(result.exitCode, 0, reason: result.error);
       expect(atServer.asked, [_configKey]);
-      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.inForce, 5);
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
       expect(endpoint.services.actions,
           isNot(contains('start npt@printer.service')));
@@ -483,7 +482,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(endpoint.records.written, hasLength(written));
       expect(endpoint.status['problems'].toString(),
           contains("The endpoint's atServer could not be reached"));
@@ -505,7 +504,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(atServer.putOptions, isEmpty,
           reason: 'no status is shared while @vault\'s atServer cannot be'
               ' reached');
@@ -542,7 +541,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(atServer.putAsked, isEmpty,
           reason: 'no status is shared after a read that got no answer');
       expect(endpoint.status['configUnreadable'], 'other');
@@ -595,7 +594,7 @@ void main() {
 
         expect(result.exitCode, 0, reason: how);
         expect(atServer.asked, [_configKey], reason: how);
-        expect(endpoint.inForce, {'version': 5, 'from': 'atserver'},
+        expect(endpoint.inForce, 5,
             reason: how);
         expect(endpoint.services.actions, ['start npt@database.service'],
             reason: how);
@@ -636,7 +635,7 @@ void main() {
         'start sshnpd.service',
         'start npt@mqtt.service',
       ]);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
     });
 
     test(
@@ -713,7 +712,7 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
-      expect(endpoint.inForce, {'version': 3, 'from': 'atserver'});
+      expect(endpoint.inForce, 3);
     });
 
     test(
@@ -781,7 +780,7 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
-      expect(endpoint.inForce, {'version': 2, 'from': 'atserver'});
+      expect(endpoint.inForce, 2);
     });
 
     test(
@@ -981,11 +980,8 @@ void main() {
       ]) {
         final DiskEndpoint disk = DiskEndpoint();
         if (saved != null && saved != anothers) {
-          expect(
-              await runServices(
-                  ['apply', '--file', disk.write('tunnels.json', saved)],
-                  disk.host()),
-              0,
+          disk.records.fetch = ConfigText(saved);
+          expect(await runServices(['apply'], disk.host()), 0,
               reason: '$refusal: ${disk.err}');
           disk.err.clear();
         } else if (saved != null) {
@@ -1012,34 +1008,6 @@ void main() {
       expect(endpoint.services.actions, ['start npt@ssh.service']);
       expect(endpoint.services.unit('npt@ssh.service').activeState, 'active');
     });
-
-    test(
-        'For demos, a configuration can be applied once from a file on the '
-        'endpoint', () async {
-      endpoint.records.fetch = const NoConfigRecord();
-
-      await endpoint.apply(
-        file: (
-          path: 'tunnels.json',
-          text: configText(version: 3, tunnels: [tunnel('mqtt')]),
-        ),
-      );
-
-      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
-      expect(endpoint.inForce, {'version': 3, 'from': 'file'});
-
-      endpoint.events.clear();
-      await endpoint.apply();
-
-      expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.inForce, {'version': 3, 'from': 'file'});
-
-      endpoint.records.fetch = ConfigText(configText(version: 6));
-      await endpoint.apply();
-
-      expect(endpoint.inForce, {'version': 6, 'from': 'atserver'});
-      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
-    });
   });
 
   group('The config Atsign setting', () {
@@ -1060,7 +1028,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(endpoint.state.files, contains(appliedFile));
       expect(endpoint.records.reads, reads, reason: 'no configuration read');
       expect(endpoint.records.written, hasLength(written),
@@ -1249,7 +1217,7 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(remoteStatus()['configUnreadable'], 'other');
       expect(atServer.stored[_statusKey], isNot(contains('AT0009')));
       expect(atServer.stored[_statusKey], isNot(contains('problems')));
@@ -1290,23 +1258,10 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
+      expect(endpoint.inForce, 5);
       expect(endpoint.services.actions, ['start npt@database.service']);
       expect(remoteStatus(), isNot(contains('configUnreadable')));
       expect(endpoint.status, isNot(contains('configUnreadable')));
-    });
-
-    test('A configuration given by hand says nothing about a configuration '
-        'that could not be read', () async {
-      useAtServer();
-      atServer.getFails = lacksTheKey();
-
-      await endpoint.apply(
-        file: (path: 'tunnels.json', text: version4()),
-      );
-
-      expect(endpoint.inForce, {'version': 4, 'from': 'file'});
-      expect(remoteStatus(), isNot(contains('configUnreadable')));
     });
 
     test('An atServer that cannot be reached writes no status and so says '
@@ -1340,7 +1295,7 @@ void main() {
 
         expect(result.exitCode, 0, reason: '${error.originalError}');
         expect(endpoint.services.actions, hasLength(actions));
-        expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+        expect(endpoint.inForce, 4);
         expect(atServer.stored, isNot(contains(_statusKey)));
         expect(endpoint.status, isNot(contains('configUnreadable')));
       }
@@ -1356,7 +1311,7 @@ void main() {
       final ApplyResult result = await endpoint.apply();
 
       expect(result.exitCode, 0);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(remoteStatus()['configUnreadable'], 'other');
       expect(atServer.stored[_statusKey],
           isNot(contains('not authorised for this key')));
@@ -1379,7 +1334,7 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.state.files[appliedFile], applied);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       final Map turnedDown = endpoint.status['turnedDown'] as Map;
       expect(turnedDown['version'], 5);
       expect(turnedDown['reason'], contains('priority'));
@@ -1683,14 +1638,12 @@ void main() {
     test('atsc services stops when it cannot tell which user it runs as',
         () async {
       final DiskEndpoint disk = DiskEndpoint();
-      final String config = disk.write('tunnels.json', version4());
       disk.records.fetch = ConfigText(version4());
       bool? idFails() =>
           runningAsRoot(userId: () => throw ProcessException('id', ['-u']));
 
       for (final List<String> args in [
         ['apply'],
-        ['apply', '--file', config],
         ['tunnel', 'mqtt'],
       ]) {
         disk.err.clear();
@@ -1731,7 +1684,6 @@ void main() {
         'packageInstalledAt': '2026-12-09T11:30:00.000Z',
         'running': {
           'version': 4,
-          'from': 'atserver',
           'sshnpd': {'state': 'running', 'restarts': 0},
           'tunnels': [
             {'name': 'mqtt', 'state': 'failing', 'restarts': 2},
@@ -1849,7 +1801,7 @@ void main() {
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(atServer.stored, isNot(contains(_statusKey)));
       final List<Matcher> problems = [
         startsWith('The configuration record could not be read: '),
@@ -1970,8 +1922,8 @@ void main() {
           testPackageVersion);
 
       final DiskEndpoint disk = DiskEndpoint();
-      final String config = disk.write('tunnels.json', version4());
-      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+      disk.records.fetch = ConfigText(version4());
+      expect(await runServices(['apply'], disk.host()), 0,
           reason: '${disk.err}');
       expect(jsonDecode(disk.records.written.last)['packageVersion'],
           binaries.packageVersion,
@@ -1984,9 +1936,9 @@ void main() {
         final PackageRoot root = PackageRoot();
         final DiskEndpoint disk = DiskEndpoint()..installNote = root.note;
         root.change(format, PackageChange.install, at: '2026-12-09T11:30:00Z');
-        final String config = disk.write('tunnels.json', version4());
+        disk.records.fetch = ConfigText(version4());
 
-        expect(await runServices(['apply', '--file', config], disk.host()), 0,
+        expect(await runServices(['apply'], disk.host()), 0,
             reason: '$format ${disk.err}');
 
         expect(jsonDecode(disk.records.written.last)['packageInstalledAt'],
@@ -1999,8 +1951,8 @@ void main() {
       final DateTime before = DateTime.now().toUtc();
       real.change(PackageFormat.deb, PackageChange.install);
       final DateTime after = DateTime.now().toUtc();
-      final String config = disk.write('tunnels.json', version4());
-      expect(await runServices(['apply', '--file', config], disk.host()), 0,
+      disk.records.fetch = ConfigText(version4());
+      expect(await runServices(['apply'], disk.host()), 0,
           reason: '${disk.err}');
       final DateTime installed = DateTime.parse(
           jsonDecode(disk.records.written.last)['packageInstalledAt']);
@@ -2019,10 +1971,10 @@ void main() {
         ]) {
           final PackageRoot root = PackageRoot();
           final DiskEndpoint disk = DiskEndpoint()..installNote = root.note;
-          final String config = disk.write('tunnels.json', version4());
+          disk.records.fetch = ConfigText(version4());
           Future<Object?> installedAt() async {
             expect(
-                await runServices(['apply', '--file', config], disk.host()), 0,
+                await runServices(['apply'], disk.host()), 0,
                 reason: '${disk.err}');
             return jsonDecode(disk.records.written.last)['packageInstalledAt'];
           }
@@ -2055,9 +2007,9 @@ void main() {
       ]) {
         final DiskEndpoint disk = DiskEndpoint();
         if (note != null) File(disk.installNote).writeAsStringSync(note);
-        final String config = disk.write('tunnels.json', version4());
+        disk.records.fetch = ConfigText(version4());
 
-        expect(await runServices(['apply', '--file', config], disk.host()), 0,
+        expect(await runServices(['apply'], disk.host()), 0,
             reason: '${jsonEncode(note)} ${disk.err}');
 
         final Map status = jsonDecode(disk.records.written.last);

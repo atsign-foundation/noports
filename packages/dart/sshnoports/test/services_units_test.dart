@@ -1774,108 +1774,15 @@ void main() {
       );
       expect(saved.isFor(vault2), isFalse);
       expect(
-        SavedConfig(saved.config, saved.from,
-                atsign: saved.atsign, device: saved.device)
+        SavedConfig(saved.config, atsign: saved.atsign, device: saved.device)
             .isFor(endpoint1),
         isFalse,
         reason: 'a configuration saved with no config Atsign is not for one',
       );
       expect(
           saved,
-          isNot(SavedConfig(saved.config, saved.from,
+          isNot(SavedConfig(saved.config,
               atsign: saved.atsign, device: saved.device)));
-    });
-
-    test(
-        'apply --file with no config Atsign applies the file, shares no '
-        'status, and says so', () async {
-      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
-
-      final ApplyResult result = await endpoint.apply(
-        file: (path: 'tunnels.json', text: version4()),
-      );
-
-      expect(result.exitCode, 0, reason: result.error);
-      expect(endpoint.inForce, {'version': 4, 'from': 'file'});
-      expect(endpoint.services.actions, contains('start npt@mqtt.service'));
-      expect(endpoint.applied['configAtsign'], isNull);
-      expect(endpoint.records.reads, 0);
-      expect(endpoint.records.written, isEmpty);
-      expect(endpoint.status['problems'], [
-        'The settings file names no config Atsign at /services/config-atsign;'
-            ' tunnels.json was applied and no status was shared',
-      ]);
-    });
-
-    test(
-        'a configuration applied with --file is from no config Atsign: '
-        'setting or changing the config Atsign keeps it in force until that '
-        'Atsign shares one', () async {
-      const DaemonSettings vault2 = DaemonSettings(
-        atsign: '@endpoint_1',
-        device: 'endpoint_1',
-        configAtsign: '@vault2',
-        keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
-        passPhrase: null,
-        rootServer: 'root.atsign.org',
-        allowLegacyEncryption: false,
-        kems: ['ml-kem-1024', 'x-wing'],
-      );
-      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
-      final ApplyResult applied = await endpoint.apply(
-        file: (path: 'tunnels.json', text: version4()),
-      );
-      expect(applied.exitCode, 0, reason: applied.error);
-      endpoint.events.clear();
-      endpoint.records.fetch = const NoConfigRecord();
-
-      for (final DaemonSettings settings in [endpoint1, vault2]) {
-        endpoint.settings = () => settings;
-
-        final ApplyResult result = await endpoint.apply();
-
-        expect(result.exitCode, 0, reason: '${settings.configAtsign}');
-        expect(endpoint.services.actions, isEmpty,
-            reason: '${settings.configAtsign}');
-        expect(endpoint.inForce, {'version': 4, 'from': 'file'});
-        expect(endpoint.state.files, contains(appliedFile));
-        expect(endpoint.status['problems'], isEmpty);
-        expect(
-          tunnelNptArgs(
-            appliedText: endpoint.state.files[appliedFile],
-            settings: settings,
-            name: 'mqtt',
-          ),
-          contains('--local-port=11883'),
-          reason: 'npt@mqtt restarts from it under ${settings.configAtsign}',
-        );
-      }
-
-      endpoint.records.fetch =
-          ConfigText(configText(version: 5, tunnels: [tunnel('mqtt')]));
-      await endpoint.apply();
-
-      expect(endpoint.inForce, {'version': 5, 'from': 'atserver'});
-      expect(endpoint.applied['configAtsign'], '@vault2');
-    });
-
-    test(
-        'apply --file with no config Atsign that turns the file down says it '
-        'was turned down, never that it was applied', () async {
-      final Endpoint endpoint = Endpoint()..settings = () => noConfigAtsign;
-
-      final ApplyResult result = await endpoint.apply(
-        file: (path: 'tunnels.json', text: '{"schema":1,"version":"4"}'),
-      );
-
-      expect(result.exitCode, 1);
-      expect(result.error, startsWith('Turned down: tunnels.json: '));
-      expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.state.files, isNot(contains(appliedFile)));
-      expect(endpoint.status['problems'], [
-        'The settings file names no config Atsign at /services/config-atsign;'
-            ' tunnels.json was turned down and no status was shared',
-      ]);
     });
 
     test(
@@ -1999,7 +1906,7 @@ void main() {
       expect(endpoint.services.actions, ['start npt@mqtt.service']);
       expect(endpoint.state.files[appliedFile], applied);
       expect(endpoint.events, isNot(contains('write applied.json')));
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
     });
 
     test(
@@ -2028,7 +1935,7 @@ void main() {
       expect(endpoint.applied['device'], 'renamed');
       expect(endpoint.applied['atsign'], '@endpoint_1');
       expect(endpoint.state.files['npt@mqtt.args'], args);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
     });
 
     test(
@@ -2165,19 +2072,6 @@ void main() {
 
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
       expect(endpoint.status['problems'].toString(), contains('no answer'));
-    });
-
-    test(
-        'a configuration from a file, then the same from the atServer, is '
-        'marked as from the atServer', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.apply(file: (path: 'tunnels.json', text: version4()));
-      endpoint.records.fetch = ConfigText(version4());
-
-      await endpoint.apply();
-
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
-      expect(endpoint.applied['from'], 'atserver');
     });
 
     test('the daemon switched off and already stopped is left stopped',
@@ -2383,7 +2277,7 @@ void main() {
       expect(result.exitCode, 0);
       expect(result.error, isNull);
       expect((endpoint.status['turnedDown'] as Map)['version'], 5);
-      expect(endpoint.inForce!['version'], 4);
+      expect(endpoint.inForce, 4);
     });
 
     test('a refused reset-failed changes no status', () async {
@@ -2437,7 +2331,7 @@ void main() {
 
       expect(result.exitCode, 0);
       expect(endpoint.services.actions, isEmpty);
-      expect(endpoint.inForce, {'version': 4, 'from': 'atserver'});
+      expect(endpoint.inForce, 4);
       expect(endpoint.records.written, hasLength(written + 1));
       expect(
         describeServices(
@@ -2447,31 +2341,6 @@ void main() {
         ),
         contains('Problem: The configuration record could not be read:'
             ' cannot decrypt\n'),
-      );
-    });
-
-    test(
-        'a configuration given by hand that is turned down exits 1 and '
-        'names the file', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.running(version4());
-
-      final ApplyResult result = await endpoint.apply(file: (
-        path: 'tunnels.json',
-        text: '{"schema": 1}',
-      ));
-
-      expect(result.exitCode, 1);
-      expect(result.error, startsWith('Turned down: tunnels.json: '));
-      expect((endpoint.status['turnedDown'] as Map)['reason'],
-          startsWith('tunnels.json: '));
-      expect(
-        describeServices(
-          settings: endpoint1,
-          appliedText: endpoint.state.files[appliedFile],
-          statusText: endpoint.state.files[statusFile],
-        ),
-        contains('\nTurned down: tunnels.json: '),
       );
     });
 
@@ -2530,14 +2399,12 @@ void main() {
     });
 
     test(
-        'apply --file runs the composition of the timer, from argument '
-        'parsing to the state directory', () async {
-      final String file = path.join(scratch.path, 'tunnels.json');
-      File(file).writeAsStringSync(
-        configText(version: 3, tunnels: [tunnel('mqtt')]),
-      );
+        'apply runs the composition of the timer, from argument parsing to '
+        'the state directory', () async {
+      records.fetch =
+          ConfigText(configText(version: 3, tunnels: [tunnel('mqtt')]));
 
-      final int code = await runServices(['apply', '--file', file], host());
+      final int code = await runServices(['apply'], host());
 
       expect(code, 0, reason: '$err');
       expect(calls, contains(equals(['start', 'npt@mqtt.service'])));
@@ -2548,22 +2415,20 @@ void main() {
       );
       expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
       expect('$out',
-          startsWith('Configuration: version 3, from a file on the endpoint'));
+          startsWith('Configuration: version 3, from config Atsign @vault\n'));
 
       out.clear();
       expect(await runServices(['status'], host()), 0);
       expect('$out',
-          startsWith('Configuration: version 3, from a file on the endpoint'));
+          startsWith('Configuration: version 3, from config Atsign @vault\n'));
     }, testOn: '!windows');
 
     test(
         'status, for a user who can read only the status, shows the status '
         'alone', () async {
-      final String file = path.join(scratch.path, 'tunnels.json');
-      File(file).writeAsStringSync(
-        configText(version: 3, tunnels: [tunnel('mqtt')]),
-      );
-      expect(await runServices(['apply', '--file', file], host()), 0);
+      records.fetch =
+          ConfigText(configText(version: 3, tunnels: [tunnel('mqtt')]));
+      expect(await runServices(['apply'], host()), 0);
       final String state = path.join(scratch.path, 'state');
       final List<String> hidden = [
         appliedFile,
@@ -2585,7 +2450,7 @@ void main() {
       expect(await runServices(['status'], host()), 0, reason: '$err');
 
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
-        'Configuration: version 3, from a file on the endpoint',
+        'Configuration: version 3, from the config Atsign',
         'Config Atsign: @vault',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, install time not known',
@@ -2602,11 +2467,9 @@ void main() {
       final String twoCharacters =
           settings.readAsStringSync().replaceFirst('name: endpoint_1', 'name: ab');
       settings.writeAsStringSync(twoCharacters);
-      final String file = path.join(scratch.path, 'tunnels.json');
-      File(file).writeAsStringSync(
-        configText(version: 3, tunnels: [tunnel('mqtt')]),
-      );
-      expect(await runServices(['apply', '--file', file], host()), 0, reason: '$err');
+      records.fetch =
+          ConfigText(configText(version: 3, tunnels: [tunnel('mqtt')]));
+      expect(await runServices(['apply'], host()), 0, reason: '$err');
       out.clear();
 
       expect(await runServices(['status'], host()), 0, reason: '$err');
@@ -2631,11 +2494,9 @@ void main() {
     }, testOn: '!windows');
 
     test('tunnel runs npt with the saved arguments and records them', () async {
-      final String file = path.join(scratch.path, 'tunnels.json');
-      File(file).writeAsStringSync(
-        configText(version: 3, tunnels: [tunnel('mqtt')]),
-      );
-      expect(await runServices(['apply', '--file', file], host()), 0);
+      records.fetch =
+          ConfigText(configText(version: 3, tunnels: [tunnel('mqtt')]));
+      expect(await runServices(['apply'], host()), 0);
       final File record =
           File(path.join(scratch.path, 'state', 'npt@mqtt.args'));
       record.deleteSync();
@@ -2741,6 +2602,7 @@ void main() {
         ['apply', 'extra'],
         ['apply', '--config', 'other.yaml'],
         ['apply', '--state-dir', '/tmp/x'],
+        ['apply', '--file', 'tunnels.json'],
         ['status', '--file', 'x'],
         ['tunnel'],
         ['tunnel', 'mqtt', 'database'],
@@ -2749,17 +2611,6 @@ void main() {
         final int code = await runServices(args, host());
         expect(code, args.isEmpty ? 0 : 1, reason: '$args');
       }
-    });
-
-    test('a --file that cannot be read exits 1 before anything runs', () async {
-      final int code = await runServices(
-        ['apply', '--file', path.join(scratch.path, 'absent.json')],
-        host(),
-      );
-
-      expect(code, 1);
-      expect('$err', contains('could not be read'));
-      expect(calls, isEmpty);
     });
   });
 
@@ -2770,24 +2621,11 @@ void main() {
         version4().replaceFirst('"version":4', '"version":1e400');
     expect(hugeVersion, contains('1e400'));
 
-    expect(SavedConfig.decode('{"from":"file","config":$hugeVersion}'), isNull);
+    expect(SavedConfig.decode('{"config":$hugeVersion}'), isNull);
     final SavedConfig? saved =
-        SavedConfig.decode('{"from":"file","config":${version4()}}');
+        SavedConfig.decode('{"config":${version4()}}');
     expect(saved?.config.version, 4);
     expect(saved?.config.tunnels.single.name, 'mqtt');
-  });
-
-  test('a saved configuration from a source it does not know is not read', () {
-    expect(
-      SavedConfig.decode(
-          '{"from":"elsewhere","config":${jsonEncode(jsonDecode(version4()))}}'),
-      isNull,
-    );
-    expect(
-      SavedConfig.decode(
-          '{"from":"file","config":${jsonEncode(jsonDecode(version4()))}}'),
-      isNotNull,
-    );
   });
 
   test(
@@ -2993,14 +2831,13 @@ void main() {
     test('npt is given a passphrase only when the settings file sets one',
         () async {
       final DiskEndpoint withOne = DiskEndpoint(passPhrase: testPassPhrase);
-      final String withConfig = withOne.write('tunnels.json', version4());
-      expect(await runServices(['apply', '--file', withConfig], withOne.host()),
-          0);
+      withOne.records.fetch = ConfigText(version4());
+      expect(await runServices(['apply'], withOne.host()), 0);
       expect(await runServices(['tunnel', 'mqtt'], withOne.host()), 0);
 
       final DiskEndpoint without = DiskEndpoint();
-      final String config = without.write('tunnels.json', version4());
-      expect(await runServices(['apply', '--file', config], without.host()), 0);
+      without.records.fetch = ConfigText(version4());
+      expect(await runServices(['apply'], without.host()), 0);
       expect(await runServices(['tunnel', 'mqtt'], without.host()), 0);
 
       expect(withOne.nptRuns.single.last, '--passPhrase=$testPassPhrase');
