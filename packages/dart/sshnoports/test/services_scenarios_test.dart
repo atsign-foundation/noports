@@ -114,9 +114,9 @@ void main() {
         ],
       ));
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
       // NOTE the argument list npt@mqtt.service runs npt with is pinned raw.
@@ -192,9 +192,9 @@ void main() {
       endpoint.settings = () => readDaemonSettings(settings.path);
       endpoint.records.fetch = ConfigText(configText(version: 1));
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0, reason: result.error);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(settings.readAsBytesSync(), before);
@@ -358,9 +358,9 @@ void main() {
       atServer.stored[_configKey] =
           configText(version: 3, tunnels: [tunnel('mqtt')]);
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.inForce, 3);
       expect(endpoint.applied['configAtsign'], '@vault');
@@ -386,9 +386,9 @@ void main() {
       atServer.stored[_configKey] =
           configText(version: 5, tunnels: [tunnel('mqtt')]);
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0, reason: result.error);
+      expect(error, isNull);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.inForce, 5);
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
@@ -402,9 +402,9 @@ void main() {
       atServer.stored['@endpoint_1:config.endpoint_1.fleet.atsc@hub'] =
           configText(version: 3, tunnels: [tunnel('mqtt')]);
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.status['running'], isNull);
@@ -417,9 +417,9 @@ void main() {
         'tunnels', () async {
       endpoint.records.fetch = const NoConfigRecord();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(
@@ -475,9 +475,9 @@ void main() {
       endpoint.settings = () => valve;
       endpoint.records.fetch = const NoConfigRecord();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['stop npt@echo.service']);
       expect(endpoint.services.unit('npt@echo.service').activeState, 'inactive');
       expect(endpoint.state.files, isNot(contains(appliedFile)));
@@ -502,9 +502,9 @@ void main() {
       endpoint.settings = () => valve;
       endpoint.records.fetch = const NoConfigRecord();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.state.files, isNot(contains(appliedFile)));
@@ -652,9 +652,9 @@ void main() {
       endpoint.records.fetch = const NoConfigRecord();
       endpoint.services.failing.add(sshnpdUnit);
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.status['problems'].toString(), contains(sshnpdUnit));
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
       expect(endpoint.status['running'], isNull);
@@ -698,9 +698,9 @@ void main() {
       endpoint.settings = () => pumpElsewhere;
       endpoint.records.fetch = const NoConfigRecord();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['stop npt@echo.service']);
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(endpoint.status['running'], isNull);
@@ -922,9 +922,9 @@ void main() {
       endpoint.settings = () => vault2;
       endpoint.records.fetch = const NoConfigRecord();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.records.readFrom.last, '@vault2');
       expect(endpoint.services.actions, ['stop npt@echo.service']);
       expect(
@@ -948,9 +948,9 @@ void main() {
       useAtServer();
       atServer.getFails = lacksTheKey();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
@@ -965,9 +965,9 @@ void main() {
       useAtServer();
       atServer.getFails = lacksTheKey();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.units, isEmpty);
       expect(remoteStatus()['running'], isNull);
@@ -1018,8 +1018,8 @@ void main() {
 
     /// Expects everything version 4 lists to be running, untouched, and the
     /// status and the journal to say [problems] and nothing else.
-    void expectCarriedOn(ApplyResult result, List<String> problems) {
-      expect(result.exitCode, 0);
+    void expectCarriedOn(String? notRun, List<String> problems) {
+      expect(notRun, isNull);
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
       expect(endpoint.services.unit('npt@mqtt.service').activeState, 'active');
@@ -1059,10 +1059,10 @@ void main() {
           'the next run tries again: the read $how', () async {
         arrange();
 
-        final ApplyResult result =
+        final String? notRun =
             await withRecordTimeoutsElapsed(() => endpoint.apply());
 
-        expectCarriedOn(result,
+        expectCarriedOn(notRun,
             ['The configuration could not be read in this run: $error']);
         expect(atServer.asked, [_configKey]);
         expect(atServer.putAsked, [_statusKey]);
@@ -1112,11 +1112,11 @@ void main() {
         atServer.stored[_configKey] = version4();
         arrange();
 
-        final ApplyResult result =
+        final String? notRun =
             await withRecordTimeoutsElapsed(() => endpoint.apply());
 
         expectCarriedOn(
-            result, ['The status was not shared in this run: $error']);
+            notRun, ['The status was not shared in this run: $error']);
         expect(endpoint.status, isNot(contains('configUnreadable')));
         expect(atServer.putAsked, [_statusKey]);
         expect(atServer.stored, isNot(contains(_statusKey)));
@@ -1173,9 +1173,9 @@ void main() {
       endpoint.services.unit(sshnpdUnit).activeState = 'inactive';
       atServer.getFails = const SocketException('network is down');
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, ['stop npt@mqtt.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
       expect(remoteStatus()['running'], isNull);
@@ -1275,9 +1275,9 @@ void main() {
       final Completer<void> firstMayFinish = Completer();
       endpoint.services.beforeAction = () => firstMayFinish.future;
 
-      final Future<ApplyResult> first = endpoint.apply();
+      final Future<String?> first = endpoint.apply();
       await pumpEventQueue();
-      final Future<ApplyResult> second = endpoint.apply();
+      final Future<String?> second = endpoint.apply();
       await pumpEventQueue();
 
       expect(endpoint.state.lockAttempts, greaterThan(2),
@@ -1286,9 +1286,9 @@ void main() {
 
       endpoint.services.beforeAction = null;
       firstMayFinish.complete();
-      final List<ApplyResult> results = await Future.wait([first, second]);
+      final List<String?> results = await Future.wait([first, second]);
 
-      expect([for (final r in results) r.exitCode], [0, 0]);
+      expect(results, [null, null]);
       expect(
           endpoint.events.where((e) => e == 'write status.json'), hasLength(2));
       expect(
@@ -1309,10 +1309,9 @@ void main() {
       endpoint.state.held = true;
       final DateTime started = endpoint.clock.now();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 1);
-      expect(result.error, contains('lock'));
+      expect(error, contains('lock'));
       expect(endpoint.events, isEmpty);
       expect(endpoint.records.reads, 0);
       expect(
@@ -1371,7 +1370,7 @@ void main() {
         );
         final List<Duration> waited = [];
 
-        final ApplyResult result = await runZoned(
+        final String? error = await runZoned(
           () => endpoint.apply(),
           zoneSpecification: ZoneSpecification(
             createTimer: (self, parent, zone, duration, callback) {
@@ -1382,7 +1381,7 @@ void main() {
           ),
         );
 
-        expect(result.exitCode, 0);
+        expect(error, isNull);
         expect(opened, 1);
         expect(atServer.events, stops);
         expect(waited, List.filled(waits, bound));
@@ -1452,9 +1451,9 @@ void main() {
         tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
       ));
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(
           endpoint.services.unit('npt@database.service').activeState, 'active');
       expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
@@ -1486,9 +1485,9 @@ void main() {
         installedAt: () => testInstalledAt,
       );
 
-      final ApplyResult result = await reconciler.apply();
+      final String? error = await reconciler.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(calls.map((c) => c.$1).toSet(), {'systemctl'});
       expect(
         {
@@ -1607,9 +1606,9 @@ void main() {
       useAtServer();
       atServer.stored[_configKey] = version4();
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(atServer.stored.keys, unorderedEquals([_configKey, _statusKey]));
       for (final String earlier in _earlierStatusKeys) {
         expect(atServer.stored, isNot(contains(earlier)));
@@ -1665,7 +1664,7 @@ void main() {
       final JournalHandler journal = JournalHandler();
       journalTo(journal);
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
       expect(opened, hasLength(1));
       expect(
@@ -1686,7 +1685,7 @@ void main() {
           'post-quantum key to seal a content key to.';
       expect(endpoint.status['problems'], [says.substring(0, 200)]);
       expect(journal.messages, [says]);
-      expect(result.exitCode, 0);
+      expect(error, isNull);
     });
 
     test("atsc services and sshnpd make the endpoint's keys alike", () async {

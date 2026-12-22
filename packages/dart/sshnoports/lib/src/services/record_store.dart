@@ -21,7 +21,7 @@ final class ConfigText extends ConfigFetch {
   const ConfigText(this.text);
 }
 
-/// The atServer holds no configuration record.
+/// The config Atsign has shared no configuration with the endpoint.
 final class NoConfigRecord extends ConfigFetch {
   /// Creates the outcome.
   const NoConfigRecord();
@@ -40,18 +40,6 @@ final class RecordReadFailed extends ConfigFetch {
   const RecordReadFailed(this.reason, {this.missingKey = false});
 }
 
-/// The status record was not written.
-final class StatusNotWritten implements Exception {
-  /// What failed.
-  final String message;
-
-  /// Creates the exception.
-  const StatusNotWritten(this.message);
-
-  @override
-  String toString() => message;
-}
-
 /// The configuration record the config Atsign shares with the endpoint, and
 /// the status record the endpoint shares with the config Atsign.
 abstract interface class RecordStore {
@@ -60,9 +48,9 @@ abstract interface class RecordStore {
 
   /// Shares [text] as the status record of the endpoint [settings] describe,
   /// sealed to the most specific namespace key the config Atsign publishes for
-  /// it; throws [StatusNotWritten] when it is not written, and never writes it
-  /// under legacy encryption.
-  Future<void> writeStatus(DaemonSettings settings, String text);
+  /// it, and never under legacy encryption. Answers why it was not shared, or
+  /// null when it was.
+  Future<String?> writeStatus(DaemonSettings settings, String text);
 
   /// Releases what the store holds open.
   Future<void> close();
@@ -197,11 +185,10 @@ final class AtServerRecordStore implements RecordStore {
       );
 
   @override
-  Future<void> writeStatus(DaemonSettings settings, String text) async {
-    final bool written;
+  Future<String?> writeStatus(DaemonSettings settings, String text) async {
     try {
       final AtClient client = await _open(settings);
-      written = await _bounded(client.put(
+      final bool written = await _bounded(client.put(
         statusRecordKey(
           device: settings.device,
           atsign: settings.atsign,
@@ -212,11 +199,9 @@ final class AtServerRecordStore implements RecordStore {
           ..shouldEncrypt = true
           ..useRemoteAtServer = true,
       ));
+      return written ? null : 'the atServer did not store it';
     } catch (e) {
-      throw StatusNotWritten('$e');
-    }
-    if (!written) {
-      throw const StatusNotWritten('the atServer did not store it');
+      return '$e';
     }
   }
 

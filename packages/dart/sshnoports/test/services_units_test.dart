@@ -273,9 +273,9 @@ void main() {
         ..fetch = ConfigText(version4())
         ..failWrite = true;
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.state.files[statusFile], isNotNull);
     });
 
@@ -285,10 +285,9 @@ void main() {
         ..settings = () => throw const SettingsException('no device');
       endpoint.records.fetch = ConfigText(version4());
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 1);
-      expect(result.error, 'no device; nothing was started or stopped');
+      expect(error, 'no device; nothing was started or stopped');
       expect(endpoint.events, isEmpty);
       expect(endpoint.state.held, isFalse);
     });
@@ -652,7 +651,7 @@ void main() {
     );
 
     await store.readConfig(owner);
-    await store.writeStatus(owner, '{}');
+    expect(await store.writeStatus(owner, '{}'), isNull);
 
     expect(client.asked, ['@owner_7:config.device_3.fleet.atsc@vault2']);
     expect(client.putAsked, ['@vault2:status.device_3.fleet.atsc@owner_7']);
@@ -1325,8 +1324,6 @@ void main() {
       final Matcher readFailed = isA<RecordReadFailed>()
           .having((f) => f.missingKey, 'missingKey', isFalse)
           .having((f) => f.reason, 'reason', said);
-      final Matcher notWritten = throwsA(isA<StatusNotWritten>()
-          .having((e) => e.message, 'message', said));
       AtServerRecordStore neverOpens() => AtServerRecordStore(
             storagePath: scratch.path,
             opener: (settings) => Completer<AtClient>().future,
@@ -1344,10 +1341,10 @@ void main() {
               () => make().readConfig(endpoint1)),
           readFailed,
         );
-        await expectLater(
-          withRecordTimeoutsElapsed(
+        expect(
+          await withRecordTimeoutsElapsed(
               () => make().writeStatus(endpoint1, '{}')),
-          notWritten,
+          said,
         );
       }
     });
@@ -1476,7 +1473,7 @@ void main() {
       );
 
       open.complete(late);
-      await slow.writeStatus(endpoint1, '{}');
+      expect(await slow.writeStatus(endpoint1, '{}'), isNull);
       await slow.close();
 
       expect(opens, 1);
@@ -1494,8 +1491,8 @@ void main() {
       );
       await withRecordTimeoutsElapsed(() async {
         await slow.readConfig(endpoint1);
-        await expectLater(slow.writeStatus(endpoint1, '{}'),
-            throwsA(isA<StatusNotWritten>()));
+        expect(await slow.writeStatus(endpoint1, '{}'),
+            'TimeoutException: no answer came within 30 seconds');
       });
 
       expect(await timersStartedBy(slow.close), isEmpty);
@@ -1539,7 +1536,7 @@ void main() {
           'client resolves for it', () async {
         put(() async => true);
 
-        await store().writeStatus(endpoint1, '{}');
+        expect(await store().writeStatus(endpoint1, '{}'), isNull);
 
         final List<Object?> captured = verify(() => client.put(
               captureAny(),
@@ -1564,28 +1561,18 @@ void main() {
         ]) {
           put(() async => throw error);
 
-          await expectLater(
-            store().writeStatus(endpoint1, '{}'),
-            throwsA(isA<StatusNotWritten>()
-                .having((e) => e.message, 'message', '$error')),
-          );
+          expect(await store().writeStatus(endpoint1, '{}'), '$error');
         }
       });
 
       test('and says what else failed', () async {
         put(() async => false);
-        await expectLater(
-          store().writeStatus(endpoint1, '{}'),
-          throwsA(isA<StatusNotWritten>()
-              .having((e) => e.message, 'message', contains('did not'))),
-        );
+        expect(await store().writeStatus(endpoint1, '{}'),
+            'the atServer did not store it');
 
         openError = Exception('No keys for @endpoint_1');
-        await expectLater(
-          store().writeStatus(endpoint1, '{}'),
-          throwsA(isA<StatusNotWritten>()
-              .having((e) => e.message, 'message', contains('No keys'))),
-        );
+        expect(await store().writeStatus(endpoint1, '{}'),
+            'Exception: No keys for @endpoint_1');
       });
     });
   });
@@ -2162,10 +2149,9 @@ void main() {
         'unknown': true,
       }));
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
-      expect(result.error, isNull);
+      expect(error, isNull);
       expect((endpoint.status['turnedDown'] as Map)['version'], 5);
       expect(endpoint.inForce, 4);
     });
@@ -2178,9 +2164,9 @@ void main() {
         configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
       );
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.events, contains('reset-failed npt@mqtt.service'));
       expect(endpoint.tunnelStatus('mqtt')['state'], 'off');
       expect(endpoint.status['problems'].toString(),
@@ -2217,9 +2203,9 @@ void main() {
       final int written = endpoint.records.written.length;
       endpoint.records.fetch = const RecordReadFailed('cannot decrypt');
 
-      final ApplyResult result = await endpoint.apply();
+      final String? error = await endpoint.apply();
 
-      expect(result.exitCode, 0);
+      expect(error, isNull);
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.inForce, 4);
       expect(endpoint.records.written, hasLength(written + 1));

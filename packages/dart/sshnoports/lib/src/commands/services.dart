@@ -191,7 +191,7 @@ final class _Apply extends _ServicesCommand {
     final RecordStore records =
         host.records(path.join(host.stateDir, storageDir));
     try {
-      final ApplyResult result = await Reconciler(
+      final String? error = await Reconciler(
         services: host.services,
         records: records,
         state: FileStateDir(host.stateDir),
@@ -200,12 +200,12 @@ final class _Apply extends _ServicesCommand {
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
       ).apply();
-      if (result.error case final String error) {
+      if (error != null) {
         host.err.writeln(error);
-      } else {
-        host.out.write(await describe());
+        return 1;
       }
-      return result.exitCode;
+      host.out.write(await describe());
+      return 0;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;

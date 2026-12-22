@@ -11,18 +11,6 @@ import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
 
-/// What a run of [Reconciler.apply] ended with.
-final class ApplyResult {
-  /// The process exit code: 0 when the run did its job, 1 when it could not
-  /// run.
-  final int exitCode;
-
-  /// Why the exit code is 1; null when it is 0.
-  final String? error;
-
-  const ApplyResult._(this.exitCode, this.error);
-}
-
 enum _Action { started, retried, restarted, failed }
 
 _Action _startFrom(UnitState state) =>
@@ -83,28 +71,23 @@ final class Reconciler {
   /// config Atsign shares, saves it when it is new and valid, starts and stops
   /// units to match the configuration in force, and shares the status with the
   /// config Atsign. With settings it cannot use it does none of these. Closes
-  /// the record store before it lets the next run start.
-  Future<ApplyResult> apply() async {
+  /// the record store before it lets the next run start. Answers why it could
+  /// not run, or null when it ran.
+  Future<String?> apply() async {
     if (!await _takeLock()) {
-      return ApplyResult._(
-        1,
-        'another atsc services apply run has held the lock for'
-        ' ${_lockWait.inSeconds} seconds; nothing was changed',
-      );
+      return 'another atsc services apply run has held the lock for'
+          ' ${_lockWait.inSeconds} seconds; nothing was changed';
     }
     try {
       final DaemonSettings settings;
       try {
         settings = _settings();
       } on SettingsException catch (e) {
-        return ApplyResult._(
-          1,
-          '${e.message}; nothing was started or stopped',
-        );
+        return '${e.message}; nothing was started or stopped';
       }
       _problems.clear();
       await _run(settings);
-      return const ApplyResult._(0, null);
+      return null;
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
       try {
@@ -197,10 +180,10 @@ final class Reconciler {
             installedAt,
           );
 
-    try {
-      await _records.writeStatus(settings, status.encode());
-    } on StatusNotWritten catch (e) {
-      _warn('The status was not shared in this run: $e');
+    final String? notShared =
+        await _records.writeStatus(settings, status.encode());
+    if (notShared != null) {
+      _warn('The status was not shared in this run: $notShared');
     }
     await _state.write(
       statusFile,

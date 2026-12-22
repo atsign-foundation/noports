@@ -96,6 +96,14 @@ Future<Outcome> attempt(String label, Future<Object?> Function() body) async {
   return o;
 }
 
+/// Shares [text] as the status through [store], and throws why when it is not
+/// shared.
+Future<void> shareStatus(
+    RecordStore store, DaemonSettings settings, String text) async {
+  final String? notShared = await store.writeStatus(settings, text);
+  if (notShared != null) throw StateError(notShared);
+}
+
 /// Sends [command] on [client]'s own authenticated connection.
 Future<Outcome> raw(AtClient client, String who, String command) => attempt(
       '$who raw "$command"',
@@ -1152,8 +1160,8 @@ void runSuite(Posture posture, String envAtsign) {
                 c,
                 'sibling',
                 e.status,
-                () => store.writeStatus(
-                    run.settingsFor(e.d), '{"forged":true}'));
+                () => shareStatus(
+                    store, run.settingsFor(e.d), '{"forged":true}'));
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
@@ -1545,7 +1553,7 @@ void runSuite(Posture posture, String envAtsign) {
           final ConfigFetch f = await store.readConfig(settings);
           final w = await attempt(
               '$arm writeStatus',
-              () => store.writeStatus(settings, _statusValue(arm)));
+              () => shareStatus(store, settings, _statusValue(arm)));
           final List<AtClientImpl> clients =
               AtClientImpl.liveClientsFor(run.atsign);
           expect(clients, hasLength(1), reason: '$arm: the store\'s client');
@@ -1609,8 +1617,8 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asDevice(endpoint, (c, store) async {
         final w = await attempt(
             'control: endpoint writeStatus again',
-            () => store.writeStatus(run.settingsFor(endpoint),
-                _statusValue('again')));
+            () => shareStatus(
+                store, run.settingsFor(endpoint), _statusValue('again')));
         expect(w.threw, isFalse);
         final get = await attempt('control: endpoint get its status',
             () => c.get(e.status, getRequestOptions: _remoteGet));

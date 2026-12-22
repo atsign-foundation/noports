@@ -213,12 +213,11 @@ class FakeRecordStore implements RecordStore {
   }
 
   @override
-  Future<void> writeStatus(DaemonSettings settings, String text) async {
-    if (failWrite) {
-      throw const StatusNotWritten('refused');
-    }
+  Future<String?> writeStatus(DaemonSettings settings, String text) async {
+    if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
+    return null;
   }
 
   /// Called when the store is closed, when set.
@@ -412,8 +411,8 @@ class Endpoint {
 
   /// Runs `atsc services apply` once, and throws unless every status it wrote
   /// passes the record's own checks.
-  Future<ApplyResult> apply() async {
-    final ApplyResult result = await reconciler().apply();
+  Future<String?> apply() async {
+    final String? error = await reconciler().apply();
     for (final String? text in [
       state.files[statusFile],
       if (records.written.isNotEmpty) records.written.last,
@@ -423,15 +422,14 @@ class Endpoint {
         throw StateError('the status written fails its checks: $problems');
       }
     }
-    return result;
+    return error;
   }
 
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.
   Future<void> running(String text) async {
     records.fetch = ConfigText(text);
-    final ApplyResult result = await apply();
-    if (result.exitCode != 0) throw StateError('${result.error}');
+    if (await apply() case final String error) throw StateError(error);
     events.clear();
   }
 
