@@ -11,8 +11,7 @@ import 'saved_config.dart';
 /// cannot be read. A saved configuration that is not for the endpoint
 /// ([SavedConfig.isFor]), or any when [settings] is null, counts as absent.
 /// Without the saved configuration it shows the status alone, with no column
-/// for what the configuration asks. With [settings] it names the config
-/// Atsign.
+/// for what the configuration asks.
 String describeServices({
   String? appliedText,
   String? statusText,
@@ -35,9 +34,6 @@ String describeServices({
   final int? version = saved?.config.version ?? inForce?.version;
   out.writeln(
       'Configuration: ${version == null ? 'none yet' : 'version $version'}');
-  if (settings != null) {
-    out.writeln('Config Atsign: ${settings.configAtsign}');
-  }
   if (status == null) {
     out.writeln(statusText == null
         ? 'Status: none yet; atsc services apply has not run'

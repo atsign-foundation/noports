@@ -2332,13 +2332,11 @@ void main() {
         0x180,
       );
       expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
-      expect('$out',
-          startsWith('Configuration: version 3\nConfig Atsign: @vault\n'));
+      expect('$out', startsWith('Configuration: version 3\nLast run: '));
 
       out.clear();
       expect(await runServices(['status'], host()), 0);
-      expect('$out',
-          startsWith('Configuration: version 3\nConfig Atsign: @vault\n'));
+      expect('$out', startsWith('Configuration: version 3\nLast run: '));
     }, testOn: '!windows');
 
     test(
@@ -2369,7 +2367,6 @@ void main() {
 
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
         'Configuration: version 3',
-        'Config Atsign: @vault',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, install time not known',
         'sshnpd       state starting  restarts 0',

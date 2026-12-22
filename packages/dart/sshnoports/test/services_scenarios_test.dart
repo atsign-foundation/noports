@@ -904,7 +904,6 @@ void main() {
           expect('${disk.err}', '${disk.settings}: $says\n');
           expect('${disk.out}',
               startsWith('Configuration: version 4\nLast run: '));
-          expect('${disk.out}', isNot(contains('Config Atsign:')));
           expect(disk.systemctl, isEmpty);
         });
       }, testOn: '!windows');
@@ -1947,7 +1946,6 @@ void main() {
 
       expect(shown.split('\n'), [
         'Configuration: version 5',
-        'Config Atsign: @vault',
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, '
