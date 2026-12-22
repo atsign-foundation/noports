@@ -33,9 +33,10 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
   the same way, whoever starts it. A retry that meets /etc/noports/sshnpd.yaml
   part-written fails, and the next one reads the finished file. On an upgrade
   the package starts sshnpd on an endpoint whose services configuration wants
-  it off, until the next "atsc services apply" stops it, as at a boot. Only
-  root and the services user (through the polkit rule) can start or stop the
-  unit, and only root can enable it.
+  it off, until the next "atsc services apply" stops it, as at a boot; with no
+  usable config-atsign, apply cannot run and sshnpd stays up until the endpoint
+  is set up again. Only root and the services user (through the polkit rule)
+  can start or stop the unit, and only root can enable it.
   Replay: nothing here is received from another party.
   DoS: the endless restart loop, and the journal it fills, is the defect fixed
   here. A daemon that cannot run costs one start every 5 minutes. Writing the

@@ -95,13 +95,15 @@ mode is installed by the deb and rpm packages only, for now.
 An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
 again. The upgrade restarts running tunnels, and each then stops and stays
 `failed`, because the settings file names no `config-atsign` (next). It starts
-`sshnpd` even where the configuration had it off, `atsc services status` goes on
-showing the last status from before the upgrade, and `atsc services apply` has
-no `--file` option any more. The endpoint's enrollment lacks the device's
-namespace, and its saved configuration names no config Atsign, so the first run
-that can use the settings file removes it: once the setting, the enrollment and
-the configuration are in place, the next `atsc services apply` starts the
-tunnels.
+`sshnpd` even where the configuration had it off, and `sshnpd` stays up until
+the endpoint is set up again. `atsc services status` goes on showing the last
+status from before the upgrade, and `atsc services apply` has no `--file` option
+any more. The endpoint's enrollment lacks the device's namespace, and its saved
+configuration names no config Atsign, so the first run that can use the settings
+file removes it: once the setting, the enrollment and the configuration are in
+place, the next `atsc services apply` starts the tunnels. The configuration and
+status records of 6.0.1 or earlier stay on the endpoint's atServer until someone
+deletes them.
 
 To manage an endpoint, add a `services:` section to `/etc/noports/sshnpd.yaml`
 that names its config Atsign, the Atsign that shares the endpoint's
@@ -328,7 +330,8 @@ for the daemon.
 `sshnpd.service` stays enabled, so on a configuration with the daemon off,
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again. An upgrade of the package starts it
-in the same way.
+in the same way. With no usable `config-atsign`, `atsc services apply` cannot
+run, and `sshnpd` stays up until the endpoint is set up again.
 
 The tunnels are started only by `atsc services apply`; do not enable the
 `npt@` units. A tunnel whose session ends, or that cannot be set up, exits,
@@ -358,7 +361,7 @@ else, says why on standard error, which is the journal for the units.
   `atsc services apply` that wants it starts it. It exits 1 when it could not
   run for any other reason, and systemd starts it again.
 - `atsc services status` prints the last status and exits 0, whether or not it
-  can use the settings file.
+  can use the settings file. It exits 1 when it cannot read the last status.
 
 ### What it does not do
 
