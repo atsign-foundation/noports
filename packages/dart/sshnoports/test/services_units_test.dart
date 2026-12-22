@@ -1035,7 +1035,7 @@ void main() {
   });
 
   group('AtServerRecordStore', () {
-    late _MockAtClient client;
+    late _MockAtClientImpl client;
     late Object? openError;
 
     setUpAll(() {
@@ -1045,18 +1045,12 @@ void main() {
     });
 
     setUp(() {
-      client = _MockAtClient();
+      client = _MockAtClientImpl();
       openError = null;
     });
 
-    AtServerRecordStore store({
-      Duration startUpWait = defaultStartUpWait,
-      StartUpOf? startUpOf,
-    }) =>
-        AtServerRecordStore(
+    AtServerRecordStore store() => AtServerRecordStore(
           storagePath: scratch.path,
-          startUpWait: startUpWait,
-          startUpOf: startUpOf ?? (_) => null,
           opener: (settings) async {
             if (openError != null) throw openError!;
             return client;
@@ -1410,7 +1404,9 @@ void main() {
       logStops(events);
       get(() async => AtValue()..value = '{"x":1}');
       final Completer<void> startUp = Completer<void>();
-      final AtServerRecordStore opened = store(startUpOf: (_) => startUp.future);
+      when(() => client.pqBootstrap)
+          .thenReturn(FakeStartUp(() => startUp.future));
+      final AtServerRecordStore opened = store();
       await opened.readConfig(endpoint1);
 
       final Future<void> closing = opened.close();
@@ -1430,39 +1426,26 @@ void main() {
       get(() async => AtValue()..value = '{"x":1}');
       final JournalHandler journal = JournalHandler();
       journalTo(journal);
-      final AtServerRecordStore opened = store(
-        startUpWait: const Duration(milliseconds: 200),
-        startUpOf: (_) => Completer<void>().future,
-      );
-      await opened.readConfig(endpoint1);
-
-      final Stopwatch waited = Stopwatch()..start();
-      await opened.close();
-      waited.stop();
-
-      expect(waited.elapsed, greaterThanOrEqualTo(
-        const Duration(milliseconds: 190)));
-      expect(events, ['stop']);
-      expect(journal.messages, [contains('had not completed within')]);
-    });
-
-    test('close waits defaultStartUpWait for a start-up, and no other time',
-        () async {
-      get(() async => AtValue()..value = '{"x":1}');
-      when(() => client.stop()).thenAnswer((_) async {});
-      journalTo(JournalHandler());
-      final AtServerRecordStore opened =
-          store(startUpOf: (_) => Completer<void>().future);
+      when(() => client.pqBootstrap).thenReturn(FakeStartUp.never());
+      final AtServerRecordStore opened = store();
       await opened.readConfig(endpoint1);
 
       expect(await timersStartedBy(opened.close), [defaultStartUpWait]);
+
       expect(defaultStartUpWait, const Duration(seconds: 30));
+      expect(events, ['stop']);
+      expect(journal.messages, [contains('had not completed within 30 seconds')]);
     });
 
     test('close stops at once a client that has no post-quantum start-up, '
         'whether the client is not an AtClientImpl or has no bootstrap',
         () async {
-      final StoredRecordsClient notImpl = StoredRecordsClient();
+      final _MockAtClient notImpl = _MockAtClient();
+      when(() => notImpl.get(
+            any(),
+            getRequestOptions: any(named: 'getRequestOptions'),
+          )).thenAnswer((_) async => AtValue()..value = '{"x":1}');
+      when(() => notImpl.stop()).thenAnswer((_) async {});
       final AtServerRecordStore plain = AtServerRecordStore(
         storagePath: scratch.path,
         opener: (settings) async => notImpl,
@@ -1471,7 +1454,7 @@ void main() {
 
       expect(await timersStartedBy(plain.close), isEmpty,
           reason: 'a client that is not an AtClientImpl');
-      expect(notImpl.events, ['stop']);
+      verify(() => notImpl.stop()).called(1);
 
       final _MockAtClientImpl impl = _MockAtClientImpl();
       when(() => impl.pqBootstrap).thenReturn(null);
@@ -1495,17 +1478,13 @@ void main() {
     test('close after an open that failed has nothing to wait for or stop',
         () async {
       openError = UnAuthenticatedException('the atServer refused it');
-      int asked = 0;
-      final AtServerRecordStore failed = store(startUpOf: (_) {
-        asked++;
-        return Completer<void>().future;
-      });
+      final AtServerRecordStore failed = store();
       expect(await failed.readConfig(endpoint1),
           isA<RecordReadFailed>());
 
       expect(await timersStartedBy(failed.close), isEmpty);
 
-      expect(asked, 0);
+      verifyNever(() => client.pqBootstrap);
       verifyNever(() => client.stop());
     });
 

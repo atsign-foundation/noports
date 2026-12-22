@@ -1529,8 +1529,10 @@ void runSuite(Posture posture, String envAtsign) {
         final LogTee tee = teeLogs();
         final String stoppedLine = 'PQ startup for ${run.atsign} was stopped';
 
-        Future<StoreClosed> openReadWriteClose(
-            String arm, AtServerRecordStore store) async {
+        Future<StoreClosed> openReadWriteClose(String arm,
+            {required bool waits}) async {
+          final AtServerRecordStore store =
+              AtServerRecordStore(storagePath: run.storageOf(h));
           final int from = tee.records.length;
           final ConfigFetch f = await store.readConfig(settings);
           final w = await attempt(
@@ -1544,7 +1546,7 @@ void runSuite(Posture posture, String envAtsign) {
           unawaited(bootstrap.startupComplete.then((_) => complete = true));
           await Future<void>.microtask(() {});
           final bool pending = !complete;
-          await store.close();
+          await (waits ? store.close() : clients.single.stop());
           final bool completeOnClose = complete;
           final PqStartupReport report = await bootstrap.startupReport
               .timeout(const Duration(seconds: 90));
@@ -1571,12 +1573,10 @@ void runSuite(Posture posture, String envAtsign) {
         final List<StoreClosed> production = [];
         final List<StoreClosed> control = [];
         for (int i = 1; i <= opens; i++) {
-          production.add(await openReadWriteClose('production close $i',
-              AtServerRecordStore(storagePath: run.storageOf(h))));
-          control.add(await openReadWriteClose(
-              'control close $i, no wait',
-              AtServerRecordStore(
-                  storagePath: run.storageOf(h), startUpOf: (_) => null)));
+          production.add(
+              await openReadWriteClose('production close $i', waits: true));
+          control.add(await openReadWriteClose('control close $i, no wait',
+              waits: false));
         }
 
         for (final p in production) {

@@ -52,7 +52,7 @@ abstract interface class RecordStore {
   /// null when it was.
   Future<String?> writeStatus(DaemonSettings settings, String text);
 
-  /// Releases what the store holds open.
+  /// Releases what the store holds open. A closed store is not used again.
   Future<void> close();
 }
 
@@ -78,8 +78,9 @@ typedef ClientCreator = Future<AtClient> Function({
 /// whatever the daemon's `allow-legacy-encryption` says, because its only
 /// write is the status, sealed to the config Atsign's key.
 ///
-/// sshnpd always seeds, so atsc seeds with the same settings, never under
-/// legacy encryption.
+/// Seeding must stay on: without it at_client files the status's content key
+/// at the level of the config Atsign's key, such as `fleet.atsc`, where the
+/// atServer refuses an enrollment whose grant there is `<device>.fleet.atsc`.
 PostQuantumOptions recordStorePostQuantum(DaemonSettings settings) =>
     PostQuantumOptions(
       allowLegacyEncryption: false,
@@ -115,36 +116,21 @@ const Duration defaultRecordTimeout = Duration(seconds: 30);
 /// start-up to complete before it stops the client anyway.
 const Duration defaultStartUpWait = Duration(seconds: 30);
 
-/// The completion of [client]'s post-quantum start-up, or null when it has
-/// none to wait for.
-typedef StartUpOf = Future<void>? Function(AtClient client);
-
-Future<void>? _startUpOf(AtClient client) =>
-    client is AtClientImpl ? client.pqBootstrap?.startupComplete : null;
-
 /// A [RecordStore] that reads the configuration record the config Atsign
 /// shares and writes the status record shared with it through the
 /// endpoint's atServer, remotely, with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
-  final Duration _startUpWait;
-  final StartUpOf _startUpOfClient;
   final AtSignLogger _logger = AtSignLogger('atsc services');
   Future<AtClient>? _opening;
   AtClient? _client;
 
   /// Creates a store whose client keeps its local files under
   /// [storagePath], waiting at most [defaultRecordTimeout] for each record
-  /// and [startUpWait] for the client's start-up when it closes. Only a test
-  /// gives [opener], [startUpWait] or [startUpOf].
-  AtServerRecordStore({
-    required String storagePath,
-    Duration startUpWait = defaultStartUpWait,
-    ClientOpener? opener,
-    StartUpOf startUpOf = _startUpOf,
-  })  : _startUpWait = startUpWait,
-        _startUpOfClient = startUpOf,
-        _opener = opener ?? clientOpener(storagePath);
+  /// and [defaultStartUpWait] for the client's start-up when it closes. Only a
+  /// test gives [opener].
+  AtServerRecordStore({required String storagePath, ClientOpener? opener})
+      : _opener = opener ?? clientOpener(storagePath);
 
   /// The store's client, whose open the first call starts and every call
   /// waits for with a bound of its own; an open that failed fails each call.
@@ -214,18 +200,16 @@ final class AtServerRecordStore implements RecordStore {
     if (client == null) return;
     await _awaitStartUp(client);
     await client.stop();
-    _client = null;
   }
 
   Future<void> _awaitStartUp(AtClient client) async {
-    final Future<void>? startUp = _startUpOfClient(client);
-    if (startUp == null) return;
+    if (client is! AtClientImpl) return;
     try {
-      await startUp.timeout(_startUpWait);
+      await client.pqBootstrap?.startupComplete.timeout(defaultStartUpWait);
     } on TimeoutException {
       _logger.warning(
         'The post-quantum start-up of the client had not completed within '
-        '${_startUpWait.inSeconds} seconds; the client was stopped anyway.',
+        '${defaultStartUpWait.inSeconds} seconds; the client was stopped anyway.',
       );
     }
   }

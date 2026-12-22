@@ -1358,7 +1358,8 @@ void main() {
         final Completer<AtClient> open = Completer<AtClient>();
         atServer
           ..getHangs = true
-          ..putHangs = true;
+          ..putHangs = true
+          ..pqBootstrap = FakeStartUp.never();
         int opened = 0;
         endpoint.store = AtServerRecordStore(
           storagePath: '/unused',
@@ -1366,7 +1367,6 @@ void main() {
             opened++;
             return open.future;
           },
-          startUpOf: (client) => Completer<void>().future,
         );
         final List<Duration> waited = [];
 
@@ -1398,17 +1398,13 @@ void main() {
         ..stored[_configKey] = configText(version: 1, sshnpd: false);
       final JournalHandler journal = JournalHandler();
       journalTo(journal);
-      final Completer<void> housekeeping = Completer<void>();
+      server.pqBootstrap = FakeStartUp(() => Future<void>.delayed(
+            const Duration(milliseconds: 100),
+            () => server.events.add('housekeeping done'),
+          ));
       final AtServerRecordStore store = AtServerRecordStore(
         storagePath: '/unused',
         opener: (settings) async => server,
-        startUpOf: (client) {
-          Timer(const Duration(milliseconds: 100), () {
-            server.events.add('housekeeping done');
-            housekeeping.complete();
-          });
-          return housekeeping.future;
-        },
       );
 
       final int exitCode =
@@ -1425,18 +1421,17 @@ void main() {
         () async {
       final DiskEndpoint disk = DiskEndpoint();
       final StoredRecordsClient server = StoredRecordsClient()
-        ..stored[_configKey] = configText(version: 1, sshnpd: false);
+        ..stored[_configKey] = configText(version: 1, sshnpd: false)
+        ..pqBootstrap = FakeStartUp.never();
       final JournalHandler journal = JournalHandler();
       journalTo(journal);
       final AtServerRecordStore store = AtServerRecordStore(
         storagePath: '/unused',
-        startUpWait: const Duration(milliseconds: 100),
         opener: (settings) async => server,
-        startUpOf: (client) => Completer<void>().future,
       );
 
-      final int exitCode =
-          await runServices(['apply'], disk.host(records: (_) => store));
+      final int exitCode = await withRecordTimeoutsElapsed(
+          () => runServices(['apply'], disk.host(records: (_) => store)));
 
       expect(exitCode, 0);
       expect(server.events, ['stop']);

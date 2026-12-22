@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_client/src/client/pq_client_bootstrap.dart'
+    show PqClientBootstrap;
 import 'package:at_lookup/at_lookup.dart'
     show AtLookUpException, AtLookUpExceptionUtil;
 import 'package:at_utils/at_logger.dart';
@@ -150,8 +152,9 @@ List<AtClientException> failuresAsThrown() => [
       refusedByAtServer(),
     ];
 
-/// Runs [body] with every timer of [defaultRecordTimeout] firing at once, as
-/// though that long had passed with no answer.
+/// Runs [body] with every timer of [defaultRecordTimeout], which
+/// [defaultStartUpWait] equals, firing at once, as though that long had passed
+/// with no answer.
 Future<T> withRecordTimeoutsElapsed<T>(Future<T> Function() body) => runZoned(
       body,
       zoneSpecification: ZoneSpecification(
@@ -227,9 +230,27 @@ class FakeRecordStore implements RecordStore {
   Future<void> close() async => onClose?.call();
 }
 
+/// A client's post-quantum start-up, which completes when the future
+/// [_complete] gives does.
+class FakeStartUp extends Fake implements PqClientBootstrap {
+  final Future<void> Function() _complete;
+
+  FakeStartUp(this._complete);
+
+  /// A start-up that never completes.
+  FakeStartUp.never() : this(() => Completer<void>().future);
+
+  @override
+  Future<void> get startupComplete => _complete();
+}
+
 /// An [AtClient] holding the records of one atServer by the text of their
 /// keys: it answers `get` from [stored], and keeps what `put` writes.
-class StoredRecordsClient extends Fake implements AtClient {
+class StoredRecordsClient extends Fake implements AtClientImpl {
+  /// The client's post-quantum start-up, or null for none.
+  @override
+  PqClientBootstrap? pqBootstrap;
+
   /// The records the atServer holds, by key.
   final Map<String, String> stored = {};
 
