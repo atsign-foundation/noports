@@ -184,20 +184,8 @@ final class Reconciler {
         }
       case NoConfigRecord():
         break;
-      case AtServerUnreachable(:final reason):
-        _warn("The endpoint's atServer could not be reached: $reason");
-      case ConfigAtsignUnreachable(
-          configAtsign: final unreached,
-          :final reason
-        ):
-        _warn("$unreached's atServer could not be reached, so the"
-            ' configuration was not read and no status was shared: $reason');
-        configUnreadable = ConfigUnreadable.other;
-      case NoAnswerInTime(:final message):
-        _warn(message);
-        configUnreadable = ConfigUnreadable.other;
       case RecordReadFailed(:final reason, :final missingKey):
-        _warn('The configuration record could not be read: $reason');
+        _warn('The configuration could not be read in this run: $reason');
         configUnreadable =
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
@@ -225,18 +213,10 @@ final class Reconciler {
             installedAt,
           );
 
-    // NOTE sealing the status looks up the config Atsign's key on its atServer
-    if (fetch is! AtServerUnreachable &&
-        fetch is! ConfigAtsignUnreachable &&
-        fetch is! NoAnswerInTime) {
-      try {
-        await _records.writeStatus(settings, configAtsign, status.encode());
-      } on StatusNotWritten catch (e) {
-        _warn(e.unreachable
-            ? "The status was not written: the endpoint's atServer could not be"
-                ' reached: $e'
-            : 'The status was not written: $e');
-      }
+    try {
+      await _records.writeStatus(settings, configAtsign, status.encode());
+    } on StatusNotWritten catch (e) {
+      _warn('The status was not shared in this run: $e');
     }
     await _state.write(
       statusFile,

@@ -131,146 +131,24 @@ AtClientException thrownByClient(AtLookUpException lookup) =>
         ..originalError = lookup,
     );
 
-/// The lookup exception at_lookup throws for [failure] during a verb.
-AtLookUpException lookupFailedWith(Exception failure) => AtLookUpException(
-      AtLookUpExceptionUtil.getErrorCode(failure),
-      failure.toString(),
-      cause: failure,
-    );
-
-/// What at_client throws for a connection that dropped during a read.
-AtClientException droppedConnection() =>
-    thrownByClient(lookupFailedWith(ConnectionInvalidException('closed')));
-
-/// What at_client throws for a read that timed out, as an
-/// [AtTimeoutException] and as at_lookup's reply-less "Request timed out".
-List<AtClientException> timedOutReads() => [
-      thrownByClient(lookupFailedWith(AtTimeoutException('no reply'))),
-      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
-    ];
-
-/// What at_client throws when the endpoint's atServer answers a lookup of a
-/// record [configAtsign] shares with the error its connect to
-/// [configAtsign]'s atServer failed with, holding no copy of the record.
-AtClientException configAtsignUnreachable(String configAtsign) =>
-    thrownByClient(AtLookUpException.errorReply(
-      'AT0011',
-      'Internal server exception : Connection failed to $configAtsign :'
-          ' SocketException: Connection refused (OS Error: Connection'
-          ' refused, errno = 111), address = vault.example, port = 6464',
-    ));
-
-AtClientException _answered(String code, String description) =>
-    thrownByClient(AtLookUpException.errorReply(code, description));
-
-/// What at_client throws when the endpoint's atServer answers a lookup with
-/// at_server's text for a connection to [configAtsign]'s atServer that
-/// failed for a transport reason, by what failed.
-List<(String, AtClientException)> configAtsignTransportAnswers(
-  String configAtsign,
-) =>
-    [
-      ('connection refused', configAtsignUnreachable(configAtsign)),
-      (
-        'TLS handshake',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' HandshakeException: Handshake error in client (OS Error:'
-                ' CERTIFICATE_VERIFY_FAILED: unable to get local issuer'
-                ' certificate(handshake.cc:393))'),
-      ),
-      (
-        'TLS',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' TlsException: Failure in SecureSocket (OS Error: '
-                'WRONG_VERSION_NUMBER)'),
-      ),
-      (
-        'timeout on connecting',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' TimeoutException after 0:00:30.000000: Future not'
-                ' completed'),
-      ),
-      (
-        'connection closed',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection to remote secondary'
-                ' $configAtsign at vault.example:6464 was closed before a'
-                ' response was received'),
-      ),
-      (
-        'no response',
-        _answered(
-            'AT0023',
-            'Timeout waiting for response : No response after 30000 millis'
-                ' from remote secondary $configAtsign at vault.example:6464'),
-      ),
-      (
-        'nothing received',
-        _answered(
-            'AT0023',
-            'Timeout waiting for response : Nothing received for 10000 millis'
-                ' from remote secondary $configAtsign at vault.example:6464'),
-      ),
-    ];
-
-/// What at_client throws when the endpoint's atServer answers a lookup with
-/// at_server's text naming [configAtsign]'s atServer for anything but a
-/// transport failure, by what failed.
-List<(String, AtClientException)> configAtsignOtherAnswers(
-  String configAtsign,
-) =>
-    [
-      (
-        'no atServer in the atDirectory',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' Exception: No entry in atDirectory for $configAtsign'),
-      ),
-      (
-        'handshake refused',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' Exception: Exception: pol challenge names @other but we'
-                ' dialed $configAtsign; refusing to sign'),
-      ),
-      (
-        'no answer to from',
-        _answered(
-            'AT0011',
-            'Internal server exception : Connection failed to $configAtsign :'
-                ' Exception: Exception: No response received for'
-                ' From:$configAtsign command'),
-      ),
-      (
-        'error response',
-        _answered(
-            'AT0011',
-            'Internal server exception : Request to remote secondary'
-                ' $configAtsign at vault.example:6464 received error response'
-                " 'SocketException in a reply with no code'"),
-      ),
-      (
-        'unexpected response',
-        _answered(
-            'AT0011',
-            "Internal server exception : Unexpected response 'garbage' from"
-                ' remote secondary $configAtsign at vault.example:6464'),
-      ),
-    ];
-
 /// What at_client throws for an atServer's AT0009 reply.
 AtClientException refusedByAtServer() => thrownByClient(
       AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
     );
+
+/// What at_client throws for a connection that dropped, a request that timed
+/// out, and an atServer's reply that it failed or refused.
+List<AtClientException> failuresAsThrown() => [
+      thrownByClient(AtLookUpException(
+        AtLookUpExceptionUtil.getErrorCode(
+            ConnectionInvalidException('connection closed')),
+        'connection closed',
+      )),
+      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
+      thrownByClient(
+          AtLookUpException.errorReply('AT0011', 'Internal server exception')),
+      refusedByAtServer(),
+    ];
 
 /// Runs [body] with every timer of [defaultRecordTimeout] firing at once, as
 /// though that long had passed with no answer.
@@ -344,7 +222,7 @@ class FakeRecordStore implements RecordStore {
     String text,
   ) async {
     if (failWrite) {
-      throw const StatusNotWritten('refused', unreachable: false);
+      throw const StatusNotWritten('refused');
     }
     written.add(text);
     sharedWith.add(configAtsign);

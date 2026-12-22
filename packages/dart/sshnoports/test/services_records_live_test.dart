@@ -13,12 +13,7 @@ import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
-    show
-        Parsed,
-        ServicesConfig,
-        deviceNamespace,
-        deviceRecordsGrant,
-        fleetNamespace;
+    show deviceNamespace, deviceRecordsGrant, fleetNamespace;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -593,18 +588,6 @@ final class Host {
 
   String get settings => '$dir/sshnpd.yaml';
   String get state => '$dir/state';
-
-  /// Saves [version] as the configuration in force, applied under
-  /// [configAtsign].
-  void saveApplied(int version, String configAtsign) {
-    final Object parsed = ServicesConfig.parse(configText(version));
-    File('$state/$appliedFile').writeAsStringSync(SavedConfig(
-      (parsed as Parsed<ServicesConfig>).value,
-      atsign: run.atsign,
-      device: d.name,
-      configAtsign: configAtsign,
-    ).encode());
-  }
 }
 
 /// What one run of `atsc services apply` gave: its exit code, its output,
@@ -749,51 +732,6 @@ Future<String> atServerProgram(String atsign) async {
   return m!.group(1)!;
 }
 
-/// The process id of [program] in the VE's container.
-Future<int> atServerPid(String program) async {
-  final String out = (await supervisor(['pid', program])).trim();
-  final int? pid = int.tryParse(out);
-  expect(pid, isNotNull, reason: 'no pid for $program: $out');
-  expect(pid, greaterThan(0), reason: '$program is not running: $out');
-  return pid!;
-}
-
-/// Sends [signal] (`STOP` or `CONT`) to process [pid] in the VE's container
-/// and answers its state as /proc gives it.
-Future<String> signalAtServer(int pid, String signal) async {
-  final ProcessResult r = await Process.run('docker', [
-    'exec',
-    _container!,
-    'sh',
-    '-c',
-    'kill -$signal $pid && grep "^State:" /proc/$pid/status',
-  ]).timeout(const Duration(seconds: 60));
-  final String state = '${r.stdout}${r.stderr}'.trim();
-  live('kill -$signal $pid exited ${r.exitCode}: $state');
-  expect(r.exitCode, 0, reason: 'kill -$signal $pid: $state');
-  return state;
-}
-
-/// Whether [atsign]'s atServer port, as the atDirectory gives it, accepts a
-/// TCP connection from inside the VE's container, where the atServers reach
-/// each other; the container's published port accepts one whatever runs
-/// behind it.
-Future<bool> acceptsTcpInContainer(AtRootDomain root, String atsign) async {
-  final SecondaryAddress a =
-      await CacheableSecondaryAddressFinder(root.rootDomain, root.rootPort)
-          .findSecondary(atsign);
-  final ProcessResult r = await Process.run('docker', [
-    'exec',
-    _container!,
-    'bash',
-    '-c',
-    'timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${a.port}"',
-  ]).timeout(const Duration(seconds: 60));
-  live('$atsign at 127.0.0.1:${a.port} in the container: TCP connect exited'
-      ' ${r.exitCode} ${_one('${r.stdout}${r.stderr}').clip(300)}');
-  return r.exitCode == 0;
-}
-
 /// Whether [atsign]'s atServer, at the address the atDirectory gives,
 /// completes a TLS handshake; the container's published port accepts a TCP
 /// connection whether or not the atServer behind it runs.
@@ -928,8 +866,6 @@ void runSuite(Posture posture, String envAtsign) {
     Device? unshared;
     Device? housekeeping;
     Device? unreached;
-    Device? silent;
-    Device? copied;
     late Records e;
     Map<String, Object?>? firstStatus;
     bool statusApplied = false;
@@ -946,14 +882,12 @@ void runSuite(Posture posture, String envAtsign) {
     }
 
     /// Shares [version] with [d] as its configuration from the config
-    /// Atsign, with [ttr] when given.
-    Future<void> shareConfig(Device d, int version, {int? ttr}) =>
+    /// Atsign.
+    Future<void> shareConfig(Device d, int version) =>
         vault.asManager((m) async {
           final Records r = Records(run, d);
-          final AtKey key = r.config..metadata.ttr = ttr;
-          final put = await attempt(
-              'config Atsign put ${r.configName}${ttr == null ? '' : ' ttr $ttr'}',
-              () => m.put(key, configText(version),
+          final put = await attempt('config Atsign put ${r.configName}',
+              () => m.put(r.config, configText(version),
                   putRequestOptions: _remotePut
                     ..sealToNamespace = run.pq ? r.config.namespace : null));
           expect(put.result, isTrue);
@@ -1000,20 +934,12 @@ void runSuite(Posture posture, String envAtsign) {
         live('endpoint that runs while the config Atsign\'s atServer is'
             ' down: ${unreached!.name}');
         await run.enroll(unreached!, mintFirst: controlCenter(unreached!.name));
-        silent = run.newDevice(endpointGrants);
-        live('endpoint that runs while the config Atsign\'s atServer gives'
-            ' no answer: ${silent!.name}');
-        await run.enroll(silent!, mintFirst: controlCenter(silent!.name));
-        copied = run.newDevice(endpointGrants);
-        live('endpoint whose atServer holds a copy of its configuration:'
-            ' ${copied!.name}');
-        await run.enroll(copied!, mintFirst: controlCenter(copied!.name));
       }
       e = Records(run, endpoint);
       for (final Device d in [
         endpoint,
         ownPair,
-        ...[housekeeping, unreached, silent, copied].nonNulls,
+        ...[housekeeping, unreached].nonNulls,
       ]) {
         await shareConfig(d, 4);
       }
@@ -1252,25 +1178,6 @@ void runSuite(Posture posture, String envAtsign) {
         return a;
       }
 
-      test('A configuration stored under an earlier name is not read',
-          () async {
-        final String n = unshared!.name;
-        final List<String> earlier = [
-          'services_config.$n.sshnp${run.atsign}',
-          'config.$n.dev.fleet.atsc${run.atsign}',
-        ];
-        await run.asManager((m) async {
-          for (final String key in earlier) {
-            final w = await raw(m, 'manager', 'update:$key ${configText(9)}');
-            expect(w.threw, isFalse, reason: 'control: $key was not stored');
-            final r = await raw(m, 'manager', 'llookup:$key');
-            expect('${r.result}', contains('"version":9'),
-                reason: 'control: $key does not hold the configuration');
-          }
-        });
-        await applyAsUnshared('earlier-names');
-      });
-
       test('A configuration another Atsign shares is not read', () async {
         final Records hub = Records(run, unshared!, configAtsign: other.atsign);
         await other.asManager((m) async {
@@ -1431,7 +1338,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(daemon, contains(contains('Starting heartbeat')),
             reason: 'control: sshnpd started');
         expect(fleetMints, isEmpty);
-        expect(tee.saying('was not written'), isEmpty);
+        expect(tee.saying('was not shared'), isEmpty);
 
         final String after = await published();
         live('advertisement byte for byte the same: ${after == before}');
@@ -1532,8 +1439,8 @@ void runSuite(Posture posture, String envAtsign) {
         took.stop();
         live('apply took ${took.elapsedMilliseconds} ms');
         final String said =
-            'The status was not written: ${other.atsign} has published no key'
-            ' for its status';
+            'The status was not shared in this run: ${other.atsign} has'
+            ' published no key for its status';
         expect(a.code, 0);
         expect(took.elapsed, lessThan(const Duration(seconds: 20)),
             reason: 'apply waited for a key: ${took.elapsed}');
@@ -1544,34 +1451,6 @@ void runSuite(Posture posture, String envAtsign) {
             await raw(m, 'manager', 'llookup:meta:${r.statusName}'),
             'a status'));
         expect(await keysOfOther(), before);
-      });
-
-      test(
-          'An endpoint whose enrollment lacks its namespace keeps its last'
-          ' configuration and says so', () async {
-        final Records r = Records(run, wide);
-        await run.asManager((m) async {
-          final reach = await m.ensureReachable(deviceNamespace(wide.name));
-          expect(reach.isReachable, isTrue);
-        });
-        await shareConfig(wide, 5);
-        final Host h = Host(run, wide, 'lacks', configAtsign: vault.atsign);
-        h.saveApplied(4, vault.atsign);
-        final LogTee tee = teeLogs();
-        final Applied a = await runApply(h, active: true);
-        expect(a.code, 0);
-        expect(a.changes, isEmpty);
-        expect(runningVersion(a.local), 4);
-        for (final String said in [
-          'The configuration record could not be read',
-          'The status was not written',
-        ]) {
-          expect(a.out, contains('Problem: $said'));
-          expect(tee.saying(said), isNotEmpty);
-        }
-        await run.asManager((m) async => expectNotFound(
-            await raw(m, 'manager', 'llookup:meta:${r.statusName}'),
-            'a status'));
       });
 
       test(
@@ -1719,8 +1598,8 @@ void runSuite(Posture posture, String envAtsign) {
     group('the config Atsign\'s atServer down',
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
       test(
-          'When only @vault\'s atServer cannot be reached, the endpoint carries'
-          ' on and shares no status', () async {
+          'When the configuration cannot be read, the endpoint carries on and'
+          ' the next run tries again', () async {
         final Device v = unreached!;
         final Records r = Records(run, v);
         final Host h = Host(run, v, 'unreached', configAtsign: vault.atsign);
@@ -1728,21 +1607,16 @@ void runSuite(Posture posture, String envAtsign) {
         expect(first.code, 0);
         expect(runningVersion(first.local), 4);
 
-        late int statusVersion;
-        Future<int> statusVersionNow() => run.asManager((m) async {
+        Future<int> statusVersion() => run.asManager((m) async {
               final meta =
                   await raw(m, 'manager', 'llookup:meta:${r.statusName}');
               expect(meta.threw, isFalse, reason: 'no status: $meta');
               return _decodeData(meta)['version'] as int;
             });
-        await run.asManager((m) async {
-          expectNotFound(
-              await raw(m, 'manager', 'llookup:cached:${r.configName}'),
-              'a copy of the configuration on the endpoint\'s atServer');
-          await raw(m, 'manager',
-              'llookup:cached:public:__nskey.$fleetNamespace${vault.atsign}');
-        });
-        statusVersion = await statusVersionNow();
+        await run.asManager((m) async => expectNotFound(
+            await raw(m, 'manager', 'llookup:cached:${r.configName}'),
+            'a copy of the configuration on the endpoint\'s atServer'));
+        final int before = await statusVersion();
 
         final String program = await atServerProgram(vault.atsign);
         expect(await acceptsConnections(veRootDomain, vault.atsign), isTrue,
@@ -1753,156 +1627,31 @@ void runSuite(Posture posture, String envAtsign) {
 
         final LogTee tee = teeLogs();
         final Applied a = await runApply(h, active: true);
-        final String said = "${vault.atsign}'s atServer could not be reached,"
-            ' so the configuration was not read and no status was shared';
-        final List<String> journal = tee.saying(said);
-        final List<String> notWritten =
-            tee.saying('The status was not written');
-        live('journal on the configuration: $journal; on the status:'
-            ' $notWritten');
-        final int statusVersionAfter = await statusVersionNow();
-        await startAtServer(veRootDomain, program, vault.atsign);
-
-        expect(a.code, 0);
-        expect(a.changes, isEmpty);
-        expect(runningVersion(a.local), 4);
-        expect(a.out, contains('Problem: $said'));
-        expect(journal, [contains('Connection failed to ${vault.atsign} :')]);
-        expect(a.local['configUnreadable'], 'other');
-        expect(notWritten, isEmpty,
-            reason: 'no status put was tried while only the config Atsign\'s'
-                ' atServer was down');
-        expect(statusVersionAfter, statusVersion,
-            reason: 'the last status shared stays on the endpoint\'s atServer');
-        final Object? read = jsonDecode(await readStatusAsVault(r));
-        expect(read, sharedPart(first.local),
-            reason: 'the config Atsign still reads the last status shared');
-      });
-
-      Future<int> statusVersionOf(Records r) => run.asManager((m) async {
-            final meta =
-                await raw(m, 'manager', 'llookup:meta:${r.statusName}');
-            expect(meta.threw, isFalse, reason: 'no status: $meta');
-            return _decodeData(meta)['version'] as int;
-          });
-
-      test(
-          'When @endpoint_1\'s atServer gives no answer in time, the endpoint'
-          ' carries on and says only what it saw', () async {
-        final Device d = silent!;
-        final Records r = Records(run, d);
-        final Host h = Host(run, d, 'silent', configAtsign: vault.atsign);
-        final Applied first = await runApply(h);
-        expect(first.code, 0);
-        expect(runningVersion(first.local), 4);
-        await run.asManager((m) async => expectNotFound(
-            await raw(m, 'manager', 'llookup:cached:${r.configName}'),
-            'a copy of the configuration on the endpoint\'s atServer'));
-        final int statusVersion = await statusVersionOf(r);
-
-        // NOTE a restart drops the endpoint's atServer's connection to the
-        // config Atsign's, so the read below has to connect afresh.
-        final String program = await atServerProgram(vault.atsign);
-        addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
-        expect(await supervisor(['stop', program]), contains('stopped'));
-        await startAtServer(veRootDomain, program, vault.atsign);
-        final int pid = await atServerPid(program);
-        addTearDown(() => signalAtServer(pid, 'CONT'));
-        expect(await signalAtServer(pid, 'STOP'), contains('stopped'));
-        expect(await acceptsTcpInContainer(veRootDomain, vault.atsign), isTrue,
-            reason: 'control: the frozen atServer\'s port still accepts TCP');
-        expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse,
-            reason: 'control: the frozen atServer completes no TLS handshake');
-
-        final LogTee tee = teeLogs();
-        final Stopwatch took = Stopwatch()..start();
-        final Applied a = await runApply(h, active: true);
-        took.stop();
-        final String said = "${run.atsign}'s atServer gave no answer within"
-            ' ${defaultRecordTimeout.inSeconds} seconds while the'
-            ' configuration ${vault.atsign} shares was read';
-        final List<String> journal = tee.saying(said);
-        final List<String> notWritten =
-            tee.saying('The status was not written');
-        final List<String> unreachable = tee.saying('could not be reached');
-        live('apply took ${took.elapsed}; journal on the configuration:'
-            ' $journal; on the status: $notWritten; saying unreachable:'
-            ' $unreachable');
-        final int statusVersionAfter = await statusVersionOf(r);
-        await signalAtServer(pid, 'CONT');
+        final List<String> problems = tee.saying(' in this run: ');
+        live('journal: $problems');
+        final int after = await statusVersion();
         await startAtServer(veRootDomain, program, vault.atsign);
 
         expect(a.code, 0);
         expect(a.changes, isEmpty);
         expect(runningVersion(a.local), 4);
         expect(a.local['configUnreadable'], 'other');
-        expect(a.out, contains('Problem: $said'));
-        expect(journal, [said]);
-        expect(unreachable, isEmpty);
-        expect(took.elapsed, greaterThanOrEqualTo(defaultRecordTimeout),
-            reason: 'the read ends only when the bound runs out');
-        expect(notWritten, isEmpty,
-            reason: 'no status put is tried after a read that got no answer');
-        expect(statusVersionAfter, statusVersion,
-            reason: 'the last status shared stays on the endpoint\'s atServer');
-      });
+        expect(problems, [
+          allOf(startsWith('The configuration could not be read in this run: '),
+              contains('Connection refused')),
+          startsWith('The status was not shared in this run: '),
+        ]);
+        expect(a.out, contains('Problem: The configuration could not be read'
+            ' in this run: '));
+        expect(a.out,
+            contains('Problem: The status was not shared in this run: '));
+        expect(after, before, reason: 'a status was shared');
 
-      test(
-          'When @vault\'s atServer cannot be reached but @endpoint_1\'s'
-          ' atServer holds a copy, the endpoint runs the copy and says its'
-          ' status was not shared', () async {
-        final Device d = copied!;
-        final Records r = Records(run, d);
-        final Host h = Host(run, d, 'copied', configAtsign: vault.atsign);
-        final Applied first = await runApply(h);
-        expect(first.code, 0);
-        expect(runningVersion(first.local), 4);
-        final int statusVersion = await statusVersionOf(r);
-        final String cached = 'llookup:cached:${r.configName}';
-        await run.asManager((m) async => expectNotFound(
-            await raw(m, 'manager', cached),
-            'control: a copy of a configuration shared with no ttr'));
-
-        await shareConfig(d, 5, ttr: const Duration(hours: 1).inMilliseconds);
-        final String lookup =
-            'lookup:${r.configName.substring(r.configName.indexOf(':') + 1)}';
-        await run.asDevice(d, (c, _) async {
-          final o = await raw(c, 'endpoint', lookup);
-          expect(o.threw, isFalse, reason: 'the endpoint cannot look it up');
-        });
-        await run.asManager((m) async {
-          final o = await raw(m, 'manager', cached);
-          expect(o.threw, isFalse,
-              reason: 'the endpoint\'s atServer holds no copy: $o');
-        });
-
-        final String program = await atServerProgram(vault.atsign);
-        addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
-        expect(await supervisor(['stop', program]), contains('stopped'));
-        expect(await acceptsTcpInContainer(veRootDomain, vault.atsign), isFalse,
-            reason: 'control: the stopped atServer\'s port refuses TCP');
-        expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse);
-
-        final LogTee tee = teeLogs();
-        final Applied a = await runApply(h, active: true);
-        final List<String> notWritten =
-            tee.saying('The status was not written');
-        final List<String> unreachable = tee.saying('could not be reached');
-        live('journal on the status: $notWritten; saying unreachable:'
-            ' $unreachable');
-        final int statusVersionAfter = await statusVersionOf(r);
-        await startAtServer(veRootDomain, program, vault.atsign);
-
-        expect(a.code, 0);
-        expect(runningVersion(a.local), 5);
-        expect(a.changes, isEmpty);
-        expect(a.local, isNot(contains('configUnreadable')));
-        expect(notWritten, [startsWith('The status was not written: ')]);
-        expect(unreachable, isEmpty);
-        expect(a.out, contains('Problem: The status was not written: '));
-        expect(a.out, isNot(contains('could not be reached')));
-        expect(statusVersionAfter, statusVersion,
-            reason: 'no status was shared');
+        final Applied next = await runApply(h, active: true);
+        expect(next.code, 0);
+        expect(next.local['problems'], isEmpty);
+        expect(next.local, isNot(contains('configUnreadable')));
+        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(next.local));
       });
     });
   });

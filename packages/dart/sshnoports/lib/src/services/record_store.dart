@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:noports_core/utils.dart';
@@ -28,59 +27,7 @@ final class NoConfigRecord extends ConfigFetch {
   const NoConfigRecord();
 }
 
-/// The endpoint's atServer, or the atDirectory that names it, could not be
-/// reached.
-final class AtServerUnreachable extends ConfigFetch {
-  /// Why.
-  final String reason;
-
-  /// Creates the outcome.
-  const AtServerUnreachable(this.reason);
-}
-
-/// The endpoint's atServer answered, but could not reach the config Atsign's
-/// atServer and held no copy of the record.
-final class ConfigAtsignUnreachable extends ConfigFetch {
-  /// The config Atsign whose atServer could not be reached.
-  final String configAtsign;
-
-  /// Why, as the endpoint's atServer said it.
-  final String reason;
-
-  /// Creates the outcome.
-  const ConfigAtsignUnreachable(this.configAtsign, this.reason);
-}
-
-/// The endpoint's atServer gave no answer within [bound] while the
-/// configuration record [configAtsign] shares was read: what atsc saw, which
-/// says nothing of whether either atServer is down.
-final class NoAnswerInTime extends ConfigFetch {
-  /// The endpoint's Atsign.
-  final String atsign;
-
-  /// The config Atsign whose configuration record was read.
-  final String configAtsign;
-
-  /// How long the read waited.
-  final Duration bound;
-
-  /// Creates the outcome.
-  const NoAnswerInTime(this.atsign, this.configAtsign, this.bound);
-
-  /// What atsc saw, as one sentence with no full stop.
-  String get message => _noAnswer(
-        atsign,
-        bound,
-        'the configuration $configAtsign shares was read',
-      );
-}
-
-String _noAnswer(String atsign, Duration bound, String during) =>
-    "$atsign's atServer gave no answer within ${bound.inSeconds} seconds"
-    ' while $during';
-
-/// The record could not be read for another reason, such as the keys, the
-/// authentication or the decryption.
+/// The record could not be read in this run.
 final class RecordReadFailed extends ConfigFetch {
   /// What failed.
   final String reason;
@@ -98,11 +45,8 @@ final class StatusNotWritten implements Exception {
   /// What failed.
   final String message;
 
-  /// Whether the atServer could not be reached.
-  final bool unreachable;
-
   /// Creates the exception.
-  const StatusNotWritten(this.message, {required this.unreachable});
+  const StatusNotWritten(this.message);
 
   @override
   String toString() => message;
@@ -146,63 +90,6 @@ AtKey statusRecordKeyOf(DaemonSettings settings, String configAtsign) =>
       atsign: settings.atsign,
       configAtsign: configAtsign,
     );
-
-bool _unreachable(Object e) => e is SocketException || isTransportFailure(e);
-
-/// What an answer of the endpoint's atServer that names the config Atsign's
-/// atServer says of it.
-enum _ConfigAtsignAnswer {
-  /// The connection to it failed for a transport reason.
-  unreachable,
-
-  /// Anything else, such as no atServer for it, a refused handshake or its
-  /// own error.
-  other,
-}
-
-/// What [e], as the endpoint's atServer answered it, says of
-/// [configAtsign]'s atServer, or null when it does not name it.
-_ConfigAtsignAnswer? _aboutConfigAtsign(Object e, String configAtsign) {
-  if (e is! AtException) return null;
-  // NOTE at_server tells these failures apart only by the text of its answer.
-  final String message = e.message;
-  if (!message.contains('Connection failed to $configAtsign :') &&
-      !message.contains('remote secondary $configAtsign at ')) {
-    return null;
-  }
-  final String c = RegExp.escape(configAtsign);
-  final List<RegExp> transport = [
-    RegExp('Connection failed to $c : '
-        r'(SocketException|HandshakeException|TlsException|TimeoutException)\b'),
-    RegExp('Connection to remote secondary $c at \\S+ was closed'),
-    RegExp('(No response after|Nothing received for) \\d+ millis from'
-        ' remote secondary $c at '),
-  ];
-  return transport.any((t) => t.hasMatch(message))
-      ? _ConfigAtsignAnswer.unreachable
-      : _ConfigAtsignAnswer.other;
-}
-
-/// Thrown when atsc's own bound on a wait runs out.
-final class _NoAnswer implements Exception {
-  const _NoAnswer();
-}
-
-/// Why the status could not be sealed to a missing namespace key, naming
-/// the Atsign and namespace [e] names.
-String _noKeyMessage(
-  NamespaceKeyUnavailableException e,
-  DaemonSettings settings,
-  String configAtsign,
-) {
-  final String owner = canonicalAtsign(e.atSign) ?? e.atSign;
-  if (owner == configAtsign) {
-    return '$configAtsign has published no key for its status';
-  }
-  final String who =
-      owner == settings.atsign ? "the endpoint's own Atsign $owner" : owner;
-  return '$who has published no key at ${e.namespace}';
-}
 
 /// Opens a client for the endpoint [settings] describe.
 typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);
@@ -297,20 +184,15 @@ final class AtServerRecordStore implements RecordStore {
         _opener = opener ?? clientOpener(storagePath);
 
   Future<AtClient> _open(DaemonSettings settings) async =>
-      _client ??= await _opener(settings).timeout(_timeout);
+      _client ??= await _bounded<AtClient>(_opener(settings));
 
   @override
   Future<ConfigFetch> readConfig(
     DaemonSettings settings,
     String configAtsign,
   ) async {
-    final AtClient client;
     try {
-      client = await _open(settings);
-    } catch (e) {
-      return _readFailure(e, configAtsign);
-    }
-    try {
+      final AtClient client = await _open(settings);
       // NOTE no bypassCache: the atServer's copy is used for as long as the
       // config Atsign's ttr lets it keep one.
       final AtValue value = await _bounded(client.get(
@@ -321,32 +203,20 @@ final class AtServerRecordStore implements RecordStore {
       return text is String ? ConfigText(text) : const NoConfigRecord();
     } on AtKeyNotFoundException {
       return const NoConfigRecord();
-    } on _NoAnswer {
-      return NoAnswerInTime(settings.atsign, configAtsign, _timeout);
     } catch (e) {
-      return _readFailure(e, configAtsign);
+      return RecordReadFailed(
+        '$e',
+        missingKey: e is NskeyPrivateUnavailableException,
+      );
     }
   }
 
-  Future<T> _bounded<T>(Future<T> work) =>
-      work.timeout(_timeout, onTimeout: () => throw const _NoAnswer());
-
-  ConfigFetch _readFailure(Object e, String configAtsign) {
-    switch (_aboutConfigAtsign(e, configAtsign)) {
-      case _ConfigAtsignAnswer.unreachable:
-        return ConfigAtsignUnreachable(configAtsign, '$e');
-      case _ConfigAtsignAnswer.other:
-        return RecordReadFailed('$e');
-      case null:
-        break;
-    }
-    return _unreachable(e)
-        ? AtServerUnreachable('$e')
-        : RecordReadFailed(
-            '$e',
-            missingKey: e is NskeyPrivateUnavailableException,
-          );
-  }
+  Future<T> _bounded<T>(Future<T> work) => work.timeout(
+        _timeout,
+        onTimeout: () => throw TimeoutException(
+          'no answer came within ${_timeout.inSeconds} seconds',
+        ),
+      );
 
   @override
   Future<void> writeStatus(
@@ -354,14 +224,9 @@ final class AtServerRecordStore implements RecordStore {
     String configAtsign,
     String text,
   ) async {
-    final AtClient client;
-    try {
-      client = await _open(settings);
-    } catch (e) {
-      throw StatusNotWritten('$e', unreachable: _unreachable(e));
-    }
     final bool written;
     try {
+      final AtClient client = await _open(settings);
       written = await _bounded(client.put(
         statusRecordKeyOf(settings, configAtsign),
         text,
@@ -370,30 +235,12 @@ final class AtServerRecordStore implements RecordStore {
           ..useRemoteAtServer = true,
       ));
     } on NamespaceKeyUnavailableException catch (e) {
-      throw StatusNotWritten(
-        _noKeyMessage(e, settings, configAtsign),
-        unreachable: false,
-      );
-    } on _NoAnswer {
-      throw StatusNotWritten(
-        _noAnswer(settings.atsign, _timeout, 'the status was shared'),
-        unreachable: false,
-      );
+      throw StatusNotWritten('${e.atSign} has published no key for its status');
     } catch (e) {
-      throw switch (_aboutConfigAtsign(e, configAtsign)) {
-        _ConfigAtsignAnswer.unreachable => StatusNotWritten(
-            "$configAtsign's atServer could not be reached: $e",
-            unreachable: false,
-          ),
-        _ConfigAtsignAnswer.other => StatusNotWritten('$e', unreachable: false),
-        null => StatusNotWritten('$e', unreachable: _unreachable(e)),
-      };
+      throw StatusNotWritten('$e');
     }
     if (!written) {
-      throw const StatusNotWritten(
-        'the atServer did not store it',
-        unreachable: false,
-      );
+      throw const StatusNotWritten('the atServer did not store it');
     }
   }
 
