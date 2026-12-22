@@ -114,7 +114,8 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// names no config Atsign, one that is not a valid Atsign, or the endpoint's
 /// own. The message names the file and quotes nothing from it: it gives the
 /// line and column where the file is not valid YAML, the rule for an invalid
-/// device name, and the key of any other setting that is missing or invalid.
+/// device name, the type of an unexpected error, and the key of any other
+/// setting that is missing or invalid.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');
@@ -145,8 +146,8 @@ DaemonSettings readDaemonSettings(String path) {
   } on FileSystemException catch (e) {
     throw SettingsException(
         '$path could not be read: ${e.osError?.message ?? e.message}');
-  } catch (_) {
-    throw SettingsException('$path could not be read');
+  } catch (e) {
+    throw SettingsException('$path could not be read (${e.runtimeType})');
   }
   final List<String?> invalid = [
     for (final SshnpdOption o in SshnpdOption.values)

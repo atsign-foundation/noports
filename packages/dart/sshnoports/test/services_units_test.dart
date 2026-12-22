@@ -660,15 +660,26 @@ void main() {
       );
     });
 
-    test('refuses a path the settings reader does not take', () {
-      final File file = File(path.join(scratch.path, 'sshnpd.conf'))
-        ..writeAsStringSync('example: text\n');
+    test(
+        'refuses a file the settings reader does not take, with the type of '
+        'the error and without its content', () {
+      const String content = '{"example": text}';
+      expect(() => jsonDecode(content),
+          throwsA(predicate((e) => '$e'.contains(content))),
+          reason: 'the control: the error quotes the file');
+      for (final (String name, String type) in [
+        ('sshnpd.conf', 'UnsupportedError'),
+        ('sshnpd.json', 'FormatException'),
+      ]) {
+        final File file = File(path.join(scratch.path, name))
+          ..writeAsStringSync(content);
 
-      expect(
-        () => readDaemonSettings(file.path),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-            '${file.path} could not be read')),
-      );
+        expect(
+          () => readDaemonSettings(file.path),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '${file.path} could not be read ($type)')),
+        );
+      }
     });
 
     test('refuses a file that is gone by the time it is read', () {
@@ -679,7 +690,8 @@ void main() {
         () => IOOverrides.runZoned(() => readDaemonSettings(at),
             createFile: (_) => file),
         throwsA(isA<SettingsException>()
-            .having((e) => e.message, 'message', '$at could not be read')),
+            .having((e) => e.message, 'message',
+                '$at could not be read (ArgumentError)')),
       );
     });
   });
@@ -2524,6 +2536,17 @@ void main() {
       expect('$out', startsWith('Configuration: version 3\nLast run: '));
       expect('$out', contains('tunnel mqtt  state starting  restarts 0\n'));
     }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
+
+    test('status exits 1 when it cannot read the last status', () async {
+      final File status = File(path.join(scratch.path, 'state', statusFile))
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([0xff]);
+
+      expect(await runServices(['status'], host()), 1);
+
+      expect('$err', startsWith('${status.path} could not be read ('));
+      expect('$out', isEmpty);
+    });
 
     test('tunnel runs npt with the saved arguments and records them', () async {
       records.fetch =
