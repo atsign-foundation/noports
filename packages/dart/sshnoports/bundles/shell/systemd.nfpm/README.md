@@ -92,27 +92,28 @@ and starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then shares a status with the config Atsign. This managed
 mode is installed by the deb and rpm packages only, for now.
 
-An endpoint upgraded from 6.0.1 needs `config-atsign` set (next) and its
-configuration shared by that Atsign: the records 6.0.1 kept on the endpoint's
-own Atsign, `services_config.<device>.sshnp` and
-`services_status.<device>.sshnp`, are not read or written.
+An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
+again: its enrollment lacks the device's namespace, and once `config-atsign`
+(next) is set its saved configuration is removed and its tunnels stop until the
+new configuration is read.
 
 `/etc/noports/sshnpd.yaml` names the config Atsign, the Atsign that shares the
 endpoint's configuration with it and receives its status, under `services:`.
 
 ```yaml
 services:
-  config-atsign: '@<config>'
+  config-atsign: <config>
 ```
 
-Quote the value: an unquoted `@` makes the whole file invalid YAML, for
-`sshnpd` too. `sshnpd` ignores the setting. It is separate from
+`'@<config>'` works too, in quotes: an unquoted `@` makes the whole file invalid
+YAML, for `sshnpd` too. `sshnpd` ignores the setting. It is separate from
 `access: policy:` and may be the same Atsign or another.
 
-The setting is required. When it is missing, is not an Atsign or is the
-endpoint's own Atsign, each `atsc services` command that reads the settings
-file says what is wrong with `/services/config-atsign`, on standard error,
-which is the journal for the units:
+The setting is required, and managed mode needs a config Atsign other than the
+endpoint's own. When it is missing, is not an Atsign or is the endpoint's own
+Atsign, each `atsc services` command that reads the settings file says what is
+wrong with `/services/config-atsign`, on standard error, which is the journal
+for the units:
 
 - `atsc services apply` starts and stops nothing, reads no record, shares no
   status, and exits 1. A tunnel that is already running is left running.
@@ -124,9 +125,15 @@ which is the journal for the units:
 They do the same for anything else in the settings file they cannot use, such
 as a missing device name.
 
+Without a usable `config-atsign` every run of `atsc-apply.service` fails, so
+leave `atsc-apply.timer` off on an endpoint that is not managed.
+
 The configuration saved on the endpoint records the config Atsign it came
 from: setting `config-atsign` to another Atsign removes it at the next run, so
-one config Atsign's configuration never runs under another.
+one config Atsign's configuration never runs under another. Before changing it,
+share the configuration from the new config Atsign, so that the tunnels do not
+stop in between. The status last shared with the old one stays on the endpoint's
+atServer until someone deletes it.
 
 Whenever no configuration is in force, each run that can use the settings file
 stops every tunnel. That includes when the record could not be read and none is
@@ -183,9 +190,9 @@ another Atsign shares under the same name is a different record, which it never
 reads. Only root on the endpoint can change `config-atsign`, and root already
 holds the endpoint's keys.
 
-The endpoint's atServer may answer a read from its copy of the config Atsign's
-record; how long that copy is kept is set by the config Atsign when it shares
-the record, not by the endpoint.
+How long the endpoint's atServer may answer a read from its copy of the config
+Atsign's record is the `ttr` the config Atsign sets on that record, so a change
+is picked up at the first run after that copy expires.
 
 A managed endpoint must not be enrolled with `--key-exchange legacy` or
 `--posture legacy`: it would then never be given the key to its configuration.
@@ -213,11 +220,13 @@ it. The config Atsign publishes a key that covers the status; Control Center
 keeps one at `fleet.atsc`. The status is sealed to the most specific key the
 config Atsign has published, and the endpoint files the status's content key
 under `<device>.fleet.atsc`. `atsc services` seeds namespace keys with the
-daemon's settings, so it finds Control Center's key already published and
-makes none there, and it never writes the status under legacy encryption,
-whatever `allow-legacy-encryption` says. When the config Atsign has published
-no key that covers the status, `atsc services apply` writes no status and logs
-a warning saying so; it still runs the configuration and exits 0.
+daemon's settings: it finds the device's key already published when whoever
+approved the enrollment published it, as Control Center does, and it publishes
+the daemon's namespace keys when they are not there yet. It never writes the
+status under legacy encryption, whatever `allow-legacy-encryption` says. When
+the config Atsign has published no key that covers the status, `atsc services
+apply` writes no status and logs a warning saying so; it still runs the
+configuration and exits 0.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads

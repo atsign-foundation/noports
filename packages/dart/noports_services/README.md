@@ -44,7 +44,7 @@ the rest. The text `parse` is given is at most 256 KiB.
 Each endpoint has its own device namespace, `<device>.fleet.atsc`, and both
 records are shared between its Atsign and one config Atsign, which the
 endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
-`config-atsign: '@<config>'`:
+`config-atsign: <config>`:
 
 - the configuration is `@<atsign>:config.<device>.fleet.atsc@<config>`, shared
   with the endpoint by the config Atsign, which writes it on its own atServer;

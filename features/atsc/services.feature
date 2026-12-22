@@ -38,8 +38,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   Races: only one run works at a time, so two runs can never mix their changes.
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
-  may answer from its copy of @vault's record; how long that copy is kept is
-  set by @vault when it shares the record, not by the endpoint.
+  may answer from its copy of @vault's record for as long as the ttr @vault
+  sets on it, so a new configuration is picked up at the first run after that
+  copy expires.
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
@@ -87,13 +88,14 @@ Feature: An endpoint runs the tunnels its configuration lists
   DoS (key housekeeping): the wait is bounded at 30 seconds, so a stalled
   atServer delays a run by at most that.
   Races (keys): sshnpd and atsc services both keep the namespace keys of the
-  endpoint's enrollment, taking turns, with the daemon's key settings. The
-  first key at endpoint_1.fleet.atsc is Control Center's, published before
-  the device was approved, so both find it already published; a later key,
-  after a revocation or a year, may be made by the device. When @vault has
-  published no key that covers the status, atsc services writes none and
-  says so; it never writes its status under legacy encryption, whatever the
-  daemon's allow-legacy-encryption setting says. atsc services no longer
+  endpoint's enrollment, taking turns, with the daemon's key settings. Both
+  find the first key at endpoint_1.fleet.atsc already published when whoever
+  approved the enrollment published it, as Control Center does; a later key,
+  after a revocation or a year, may be made by the device. atsc services
+  publishes the daemon's namespace keys when they are not there yet. When
+  @vault has published no key that covers the status, atsc services writes
+  none and says so; it never writes its status under legacy encryption,
+  whatever the daemon's allow-legacy-encryption setting says. It no longer
   stops part way through its key housekeeping, unless the 30 second bound
   runs out.
 

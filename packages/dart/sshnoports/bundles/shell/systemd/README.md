@@ -103,7 +103,7 @@ now, from the unit files in `../systemd.nfpm`; `install.sh` does not install
 them.
 
 Managed mode reads the endpoint's identity (its Atsign, device name and
-keys) and its config Atsign (`services:` `config-atsign: '@<config>'`) from
+keys) and its config Atsign (`services:` `config-atsign: <config>`) from
 `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this folder does not
 use: it takes them from its `override.conf`. Each endpoint must have an Atsign
 of its own, and the config Atsign must be another Atsign. The record names, the
