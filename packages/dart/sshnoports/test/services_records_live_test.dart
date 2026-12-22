@@ -810,7 +810,7 @@ Future<void> expectRefusedAll(
   expectClientCallRefused(del, '$who delete of $name');
   expectAtServerRefused(await raw(c, who, 'llookup:$name'), 'llookup', name);
   expectAtServerRefused(
-      await raw(c, who, 'update:$name forged-by-$who'), 'update', name);
+      await raw(c, who, 'update:$name written-by-$who'), 'update', name);
   expectAtServerRefused(await raw(c, who, 'delete:$name'), 'delete', name);
 }
 
@@ -832,7 +832,7 @@ Future<({Outcome client, Outcome atServer, Outcome copy})>
     attemptConfigChanges(AtClient c, String who, Records r) async {
   final put = await attempt(
       '$who client write ${r.configName}',
-      () => c.put(r.config, '{"forged":true}',
+      () => c.put(r.config, '{"other":true}',
           putRequestOptions: _remotePut));
   expect(put.threw || put.result == false, isTrue,
       reason: '$who client write was accepted: $put');
@@ -840,10 +840,10 @@ Future<({Outcome client, Outcome atServer, Outcome copy})>
   final String notOurs = 'sharedBy atsign ${r.configAtsign} should be same as'
       ' current atsign ${r.run.atsign}';
   expectAtServerRefusedWith(
-      await raw(c, who, 'update:${r.configName} forged-by-$who'), notOurs);
+      await raw(c, who, 'update:${r.configName} written-by-$who'), notOurs);
   expectAtServerRefusedWith(
       await raw(
-          c, who, jsonUpdate('cached:${r.configName}', 'forged-by-$who')),
+          c, who, jsonUpdate('cached:${r.configName}', 'written-by-$who')),
       notOurs);
   final del = await attempt('$who client delete ${r.configName}',
       () => c.delete(r.config, deleteRequestOptions: _remoteDelete));
@@ -1143,7 +1143,7 @@ void runSuite(Posture posture, String envAtsign) {
                 'sibling',
                 e.status,
                 () => shareStatus(
-                    store, run.settingsFor(e.d), '{"forged":true}'));
+                    store, run.settingsFor(e.d), '{"other":true}'));
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
@@ -1639,7 +1639,7 @@ void runSuite(Posture posture, String envAtsign) {
       }, legacyShares: !run.pq);
     });
 
-    group('the config Atsign\'s atServer down',
+    group('the config Atsign cannot be reached',
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
       test(
           'When the configuration cannot be read, the endpoint carries on and'
@@ -1696,6 +1696,40 @@ void runSuite(Posture posture, String envAtsign) {
         expect(next.local['problems'], isEmpty);
         expect(next.local, isNot(contains('configUnreadable')));
         expect(jsonDecode(await readStatusAsVault(r)), sharedPart(next.local));
+      });
+
+      test(
+          'When the configuration cannot be read, the endpoint carries on: the'
+          ' atDirectory does not list the config Atsign', () async {
+        const String unlisted = '@not_in_this_atdirectory';
+        await expectLater(run.finder.findSecondary(unlisted),
+            throwsA(isA<SecondaryNotFoundException>()),
+            reason: 'control: the atDirectory lists it');
+        final Host h = Host(run, ownPair, 'unlisted', configAtsign: unlisted);
+        final Records r = Records(run, ownPair, configAtsign: unlisted);
+        final String saved =
+            '{"record":"${r.configName}","config":${configText(4)}}';
+        final File applied = File('${h.state}/$appliedFile')
+          ..writeAsStringSync(saved);
+
+        final Applied kept = await runApply(h, active: true);
+        expect(kept.code, 0);
+        expect(kept.changes, isEmpty);
+        expect(runningVersion(kept.local), 4);
+        expect(kept.local['configUnreadable'], 'other');
+        expect(kept.local['problems'], [
+          allOf(startsWith('The configuration could not be read in this run: '),
+              contains('No entry in atDirectory')),
+          startsWith('The status was not shared in this run: '),
+        ]);
+        expect(applied.readAsStringSync(), saved);
+
+        applied.deleteSync();
+        final Applied none = await runApply(h);
+        expect(none.code, 0);
+        expect(none.changes, isEmpty, reason: 'sshnpd was started');
+        expect(none.local['running'], isNull);
+        expect(none.local['configUnreadable'], 'other');
       });
     });
   });
