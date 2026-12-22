@@ -192,7 +192,8 @@ holds the endpoint's keys.
 How long the endpoint's atServer may answer a read from its copy of the config
 Atsign's record is the `ttr` the config Atsign sets on that record, so a change
 is picked up at the first run after that copy expires. A record shared with no
-`ttr` is not copied, so each run reads it from the config Atsign's atServer.
+`ttr` is not copied, so each run reads it from the config Atsign's atServer. A
+`ttr` of -1 gives the copy no expiry.
 
 A managed endpoint must not be enrolled with `--key-exchange legacy` or
 `--posture legacy`: it would then never be given the key to its configuration.
@@ -214,11 +215,11 @@ When opening the connection, reading or sharing takes more than 30 seconds, the
 error is `TimeoutException: no answer came within 30 seconds`. The status keeps
 the first 200 characters of each message; the journal has it whole.
 
-Whoever manages the endpoint must publish its namespace key at
-`<device>.fleet.atsc` before approving the device, seal the configuration to it,
-and publish, as the config Atsign, a key that covers the status, such as one at
-`fleet.atsc`. The status is sealed to the most specific key the config Atsign
-has published, and the endpoint files the status's content key under
+Whoever manages the endpoint publishes its namespace key at
+`<device>.fleet.atsc` before approving the device, seals the configuration to
+it, and publishes, as the config Atsign, a key that covers the status, such as
+one at `fleet.atsc`. The status is sealed to the most specific key the config
+Atsign has published, and the endpoint files the status's content key under
 `<device>.fleet.atsc`. `atsc services` seeds namespace keys with the daemon's
 settings: it finds the device's key already published when whoever approved the
 enrollment published it, and it publishes the daemon's namespace keys when they
@@ -331,7 +332,7 @@ for the daemon.
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again. An upgrade of the package starts it
 in the same way. With no usable `config-atsign`, `atsc services apply` cannot
-run, and `sshnpd` stays up until the endpoint is set up again.
+run, and `sshnpd` stays up until the settings file names one.
 
 The tunnels are started only by `atsc services apply`; do not enable the
 `npt@` units. A tunnel whose session ends, or that cannot be set up, exits,
@@ -361,7 +362,9 @@ else, says why on standard error, which is the journal for the units.
   `atsc services apply` that wants it starts it. It exits 1 when it could not
   run for any other reason, and systemd starts it again.
 - `atsc services status` prints the last status and exits 0, whether or not it
-  can use the settings file. It exits 1 when it cannot read the last status.
+  can use the settings file. It exits 1 when the last status's file cannot be
+  opened or is not text; a damaged one it reports as one that could not be read,
+  and exits 0.
 
 ### What it does not do
 
