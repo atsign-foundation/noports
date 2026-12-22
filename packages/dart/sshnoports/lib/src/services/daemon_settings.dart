@@ -58,7 +58,8 @@ final class DaemonSettings {
   });
 }
 
-/// The daemon's settings file could not be read, or lacks what is needed.
+/// The daemon's settings file, or the configuration saved on the endpoint, does
+/// not give what is needed.
 final class SettingsException implements Exception {
   /// What is wrong, in words a person can act on.
   final String message;

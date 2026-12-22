@@ -14,6 +14,7 @@ import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
     show
+        ServicesConfig,
         configRecordKey,
         deviceNamespace,
         deviceRecordsGrant,
@@ -1020,10 +1021,10 @@ void runSuite(Posture posture, String envAtsign) {
       expect(a.changes, [
         ['start', sshnpdUnit]
       ]);
-      final SavedConfig? saved = SavedConfig.decode(
-          File('${h.state}/$appliedFile').readAsStringSync());
-      expect(saved?.configAtsign, vault.atsign);
-      expect(saved?.config.version, 4);
+      final ServicesConfig? saved = decodeSavedConfig(
+          File('${h.state}/$appliedFile').readAsStringSync(),
+          run.settingsFor(endpoint));
+      expect(saved?.version, 4);
       firstStatus = sharedPart(a.local);
     });
 

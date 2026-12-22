@@ -114,34 +114,26 @@ final class Reconciler {
 
   Future<void> _run(DaemonSettings settings) async {
     final String? savedText = await _state.read(appliedFile);
-    SavedConfig? saved =
-        savedText == null ? null : SavedConfig.decode(savedText);
+    final ServicesConfig? saved = decodeSavedConfig(savedText, settings);
     if (savedText != null && saved == null) {
-      _warn('$appliedFile could not be read; it is ignored');
-    } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
-      _warn('$appliedFile is not for this Atsign, device and config Atsign; it'
-          ' is removed, and its tunnels stop unless this run reads a'
-          ' configuration that lists them');
-      saved = null;
+      _warn('$appliedFile is not a saved configuration for this Atsign, device'
+          ' and config Atsign; it is removed, and its tunnels stop unless this'
+          ' run reads a configuration that lists them');
     }
 
     final ConfigFetch fetch = await _records.readConfig(settings);
-    SavedConfig? inForce = saved;
+    ServicesConfig? inForce = saved;
     TurnedDown? turnedDown;
     ConfigUnreadable? configUnreadable;
     switch (fetch) {
       case ConfigText(:final text):
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
-            inForce = SavedConfig(
-              value,
-              atsign: settings.atsign,
-              device: settings.device,
-              configAtsign: settings.configAtsign,
-            );
-            if (value != saved?.config) {
-              await _state.write(appliedFile, inForce.encode());
+            inForce = value;
+            if (value != saved) {
+              await _state.write(
+                  appliedFile, encodeSavedConfig(value, settings));
             }
           case Refused(:final problems, :final version):
             turnedDown = TurnedDown(
@@ -201,12 +193,11 @@ final class Reconciler {
 
   Future<ServicesStatus> _converge(
     DaemonSettings settings,
-    SavedConfig inForce,
+    ServicesConfig config,
     TurnedDown? turnedDown,
     ConfigUnreadable? configUnreadable,
     DateTime? installedAt,
   ) async {
-    final ServicesConfig config = inForce.config;
     final Map<String, _Action> actions = {};
 
     Future<bool> act(

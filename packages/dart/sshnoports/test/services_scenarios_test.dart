@@ -265,8 +265,7 @@ void main() {
       expect(endpoint.services.actions, ['restart npt@mqtt.service']);
       expect(
         endpoint.state.files[appliedFile],
-        '{"atsign":"@endpoint_1","device":"endpoint_1",'
-        '"configAtsign":"@vault",'
+        '{"record":"@endpoint_1:config.endpoint_1.fleet.atsc@vault",'
         '"config":${jsonEncode(jsonDecode(version4()))}}',
       );
       expect(endpoint.state.files['npt@mqtt.args'], args);
@@ -359,7 +358,7 @@ void main() {
       expect(error, isNull);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.inForce, 3);
-      expect(endpoint.applied['configAtsign'], '@vault');
+      expect(endpoint.applied['record'], _configKey);
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
     });
 
@@ -609,7 +608,7 @@ void main() {
     });
 
     test(
-        'A saved file that names no Atsign is ignored, and the daemon starts '
+        'A saved file that names no record is removed, and the daemon starts '
         'when the config Atsign has shared no configuration', () async {
       await endpoint.running(configText(version: 2, sshnpd: false));
       endpoint.state.files[appliedFile] = '{"config":'
@@ -621,8 +620,12 @@ void main() {
 
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
-      expect(endpoint.status['problems'],
-          ['applied.json could not be read; it is ignored']);
+      expect(endpoint.state.files, isNot(contains(appliedFile)));
+      expect(endpoint.status['problems'], [
+        'applied.json is not a saved configuration for this Atsign, device and '
+            'config Atsign; it is removed, and its tunnels stop unless this '
+            'run reads a configuration that lists them',
+      ]);
     });
 
     test(
@@ -668,7 +671,7 @@ void main() {
 
       expect(
         () => tunnelNptArgs(appliedText: applied, settings: valve, name: 'echo'),
-        throwsA(isA<TunnelException>().having(
+        throwsA(isA<SettingsException>().having(
             (e) => e.message, 'message', contains("another device's"))),
       );
 
@@ -704,7 +707,7 @@ void main() {
       expect(
         () => tunnelNptArgs(
             appliedText: applied, settings: pumpElsewhere, name: 'echo'),
-        throwsA(isA<TunnelException>().having(
+        throwsA(isA<SettingsException>().having(
             (e) => e.message, 'message', contains("another device's"))),
       );
       expect(
@@ -728,7 +731,7 @@ void main() {
         tunnels: [tunnel('echo')],
       ));
       final String applied = endpoint.state.files[appliedFile]!;
-      expect(applied, contains('"atsign":"@endpoint_1"'));
+      expect(applied, contains('"record":"$_configKey"'));
       final DiskEndpoint disk = DiskEndpoint();
       final String settings = File(path.join(disk.dir.path, 'sshnpd.yaml'))
           .readAsStringSync()
@@ -767,7 +770,7 @@ void main() {
       expect(unit, contains('\nRestart=always\n'));
 
       for (final (String refusal, String? saved, String text) in [
-        ('no saved configuration', null, 'no saved configuration'),
+        ('no saved configuration', null, 'saved configuration is missing'),
         ("another device's", anothers, "another device's"),
         (
           'lists no tunnel "ssh"',
@@ -907,12 +910,13 @@ void main() {
           settings: vault2,
           name: 'echo',
         ),
-        throwsA(isA<TunnelException>().having(
+        throwsA(isA<SettingsException>().having(
             (e) => e.message,
             'message',
-            'The saved configuration is from another config Atsign: atsc '
-                'services apply starts this tunnel only once the config Atsign '
-                'has shared a configuration that lists it')),
+            "The saved configuration is missing, not valid, another device's or "
+                'from another config Atsign: atsc services apply starts this '
+                'tunnel only once the config Atsign has shared a configuration '
+                'that lists it')),
         reason: 'npt@echo does not restart from it before apply runs',
       );
       endpoint.settings = () => vault2;
@@ -927,9 +931,9 @@ void main() {
           endpoint.services.unit('npt@echo.service').activeState, 'inactive');
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(endpoint.status['problems'], [
-        'applied.json is not for this Atsign, device and config Atsign; it is '
-            'removed, and its tunnels stop unless this run reads a '
-            'configuration that lists them',
+        'applied.json is not a saved configuration for this Atsign, device and '
+            'config Atsign; it is removed, and its tunnels stop unless this '
+            'run reads a configuration that lists them',
       ]);
       expect(endpoint.records.sharedWith.last, '@vault2');
       expect(jsonDecode(endpoint.records.written.last)['running'], isNull);

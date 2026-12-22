@@ -300,9 +300,6 @@ final class _Tunnel extends _ServicesCommand {
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
       return configurationExitStatus;
-    } on TunnelException catch (e) {
-      host.err.writeln(e.message);
-      return configurationExitStatus;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;
