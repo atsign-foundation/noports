@@ -19,6 +19,7 @@ import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'services_support.dart';
 
@@ -393,26 +394,12 @@ void main() {
       for (final (String lines, String says) in [
         (
           '  root: @example\n',
-          '("Unexpected character." at line 4, column 9): quote a value that '
-              'starts with @',
+          'line 4, column 9: quote a value that starts with @',
         ),
-        (
-          '  root: %example\n',
-          '("Unexpected character." at line 4, column 9)',
-        ),
-        (
-          ' root: example\n',
-          '("Expected a key while parsing a block mapping." at line 4, '
-              'column 2)',
-        ),
-        (
-          '  root: example\n  root: example\n',
-          '("Duplicate mapping key." at line 5, column 3)',
-        ),
-        (
-          '  root: !!example text\n',
-          '("Undefined tag." at line 4, column 9)',
-        ),
+        ('  root: %example\n', 'line 4, column 9'),
+        (' root: example\n', 'line 4, column 2'),
+        ('  root: example\n  root: example\n', 'line 5, column 3'),
+        ('  root: !!example text\n', 'line 4, column 9'),
       ]) {
         final String file = write(
           'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n$lines'
@@ -421,16 +408,41 @@ void main() {
         expect(
           () => readDaemonSettings(file),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              '$file is not valid YAML $says')),
+              '$file is not valid YAML at $says')),
           reason: lines,
         );
       }
     });
 
+    test('prints nothing for a line the YAML parser warns about', () {
+      final String file = write(
+        '%example text\n---\n'
+        'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+      );
+      List<String> printedBy(void Function() body) {
+        final List<String> printed = [];
+        runZoned(body,
+            zoneSpecification: ZoneSpecification(
+                print: (self, parent, zone, line) => printed.add(line)));
+        return printed;
+      }
+
+      expect(
+        printedBy(() => loadYaml(File(file).readAsStringSync())),
+        [contains('%example text')],
+        reason: 'the control: the parser prints the line',
+      );
+
+      expect(
+        printedBy(() => expect(readDaemonSettings(file).device, 'endpoint_1')),
+        isEmpty,
+      );
+    });
+
     test('names the key of each setting whose value is not of its kind', () {
       for (final (String settings, String says) in [
-        ('  root: 12\n', '/atsign/root (quote it)'),
-        ('  root: true\n', '/atsign/root (quote it)'),
+        ('  root: 12\n', '/atsign/root'),
         ('  root: [example]\n', '/atsign/root'),
         ('ssh:\n  sshd-port: 70000\n', '/ssh/sshd-port'),
         (
@@ -464,7 +476,8 @@ void main() {
             services: 'services:\n  config-atsign: $value\n',
           )),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              contains('must be another Atsign than the endpoint\'s own'))),
+              contains('the config Atsign must be another Atsign than the '
+                  'endpoint\'s own'))),
           reason: value,
         );
       }
@@ -600,7 +613,8 @@ void main() {
         await readWithoutHome(
           'atsign:\n  atsign: "@endpoint_1"\ndevice:\n  name: endpoint_1\n',
         ),
-        startsWith('SettingsException: '),
+        allOf(startsWith('SettingsException: '),
+            contains('names no keys file at /atsign/keys')),
       );
       expect(
         await readWithoutHome(
@@ -618,11 +632,53 @@ void main() {
       );
     });
 
-    test('refuses a file that does not exist', () {
+    test('refuses a path at which there is no file, or a directory', () {
+      for (final String at in [
+        path.join(scratch.path, 'absent.yaml'),
+        scratch.path,
+      ]) {
+        expect(
+          () => readDaemonSettings(at),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '$at does not exist or is not a file')),
+        );
+      }
+    });
+
+    test('refuses a file that is not UTF-8, without its content', () {
+      final File file = File(path.join(scratch.path, 'sshnpd.yaml'))
+        ..writeAsBytesSync([...utf8.encode('example: '), 0xff]);
+
       expect(
-        () => readDaemonSettings(path.join(scratch.path, 'absent.yaml')),
+        () => readDaemonSettings(file.path),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '${file.path} could not be read: '
+                "Failed to decode data using encoding 'utf-8'")),
+      );
+    });
+
+    test('refuses a path the settings reader does not take', () {
+      final File file = File(path.join(scratch.path, 'sshnpd.conf'))
+        ..writeAsStringSync('example: text\n');
+
+      expect(
+        () => readDaemonSettings(file.path),
+        throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+            '${file.path} could not be read')),
+      );
+    });
+
+    test('refuses a file that is gone by the time it is read', () {
+      final String at = path.join(scratch.path, 'sshnpd.yaml');
+      final _VanishingFile file = _VanishingFile(at, 2);
+
+      expect(
+        () => IOOverrides.runZoned(() => readDaemonSettings(at),
+            createFile: (_) => file),
         throwsA(isA<SettingsException>()
-            .having((e) => e.message, 'message', contains('does not exist'))),
+            .having((e) => e.message, 'message', '$at could not be read')),
       );
     });
   });
@@ -2740,6 +2796,18 @@ void main() {
       expect(without.nptRuns.single, isNotEmpty);
     }, testOn: '!windows');
   });
+}
+
+/// A file that is there for the first [_looks] times it is looked for.
+class _VanishingFile extends Fake implements File {
+  @override
+  final String path;
+  int _looks;
+
+  _VanishingFile(this.path, this._looks);
+
+  @override
+  bool existsSync() => _looks-- > 0;
 }
 
 class _MockAtClient extends Mock implements AtClient {}

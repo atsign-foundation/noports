@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart'
@@ -74,30 +75,16 @@ String _defaultKeysFile(String path, String atsign) {
   final String? home = getHomeDirectory();
   if (home == null) {
     throw SettingsException(
-        '$path names no keys file and the home directory is not known');
+        '$path names no keys file at /atsign/keys and the home directory is not'
+        ' known');
   }
   return getDefaultAtKeysFilePath(home, atsign);
 }
 
-/// What to do about a [value] that should be text and is a number or a bool.
-String _quoteIt(Object? value) =>
-    value is num || value is bool ? ' (quote it)' : '';
-
-/// Why the settings file does not parse, and where: the parser's message with
-/// its line and column.
-String _notYaml(YamlException e) {
-  // NOTE an undefined tag is reported without its name.
-  final String what = e.message.startsWith('Undefined tag:')
-      ? 'Undefined tag.'
-      : e.message;
-  final span = e.span!;
-  return 'is not valid YAML ("$what" at line ${span.start.line + 1}, column'
-      ' ${span.start.column + 1})'
-      '${span.text == '@' ? ': quote a value that starts with @' : ''}';
-}
-
 /// The config Atsign the settings file at [path] of the endpoint [atsign]
-/// names as [value] under [_configAtsignKey], in canonical form.
+/// names as [value] under [_configAtsignKey], in canonical form. The endpoint's
+/// own Atsign is refused: its enrollment can write records under that Atsign,
+/// so the endpoint could write its own configuration.
 String _configAtsign(String path, Object? value, {required String atsign}) {
   if (value == null) {
     throw SettingsException('$path: the settings file names no config Atsign'
@@ -108,12 +95,11 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
   if (configAtsign == null) {
     throw SettingsException(
         '$path: $_configAtsignKey is not a valid Atsign'
-        '${_quoteIt(value)}');
+        '${value is num || value is bool ? ' (quote it)' : ''}');
   }
   if (configAtsign == atsign) {
-    throw SettingsException('$path: the config Atsign at'
-        ' $_configAtsignKey must be another Atsign than the'
-        ' endpoint\'s own');
+    throw SettingsException('$path: the config Atsign must be another Atsign'
+        ' than the endpoint\'s own (at $_configAtsignKey)');
   }
   return configAtsign;
 }
@@ -125,36 +111,45 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
 /// is not valid, names no keys file when the home directory is not known, or
 /// names no config Atsign, one that is not a valid Atsign, or the endpoint's
-/// own. The message names the setting's key, or the line and column.
+/// own. The message names the file and quotes nothing from it: it gives the
+/// line and column where the file is not valid YAML, the rule for an invalid
+/// device name, and the key of any other setting that is missing or invalid.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
-    throw SettingsException('$path does not exist');
+    throw SettingsException('$path does not exist or is not a file');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
-  final Configuration<SshnpdOption> c =
-      Configuration<SshnpdOption>.resolveNoExcept(
-    options: SshnpdOption.values,
-    parsedArgs: SshnpdOption.parseArgs(['--config', path]),
-    env: const {},
-    configBroker: broker,
-  );
+  final Configuration<SshnpdOption> c;
   final Object? configAtsign;
   try {
-    // NOTE throws when the broker could not read or parse the file.
-    configAtsign = broker.valueOrNull(_configAtsignKey, c);
+    (c, configAtsign) = runZoned(
+      () {
+        final c = Configuration<SshnpdOption>.resolveNoExcept(
+          options: SshnpdOption.values,
+          parsedArgs: SshnpdOption.parseArgs(['--config', path]),
+          env: const {},
+          configBroker: broker,
+        );
+        // NOTE throws when the broker could not read or parse the file.
+        return (c, broker.valueOrNull(_configAtsignKey, c));
+      },
+      // NOTE a YAML warning is printed with the line of the file it is about.
+      zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
+    );
   } on YamlException catch (e) {
-    throw SettingsException('$path ${_notYaml(e)}');
+    final span = e.span!;
+    throw SettingsException('$path is not valid YAML at line'
+        ' ${span.start.line + 1}, column ${span.start.column + 1}'
+        '${span.text == '@' ? ': quote a value that starts with @' : ''}');
   } on FileSystemException catch (e) {
     throw SettingsException(
         '$path could not be read: ${e.osError?.message ?? e.message}');
+  } catch (_) {
+    throw SettingsException('$path could not be read');
   }
-  final List<String> invalid = [
+  final List<String?> invalid = [
     for (final SshnpdOption o in SshnpdOption.values)
-      if (c.error(o) != null)
-        if (o.option case StringOption(:final configKey!))
-          '$configKey${_quoteIt(broker.valueOrNull(configKey, c))}'
-        else
-          '${o.option.configKey}',
+      if (c.error(o) != null) o.option.configKey,
   ];
   if (invalid.isNotEmpty) {
     throw SettingsException('$path: no valid value at ${invalid.join(', ')}');

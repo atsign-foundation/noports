@@ -826,8 +826,8 @@ void main() {
       (
         'is @endpoint_1',
         '@endpoint_1',
-        'the config Atsign at /services/config-atsign must be another Atsign '
-            "than the endpoint's own",
+        "the config Atsign must be another Atsign than the endpoint's own "
+            '(at /services/config-atsign)',
       ),
     ]) {
       group('when /services/config-atsign $how', () {
