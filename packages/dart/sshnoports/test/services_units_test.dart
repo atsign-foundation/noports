@@ -104,7 +104,7 @@ void main() {
 
   group('tunnel <name>', () {
     final String saved =
-        '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
+        '{"atsign":"@endpoint_1","device":"endpoint_1",'
         '"configAtsign":"@vault","config":${configText(version: 4, tunnels: [
           tunnel('mqtt'),
           tunnel('database', on: false, localPort: 15432),

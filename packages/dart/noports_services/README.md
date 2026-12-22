@@ -104,10 +104,6 @@ one with none. A new value of an existing status field, such as a new `state`, i
 new field: a reader refuses the whole status when a field holds a value it
 does not know.
 
-There is one exception to these rules: NoPorts 6.0.1 writes and requires a
-`from` inside `running`. A reader ignores it as an unknown field, and the 6.0.1
-reader refuses a status without it.
-
 ## What the checker promises
 
 No accepted `name`, `device`, `remoteHost`, `to` or relay starts with `-` or

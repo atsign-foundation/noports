@@ -112,22 +112,6 @@ void main() {
         ServicesStatus.parse(jsonEncode(statusMap())).parsed.encode(),
       );
     });
-    for (final from in ['"atserver"', '"file"', '7']) {
-      test('when running holds a from of $from, then it is ignored', () {
-        final r = ServicesStatus.parse(
-          '{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],'
-          '"packageVersion":"6.0.1",'
-          '"packageInstalledAt":"2026-12-09T11:30:00.000Z",'
-          '"running":{"version":5,"from":$from,'
-          '"sshnpd":{"state":"running","restarts":0},'
-          '"tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},'
-          '"turnedDown":null}',
-        );
-        expectAccepted(r);
-        expect(r.parsed.running!.version, 5);
-        expect(r.parsed.encode(), wire);
-      });
-    }
     test('when one is inside turnedDown, then it is ignored', () {
       expectAccepted(
         parseStatus(
