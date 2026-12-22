@@ -31,7 +31,8 @@ AtKey statusRecordKey({
   ..sharedBy = atsign;
 
 /// The grant the enrollment of the endpoint [device] needs for its own
-/// records, as a map from namespace to access.
+/// records, as a map from namespace to access, for whoever approves that
+/// enrollment, such as Control Center.
 Map<String, String> deviceRecordsGrant(String device) => {
   deviceNamespace(device): 'rw',
 };
@@ -45,21 +46,10 @@ const String atsignPlaceholder = '<atsign>';
 /// The config Atsign placeholder in the lines of [recordLines].
 const String configPlaceholder = '<config>';
 
-const Map<
-  String,
-  AtKey Function({
-    required String device,
-    required String atsign,
-    required String configAtsign,
-  })
->
-_recordKeysByRole = {'config': configRecordKey, 'status': statusRecordKey};
-
 /// One line, `<role> <key>`, for each record NoPorts reads or writes, with
 /// [devicePlaceholder], [atsignPlaceholder] and [configPlaceholder] for the
 /// device, the Atsign and the config Atsign.
 List<String> recordLines() => [
-  for (final MapEntry(key: role, value: keyOf) in _recordKeysByRole.entries)
-    '$role '
-        '${keyOf(device: devicePlaceholder, atsign: atsignPlaceholder, configAtsign: configPlaceholder)}',
+  'config ${configRecordKey(device: devicePlaceholder, atsign: atsignPlaceholder, configAtsign: configPlaceholder)}',
+  'status ${statusRecordKey(device: devicePlaceholder, atsign: atsignPlaceholder, configAtsign: configPlaceholder)}',
 ];
