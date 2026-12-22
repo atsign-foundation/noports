@@ -5,6 +5,7 @@ import 'package:at_client_cli/at_client_cli.dart'
 import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/utils.dart';
+import 'package:yaml/yaml.dart';
 
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
@@ -120,12 +121,16 @@ DaemonSettings readDaemonSettings(String path) {
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
   final Configuration<SshnpdOption> c;
   try {
+    loadYaml(File(path).readAsStringSync());
     c = Configuration<SshnpdOption>.resolveNoExcept(
       options: SshnpdOption.values,
       parsedArgs: SshnpdOption.parseArgs(['--config', path]),
       env: const {},
       configBroker: broker,
     );
+  } on YamlException catch (e) {
+    throw SettingsException(
+        '$path is not valid YAML (quote a value that starts with @): $e');
   } catch (e) {
     throw SettingsException('$path could not be read: $e');
   }

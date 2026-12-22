@@ -325,7 +325,12 @@ void main() {
     });
 
     test('refuses a file that names no config Atsign', () {
-      for (final String services in ['', 'services:\n  config-atsign:\n']) {
+      for (final String services in [
+        '',
+        'services:\n  config-atsign:\n',
+        'services: foo\n',
+        'services: [a]\n',
+      ]) {
         final String file = write(
           'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
           'device:\n  name: endpoint_1\n'
@@ -357,6 +362,66 @@ void main() {
           reason: value,
         );
       }
+    });
+
+    test('says to quote a value that starts with @ when the file is not YAML',
+        () {
+      final String file = write(
+        'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+        services: 'services:\n  config-atsign: @vault\n',
+      );
+
+      expect(
+        () => readDaemonSettings(file),
+        throwsA(isA<SettingsException>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            startsWith('$file is not valid YAML (quote a value that starts '
+                'with @): Error on line 7, column 18: '),
+            contains('config-atsign: @vault'),
+          ),
+        )),
+      );
+    });
+
+    test(
+        'reads the shipped settings file, whose services section names no '
+        'config Atsign until its one line is filled in', () {
+      final String shipped =
+          File(path.join('bundles', 'core', 'config', 'sshnpd.yaml'))
+              .readAsStringSync();
+      String fill(String text, String setting, String value) {
+        expect('\n$setting'.allMatches(text), hasLength(1), reason: setting);
+        return text.replaceFirst('\n$setting', '\n$setting $value');
+      }
+
+      final String identified = fill(
+        fill(
+          fill(shipped, '  atsign:', 'endpoint_1'),
+          '  keys:',
+          '/k/e.atKeys',
+        ),
+        '  name:',
+        'endpoint_1',
+      );
+      final String file = write(identified, services: '');
+
+      expect(
+        () => readDaemonSettings(file),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$file: the settings file names no config Atsign at '
+                '/services/config-atsign')),
+      );
+
+      final DaemonSettings s = readDaemonSettings(
+          write(fill(identified, '  config-atsign:', 'vault'), services: ''));
+      expect(s.configAtsign, '@vault');
+      expect(s.atsign, '@endpoint_1');
+      expect(s.device, 'endpoint_1');
     });
 
     test('refuses the endpoint\'s own Atsign as its config Atsign', () {
