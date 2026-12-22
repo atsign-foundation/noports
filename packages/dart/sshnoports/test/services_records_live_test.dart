@@ -484,6 +484,11 @@ final class Run {
     }
   }
 
+  /// The device [name] on this Atsign, its keys file in [dir].
+  Device deviceNamed(
+          String name, Map<String, String> Function(String name) grants) =>
+      Device(name, '$dir/$name.atKeys', grants(name));
+
   /// A device on this Atsign with a new name, its keys file in [dir].
   Device newDevice(Map<String, String> Function(String name) grants) {
     final String name = uuidV4();
@@ -492,7 +497,7 @@ final class Run {
         matches(RegExp(
             r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
     expect(invalidDeviceName(name), isFalse, reason: name);
-    return Device(name, '$dir/$name.atKeys', grants(name));
+    return deviceNamed(name, grants);
   }
 }
 
@@ -797,12 +802,22 @@ Future<void> expectRefusedAll(
   expectAtServerRefused(await raw(c, who, 'delete:$name'), 'delete', name);
 }
 
+/// The `update:json` command that writes [value] at [atKey].
+String jsonUpdate(String atKey, String value, {String? sharedWith}) =>
+    'update:json:${jsonEncode({
+          'atKey': atKey,
+          'value': value,
+          'sharedWith': sharedWith,
+          'metadata': Metadata(),
+        })}';
+
 /// Expects a client write of [r]'s configuration, which the config Atsign
-/// shares, to be refused for [who] on [c], and the same write sent to its
-/// atServer directly; answers what a client delete and a delete sent to the
-/// atServer directly gave.
-Future<({Outcome client, Outcome atServer})> attemptConfigChanges(
-    AtClient c, String who, Records r) async {
+/// shares, to be refused for [who] on [c], and the same write, and one of the
+/// atServer's copy of the record, sent to its atServer directly; answers what
+/// a client delete, and deletes of the record and of its copy sent to the
+/// atServer directly, gave.
+Future<({Outcome client, Outcome atServer, Outcome copy})>
+    attemptConfigChanges(AtClient c, String who, Records r) async {
   final put = await attempt(
       '$who client write ${r.configName}',
       () => c.put(r.config, '{"forged":true}',
@@ -810,14 +825,19 @@ Future<({Outcome client, Outcome atServer})> attemptConfigChanges(
   expect(put.threw || put.result == false, isTrue,
       reason: '$who client write was accepted: $put');
   live('REFUSED $who client write: $put');
+  final String notOurs = 'sharedBy atsign ${r.configAtsign} should be same as'
+      ' current atsign ${r.run.atsign}';
   expectAtServerRefusedWith(
-      await raw(c, who, 'update:${r.configName} forged-by-$who'),
-      'sharedBy atsign ${r.configAtsign} should be same as current atsign'
-      ' ${r.run.atsign}');
+      await raw(c, who, 'update:${r.configName} forged-by-$who'), notOurs);
+  expectAtServerRefusedWith(
+      await raw(
+          c, who, jsonUpdate('cached:${r.configName}', 'forged-by-$who')),
+      notOurs);
   final del = await attempt('$who client delete ${r.configName}',
       () => c.delete(r.config, deleteRequestOptions: _remoteDelete));
   final rm = await raw(c, who, 'delete:${r.configName}');
-  return (client: del, atServer: rm);
+  final copy = await raw(c, who, 'delete:cached:${r.configName}');
+  return (client: del, atServer: rm, copy: copy);
 }
 
 /// Activates [atsign] at [posture] on [root], with its files under the
@@ -869,6 +889,8 @@ void runSuite(Posture posture, String envAtsign) {
     late Device endpoint;
     late Device ownPair;
     late Device wide;
+    late Device pump;
+    late Device bigpump;
     Device? unshared;
     Device? housekeeping;
     Device? unreached;
@@ -920,12 +942,16 @@ void runSuite(Posture posture, String envAtsign) {
       endpoint = run.newDevice(endpointGrants);
       ownPair = run.newDevice(endpointGrants);
       wide = run.newDevice((_) => daemonGrants());
+      pump = run.deviceNamed('pump', endpointGrants);
+      bigpump = run.deviceNamed('bigpump', endpointGrants);
       live('endpoint ${endpoint.name}; sibling with its own namespace'
           ' ${ownPair.name}; sibling with the daemon\'s namespaces only'
           ' ${wide.name}');
       await run.enroll(endpoint, mintFirst: controlCenter(endpoint.name));
       await run.enroll(ownPair, mintFirst: controlCenter(ownPair.name));
       await run.enroll(wide);
+      await run.enroll(pump, mintFirst: controlCenter(pump.name));
+      await run.enroll(bigpump, mintFirst: controlCenter(bigpump.name));
       if (run.pq) {
         unshared = run.newDevice(endpointGrants);
         live('endpoint the config Atsign shares nothing with:'
@@ -945,9 +971,17 @@ void runSuite(Posture posture, String envAtsign) {
       for (final Device d in [
         endpoint,
         ownPair,
+        pump,
+        bigpump,
         ...[housekeeping, unreached].nonNulls,
       ]) {
         await shareConfig(d, 4);
+      }
+      for (final Device d in [pump, bigpump]) {
+        final Applied a = await runApply(
+            Host(run, d, 'suffix', configAtsign: vault.atsign));
+        expect(a.code, 0);
+        expect(a.local['problems'], isEmpty);
       }
     });
 
@@ -1037,7 +1071,9 @@ void runSuite(Posture posture, String envAtsign) {
       final String before =
           await vault.asManager((m) => stored(m, e.configName));
       await run.asDevice(endpoint, (c, store) async {
-        await attemptConfigChanges(c, 'endpoint', e);
+        final deletes = await attemptConfigChanges(c, 'endpoint', e);
+        expect(deletes.copy.threw, isFalse,
+            reason: 'control: the endpoint may delete its atServer\'s copy');
         final ConfigFetch f =
             await store.readConfig(run.settingsFor(endpoint));
         live('endpoint readConfig after: ${f.runtimeType}'
@@ -1053,9 +1089,16 @@ void runSuite(Posture posture, String envAtsign) {
       });
     });
 
-    for (final form in ['with its own device namespace', 'wide']) {
+    for (final (String form, Device Function() sibling, Records Function() of)
+        in [
+      ('with its own device namespace', () => ownPair, () => e),
+      ('wide', () => wide, () => e),
+      ('bigpump, beside pump', () => bigpump, () => Records(run, pump)),
+      ('pump, beside bigpump', () => pump, () => Records(run, bigpump)),
+    ]) {
       group('sibling $form', () {
-        Device sibling() => form == 'wide' ? wide : ownPair;
+        late Records e;
+        setUp(() => e = of());
 
         test(
             'Another device on the same Atsign can neither read nor change'
@@ -1077,8 +1120,10 @@ void runSuite(Posture posture, String envAtsign) {
             final deletes = await attemptConfigChanges(c, 'sibling', e);
             expectAtServerRefused(deletes.client, 'delete', e.configName);
             expectAtServerRefused(deletes.atServer, 'delete', e.configName);
-            if (sibling() == ownPair) {
-              final own = Records(run, ownPair);
+            expectAtServerRefused(
+                deletes.copy, 'delete', 'cached:${e.configName}');
+            if (sibling() != wide) {
+              final own = Records(run, sibling());
               final v = await attempt(
                   'control: sibling get its own ${own.configName}',
                   () => c.get(own.config, getRequestOptions: _remoteGet));
@@ -1088,9 +1133,9 @@ void runSuite(Posture posture, String envAtsign) {
           await vault.asManager((m) async {
             expect(await stored(m, e.configName), before);
           });
-          await run.asDevice(endpoint, (_, store) async {
+          await run.asDevice(e.d, (_, store) async {
             final ConfigFetch f =
-                await store.readConfig(run.settingsFor(endpoint));
+                await store.readConfig(run.settingsFor(e.d));
             expect(f, isA<ConfigText>());
             expect((f as ConfigText).text, _configValue);
           });
@@ -1108,7 +1153,7 @@ void runSuite(Posture posture, String envAtsign) {
                 'sibling',
                 e.status,
                 () => store.writeStatus(
-                    run.settingsFor(endpoint), '{"forged":true}'));
+                    run.settingsFor(e.d), '{"forged":true}'));
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
@@ -1141,9 +1186,10 @@ void runSuite(Posture posture, String envAtsign) {
           requireStatusTest();
           await run.asDevice(sibling(), (c, _) async {
             final listing = await scanAll(c, 'sibling');
+            final RegExp name = RegExp('(?<![a-z0-9_-])${e.d.name}');
             final naming = [
               for (final k in listing)
-                if (k.toLowerCase().contains(endpoint.name)) k,
+                if (k.toLowerCase().contains(name)) k,
             ];
             final hits = [
               for (final k in naming)
@@ -1156,7 +1202,7 @@ void runSuite(Posture posture, String envAtsign) {
           });
           await run.asManager((m) async {
             final hits = (await scanAll(m, 'manager'))
-                .where((k) => k.contains(endpoint.name))
+                .where((k) => k.contains(e.d.name))
                 .toList();
             live('control: the manager\'s scan names the endpoint in $hits');
             expect(hits, contains(e.statusName));
@@ -1445,12 +1491,12 @@ void runSuite(Posture posture, String envAtsign) {
         took.stop();
         live('apply took ${took.elapsedMilliseconds} ms');
         final String said =
-            'The status was not shared in this run: ${other.atsign} has'
-            ' published no key for its status';
+            'The status was not shared in this run: Exception: ${other.atsign}'
+            ' has no published nskey for "${deviceNamespace(d.name)}"';
         expect(a.code, 0);
         expect(took.elapsed, lessThan(const Duration(seconds: 20)),
             reason: 'apply waited for a key: ${took.elapsed}');
-        expect(a.local['problems'], contains(said));
+        expect(a.local['problems'], contains(startsWith(said)));
         expect(a.out, contains('Problem: $said'));
         expect(tee.saying(said), isNotEmpty);
         await run.asManager((m) async => expectNotFound(
@@ -1572,6 +1618,9 @@ void runSuite(Posture posture, String envAtsign) {
         for (final cmd in [
           'llookup:${e.statusName}',
           'update:${e.statusName} control-by-endpoint',
+          jsonUpdate('${e.status.key}.${e.status.namespace}${run.atsign}',
+              'control-by-endpoint',
+              sharedWith: vault.atsign),
           'delete:${e.statusName}',
         ]) {
           final o = await raw(c, 'control: endpoint', cmd);

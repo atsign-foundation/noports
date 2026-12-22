@@ -42,6 +42,7 @@ fi
 NAME="np-cfgrec-${BASE:-default}-$$"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/np-cfgrec.XXXXXX")"
 PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
+DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 
 # Runs "$@" for at most $1 seconds, sending TERM and then KILL from here,
 # since docker ignores SIGALRM.
@@ -125,6 +126,7 @@ set +e
 (
   cd "$PACKAGE" &&
     env HOME="$WORK/home" PUB_CACHE="$PUB_CACHE" \
+      DOCKER_CONFIG="$DOCKER_CONFIG" \
       NOPORTS_VE_ROOT="vip.ve.atsign.zone:$ROOT_PORT" \
       NOPORTS_VE_PQ_ATSIGN="@$PQ_ATSIGN" \
       NOPORTS_VE_LEGACY_ATSIGN="@$LEGACY_ATSIGN" \
