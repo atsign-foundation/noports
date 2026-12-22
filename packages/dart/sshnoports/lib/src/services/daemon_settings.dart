@@ -85,6 +85,23 @@ String _defaultKeysFile(String path, String atsign) {
   return getDefaultAtKeysFilePath(home, atsign);
 }
 
+/// What to do about a [value] that should be text and is a number or a bool.
+String _quoteIt(Object? value) =>
+    value is num || value is bool ? ' (quote it)' : '';
+
+/// Why the settings file does not parse, and where: the parser's message with
+/// its line and column.
+String _notYaml(YamlException e) {
+  // NOTE an undefined tag is reported without its name.
+  final String what = e.message.startsWith('Undefined tag:')
+      ? 'Undefined tag.'
+      : e.message;
+  final span = e.span!;
+  return 'is not valid YAML ("$what" at line ${span.start.line + 1}, column'
+      ' ${span.start.column + 1})'
+      '${span.text == '@' ? ': quote a value that starts with @' : ''}';
+}
+
 /// The config Atsign the settings file at [path] of the endpoint [atsign]
 /// names as [value] under [configAtsignSettingsKey], in canonical form.
 String _configAtsign(String path, Object? value, {required String atsign}) {
@@ -96,7 +113,8 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
       value is String ? canonicalAtsign(value) : null;
   if (configAtsign == null) {
     throw SettingsException(
-        '$path: $configAtsignSettingsKey is not a valid Atsign');
+        '$path: $configAtsignSettingsKey is not a valid Atsign'
+        '${_quoteIt(value)}');
   }
   if (configAtsign == atsign) {
     throw SettingsException('$path: the config Atsign at'
@@ -113,29 +131,39 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
 /// is not valid, names no keys file when the home directory is not known, or
 /// names no config Atsign, one that is not a valid Atsign, or the endpoint's
-/// own.
+/// own. The message names the setting's key, or the line and column.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
-  final Configuration<SshnpdOption> c;
+  final Configuration<SshnpdOption> c =
+      Configuration<SshnpdOption>.resolveNoExcept(
+    options: SshnpdOption.values,
+    parsedArgs: SshnpdOption.parseArgs(['--config', path]),
+    env: const {},
+    configBroker: broker,
+  );
+  final Object? configAtsign;
   try {
-    loadYaml(File(path).readAsStringSync());
-    c = Configuration<SshnpdOption>.resolveNoExcept(
-      options: SshnpdOption.values,
-      parsedArgs: SshnpdOption.parseArgs(['--config', path]),
-      env: const {},
-      configBroker: broker,
-    );
+    // NOTE throws when the broker could not read or parse the file.
+    configAtsign = broker.valueOrNull(configAtsignSettingsKey, c);
   } on YamlException catch (e) {
+    throw SettingsException('$path ${_notYaml(e)}');
+  } on FileSystemException catch (e) {
     throw SettingsException(
-        '$path is not valid YAML (quote a value that starts with @): $e');
-  } catch (e) {
-    throw SettingsException('$path could not be read: $e');
+        '$path could not be read: ${e.osError?.message ?? e.message}');
   }
-  if (c.errors.isNotEmpty) {
-    throw SettingsException('$path: ${c.errors.join('; ')}');
+  final List<String> invalid = [
+    for (final SshnpdOption o in SshnpdOption.values)
+      if (c.error(o) != null)
+        if (o.option case StringOption(:final configKey!))
+          '$configKey${_quoteIt(broker.valueOrNull(configKey, c))}'
+        else
+          '${o.option.configKey}',
+  ];
+  if (invalid.isNotEmpty) {
+    throw SettingsException('$path: no valid value at ${invalid.join(', ')}');
   }
   final String? atsign = canonicalAtsign(c.optionalValue(SshnpdOption.atsign));
   if (atsign == null) {
@@ -152,17 +180,15 @@ DaemonSettings readDaemonSettings(String path) {
   final List<String> kems;
   try {
     kems = PostQuantumOptions.parseKems(c.value(SshnpdOption.kems));
-  } on ArgumentError catch (e) {
-    throw SettingsException('$path: ${e.message}');
+  } on ArgumentError {
+    throw SettingsException('$path: no valid value at'
+        ' ${SshnpdOption.kems.option.configKey}, such as'
+        ' ${PostQuantumOptions.defaultKemsValue}');
   }
   return DaemonSettings(
     atsign: atsign,
     device: device,
-    configAtsign: _configAtsign(
-      path,
-      broker.valueOrNull(configAtsignSettingsKey, c),
-      atsign: atsign,
-    ),
+    configAtsign: _configAtsign(path, configAtsign, atsign: atsign),
     keysFile:
         c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,

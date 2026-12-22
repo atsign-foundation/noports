@@ -364,26 +364,92 @@ void main() {
       }
     });
 
-    test('says to quote a value that starts with @ when the file is not YAML',
-        () {
-      final String file = write(
-        'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n'
-        'device:\n  name: endpoint_1\n',
-        services: 'services:\n  config-atsign: @vault\n',
-      );
+    test('says to quote a config Atsign that is a number or a bool', () {
+      for (final (String value, String hint) in [
+        ('007', ' (quote it)'),
+        ('true', ' (quote it)'),
+        ('[vault, hub]', ''),
+      ]) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+          services: 'services:\n  config-atsign: $value\n',
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having(
+              (e) => e.message,
+              'message',
+              '$file: /services/config-atsign is not a valid Atsign$hint')),
+          reason: value,
+        );
+      }
+    });
 
-      expect(
-        () => readDaemonSettings(file),
-        throwsA(isA<SettingsException>().having(
-          (e) => e.message,
-          'message',
-          allOf(
-            startsWith('$file is not valid YAML (quote a value that starts '
-                'with @): Error on line 7, column 18: '),
-            contains('config-atsign: @vault'),
-          ),
-        )),
-      );
+    test('names the line and column where the file is not valid YAML', () {
+      for (final (String lines, String says) in [
+        (
+          '  root: @example\n',
+          '("Unexpected character." at line 4, column 9): quote a value that '
+              'starts with @',
+        ),
+        (
+          '  root: %example\n',
+          '("Unexpected character." at line 4, column 9)',
+        ),
+        (
+          ' root: example\n',
+          '("Expected a key while parsing a block mapping." at line 4, '
+              'column 2)',
+        ),
+        (
+          '  root: example\n  root: example\n',
+          '("Duplicate mapping key." at line 5, column 3)',
+        ),
+        (
+          '  root: !!example text\n',
+          '("Undefined tag." at line 4, column 9)',
+        ),
+      ]) {
+        final String file = write(
+          'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n$lines'
+          'device:\n  name: endpoint_1\n',
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '$file is not valid YAML $says')),
+          reason: lines,
+        );
+      }
+    });
+
+    test('names the key of each setting whose value is not of its kind', () {
+      for (final (String settings, String says) in [
+        ('  root: 12\n', '/atsign/root (quote it)'),
+        ('  root: true\n', '/atsign/root (quote it)'),
+        ('  root: [example]\n', '/atsign/root'),
+        ('ssh:\n  sshd-port: 70000\n', '/ssh/sshd-port'),
+        (
+          'ssh:\n  sshd-port: example\n  algorithm: example\n',
+          '/ssh/sshd-port, /ssh/algorithm',
+        ),
+        (
+          'runtime:\n  kems: example\n',
+          '/runtime/kems, such as ml-kem-1024,x-wing',
+        ),
+      ]) {
+        final String file = write(
+          'device:\n  name: endpoint_1\n'
+          'atsign:\n  atsign: endpoint_1\n  keys: /k/e.atKeys\n$settings',
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '$file: no valid value at $says')),
+          reason: settings,
+        );
+      }
     });
 
     test('refuses the endpoint\'s own Atsign as its config Atsign', () {
@@ -2344,6 +2410,24 @@ void main() {
       expect(oneCharacter, isNot(twoCharacterOut),
           reason: 'it differs from the status with the saved configuration');
     }, testOn: '!windows');
+
+    test(
+        'status, for a user who cannot read the settings file, says so in one '
+        'line and shows the status', () async {
+      records.fetch =
+          ConfigText(configText(version: 3, tunnels: [tunnel('mqtt')]));
+      expect(await runServices(['apply'], host()), 0, reason: '$err');
+      final String settings = path.join(scratch.path, 'sshnpd.yaml');
+      Process.runSync('chmod', ['000', settings]);
+      addTearDown(() => Process.runSync('chmod', ['600', settings]));
+      out.clear();
+
+      expect(await runServices(['status'], host()), 0);
+
+      expect('$err', '$settings could not be read: Permission denied\n');
+      expect('$out', startsWith('Configuration: version 3\nLast run: '));
+      expect('$out', contains('tunnel mqtt  state starting  restarts 0\n'));
+    }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
 
     test('tunnel runs npt with the saved arguments and records them', () async {
       records.fetch =
