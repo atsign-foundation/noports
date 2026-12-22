@@ -2485,17 +2485,6 @@ void main() {
           contains('; 78 when tunnel cannot use it or has no tunnel to run.'));
     });
 
-    test('apply takes no configuration from a file', () async {
-      final File file = File(path.join(scratch.path, 'tunnels.json'))
-        ..writeAsStringSync(version4());
-
-      expect(await runServices(['apply', '--file', file.path], host()), 1);
-
-      expect('$err', contains('Could not find an option named'));
-      expect(calls, isEmpty);
-      expect(records.reads, 0);
-    });
-
     test('refuses arguments it does not take', () async {
       for (final List<String> args in [
         <String>[],

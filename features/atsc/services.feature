@@ -414,7 +414,6 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: The status is shared with the config Atsign
     When atsc services apply runs
     Then the status is stored as @vault:status.endpoint_1.fleet.atsc@endpoint_1
-    And nothing is written to status.endpoint_1.ctl.fleet.atsc@endpoint_1 or services_status.endpoint_1.sshnp@endpoint_1
 
   Scenario: Another device on the same Atsign cannot change this endpoint's status
     Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces

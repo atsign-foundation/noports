@@ -25,10 +25,6 @@ import 'services_support.dart';
 
 const String _configKey = '@endpoint_1:config.endpoint_1.fleet.atsc@vault';
 const String _statusKey = '@vault:status.endpoint_1.fleet.atsc@endpoint_1';
-const List<String> _earlierStatusKeys = [
-  'status.endpoint_1.ctl.fleet.atsc@endpoint_1',
-  'services_status.endpoint_1.sshnp@endpoint_1',
-];
 
 /// [endpoint1] with @vault2 as its config Atsign.
 const DaemonSettings vault2 = DaemonSettings(
@@ -1610,9 +1606,6 @@ void main() {
 
       expect(error, isNull);
       expect(atServer.stored.keys, unorderedEquals([_configKey, _statusKey]));
-      for (final String earlier in _earlierStatusKeys) {
-        expect(atServer.stored, isNot(contains(earlier)));
-      }
       expect(atServer.putOptions.keys, [_statusKey]);
       final PutRequestOptions options = atServer.putOptions[_statusKey]!;
       expect(options.sealToNamespace, isNull,

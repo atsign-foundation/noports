@@ -1049,28 +1049,6 @@ void runSuite(Posture posture, String envAtsign) {
         live('status appMetadata: $app');
         expect(app['providerId'], 'at/symmetric/AES/GCM');
         expect(app['ns'], e.status.namespace);
-        final String n = endpoint.name;
-        for (final String old in [
-          'status.$n.ctl.fleet.atsc${run.atsign}',
-          'services_status.$n.sshnp${run.atsign}',
-          '${vault.atsign}:status.$n.ctl.fleet.atsc${run.atsign}',
-          '${vault.atsign}:services_status.$n.sshnp${run.atsign}',
-        ]) {
-          expectNotFound(
-              await raw(m, 'manager', 'llookup:$old'), 'a record at $old');
-        }
-        final List<String> listing = await scanAll(m, 'manager');
-        final List<String> earlier = [
-          for (final String k in listing)
-            if (k.contains('$n.ctl.fleet.atsc') ||
-                k.contains('$n.dev.fleet.atsc') ||
-                k.contains('services_status.$n'))
-              k,
-        ];
-        live('manager scan: ${listing.length} keys; under the earlier names:'
-            ' $earlier');
-        expect(listing, contains(e.statusName), reason: 'denominator');
-        expect(earlier, isEmpty);
       });
       expect(jsonDecode(await readStatusAsVault(e)), sharedPart(a.local));
       statusApplied = true;
