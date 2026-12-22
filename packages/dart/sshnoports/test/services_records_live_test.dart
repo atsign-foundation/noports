@@ -321,7 +321,10 @@ final class Run {
         appName: 'atsc.services',
         postQuantum: services
             ? recordStorePostQuantum(settingsFor(d))
-            : settingsFor(d).postQuantum,
+            : PostQuantumOptions(
+                allowLegacyEncryption: settingsFor(d).allowLegacyEncryption,
+                kems: settingsFor(d).kems,
+              ),
       )..seedNamespaceKeys = seed;
       return gates == null ? p : withGates(p, gates);
     }

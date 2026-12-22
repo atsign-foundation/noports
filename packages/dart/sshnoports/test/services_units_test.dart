@@ -490,8 +490,6 @@ void main() {
 
       expect(s.kems, ['x-wing', 'ml-kem-1024']);
       expect(s.allowLegacyEncryption, isTrue);
-      expect(s.postQuantum.kems, ['x-wing', 'ml-kem-1024']);
-      expect(s.postQuantum.allowLegacyEncryption, isTrue);
     });
 
     test('defaults to the daemon\'s KEMs and legacy encryption allowed', () {
@@ -502,7 +500,6 @@ void main() {
 
       expect(s.kems, ['ml-kem-1024', 'x-wing']);
       expect(s.allowLegacyEncryption, isTrue);
-      expect(s.postQuantum.allowLegacyEncryption, isTrue);
       expect(
         nptArgs(_tunnel(), s).last,
         '--allow-legacy-encryption',
@@ -1200,7 +1197,8 @@ void main() {
           namespace: 'sshnp',
           rootDomain: 'vip.ve.atsign.zone',
           appName: 'sshnpd',
-          postQuantum: settings.postQuantum,
+          postQuantum:
+              PostQuantumOptions(allowLegacyEncryption: legacy, kems: kems),
         );
         expect(services.seedNamespaceKeys, isTrue,
             reason: 'the status content key is filed under the device\'s '

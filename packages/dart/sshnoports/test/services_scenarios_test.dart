@@ -1715,13 +1715,10 @@ void main() {
 
       await endpoint.apply();
 
-      final PostQuantumOptions daemon = endpoint1.postQuantum;
       expect(opened.single.seedNamespaceKeys, isTrue,
           reason: 'atsc services keeps the namespace keys, as sshnpd does');
-      expect(opened.single.seedNamespaceKeys, daemon.seedNamespaceKeys);
       expect(opened.single.kems, endpoint1.kems,
           reason: 'with the key algorithms the settings file names');
-      expect(opened.single.kems, daemon.kems);
     });
 
     test('Each service is in one of four states', () async {

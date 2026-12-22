@@ -37,19 +37,14 @@ Map<String, String> deviceRecordsGrant(String device) => {
   deviceNamespace(device): 'rw',
 };
 
-/// The device placeholder in the lines of [recordLines].
-const String devicePlaceholder = '<device>';
-
-/// The Atsign placeholder in the lines of [recordLines].
-const String atsignPlaceholder = '<atsign>';
-
-/// The config Atsign placeholder in the lines of [recordLines].
-const String configPlaceholder = '<config>';
-
 /// One line, `<role> <key>`, for each record NoPorts reads or writes, with
-/// [devicePlaceholder], [atsignPlaceholder] and [configPlaceholder] for the
-/// device, the Atsign and the config Atsign.
+/// `<device>`, `<atsign>` and `<config>` for the device, the Atsign and the
+/// config Atsign.
 List<String> recordLines() => [
-  'config ${configRecordKey(device: devicePlaceholder, atsign: atsignPlaceholder, configAtsign: configPlaceholder)}',
-  'status ${statusRecordKey(device: devicePlaceholder, atsign: atsignPlaceholder, configAtsign: configPlaceholder)}',
+  'config ${configRecordKey(device: _device, atsign: _atsign, configAtsign: _config)}',
+  'status ${statusRecordKey(device: _device, atsign: _atsign, configAtsign: _config)}',
 ];
+
+const String _device = '<device>';
+const String _atsign = '<atsign>';
+const String _config = '<config>';

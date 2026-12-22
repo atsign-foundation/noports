@@ -47,9 +47,6 @@ void main() {
 
   test('a record line with real values in its placeholders is the record\'s '
       'key', () {
-    expect(devicePlaceholder, '<device>');
-    expect(atsignPlaceholder, '<atsign>');
-    expect(configPlaceholder, '<config>');
     expect(
       [
         for (final line in recordLines())

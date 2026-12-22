@@ -11,7 +11,7 @@ import 'package:yaml/yaml.dart';
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
 
 /// Where the settings file names the config Atsign; sshnpd never reads it.
-const String configAtsignSettingsKey = '/services/config-atsign';
+const String _configAtsignKey = '/services/config-atsign';
 
 /// The settings of the endpoint's own daemon that `atsc services` takes:
 /// who the endpoint is, how its Atsign opens, and which Atsign shares its
@@ -55,12 +55,6 @@ final class DaemonSettings {
     required this.allowLegacyEncryption,
     required this.kems,
   });
-
-  /// The post-quantum options the daemon runs with.
-  PostQuantumOptions get postQuantum => PostQuantumOptions(
-        allowLegacyEncryption: allowLegacyEncryption,
-        kems: kems,
-      );
 }
 
 /// The daemon's settings file could not be read, or lacks what is needed.
@@ -103,22 +97,22 @@ String _notYaml(YamlException e) {
 }
 
 /// The config Atsign the settings file at [path] of the endpoint [atsign]
-/// names as [value] under [configAtsignSettingsKey], in canonical form.
+/// names as [value] under [_configAtsignKey], in canonical form.
 String _configAtsign(String path, Object? value, {required String atsign}) {
   if (value == null) {
     throw SettingsException('$path: the settings file names no config Atsign'
-        ' at $configAtsignSettingsKey');
+        ' at $_configAtsignKey');
   }
   final String? configAtsign =
       value is String ? canonicalAtsign(value) : null;
   if (configAtsign == null) {
     throw SettingsException(
-        '$path: $configAtsignSettingsKey is not a valid Atsign'
+        '$path: $_configAtsignKey is not a valid Atsign'
         '${_quoteIt(value)}');
   }
   if (configAtsign == atsign) {
     throw SettingsException('$path: the config Atsign at'
-        ' $configAtsignSettingsKey must be another Atsign than the'
+        ' $_configAtsignKey must be another Atsign than the'
         ' endpoint\'s own');
   }
   return configAtsign;
@@ -147,7 +141,7 @@ DaemonSettings readDaemonSettings(String path) {
   final Object? configAtsign;
   try {
     // NOTE throws when the broker could not read or parse the file.
-    configAtsign = broker.valueOrNull(configAtsignSettingsKey, c);
+    configAtsign = broker.valueOrNull(_configAtsignKey, c);
   } on YamlException catch (e) {
     throw SettingsException('$path ${_notYaml(e)}');
   } on FileSystemException catch (e) {
