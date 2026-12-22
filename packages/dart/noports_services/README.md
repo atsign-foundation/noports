@@ -211,13 +211,12 @@ get a usable one from the config Atsign. While it is null the status holds no
 daemon state and no tunnels. When the config Atsign has shared no configuration
 and none is saved, the run stops any tunnels and starts `sshnpd` if it is down.
 Whenever no configuration is in force, every run that can use the settings file
-stops every tunnel, including when an atServer could not be reached or the
-record could not be read and none is saved; it starts `sshnpd`, if it is down,
-only when the config Atsign has shared no configuration record for the device
-(a record that is turned down is one). To keep `sshnpd` stopped on an endpoint,
-store a configuration for it with `sshnpd` off, or stop `atsc services apply`
-from running, for example by disabling `atsc-apply.timer`; stopping `sshnpd` by
-hand lasts only until the next run.
+stops every tunnel, including when the record could not be read and none is
+saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
+no configuration record for the device (a record that is turned down is one). To
+keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
+off, or stop `atsc services apply` from running, for example by disabling
+`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run.
 
 | Field | Rule |
 |---|---|

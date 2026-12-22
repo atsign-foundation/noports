@@ -129,13 +129,12 @@ from: setting `config-atsign` to another Atsign removes it at the next run, so
 one config Atsign's configuration never runs under another.
 
 Whenever no configuration is in force, each run that can use the settings file
-stops every tunnel. That includes when an atServer could not be reached or the
-record could not be read and none is saved, and when the saved one was another
-Atsign's, device's or config Atsign's. It starts `sshnpd`, if it is not
-running, and logs why, only when the config Atsign has shared no configuration
-record for this endpoint and none is saved; it never starts it when an atServer
-could not be reached, the record could not be read, or a configuration is in
-force that has `sshnpd` off.
+stops every tunnel. That includes when the record could not be read and none is
+saved, and when the saved one was another Atsign's, device's or config
+Atsign's. It starts `sshnpd`, if it is not running, and logs why, only when the
+config Atsign has shared no configuration record for this endpoint and none is
+saved; it never starts it when the record could not be read, or a configuration
+is in force that has `sshnpd` off.
 
 To keep `sshnpd` stopped on an endpoint with no configuration, have the config
 Atsign share a configuration for it with `sshnpd` off, or stop
@@ -191,16 +190,22 @@ the record, not by the endpoint.
 A managed endpoint must not be enrolled with `--key-exchange legacy` or
 `--posture legacy`: it would then never be given the key to its configuration.
 An enrollment without `<device>.fleet.atsc` cannot open the configuration or
-write its status: `atsc services apply` keeps the last configuration running,
-shares no status, logs a warning saying so, and exits 0, and `atsc services
-status` shows the problem. When the config Atsign's atServer cannot be
-reached, `atsc services apply` runs the configuration it has (the endpoint's
-atServer's copy of the shared record, when it holds one, else the last one
-applied), shares no status, and says in `atsc services status` and the journal
-that the status was not shared. When the endpoint's atServer gives no answer
-within 30 seconds, it keeps the last configuration running, shares no status,
-and says only what it saw: that no answer came within 30 seconds while the
-configuration was read.
+share its status.
+
+When the configuration cannot be read, for any reason, `atsc services apply`
+keeps the last configuration running and still tries to share its status. When
+the status cannot be shared, it carries on too. Either way it exits 0, and the
+next run tries again. The journal and `atsc services status` say so, with the
+error as it was given:
+
+```text
+The configuration could not be read in this run: <error>
+The status was not shared in this run: <error>
+```
+
+When opening the connection, reading or sharing takes more than 30 seconds, the
+error is `TimeoutException: no answer came within 30 seconds`. The status keeps
+the first 200 characters of each message; the journal has it whole.
 
 Control Center publishes the endpoint's namespace key at `<device>.fleet.atsc`
 before it approves the device, and the config Atsign seals the configuration to
