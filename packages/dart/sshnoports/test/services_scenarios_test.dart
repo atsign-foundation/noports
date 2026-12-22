@@ -613,11 +613,10 @@ void main() {
     });
 
     test(
-        'A saved file from NoPorts 6.0.1 is removed with its warning, and '
-        'the daemon starts when the atServer holds no configuration',
-        () async {
+        'A saved file that names no Atsign is ignored, and the daemon starts '
+        'when the config Atsign has shared no configuration', () async {
       await endpoint.running(configText(version: 2, sshnpd: false));
-      endpoint.state.files[appliedFile] = '{"from":"atserver","config":'
+      endpoint.state.files[appliedFile] = '{"config":'
           '${jsonEncode(jsonDecode(configText(version: 2, sshnpd: false)))}}';
       endpoint.events.clear();
       endpoint.records.fetch = const NoConfigRecord();
@@ -626,12 +625,8 @@ void main() {
 
       expect(endpoint.services.actions, ['start sshnpd.service']);
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
-      expect(endpoint.state.files, isNot(contains(appliedFile)));
-      expect(
-        endpoint.status['problems'].toString(),
-        contains('applied.json is not for this Atsign, device and config '
-            'Atsign; it is removed'),
-      );
+      expect(endpoint.status['problems'],
+          ['applied.json could not be read; it is ignored']);
     });
 
     test(
@@ -922,10 +917,9 @@ void main() {
         throwsA(isA<TunnelException>().having(
             (e) => e.message,
             'message',
-            "The saved configuration is another device's, is from another "
-                'config Atsign, or names no device: atsc services apply starts '
-                'this tunnel only once the config Atsign has shared a '
-                'configuration that lists it')),
+            'The saved configuration is from another config Atsign: atsc '
+                'services apply starts this tunnel only once the config Atsign '
+                'has shared a configuration that lists it')),
         reason: 'npt@echo does not restart from it before apply runs',
       );
       endpoint.settings = () => vault2;

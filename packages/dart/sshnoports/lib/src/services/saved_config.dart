@@ -10,21 +10,21 @@ final class SavedConfig {
   /// The configuration.
   final ServicesConfig config;
 
-  /// The Atsign it was applied under; null in text that names none.
-  final String? atsign;
+  /// The Atsign it was applied under.
+  final String atsign;
 
-  /// The device it was applied under; null in text that names none.
-  final String? device;
+  /// The device it was applied under.
+  final String device;
 
-  /// The config Atsign it was applied under; null in text that names none.
-  final String? configAtsign;
+  /// The config Atsign it was applied under.
+  final String configAtsign;
 
   /// Creates a saved configuration.
   const SavedConfig(
     this.config, {
-    this.atsign,
-    this.device,
-    this.configAtsign,
+    required this.atsign,
+    required this.device,
+    required this.configAtsign,
   });
 
   /// Whether this was applied under the Atsign, device and config Atsign
@@ -42,8 +42,8 @@ final class SavedConfig {
         'config': config.toJson(),
       });
 
-  /// Reads [text] as [encode] wrote it; null when it is not such text or
-  /// its configuration has problems.
+  /// Reads [text] as [encode] wrote it; null when it is not such text, names
+  /// no Atsign, device or config Atsign, or its configuration has problems.
   static SavedConfig? decode(String text) {
     final Object? tree;
     try {
@@ -51,31 +51,23 @@ final class SavedConfig {
     } on FormatException {
       return null;
     }
-    if (tree is! Map<String, Object?>) return null;
-    final Map<String, Object?> fields = tree;
-    String? stringAt(String name) => switch (fields[name]) {
-          final String value => value,
-          _ => null,
-        };
-    return switch (ServicesConfig.read(fields['config'])) {
-      Parsed(:final value) => SavedConfig(
-          value,
-          atsign: stringAt('atsign'),
-          device: stringAt('device'),
-          configAtsign: stringAt('configAtsign'),
-        ),
-      Refused() => null,
-    };
+    if (tree
+        case {
+          'atsign': final String atsign,
+          'device': final String device,
+          'configAtsign': final String configAtsign,
+          'config': final Object? config,
+        }) {
+      return switch (ServicesConfig.read(config)) {
+        Parsed(:final value) => SavedConfig(
+            value,
+            atsign: atsign,
+            device: device,
+            configAtsign: configAtsign,
+          ),
+        Refused() => null,
+      };
+    }
+    return null;
   }
-
-  @override
-  bool operator ==(Object other) =>
-      other is SavedConfig &&
-      other.config == config &&
-      other.atsign == atsign &&
-      other.device == device &&
-      other.configAtsign == configAtsign;
-
-  @override
-  int get hashCode => Object.hash(config, atsign, device, configAtsign);
 }

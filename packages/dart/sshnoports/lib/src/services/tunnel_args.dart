@@ -16,6 +16,9 @@ final class TunnelException implements Exception {
   String toString() => message;
 }
 
+const String _untilShared = 'atsc services apply starts this tunnel only once'
+    ' the config Atsign has shared a configuration that lists it';
+
 /// The npt arguments of the tunnel [name] in the saved configuration
 /// [appliedText], for the endpoint [settings] describe.
 ///
@@ -30,15 +33,15 @@ List<String> tunnelNptArgs({
   final SavedConfig? saved =
       appliedText == null ? null : SavedConfig.decode(appliedText);
   if (saved == null) {
-    throw const TunnelException(
-      'There is no saved configuration: run atsc services apply first',
-    );
+    throw const TunnelException('There is no saved configuration: $_untilShared');
   }
   if (!saved.isFor(settings)) {
-    throw const TunnelException(
-      "The saved configuration is another device's, is from another config"
-      ' Atsign, or names no device: atsc services apply starts this tunnel only'
-      ' once the config Atsign has shared a configuration that lists it',
+    final bool anotherDevices =
+        saved.atsign != settings.atsign || saved.device != settings.device;
+    throw TunnelException(
+      'The saved configuration is '
+      '${anotherDevices ? "another device's" : 'from another config Atsign'}: '
+      '$_untilShared',
     );
   }
   final TunnelConfig? tunnel =

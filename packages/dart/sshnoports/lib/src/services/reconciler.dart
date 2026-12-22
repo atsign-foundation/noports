@@ -157,7 +157,7 @@ final class Reconciler {
               device: settings.device,
               configAtsign: settings.configAtsign,
             );
-            if (inForce != saved) {
+            if (value != saved?.config) {
               await _state.write(appliedFile, inForce.encode());
             }
           case Refused(:final problems, :final version):

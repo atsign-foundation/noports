@@ -115,7 +115,11 @@ void main() {
         () =>
             tunnelNptArgs(appliedText: null, settings: endpoint1, name: 'mqtt'),
         throwsA(isA<TunnelException>().having(
-            (e) => e.message, 'message', contains('no saved configuration'))),
+            (e) => e.message,
+            'message',
+            'There is no saved configuration: atsc services apply starts this '
+                'tunnel only once the config Atsign has shared a configuration '
+                'that lists it')),
       );
     });
 
@@ -1602,8 +1606,8 @@ void main() {
         tunnels: [tunnel('database', localPort: 15432, to: '@hub_2')],
       );
       endpoint.state.files[appliedFile] =
-          '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
-          '"config":${jsonEncode(jsonDecode(v5))}}';
+          '{"atsign":"@endpoint_1","device":"endpoint_1",'
+          '"configAtsign":"@vault","config":$v5}';
       endpoint.records.fetch = ConfigText(v5);
 
       await endpoint.apply();
@@ -1630,50 +1634,28 @@ void main() {
           contains('applied.json could not be read; it is ignored'));
     });
 
-    test(
-        'given a saved file with no identity, when apply runs with no '
-        'configuration to read, then the file is removed and the tunnels '
-        'stop', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.running(version4());
-      endpoint.state.files[appliedFile] =
-          '{"from":"atserver","config":${jsonEncode(jsonDecode(version4()))}}';
-      endpoint.records.fetch = const RecordReadFailed('network is down');
+    for (final String missing in ['atsign', 'device', 'configAtsign']) {
+      test(
+          'given a saved file with no $missing, when apply runs with no '
+          'configuration to read, then the file is ignored and the tunnels '
+          'stop', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        endpoint.state.files[appliedFile] =
+            jsonEncode(endpoint.applied..remove(missing));
+        endpoint.records.fetch = const RecordReadFailed('network is down');
 
-      await endpoint.apply();
+        await endpoint.apply();
 
-      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
-      expect(endpoint.state.files, isNot(contains(appliedFile)));
-      expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
-      expect(endpoint.status['running'], isNull);
-      expect(endpoint.status['problems'].toString(),
-          contains('applied.json is not for this Atsign, device and config '
-              'Atsign; it is removed, and its tunnels stop unless this run '
-              'reads a configuration that lists them'));
-    });
-
-    test(
-        'given a saved file that names no config Atsign, when apply runs '
-        'with one, then the file is removed, the tunnels stop and the '
-        'warning says why', () async {
-      final Endpoint endpoint = Endpoint();
-      await endpoint.running(version4());
-      endpoint.state.files[appliedFile] =
-          '{"from":"atserver","atsign":"@endpoint_1","device":"endpoint_1",'
-          '"config":${jsonEncode(jsonDecode(version4()))}}';
-      endpoint.records.fetch = const RecordReadFailed('network is down');
-
-      await endpoint.apply();
-
-      expect(endpoint.services.actions, ['stop npt@mqtt.service']);
-      expect(endpoint.state.files, isNot(contains(appliedFile)));
-      expect(endpoint.status['problems'], [
-        'applied.json is not for this Atsign, device and config Atsign; it is '
-            'removed, and its tunnels stop unless this run reads a '
-            'configuration that lists them',
-        'The configuration could not be read in this run: network is down',
-      ]);
-    });
+        expect(endpoint.services.actions, ['stop npt@mqtt.service']);
+        expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
+        expect(endpoint.status['running'], isNull);
+        expect(endpoint.status['problems'], [
+          'applied.json could not be read; it is ignored',
+          'The configuration could not be read in this run: network is down',
+        ]);
+      });
+    }
 
     test('a saved configuration records the config Atsign it was applied under',
         () async {
@@ -1687,16 +1669,6 @@ void main() {
       expect(saved.configAtsign, '@vault');
       expect(saved.isFor(endpoint1), isTrue);
       expect(saved.isFor(_vault2), isFalse);
-      expect(
-        SavedConfig(saved.config, atsign: saved.atsign, device: saved.device)
-            .isFor(endpoint1),
-        isFalse,
-        reason: 'a configuration saved with no config Atsign is not for one',
-      );
-      expect(
-          saved,
-          isNot(SavedConfig(saved.config,
-              atsign: saved.atsign, device: saved.device)));
     });
 
     test('reads from, and shares the status with, the config Atsign the '
@@ -1754,7 +1726,7 @@ void main() {
       expect(
         () => tunnelNptArgs(appliedText: old, settings: endpoint1, name: 'mqtt'),
         throwsA(isA<TunnelException>().having(
-            (e) => e.message, 'message', contains("another device's"))),
+            (e) => e.message, 'message', contains('no saved configuration'))),
       );
     });
 
@@ -2564,9 +2536,12 @@ void main() {
         version4().replaceFirst('"version":4', '"version":1e400');
     expect(hugeVersion, contains('1e400'));
 
-    expect(SavedConfig.decode('{"config":$hugeVersion}'), isNull);
-    final SavedConfig? saved =
-        SavedConfig.decode('{"config":${version4()}}');
+    SavedConfig? decode(String config) =>
+        SavedConfig.decode('{"atsign":"@endpoint_1","device":"endpoint_1",'
+            '"configAtsign":"@vault","config":$config}');
+
+    expect(decode(hugeVersion), isNull);
+    final SavedConfig? saved = decode(version4());
     expect(saved?.config.version, 4);
     expect(saved?.config.tunnels.single.name, 'mqtt');
   });
