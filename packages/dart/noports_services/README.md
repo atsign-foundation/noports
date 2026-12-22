@@ -60,11 +60,11 @@ What `atsc services` does with the setting, and everything the endpoint's
 enrollment must and must not hold, are in the
 [systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
 
-Control Center publishes the endpoint's namespace key at `<device>.fleet.atsc`
-before it approves the device. The config Atsign publishes a key that covers
-the status (Control Center keeps one at `fleet.atsc`); the endpoint seals its
-status to the most specific key the config Atsign has published, files the
-content key under `<device>.fleet.atsc`, writes no status when none is
+Whoever manages the endpoint must publish its namespace key at
+`<device>.fleet.atsc` before approving the device, and publish, as the config
+Atsign, a key that covers the status, such as one at `fleet.atsc`. The endpoint
+seals its status to the most specific key the config Atsign has published, files
+the content key under `<device>.fleet.atsc`, writes no status when none is
 published, and never writes it under legacy encryption. An endpoint managed
 this way must not enroll with `--key-exchange legacy` or `--posture legacy`: it
 would then never be given the key to its configuration.
