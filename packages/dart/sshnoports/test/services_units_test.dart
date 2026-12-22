@@ -1682,6 +1682,7 @@ void main() {
 
     for (final (String what, String Function(Map<String, Object?>) text) in [
       ('is not JSON', (saved) => 'not json'),
+      ('is JSON and not an object', (saved) => '[]'),
       ('holds no configuration', (saved) => jsonEncode(saved..remove('config'))),
       (
         'holds a configuration with problems',
