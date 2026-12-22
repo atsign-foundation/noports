@@ -3,8 +3,10 @@ import 'package:at_commons/at_commons.dart';
 /// The namespace every endpoint's device namespace sits under.
 const String fleetNamespace = 'fleet.atsc';
 
-/// The namespace of the configuration and status records of [device].
-String deviceNamespace(String device) => '$device.$fleetNamespace';
+/// The namespace of the configuration and status records of [device], the
+/// device's name as the endpoint uses it, in lower case as record names are.
+String deviceNamespace(String device) =>
+    '${device.toLowerCase()}.$fleetNamespace';
 
 /// The configuration record [configAtsign] shares with the endpoint that is
 /// [device] on [atsign].

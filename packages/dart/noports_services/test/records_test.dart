@@ -38,6 +38,18 @@ void main() {
     expect(deviceRecordsGrant('device_3'), {'device_3.fleet.atsc': 'rw'});
   });
 
+  test('the grant names the namespace the records are in, whatever the case '
+      'of the device name', () {
+    final key = configRecordKey(
+      device: 'Pump',
+      atsign: '@owner_7',
+      configAtsign: '@vault',
+    );
+
+    expect(key.namespace, 'pump.fleet.atsc');
+    expect(deviceRecordsGrant('Pump'), {'pump.fleet.atsc': 'rw'});
+  });
+
   test('the record lines name both records with placeholders', () {
     expect(recordLines(), [
       'config @<atsign>:config.<device>.fleet.atsc@<config>',
