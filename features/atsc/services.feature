@@ -95,9 +95,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   publishes the daemon's namespace keys when they are not there yet. When
   @vault has published no key that covers the status, atsc services writes
   none and says so; it never writes its status under legacy encryption,
-  whatever the daemon's allow-legacy-encryption setting says. It no longer
-  stops part way through its key housekeeping, unless the 30 second bound
-  runs out.
+  whatever the daemon's allow-legacy-encryption setting says. It finishes its
+  key housekeeping before it stops, unless the 30 second bound runs out.
 
   Background:
     Given a Linux endpoint whose settings file names Atsign @endpoint_1, device "endpoint_1" and config Atsign @vault

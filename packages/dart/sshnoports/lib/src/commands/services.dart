@@ -226,9 +226,8 @@ final class _Records extends _ServicesCommand {
   final String description = 'Prints one line, "<role> <key>", for each record'
       ' this NoPorts reads or writes, with <device>, <atsign> and <config>'
       ' (the config Atsign) left as placeholders; it reads no settings and'
-      ' needs no network. A role word is'
-      ' stable and lines may be added, so a script should match each line it'
-      ' depends on exactly.';
+      ' needs no network. A role word is stable and lines may be added, so a'
+      ' script should match each line it depends on exactly.';
 
   @override
   Future<int> run() async {
