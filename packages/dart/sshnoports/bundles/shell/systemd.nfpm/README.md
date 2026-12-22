@@ -332,7 +332,7 @@ for the daemon.
 after a boot sshnpd runs until the first `atsc services apply`, about 30 to
 90 seconds, and is then stopped again. An upgrade of the package starts it
 in the same way. With no usable `config-atsign`, `atsc services apply` cannot
-run, and `sshnpd` stays up until the settings file names one.
+run, and `sshnpd` stays up until the endpoint is set up again.
 
 The tunnels are started only by `atsc services apply`; do not enable the
 `npt@` units. A tunnel whose session ends, or that cannot be set up, exits,
