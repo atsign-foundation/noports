@@ -284,7 +284,7 @@ void main() {
       final ApplyResult result = await endpoint.apply();
 
       expect(result.exitCode, 1);
-      expect(result.error, 'no device');
+      expect(result.error, 'no device; nothing was started or stopped');
       expect(endpoint.events, isEmpty);
       expect(endpoint.state.held, isFalse);
     });
@@ -1619,12 +1619,9 @@ void main() {
       expect(endpoint.state.files, isNot(contains('npt@mqtt.args')));
       expect(endpoint.status['running'], isNull);
       expect(endpoint.status['problems'].toString(),
-          allOf(
-            contains('applied.json names no Atsign or device, so NoPorts 6.0.1'
-                ' or earlier wrote it; it is removed, and the endpoint must be'
-                ' created again'),
-            isNot(contains('another')),
-          ));
+          contains('applied.json is not for this Atsign, device and config '
+              'Atsign; it is removed, and its tunnels stop unless this run '
+              'reads a configuration that lists them'));
     });
 
     test(
@@ -1643,8 +1640,9 @@ void main() {
       expect(endpoint.services.actions, ['stop npt@mqtt.service']);
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(endpoint.status['problems'], [
-        'applied.json names no config Atsign, so an earlier NoPorts saved it; '
-            'it is removed',
+        'applied.json is not for this Atsign, device and config Atsign; it is '
+            'removed, and its tunnels stop unless this run reads a '
+            'configuration that lists them',
         'The configuration could not be read in this run: network is down',
       ]);
     });
@@ -1686,8 +1684,8 @@ void main() {
 
     test(
         'given a saved file for another Atsign or device, when apply runs, '
-        'then the warning says it is for another and not that 6.0.1 wrote it',
-        () async {
+        'then the warning says it is not for this one, is removed and may stop '
+        'its tunnels', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
       endpoint.settings = () => const DaemonSettings(
@@ -1707,7 +1705,11 @@ void main() {
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(
         endpoint.status['problems'],
-        ['applied.json is for another Atsign or device; it is removed'],
+        [
+          'applied.json is not for this Atsign, device and config Atsign; it '
+              'is removed, and its tunnels stop unless this run reads a '
+              'configuration that lists them',
+        ],
       );
     });
 
@@ -2303,12 +2305,12 @@ void main() {
       );
       expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
       expect('$out',
-          startsWith('Configuration: version 3, from config Atsign @vault\n'));
+          startsWith('Configuration: version 3\nConfig Atsign: @vault\n'));
 
       out.clear();
       expect(await runServices(['status'], host()), 0);
       expect('$out',
-          startsWith('Configuration: version 3, from config Atsign @vault\n'));
+          startsWith('Configuration: version 3\nConfig Atsign: @vault\n'));
     }, testOn: '!windows');
 
     test(
@@ -2338,7 +2340,7 @@ void main() {
       expect(await runServices(['status'], host()), 0, reason: '$err');
 
       expect('$out'.split('\n').where((l) => !l.startsWith('Last run')), [
-        'Configuration: version 3, from the config Atsign',
+        'Configuration: version 3',
         'Config Atsign: @vault',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, install time not known',

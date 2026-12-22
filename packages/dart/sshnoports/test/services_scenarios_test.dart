@@ -629,8 +629,8 @@ void main() {
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(
         endpoint.status['problems'].toString(),
-        allOf(contains('so NoPorts 6.0.1 or earlier wrote it; it is removed'),
-            isNot(contains('another'))),
+        contains('applied.json is not for this Atsign, device and config '
+            'Atsign; it is removed'),
       );
     });
 
@@ -869,7 +869,8 @@ void main() {
             'and says why', () async {
           expect(await runServices(['apply'], disk.host()), 1);
 
-          expect('${disk.err}', '${disk.settings}: $says\n');
+          expect('${disk.err}',
+              '${disk.settings}: $says; nothing was started or stopped\n');
           expect('${disk.out}', isEmpty);
           expect(disk.systemctl, isEmpty);
           expect(disk.records.reads, 0);
@@ -902,7 +903,7 @@ void main() {
 
           expect('${disk.err}', '${disk.settings}: $says\n');
           expect('${disk.out}',
-              startsWith('Configuration: version 4, from the config Atsign\n'));
+              startsWith('Configuration: version 4\nLast run: '));
           expect('${disk.out}', isNot(contains('Config Atsign:')));
           expect(disk.systemctl, isEmpty);
         });
@@ -919,8 +920,13 @@ void main() {
           settings: vault2,
           name: 'echo',
         ),
-        throwsA(isA<TunnelException>().having((e) => e.message, 'message',
-            contains('from another config Atsign'))),
+        throwsA(isA<TunnelException>().having(
+            (e) => e.message,
+            'message',
+            "The saved configuration is another device's, is from another "
+                'config Atsign, or names no device: atsc services apply starts '
+                'this tunnel only once the config Atsign has shared a '
+                'configuration that lists it')),
         reason: 'npt@echo does not restart from it before apply runs',
       );
       endpoint.settings = () => vault2;
@@ -935,7 +941,9 @@ void main() {
           endpoint.services.unit('npt@echo.service').activeState, 'inactive');
       expect(endpoint.state.files, isNot(contains(appliedFile)));
       expect(endpoint.status['problems'], [
-        'applied.json is from config Atsign @vault, not @vault2; it is removed',
+        'applied.json is not for this Atsign, device and config Atsign; it is '
+            'removed, and its tunnels stop unless this run reads a '
+            'configuration that lists them',
       ]);
       expect(endpoint.records.sharedWith.last, '@vault2');
       expect(jsonDecode(endpoint.records.written.last)['running'], isNull);
@@ -1938,7 +1946,7 @@ void main() {
       );
 
       expect(shown.split('\n'), [
-        'Configuration: version 5, from config Atsign @vault',
+        'Configuration: version 5',
         'Config Atsign: @vault',
         'Last run: 2026-12-09T12:00:00.000Z',
         'Reads configuration schemas: 1',

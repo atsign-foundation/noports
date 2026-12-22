@@ -27,17 +27,12 @@ final class SavedConfig {
     this.configAtsign,
   });
 
-  /// Whether the saved text names both an Atsign and a device.
-  bool get namesIdentity => atsign != null && device != null;
-
-  /// Whether this was applied under the Atsign and device [settings] name.
-  bool isForEndpoint(DaemonSettings settings) =>
-      atsign == settings.atsign && device == settings.device;
-
   /// Whether this was applied under the Atsign, device and config Atsign
   /// [settings] name.
   bool isFor(DaemonSettings settings) =>
-      isForEndpoint(settings) && configAtsign == settings.configAtsign;
+      atsign == settings.atsign &&
+      device == settings.device &&
+      configAtsign == settings.configAtsign;
 
   /// The text saved in the state directory.
   String encode() => jsonEncode({

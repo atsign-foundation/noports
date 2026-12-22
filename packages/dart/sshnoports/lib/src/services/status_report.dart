@@ -33,15 +33,8 @@ String describeServices({
 
   final RunningConfig? inForce = status?.running;
   final int? version = saved?.config.version ?? inForce?.version;
-  if (version == null) {
-    out.writeln('Configuration: none yet');
-  } else {
-    final String from = switch (saved?.configAtsign) {
-      final String configAtsign => 'config Atsign $configAtsign',
-      null => 'the config Atsign',
-    };
-    out.writeln('Configuration: version $version, from $from');
-  }
+  out.writeln(
+      'Configuration: ${version == null ? 'none yet' : 'version $version'}');
   if (settings != null) {
     out.writeln('Config Atsign: ${settings.configAtsign}');
   }

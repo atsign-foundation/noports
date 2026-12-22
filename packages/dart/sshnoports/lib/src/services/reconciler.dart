@@ -36,25 +36,6 @@ const int maxProblemLength = 200;
 
 final List<int> _readsSchemas = supportedSchemas.toList()..sort();
 
-/// The warning for a saved configuration that is not for the endpoint
-/// [settings] describe.
-String _notForThisEndpoint(SavedConfig saved, DaemonSettings settings) {
-  if (!saved.namesIdentity) {
-    return '$appliedFile names no Atsign or device, so NoPorts 6.0.1 or'
-        ' earlier wrote it; it is removed, and the endpoint must be created'
-        ' again';
-  }
-  if (!saved.isForEndpoint(settings)) {
-    return '$appliedFile is for another Atsign or device; it is removed';
-  }
-  final String? from = saved.configAtsign;
-  return from == null
-      ? '$appliedFile names no config Atsign, so an earlier NoPorts saved it;'
-          ' it is removed'
-      : '$appliedFile is from config Atsign $from, not'
-          ' ${settings.configAtsign}; it is removed';
-}
-
 /// How long a run waits for another run to finish before it gives up.
 const Duration defaultLockWait = Duration(seconds: 60);
 
@@ -116,7 +97,10 @@ final class Reconciler {
       try {
         settings = _settings();
       } on SettingsException catch (e) {
-        return ApplyResult._(1, e.message);
+        return ApplyResult._(
+          1,
+          '${e.message}; nothing was started or stopped',
+        );
       }
       _problems.clear();
       await _run(settings);
@@ -153,7 +137,9 @@ final class Reconciler {
       _warn('$appliedFile could not be read; it is ignored');
     } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
-      _warn(_notForThisEndpoint(saved, settings));
+      _warn('$appliedFile is not for this Atsign, device and config Atsign; it'
+          ' is removed, and its tunnels stop unless this run reads a'
+          ' configuration that lists them');
       saved = null;
     }
 

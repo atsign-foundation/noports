@@ -37,7 +37,8 @@ List<String> tunnelNptArgs({
   if (!saved.isFor(settings)) {
     throw const TunnelException(
       "The saved configuration is another device's, is from another config"
-      ' Atsign, or names no device: run atsc services apply',
+      ' Atsign, or names no device: atsc services apply starts this tunnel only'
+      ' once the config Atsign has shared a configuration that lists it',
     );
   }
   final TunnelConfig? tunnel =
