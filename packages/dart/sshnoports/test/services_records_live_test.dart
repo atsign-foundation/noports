@@ -13,7 +13,12 @@ import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
-    show deviceNamespace, deviceRecordsGrant, fleetNamespace;
+    show
+        configRecordKey,
+        deviceNamespace,
+        deviceRecordsGrant,
+        fleetNamespace,
+        statusRecordKey;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
@@ -282,13 +287,12 @@ final class Run {
   }
 
   /// The daemon settings a device's `atsc services` reads: the default
-  /// configuration, which allows legacy encryption, with [configAtsign], or
-  /// the config Atsign of the run when it is not given.
-  DaemonSettings settingsFor(Device d, {String? configAtsign}) =>
-      DaemonSettings(
+  /// configuration, which allows legacy encryption, with the config Atsign of
+  /// the run.
+  DaemonSettings settingsFor(Device d) => DaemonSettings(
         atsign: atsign,
         device: d.name,
-        configAtsign: configAtsign ?? _configAtsign!,
+        configAtsign: _configAtsign!,
         keysFile: d.keysFile,
         passPhrase: null,
         rootServer: rootServer,
@@ -501,8 +505,10 @@ final class Records {
   Records(this.run, this.d, {String? configAtsign})
       : configAtsign = configAtsign ?? _configAtsign!;
 
-  AtKey get config => configRecordKeyOf(run.settingsFor(d), configAtsign);
-  AtKey get status => statusRecordKeyOf(run.settingsFor(d), configAtsign);
+  AtKey get config => configRecordKey(
+      device: d.name, atsign: run.atsign, configAtsign: configAtsign);
+  AtKey get status => statusRecordKey(
+      device: d.name, atsign: run.atsign, configAtsign: configAtsign);
   String get configName => '$config';
   String get statusName => '$status';
 }
@@ -1033,7 +1039,7 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asDevice(endpoint, (c, store) async {
         await attemptConfigChanges(c, 'endpoint', e);
         final ConfigFetch f =
-            await store.readConfig(run.settingsFor(endpoint), vault.atsign);
+            await store.readConfig(run.settingsFor(endpoint));
         live('endpoint readConfig after: ${f.runtimeType}'
             '${f is ConfigText ? ' ${f.text}' : ''}');
         expect(f, isA<ConfigText>());
@@ -1084,7 +1090,7 @@ void runSuite(Posture posture, String envAtsign) {
           });
           await run.asDevice(endpoint, (_, store) async {
             final ConfigFetch f =
-                await store.readConfig(run.settingsFor(endpoint), vault.atsign);
+                await store.readConfig(run.settingsFor(endpoint));
             expect(f, isA<ConfigText>());
             expect((f as ConfigText).text, _configValue);
           });
@@ -1101,8 +1107,8 @@ void runSuite(Posture posture, String envAtsign) {
                 c,
                 'sibling',
                 e.status,
-                () => store.writeStatus(run.settingsFor(endpoint),
-                    vault.atsign, '{"forged":true}'));
+                () => store.writeStatus(
+                    run.settingsFor(endpoint), '{"forged":true}'));
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
@@ -1490,11 +1496,10 @@ void runSuite(Posture posture, String envAtsign) {
         Future<StoreClosed> openReadWriteClose(
             String arm, AtServerRecordStore store) async {
           final int from = tee.records.length;
-          final ConfigFetch f = await store.readConfig(settings, vault.atsign);
+          final ConfigFetch f = await store.readConfig(settings);
           final w = await attempt(
               '$arm writeStatus',
-              () =>
-                  store.writeStatus(settings, vault.atsign, _statusValue(arm)));
+              () => store.writeStatus(settings, _statusValue(arm)));
           final List<AtClientImpl> clients =
               AtClientImpl.liveClientsFor(run.atsign);
           expect(clients, hasLength(1), reason: '$arm: the store\'s client');
@@ -1558,7 +1563,7 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asDevice(endpoint, (c, store) async {
         final w = await attempt(
             'control: endpoint writeStatus again',
-            () => store.writeStatus(run.settingsFor(endpoint), vault.atsign,
+            () => store.writeStatus(run.settingsFor(endpoint),
                 _statusValue('again')));
         expect(w.threw, isFalse);
         final get = await attempt('control: endpoint get its status',

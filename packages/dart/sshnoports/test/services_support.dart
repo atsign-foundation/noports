@@ -205,27 +205,20 @@ class FakeRecordStore implements RecordStore {
   Object? failWith;
 
   @override
-  Future<ConfigFetch> readConfig(
-    DaemonSettings settings,
-    String configAtsign,
-  ) async {
+  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
     reads++;
-    readFrom.add(configAtsign);
+    readFrom.add(settings.configAtsign);
     if (failWith case final Object e) throw e;
     return fetch;
   }
 
   @override
-  Future<void> writeStatus(
-    DaemonSettings settings,
-    String configAtsign,
-    String text,
-  ) async {
+  Future<void> writeStatus(DaemonSettings settings, String text) async {
     if (failWrite) {
       throw const StatusNotWritten('refused');
     }
     written.add(text);
-    sharedWith.add(configAtsign);
+    sharedWith.add(settings.configAtsign);
   }
 
   /// Called when the store is closed, when set.

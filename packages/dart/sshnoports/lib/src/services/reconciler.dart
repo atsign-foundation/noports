@@ -146,7 +146,6 @@ final class Reconciler {
   }
 
   Future<void> _run(DaemonSettings settings) async {
-    final String configAtsign = settings.configAtsign;
     final String? savedText = await _state.read(appliedFile);
     SavedConfig? saved =
         savedText == null ? null : SavedConfig.decode(savedText);
@@ -158,8 +157,7 @@ final class Reconciler {
       saved = null;
     }
 
-    final ConfigFetch fetch =
-        await _records.readConfig(settings, configAtsign);
+    final ConfigFetch fetch = await _records.readConfig(settings);
     SavedConfig? inForce = saved;
     TurnedDown? turnedDown;
     ConfigUnreadable? configUnreadable;
@@ -171,7 +169,7 @@ final class Reconciler {
               value,
               atsign: settings.atsign,
               device: settings.device,
-              configAtsign: configAtsign,
+              configAtsign: settings.configAtsign,
             );
             if (inForce != saved) {
               await _state.write(appliedFile, inForce.encode());
@@ -214,7 +212,7 @@ final class Reconciler {
           );
 
     try {
-      await _records.writeStatus(settings, configAtsign, status.encode());
+      await _records.writeStatus(settings, status.encode());
     } on StatusNotWritten catch (e) {
       _warn('The status was not shared in this run: $e');
     }

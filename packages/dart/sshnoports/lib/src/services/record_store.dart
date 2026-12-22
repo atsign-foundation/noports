@@ -55,41 +55,18 @@ final class StatusNotWritten implements Exception {
 /// The configuration record the config Atsign shares with the endpoint, and
 /// the status record the endpoint shares with the config Atsign.
 abstract interface class RecordStore {
-  /// Reads the configuration record [configAtsign] shares with the endpoint
-  /// [settings] describe.
-  Future<ConfigFetch> readConfig(DaemonSettings settings, String configAtsign);
+  /// Reads the configuration record of the endpoint [settings] describe.
+  Future<ConfigFetch> readConfig(DaemonSettings settings);
 
-  /// Shares [text] with [configAtsign] as the status record of the endpoint
-  /// [settings] describe, sealed to the most specific namespace key
-  /// [configAtsign] publishes for it; throws [StatusNotWritten] when it is
-  /// not written, and never writes it under legacy encryption.
-  Future<void> writeStatus(
-    DaemonSettings settings,
-    String configAtsign,
-    String text,
-  );
+  /// Shares [text] as the status record of the endpoint [settings] describe,
+  /// sealed to the most specific namespace key the config Atsign publishes for
+  /// it; throws [StatusNotWritten] when it is not written, and never writes it
+  /// under legacy encryption.
+  Future<void> writeStatus(DaemonSettings settings, String text);
 
   /// Releases what the store holds open.
   Future<void> close();
 }
-
-/// The configuration record [configAtsign] shares with the endpoint
-/// [settings] describe.
-AtKey configRecordKeyOf(DaemonSettings settings, String configAtsign) =>
-    configRecordKey(
-      device: settings.device,
-      atsign: settings.atsign,
-      configAtsign: configAtsign,
-    );
-
-/// The status record the endpoint [settings] describe shares with
-/// [configAtsign].
-AtKey statusRecordKeyOf(DaemonSettings settings, String configAtsign) =>
-    statusRecordKey(
-      device: settings.device,
-      atsign: settings.atsign,
-      configAtsign: configAtsign,
-    );
 
 /// Opens a client for the endpoint [settings] describe.
 typedef ClientOpener = Future<AtClient> Function(DaemonSettings settings);
@@ -187,16 +164,17 @@ final class AtServerRecordStore implements RecordStore {
       _client ??= await _bounded<AtClient>(_opener(settings));
 
   @override
-  Future<ConfigFetch> readConfig(
-    DaemonSettings settings,
-    String configAtsign,
-  ) async {
+  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
     try {
       final AtClient client = await _open(settings);
       // NOTE no bypassCache: the atServer's copy is used for as long as the
       // config Atsign's ttr lets it keep one.
       final AtValue value = await _bounded(client.get(
-        configRecordKeyOf(settings, configAtsign),
+        configRecordKey(
+          device: settings.device,
+          atsign: settings.atsign,
+          configAtsign: settings.configAtsign,
+        ),
         getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
       ));
       final Object? text = value.value;
@@ -219,16 +197,16 @@ final class AtServerRecordStore implements RecordStore {
       );
 
   @override
-  Future<void> writeStatus(
-    DaemonSettings settings,
-    String configAtsign,
-    String text,
-  ) async {
+  Future<void> writeStatus(DaemonSettings settings, String text) async {
     final bool written;
     try {
       final AtClient client = await _open(settings);
       written = await _bounded(client.put(
-        statusRecordKeyOf(settings, configAtsign),
+        statusRecordKey(
+          device: settings.device,
+          atsign: settings.atsign,
+          configAtsign: settings.configAtsign,
+        ),
         text,
         putRequestOptions: PutRequestOptions()
           ..shouldEncrypt = true

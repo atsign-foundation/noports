@@ -535,12 +535,12 @@ void main() {
   });
 
   test(
-      'each record key is built from the device and Atsign the settings name '
-      'and the config Atsign given', () {
+      'the store asks for each record by the device, Atsign and config Atsign '
+      'the settings name', () async {
     const DaemonSettings owner = DaemonSettings(
       atsign: '@owner_7',
       device: 'device_3',
-      configAtsign: '@vault',
+      configAtsign: '@vault2',
       keysFile: '/k/owner_7.atKeys',
       passPhrase: null,
       rootServer: 'root.atsign.org',
@@ -548,10 +548,17 @@ void main() {
       kems: [],
     );
 
-    expect(configRecordKeyOf(owner, '@vault2').toString(),
-        '@owner_7:config.device_3.fleet.atsc@vault2');
-    expect(statusRecordKeyOf(owner, '@vault2').toString(),
-        '@vault2:status.device_3.fleet.atsc@owner_7');
+    final StoredRecordsClient client = StoredRecordsClient();
+    final AtServerRecordStore store = AtServerRecordStore(
+      storagePath: '/unused',
+      opener: (settings) async => client,
+    );
+
+    await store.readConfig(owner);
+    await store.writeStatus(owner, '{}');
+
+    expect(client.asked, ['@owner_7:config.device_3.fleet.atsc@vault2']);
+    expect(client.putAsked, ['@vault2:status.device_3.fleet.atsc@owner_7']);
   });
 
   group('FileStateDir', () {
@@ -1119,7 +1126,7 @@ void main() {
     test('reads the configuration record remotely', () async {
       get(() async => AtValue()..value = '{"x":1}');
 
-      final ConfigFetch fetch = await store().readConfig(endpoint1, '@vault');
+      final ConfigFetch fetch = await store().readConfig(endpoint1);
 
       expect(fetch, isA<ConfigText>().having((f) => f.text, 'text', '{"x":1}'));
       final List<Object?> captured = verify(() => client.get(
@@ -1137,14 +1144,14 @@ void main() {
     test('a record with no value is no configuration', () async {
       get(() async => AtValue());
 
-      expect(await store().readConfig(endpoint1, '@vault'),
+      expect(await store().readConfig(endpoint1),
           isA<NoConfigRecord>());
     });
 
     test('a record that does not exist is no configuration', () async {
       get(() async => throw AtKeyNotFoundException('no such key'));
 
-      expect(await store().readConfig(endpoint1, '@vault'),
+      expect(await store().readConfig(endpoint1),
           isA<NoConfigRecord>());
     });
 
@@ -1157,7 +1164,7 @@ void main() {
         openError = error;
 
         expect(
-          await store().readConfig(endpoint1, '@vault'),
+          await store().readConfig(endpoint1),
           isA<RecordReadFailed>()
               .having((f) => f.missingKey, 'missingKey', isFalse)
               .having((f) => f.reason, 'reason', '$error'),
@@ -1172,7 +1179,7 @@ void main() {
         get(() async => throw error);
 
         expect(
-          await store().readConfig(endpoint1, '@vault'),
+          await store().readConfig(endpoint1),
           isA<RecordReadFailed>()
               .having((f) => f.missingKey, 'missingKey', isFalse)
               .having((f) => f.reason, 'reason', '$error'),
@@ -1185,7 +1192,7 @@ void main() {
       get(() async => throw refusedByAtServer());
 
       expect(
-        await store().readConfig(endpoint1, '@vault'),
+        await store().readConfig(endpoint1),
         isA<RecordReadFailed>()
             .having((f) => f.missingKey, 'missingKey', isFalse)
             .having((f) => f.reason, 'reason',
@@ -1199,14 +1206,14 @@ void main() {
         opener: (settings) => Completer<AtClient>().future,
       );
       expect(
-        await timersStartedBy(() => neverOpens.readConfig(endpoint1, '@vault')),
+        await timersStartedBy(() => neverOpens.readConfig(endpoint1)),
         [defaultRecordTimeout],
         reason: 'open',
       );
 
       get(() => Completer<AtValue>().future);
       expect(
-        await timersStartedBy(() => store().readConfig(endpoint1, '@vault')),
+        await timersStartedBy(() => store().readConfig(endpoint1)),
         [defaultRecordTimeout],
         reason: 'read',
       );
@@ -1218,7 +1225,7 @@ void main() {
           )).thenAnswer((_) => Completer<bool>().future);
       expect(
         await timersStartedBy(
-            () => store().writeStatus(endpoint1, '@vault', '{}')),
+            () => store().writeStatus(endpoint1, '{}')),
         [defaultRecordTimeout],
         reason: 'write',
       );
@@ -1248,12 +1255,12 @@ void main() {
       for (final AtServerRecordStore Function() make in [neverOpens, store]) {
         expect(
           await withRecordTimeoutsElapsed(
-              () => make().readConfig(endpoint1, '@vault')),
+              () => make().readConfig(endpoint1)),
           readFailed,
         );
         await expectLater(
           withRecordTimeoutsElapsed(
-              () => make().writeStatus(endpoint1, '@vault', '{}')),
+              () => make().writeStatus(endpoint1, '{}')),
           notWritten,
         );
       }
@@ -1266,7 +1273,7 @@ void main() {
       get(() async => AtValue()..value = '{"x":1}');
       final Completer<void> startUp = Completer<void>();
       final AtServerRecordStore opened = store(startUpOf: (_) => startUp.future);
-      await opened.readConfig(endpoint1, '@vault');
+      await opened.readConfig(endpoint1);
 
       final Future<void> closing = opened.close();
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -1289,7 +1296,7 @@ void main() {
         startUpWait: const Duration(milliseconds: 200),
         startUpOf: (_) => Completer<void>().future,
       );
-      await opened.readConfig(endpoint1, '@vault');
+      await opened.readConfig(endpoint1);
 
       final Stopwatch waited = Stopwatch()..start();
       await opened.close();
@@ -1308,7 +1315,7 @@ void main() {
       journalTo(JournalHandler());
       final AtServerRecordStore opened =
           store(startUpOf: (_) => Completer<void>().future);
-      await opened.readConfig(endpoint1, '@vault');
+      await opened.readConfig(endpoint1);
 
       expect(await timersStartedBy(opened.close), [defaultStartUpWait]);
       expect(defaultStartUpWait, const Duration(seconds: 30));
@@ -1322,7 +1329,7 @@ void main() {
         storagePath: scratch.path,
         opener: (settings) async => notImpl,
       );
-      await plain.readConfig(endpoint1, '@vault');
+      await plain.readConfig(endpoint1);
 
       expect(await timersStartedBy(plain.close), isEmpty,
           reason: 'a client that is not an AtClientImpl');
@@ -1339,7 +1346,7 @@ void main() {
         storagePath: scratch.path,
         opener: (settings) async => impl,
       );
-      await bare.readConfig(endpoint1, '@vault');
+      await bare.readConfig(endpoint1);
 
       expect(await timersStartedBy(bare.close), isEmpty,
           reason: 'an AtClientImpl with no bootstrap');
@@ -1355,7 +1362,7 @@ void main() {
         asked++;
         return Completer<void>().future;
       });
-      expect(await failed.readConfig(endpoint1, '@vault'),
+      expect(await failed.readConfig(endpoint1),
           isA<RecordReadFailed>());
 
       expect(await timersStartedBy(failed.close), isEmpty);
@@ -1374,7 +1381,7 @@ void main() {
         () async {
       openError = UnAuthenticatedException('the atServer refused it');
       expect(
-        await store().readConfig(endpoint1, '@vault'),
+        await store().readConfig(endpoint1),
         isA<RecordReadFailed>().having(
             (f) => f.reason, 'reason', contains('the atServer refused it')),
       );
@@ -1382,7 +1389,7 @@ void main() {
       openError = null;
       get(() async => throw AtDecryptionException('cannot decrypt'));
       expect(
-        await store().readConfig(endpoint1, '@vault'),
+        await store().readConfig(endpoint1),
         isA<RecordReadFailed>()
             .having((f) => f.reason, 'reason', contains('cannot decrypt')),
       );
@@ -1398,7 +1405,7 @@ void main() {
           ));
 
       expect(
-        await store().readConfig(endpoint1, '@vault'),
+        await store().readConfig(endpoint1),
         isA<RecordReadFailed>()
             .having((f) => f.missingKey, 'missingKey', isTrue)
             .having((f) => f.reason, 'reason', contains('not conveyed')),
@@ -1415,7 +1422,7 @@ void main() {
         get(() async => throw error);
 
         expect(
-          await store().readConfig(endpoint1, '@vault'),
+          await store().readConfig(endpoint1),
           isA<RecordReadFailed>()
               .having((f) => f.missingKey, 'missingKey', isFalse),
           reason: '$error',
@@ -1435,7 +1442,7 @@ void main() {
           'client resolves for it', () async {
         put(() async => true);
 
-        await store().writeStatus(endpoint1, '@vault', '{}');
+        await store().writeStatus(endpoint1, '{}');
 
         final List<Object?> captured = verify(() => client.put(
               captureAny(),
@@ -1459,7 +1466,7 @@ void main() {
             '@vault2', 'endpoint_1.fleet.atsc'));
 
         await expectLater(
-          store().writeStatus(endpoint1, '@vault2', '{}'),
+          store().writeStatus(_vault2, '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.message, 'message',
                   '@vault2 has published no key for its status')),
@@ -1474,7 +1481,7 @@ void main() {
           put(() async => throw error);
 
           await expectLater(
-            store().writeStatus(endpoint1, '@vault', '{}'),
+            store().writeStatus(endpoint1, '{}'),
             throwsA(isA<StatusNotWritten>()
                 .having((e) => e.message, 'message', '$error')),
           );
@@ -1484,14 +1491,14 @@ void main() {
       test('and says what else failed', () async {
         put(() async => false);
         await expectLater(
-          store().writeStatus(endpoint1, '@vault', '{}'),
+          store().writeStatus(endpoint1, '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.message, 'message', contains('did not'))),
         );
 
         openError = Exception('No keys for @endpoint_1');
         await expectLater(
-          store().writeStatus(endpoint1, '@vault', '{}'),
+          store().writeStatus(endpoint1, '{}'),
           throwsA(isA<StatusNotWritten>()
               .having((e) => e.message, 'message', contains('No keys'))),
         );
