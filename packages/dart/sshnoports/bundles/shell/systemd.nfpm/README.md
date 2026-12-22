@@ -281,47 +281,6 @@ replace each other's keys at every start.
   (`PrivateTmp`), so a keys file under `/tmp` or `/var/tmp` that `sshnpd` can
   read is not visible to them: keep the keys elsewhere.
 
-### Setting up an endpoint without Control Center
-
-Before the endpoint's first `atsc services apply`, with the `at_activate` this
-package installs:
-
-1. With the keyfile that approves enrollments of the endpoint's Atsign, make a
-   passcode:
-
-   ```sh
-   at_activate otp -a @<atsign> -k <approving keyfile>
-   ```
-
-2. On the endpoint, ask for an enrollment with the whole namespace list above.
-   It prints the enrollment's ID and waits for the approval:
-
-   ```sh
-   at_activate enroll -a @<atsign> -p noports -d <device> \
-     -k <endpoint keyfile> -s <passcode> \
-     -n "sshnp:rw,noports:rw,sshrvd:rw,<device>.fleet.atsc:rw"
-   ```
-
-3. Approve it, with the same keyfile as in step 1:
-
-   ```sh
-   at_activate approve -a @<atsign> -k <approving keyfile> -i <enrollment ID>
-   ```
-
-4. In `/etc/noports/sshnpd.yaml`, set `atsign:` and `keys:` under `atsign:`,
-   `name: <device>` under `device:`, and `config-atsign:` under `services:`.
-5. Run `atsc services records`. Its `config` line, with the placeholders filled
-   in, is the name under which the config Atsign shares the configuration, whose
-   fields are in the [noports_services README][config-fields].
-6. Enable the timer, as below.
-
-None of these commands publishes the config Atsign's key or shares the
-configuration record. Until the config Atsign has shared a configuration, the
-endpoint runs `sshnpd` and no tunnels; until it has published a key that covers
-the status, the endpoint shares none.
-
-[config-fields]: ../../../../noports_services/README.md#configuration
-
 ### Usage
 
 The timer is not enabled by the install. To run `atsc services apply` 30 to
