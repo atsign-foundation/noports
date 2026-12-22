@@ -12,8 +12,9 @@ const String _description =
     ' clients without this device having any open ports.';
 
 /// sysexits' EX_CONFIG: the exit status of a daemon whose options and
-/// configuration file do not resolve, which its systemd unit does not restart
-/// at once.
+/// configuration file do not resolve, and of an `atsc services tunnel` that
+/// cannot use that file or has no tunnel to run. The systemd units do not
+/// restart either at once.
 const int configurationExitStatus = 78;
 
 /// The exit status for a daemon that refused to start with [error].

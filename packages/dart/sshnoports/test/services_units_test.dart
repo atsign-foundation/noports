@@ -2412,8 +2412,7 @@ void main() {
       expect(jsonDecode(record.readAsStringSync()), nptRuns.single);
 
       err.clear();
-      expect(await runServices(['tunnel', 'printer'], host()),
-          tunnelRefusedExitCode);
+      expect(await runServices(['tunnel', 'printer'], host()), 78);
       expect('$err', contains('lists no tunnel "printer"'));
       expect(nptRuns, hasLength(1));
     }, testOn: '!windows');
@@ -2498,6 +2497,8 @@ void main() {
       expect('$out', contains('  status '));
       expect('$out', contains('  tunnel '));
       expect('$out', contains('Exit codes: 0 when'));
+      expect('$out'.replaceAll(RegExp(r'\s+'), ' '),
+          contains('; 78 when tunnel cannot use it or has no tunnel to run.'));
     });
 
     test('apply takes no configuration from a file', () async {

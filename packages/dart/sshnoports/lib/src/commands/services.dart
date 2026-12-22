@@ -8,6 +8,8 @@ import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
+import 'package:sshnoports/src/commands/sshnpd.dart'
+    show configurationExitStatus;
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/install_note.dart';
@@ -76,11 +78,6 @@ Future<void> _npt(List<String> args) {
   return npt.main(args);
 }
 
-/// The exit code of `atsc services tunnel` when it cannot use the settings
-/// file or the configuration in force gives it no tunnel to run, which the
-/// `npt@` unit does not restart on.
-const int tunnelRefusedExitCode = 78;
-
 /// Runs `atsc services` with [args] on [host], and answers the exit code.
 Future<int> runServices(List<String> args, ServicesHost host) async {
   try {
@@ -119,8 +116,9 @@ final class _Runner extends CommandRunner<int> {
   String get usageFooter =>
       '\nExit codes: 0 when the command did its job, whatever state the'
       ' services are in (the status says that); 1 when it could not run,'
-      ' such as when apply cannot use the settings file; 78 when tunnel'
-      ' cannot use it or has no tunnel to run.';
+      ' such as when apply cannot use the settings file;'
+      ' $configurationExitStatus when tunnel cannot use it or has no tunnel to'
+      ' run.';
 
   @override
   void printUsage() => host.out.writeln(usage);
@@ -302,10 +300,10 @@ final class _Tunnel extends _ServicesCommand {
       await state.write(startedFile(tunnel), jsonEncode(args));
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
-      return tunnelRefusedExitCode;
+      return configurationExitStatus;
     } on TunnelException catch (e) {
       host.err.writeln(e.message);
-      return tunnelRefusedExitCode;
+      return configurationExitStatus;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;

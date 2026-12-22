@@ -679,8 +679,7 @@ void main() {
       final DiskEndpoint disk = DiskEndpoint();
       File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
 
-      expect(await runServices(['tunnel', 'echo'], disk.host()),
-          tunnelRefusedExitCode);
+      expect(await runServices(['tunnel', 'echo'], disk.host()), 78);
 
       expect('${disk.err}', contains("another device's"));
       expect(disk.nptRuns, isEmpty);
@@ -743,8 +742,7 @@ void main() {
       expect(settings, contains('name: endpoint_1'));
       File(path.join(disk.state, appliedFile)).writeAsStringSync(applied);
 
-      expect(await runServices(['tunnel', 'echo'], disk.host()),
-          tunnelRefusedExitCode);
+      expect(await runServices(['tunnel', 'echo'], disk.host()), 78);
       expect('${disk.err}', contains("another device's"));
       expect(disk.nptRuns, isEmpty);
 
@@ -799,7 +797,6 @@ void main() {
         expect(await runServices(['tunnel', 'ssh'], disk.host()), 78,
             reason: refusal);
 
-        expect(tunnelRefusedExitCode, 78);
         expect('${disk.err}', contains(text), reason: refusal);
         expect(disk.nptRuns, isEmpty, reason: refusal);
       }
