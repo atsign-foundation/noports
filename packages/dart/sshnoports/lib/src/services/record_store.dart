@@ -151,8 +151,11 @@ final class AtServerRecordStore implements RecordStore {
         ),
         getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
       ));
-      final Object? text = value.value;
-      return text is String ? ConfigText(text) : const NoConfigRecord();
+      return switch (value.value) {
+        final String text => ConfigText(text),
+        null => const NoConfigRecord(),
+        _ => const RecordReadFailed("the record's value is not text"),
+      };
     } on AtKeyNotFoundException {
       return const NoConfigRecord();
     } catch (e) {

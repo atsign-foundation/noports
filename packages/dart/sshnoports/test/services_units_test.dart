@@ -1305,6 +1305,17 @@ void main() {
           isA<NoConfigRecord>());
     });
 
+    test('a record whose value is not text is a read that failed', () async {
+      get(() async => AtValue()..value = [0x7b, 0x7d]);
+
+      expect(
+        await store().readConfig(endpoint1),
+        isA<RecordReadFailed>()
+            .having((f) => f.missingKey, 'missingKey', isFalse)
+            .having((f) => f.reason, 'reason', "the record's value is not text"),
+      );
+    });
+
     test('a record that does not exist is no configuration', () async {
       get(() async => throw AtKeyNotFoundException('no such key'));
 
