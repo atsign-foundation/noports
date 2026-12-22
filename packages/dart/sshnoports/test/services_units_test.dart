@@ -386,44 +386,6 @@ void main() {
       );
     });
 
-    test(
-        'reads the shipped settings file, whose services section names no '
-        'config Atsign until its one line is filled in', () {
-      final String shipped =
-          File(path.join('bundles', 'core', 'config', 'sshnpd.yaml'))
-              .readAsStringSync();
-      String fill(String text, String setting, String value) {
-        expect('\n$setting'.allMatches(text), hasLength(1), reason: setting);
-        return text.replaceFirst('\n$setting', '\n$setting $value');
-      }
-
-      final String identified = fill(
-        fill(
-          fill(shipped, '  atsign:', 'endpoint_1'),
-          '  keys:',
-          '/k/e.atKeys',
-        ),
-        '  name:',
-        'endpoint_1',
-      );
-      final String file = write(identified, services: '');
-
-      expect(
-        () => readDaemonSettings(file),
-        throwsA(isA<SettingsException>().having(
-            (e) => e.message,
-            'message',
-            '$file: the settings file names no config Atsign at '
-                '/services/config-atsign')),
-      );
-
-      final DaemonSettings s = readDaemonSettings(
-          write(fill(identified, '  config-atsign:', 'vault'), services: ''));
-      expect(s.configAtsign, '@vault');
-      expect(s.atsign, '@endpoint_1');
-      expect(s.device, 'endpoint_1');
-    });
-
     test('refuses the endpoint\'s own Atsign as its config Atsign', () {
       for (final String value in ['"@endpoint_1"', 'Endpoint_1']) {
         expect(

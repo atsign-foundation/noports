@@ -115,14 +115,3 @@ runtime:
   # Allowed by default: send with legacy encryption to a peer with no
   # post-quantum key; false refuses.
   # allow-legacy-encryption: false
-
-# Settings that only atsc services reads; sshnpd ignores them
-services:
-  # The Atsign that shares this endpoint's configuration with it and receives
-  # its status. atsc services does not run without it, and it must be another
-  # Atsign than this file's `atsign:`
-  # Examples:
-  # `config-atsign: vault`
-  # `config-atsign: '@vault'`
-  # Don't use an unquoted '@': it makes this whole file invalid, for sshnpd too
-  config-atsign:

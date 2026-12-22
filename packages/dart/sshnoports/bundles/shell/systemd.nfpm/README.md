@@ -97,8 +97,10 @@ again: its enrollment lacks the device's namespace, and once `config-atsign`
 (next) is set its saved configuration is removed and its tunnels stop until the
 new configuration is read.
 
-`/etc/noports/sshnpd.yaml` names the config Atsign, the Atsign that shares the
-endpoint's configuration with it and receives its status, under `services:`.
+To manage an endpoint, add a `services:` section to `/etc/noports/sshnpd.yaml`
+that names its config Atsign, the Atsign that shares the endpoint's
+configuration with it and receives its status. The file as installed has no
+such section.
 
 ```yaml
 services:
