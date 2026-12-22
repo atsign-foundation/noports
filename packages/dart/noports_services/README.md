@@ -60,8 +60,8 @@ What `atsc services` does with the setting, and everything the endpoint's
 enrollment must and must not hold, are in the
 [systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
 
-Whoever manages the endpoint must publish its namespace key at
-`<device>.fleet.atsc` before approving the device, and publish, as the config
+Whoever manages the endpoint publishes its namespace key at
+`<device>.fleet.atsc` before approving the device, and publishes, as the config
 Atsign, a key that covers the status, such as one at `fleet.atsc`. The endpoint
 seals its status to the most specific key the config Atsign has published, files
 the content key under `<device>.fleet.atsc`, writes no status when none is
