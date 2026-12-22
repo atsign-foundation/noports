@@ -105,7 +105,7 @@ void main() {
 
   group('tunnel <name>', () {
     final String saved =
-        '{"record":"@endpoint_1:config.endpoint_1.fleet.atsc@vault",'
+        '{"atsign":"@endpoint_1","device":"endpoint_1","configAtsign":"@vault",'
         '"config":${configText(version: 4, tunnels: [
           tunnel('mqtt'),
           tunnel('database', on: false, localPort: 15432),
@@ -1627,7 +1627,7 @@ void main() {
         tunnels: [tunnel('database', localPort: 15432, to: '@hub_2')],
       );
       endpoint.state.files[appliedFile] =
-          '{"record":"@endpoint_1:config.endpoint_1.fleet.atsc@vault",'
+          '{"atsign":"@endpoint_1","device":"endpoint_1","configAtsign":"@vault",'
           '"config":$v5}';
       endpoint.records.fetch = ConfigText(v5);
 
@@ -1659,20 +1659,44 @@ void main() {
 
     for (final (String what, String Function(Map<String, Object?>) text) in [
       ('is not JSON', (saved) => 'not json'),
-      ('names no record', (saved) => jsonEncode(saved..remove('record'))),
       ('holds no configuration', (saved) => jsonEncode(saved..remove('config'))),
       (
         'holds a configuration with problems',
         (saved) => jsonEncode(saved..['config'] = {'schema': 1}),
       ),
       (
-        'names an Atsign and a device and no record',
+        'names the place it was read from and no identity',
+        (saved) =>
+            jsonEncode({'from': 'atserver', 'config': saved['config']}),
+      ),
+      (
+        'names an Atsign and a device and no config Atsign',
         (saved) => jsonEncode({
+              'from': 'atserver',
               'atsign': '@endpoint_1',
               'device': 'endpoint_1',
               'config': saved['config'],
             }),
       ),
+      (
+        'names the record in place of the Atsign, device and config Atsign',
+        (saved) => jsonEncode({
+              'record': '@endpoint_1:config.endpoint_1.fleet.atsc@vault',
+              'config': saved['config'],
+            }),
+      ),
+      for (final (String field, String other) in [
+        ('atsign', '@endpoint_2'),
+        ('device', 'endpoint_2'),
+        ('configAtsign', '@vault2'),
+      ]) ...[
+        ('gives another $field', (saved) => jsonEncode(saved..[field] = other)),
+        ('gives no $field', (saved) => jsonEncode(saved..remove(field))),
+        (
+          'gives $field as a list',
+          (saved) => jsonEncode(saved..[field] = [saved[field]]),
+        ),
+      ],
     ]) {
       test(
           'given a saved file that $what, when apply runs twice with no '
@@ -1701,16 +1725,54 @@ void main() {
         expect(endpoint.status['problems'],
             ['The configuration could not be read in this run: network is down']);
       });
+
+      test(
+          'given a saved file that $what, when apply reads a configuration '
+          'that lists its tunnel, then the file is replaced and the tunnel is '
+          'left running', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final String applied = endpoint.state.files[appliedFile]!;
+        endpoint.state.files[appliedFile] = text(endpoint.applied);
+        endpoint.records.fetch = ConfigText(version4());
+
+        await endpoint.apply();
+
+        expect(endpoint.services.actions, isEmpty);
+        expect(endpoint.state.files[appliedFile], applied);
+        expect(endpoint.status['problems'], [
+          'applied.json is not a saved configuration for this Atsign, device '
+              'and config Atsign; it is removed, and its tunnels stop unless '
+              'this run reads a configuration that lists them',
+        ]);
+      });
+
+      test('given a saved file that $what, then tunnel exits 78', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final DiskEndpoint disk = DiskEndpoint();
+        File(path.join(disk.state, appliedFile))
+            .writeAsStringSync(text(endpoint.applied));
+
+        expect(await runServices(['tunnel', 'mqtt'], disk.host()), 78);
+
+        expect('${disk.err}',
+            startsWith('The saved configuration is missing, not valid, '));
+        expect(disk.nptRuns, isEmpty);
+      }, testOn: '!windows');
     }
 
-    test('a saved configuration names the record it came from', () async {
+    test('a saved configuration names its Atsign, device and config Atsign',
+        () async {
       final Endpoint endpoint = Endpoint();
 
       await endpoint.running(version4());
 
-      expect(endpoint.applied['record'],
-          '@endpoint_1:config.endpoint_1.fleet.atsc@vault');
       final String applied = endpoint.state.files[appliedFile]!;
+      expect(
+          applied,
+          startsWith('{"atsign":"@endpoint_1","device":"endpoint_1",'
+              '"configAtsign":"@vault","config":{'));
       expect(decodeSavedConfig(applied, endpoint1)?.version, 4);
       expect(decodeSavedConfig(applied, _vault2), isNull);
     });
@@ -1793,6 +1855,28 @@ void main() {
     });
 
     test(
+        'given a saved file whose Atsign, device and config Atsign match and '
+        'which names another record, when the network is down, then it stays '
+        'in force', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String saved =
+          '{"atsign":"@endpoint_1","device":"endpoint_1","configAtsign":"@vault",'
+          '"record":"@endpoint_1:earlier.endpoint_1.fleet.atsc@vault",'
+          '"config":${version4()}}';
+      endpoint.state.files[appliedFile] = saved;
+      endpoint.records.fetch = const RecordReadFailed('network is down');
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.state.files[appliedFile], saved);
+      expect(endpoint.inForce, 4);
+      expect(tunnelNptArgs(appliedText: saved, settings: endpoint1, name: 'mqtt'),
+          contains('--local-port=11883'));
+    });
+
+    test(
         'given a changed device name, when its own record arrives, then the '
         'file is saved under the new device and unchanged tunnels are not '
         'restarted', () async {
@@ -1815,8 +1899,8 @@ void main() {
 
       expect(endpoint.services.actions, isEmpty);
       expect(endpoint.events, contains('write applied.json'));
-      expect(endpoint.applied['record'],
-          '@endpoint_1:config.renamed.fleet.atsc@vault');
+      expect(endpoint.applied['atsign'], '@endpoint_1');
+      expect(endpoint.applied['device'], 'renamed');
       expect(endpoint.state.files['npt@mqtt.args'], args);
       expect(endpoint.inForce, 4);
     });
@@ -2570,7 +2654,7 @@ void main() {
     expect(hugeVersion, contains('1e400'));
 
     ServicesConfig? decode(String config) => decodeSavedConfig(
-        '{"record":"@endpoint_1:config.endpoint_1.fleet.atsc@vault",'
+        '{"atsign":"@endpoint_1","device":"endpoint_1","configAtsign":"@vault",'
         '"config":$config}',
         endpoint1);
 

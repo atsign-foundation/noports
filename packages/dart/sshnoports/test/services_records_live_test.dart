@@ -1706,9 +1706,9 @@ void runSuite(Posture posture, String envAtsign) {
             throwsA(isA<SecondaryNotFoundException>()),
             reason: 'control: the atDirectory lists it');
         final Host h = Host(run, ownPair, 'unlisted', configAtsign: unlisted);
-        final Records r = Records(run, ownPair, configAtsign: unlisted);
         final String saved =
-            '{"record":"${r.configName}","config":${configText(4)}}';
+            '{"atsign":"${run.atsign}","device":"${ownPair.name}",'
+            '"configAtsign":"$unlisted","config":${configText(4)}}';
         final File applied = File('${h.state}/$appliedFile')
           ..writeAsStringSync(saved);
 

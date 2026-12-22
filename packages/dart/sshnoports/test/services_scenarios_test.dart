@@ -265,7 +265,7 @@ void main() {
       expect(endpoint.services.actions, ['restart npt@mqtt.service']);
       expect(
         endpoint.state.files[appliedFile],
-        '{"record":"@endpoint_1:config.endpoint_1.fleet.atsc@vault",'
+        '{"atsign":"@endpoint_1","device":"endpoint_1","configAtsign":"@vault",'
         '"config":${jsonEncode(jsonDecode(version4()))}}',
       );
       expect(endpoint.state.files['npt@mqtt.args'], args);
@@ -358,7 +358,7 @@ void main() {
       expect(error, isNull);
       expect(atServer.asked, [_configKey]);
       expect(endpoint.inForce, 3);
-      expect(endpoint.applied['record'], _configKey);
+      expect(endpoint.applied['configAtsign'], '@vault');
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
     });
 
@@ -608,8 +608,8 @@ void main() {
     });
 
     test(
-        'A saved file that names no record is removed, and the daemon starts '
-        'when the config Atsign has shared no configuration', () async {
+        'A saved file that names no Atsign or device is removed, and the '
+        'daemon starts when the config Atsign has shared no configuration', () async {
       await endpoint.running(configText(version: 2, sshnpd: false));
       endpoint.state.files[appliedFile] = '{"config":'
           '${jsonEncode(jsonDecode(configText(version: 2, sshnpd: false)))}}';
@@ -731,7 +731,7 @@ void main() {
         tunnels: [tunnel('echo')],
       ));
       final String applied = endpoint.state.files[appliedFile]!;
-      expect(applied, contains('"record":"$_configKey"'));
+      expect(applied, contains('"atsign":"@endpoint_1"'));
       final DiskEndpoint disk = DiskEndpoint();
       final String settings = File(path.join(disk.dir.path, 'sshnpd.yaml'))
           .readAsStringSync()
