@@ -797,8 +797,8 @@ void main() {
   });
 
   group('Given the configUnreadable field of a status', () {
-    test('when a status from v6.0.1 has no such key, then it is read as none '
-        'and encodes to the same text', () {
+    test('when a status has no such key, then it is read as none and encodes '
+        'to the same text', () {
       final s = ServicesStatus.parse(wire).parsed;
       expect(s.configUnreadable, isNull);
       expect(s.encode(), wire);

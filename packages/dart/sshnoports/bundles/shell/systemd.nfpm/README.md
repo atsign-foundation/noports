@@ -93,9 +93,11 @@ and starts and stops `sshnpd` and the tunnels it lists, each as an
 mode is installed by the deb and rpm packages only, for now.
 
 An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
-again: its enrollment lacks the device's namespace, and once `config-atsign`
-(next) is set its saved configuration is removed and its tunnels stop until the
-new configuration is read.
+again. The upgrade restarts running tunnels, and each then stops and stays
+`failed` (exit 78), because the settings file names no `config-atsign` (next).
+Its enrollment lacks the device's namespace, and its saved configuration names
+no config Atsign, so it is ignored: once the setting, the enrollment and the
+configuration are in place, the next `atsc services apply` starts the tunnels.
 
 To manage an endpoint, add a `services:` section to `/etc/noports/sshnpd.yaml`
 that names its config Atsign, the Atsign that shares the endpoint's
@@ -194,7 +196,8 @@ holds the endpoint's keys.
 
 How long the endpoint's atServer may answer a read from its copy of the config
 Atsign's record is the `ttr` the config Atsign sets on that record, so a change
-is picked up at the first run after that copy expires.
+is picked up at the first run after that copy expires. A record shared with no
+`ttr` is not copied, so each run reads it from the config Atsign's atServer.
 
 A managed endpoint must not be enrolled with `--key-exchange legacy` or
 `--posture legacy`: it would then never be given the key to its configuration.
@@ -227,8 +230,9 @@ approved the enrollment published it, as Control Center does, and it publishes
 the daemon's namespace keys when they are not there yet. It never writes the
 status under legacy encryption, whatever `allow-legacy-encryption` says. When
 the config Atsign has published no key that covers the status, `atsc services
-apply` writes no status and logs a warning saying so; it still runs the
-configuration and exits 0.
+apply` writes no status and logs a warning saying so, which names the status's
+own namespace, `<device>.fleet.atsc`, though a key at `fleet.atsc` covers it; it
+still runs the configuration and exits 0.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads
@@ -316,7 +320,8 @@ atsc services status
 ```
 
 Run by a user other than sshnpd's, it shows the status alone, without what
-the configuration asks of each service.
+the configuration asks of each service. A user who cannot read the settings
+file also sees one line, on standard error, saying that it could not be read.
 
 The NoPorts version and install time it shows are those recorded at the last
 `atsc services apply` run, not what is installed at this moment.

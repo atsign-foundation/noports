@@ -53,22 +53,13 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
-enrollment grant on the device namespace, and `recordLines`, with
-`devicePlaceholder`, `atsignPlaceholder` and `configPlaceholder`, for the lines
+enrollment grant on the device namespace, and `recordLines` for the lines
 `atsc services records` prints.
 
-`sshnpd` ignores `config-atsign`, and it is separate from `access: policy:`,
-which may hold the same Atsign or another. It is required: a missing value, one
-that is not an Atsign and the endpoint's own Atsign are each a settings error,
-and `atsc services apply`, `tunnel` and `status` each say what is wrong.
-`apply` then starts and stops nothing, reads and shares no record and exits 1,
-and `tunnel` runs nothing and exits 78.
+What `atsc services` does with the setting, and everything the endpoint's
+enrollment must and must not hold, are in the
+[systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
 
-The endpoint's enrollment holds
-`sshnp:rw,noports:rw,sshrvd:rw,<device>.fleet.atsc:rw`
-and nothing on `atsc`, `fleet.atsc` or `*`, so it can read its configuration
-and write its status, no enrollment of the endpoint's Atsign can write the
-configuration, and no other device on the Atsign can read or write either.
 Control Center publishes the endpoint's namespace key at `<device>.fleet.atsc`
 before it approves the device. The config Atsign publishes a key that covers
 the status (Control Center keeps one at `fleet.atsc`); the endpoint seals its
@@ -175,7 +166,7 @@ void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
     readsSchemas: supportedSchemas.toList()..sort(),
-    packageVersion: '6.0.1',
+    packageVersion: '6.1.0',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
     configUnreadable: null,
     running: RunningConfig(
@@ -198,7 +189,7 @@ It prints one line like this, shown here wrapped:
 
 ```json
 {"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
- "packageVersion":"6.0.1","packageInstalledAt":"2026-12-09T11:30:00.000Z",
+ "packageVersion":"6.1.0","packageInstalledAt":"2026-12-09T11:30:00.000Z",
  "running":{"version":5,
   "sshnpd":{"state":"running","restarts":0},
   "tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},
