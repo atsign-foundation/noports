@@ -1134,39 +1134,38 @@ void main() {
     }
 
     test(
-        'A client that does not open fails the read, and is opened again for '
-        'the status', () async {
-      const String offline = 'Exception: @endpoint_1 is offline';
-      for (final (int failures, List<String> problems) in [
-        (1, ['The configuration could not be read in this run: $offline']),
-        (
-          2,
-          [
-            'The configuration could not be read in this run: $offline',
-            'The status was not shared in this run: $offline',
-          ],
-        ),
-      ]) {
-        int opens = 0;
-        atServer.stored.clear();
-        journal.messages.clear();
-        endpoint.store = AtServerRecordStore(
-          storagePath: '/unused',
-          opener: (settings) async {
-            if (++opens <= failures) {
+        'A client that does not open fails the read and the status with one '
+        'error, and the next run opens another', () async {
+      int opens = 0;
+      void newRun({required bool fails}) =>
+          endpoint.store = AtServerRecordStore(
+            storagePath: '/unused',
+            opener: (settings) async {
+              opens++;
+              if (!fails) return atServer;
               throw SecondaryServerConnectivityException(
                   '@endpoint_1 is offline');
-            }
-            return atServer;
-          },
-        );
+            },
+          );
 
-        expectCarriedOn(await endpoint.apply(), problems);
+      newRun(fails: true);
+      expectCarriedOn(await endpoint.apply(), [
+        'The configuration could not be read in this run: Exception: '
+            '@endpoint_1 is offline',
+        'The status was not shared in this run: Exception: '
+            '@endpoint_1 is offline',
+      ]);
+      expect(opens, 1);
+      expect(atServer.putAsked, isEmpty);
+      expect(endpoint.status['configUnreadable'], 'other');
 
-        expect(opens, 2);
-        expect(atServer.stored.containsKey(_statusKey), failures == 1);
-        expect(endpoint.status['configUnreadable'], 'other');
-      }
+      newRun(fails: false);
+      atServer.stored[_configKey] = version4();
+      await endpoint.apply();
+
+      expect(opens, 2);
+      expect((remoteStatus()['running'] as Map)['version'], 4);
+      expect(endpoint.status['problems'], isEmpty);
     });
 
     test(
@@ -1350,23 +1349,26 @@ void main() {
     });
 
     test(
-        'A run whose every wait runs out ends in three minutes, whether or '
-        'not its client opens', () async {
+        'A run whose every wait runs out ends in three minutes, whenever its '
+        'client opens', () async {
       const Duration bound = Duration(seconds: 30);
-      Future<AtClient> hangs() => Completer<AtClient>().future;
-      Future<AtClient> answers() => Future.microtask(() => atServer);
-      for (final (List<Future<AtClient> Function()> opens, int waits) in [
-        ([answers], 4),
-        ([hangs, answers], 4),
-        ([hangs, hangs], 2),
+      for (final (int? opensDuringWait, int waits, List<String> stops) in [
+        (1, 4, ['stop']),
+        (2, 4, ['stop']),
+        (null, 2, <String>[]),
       ]) {
+        atServer.events.clear();
+        final Completer<AtClient> open = Completer<AtClient>();
         atServer
           ..getHangs = true
           ..putHangs = true;
         int opened = 0;
         endpoint.store = AtServerRecordStore(
           storagePath: '/unused',
-          opener: (settings) => opens[opened++](),
+          opener: (settings) {
+            opened++;
+            return open.future;
+          },
           startUpOf: (client) => Completer<void>().future,
         );
         final List<Duration> waited = [];
@@ -1376,13 +1378,15 @@ void main() {
           zoneSpecification: ZoneSpecification(
             createTimer: (self, parent, zone, duration, callback) {
               waited.add(duration);
+              if (waited.length == opensDuringWait) open.complete(atServer);
               return parent.createTimer(zone, Duration.zero, callback);
             },
           ),
         );
 
         expect(result.exitCode, 0);
-        expect(opened, opens.length);
+        expect(opened, 1);
+        expect(atServer.events, stops);
         expect(waited, List.filled(waits, bound));
         expect(waited.fold(defaultLockWait, (a, b) => a + b),
             lessThanOrEqualTo(const Duration(minutes: 3)));
@@ -1678,10 +1682,11 @@ void main() {
       );
       expect(atServer.stored.keys, [_configKey], reason: 'no status written');
       expect(atServer.putOptions, isEmpty);
-      const String says =
-          'The status was not shared in this run: @vault has published no key '
-          'for its status';
-      expect(endpoint.status['problems'], [says]);
+      const String says = 'The status was not shared in this run: Exception: '
+          '@vault has no published nskey for "endpoint_1.fleet.atsc" — that '
+          'namespace has not been used or authorised there, so there is no '
+          'post-quantum key to seal a content key to.';
+      expect(endpoint.status['problems'], [says.substring(0, 200)]);
       expect(journal.messages, [says]);
       expect(result.exitCode, 0);
     });

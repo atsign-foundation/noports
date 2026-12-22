@@ -1160,6 +1160,7 @@ void main() {
       for (final Object error in [
         SecondaryServerConnectivityException('offline'),
         SecondaryNotFoundException('not in the atDirectory'),
+        UnAuthenticatedException('the atServer refused it'),
       ]) {
         openError = error;
 
@@ -1174,6 +1175,7 @@ void main() {
       openError = null;
       for (final Object error in [
         ...failuresAsThrown(),
+        AtDecryptionException('cannot decrypt'),
         TimeoutException('inside the client', const Duration(seconds: 1)),
       ]) {
         get(() async => throw error);
@@ -1185,19 +1187,6 @@ void main() {
               .having((f) => f.reason, 'reason', '$error'),
         );
       }
-    });
-
-    test('a refusal by the atServer is a read that failed, as at_client '
-        'throws it', () async {
-      get(() async => throw refusedByAtServer());
-
-      expect(
-        await store().readConfig(endpoint1),
-        isA<RecordReadFailed>()
-            .having((f) => f.missingKey, 'missingKey', isFalse)
-            .having((f) => f.reason, 'reason',
-                contains('not authorised for this key')),
-      );
     });
 
     test('waits defaultRecordTimeout to open, to read and to write', () async {
@@ -1371,28 +1360,57 @@ void main() {
       verifyNever(() => client.stop());
     });
 
+    test(
+        'opens its client once: a client that opens after the read gave up '
+        'takes the status, and is stopped', () async {
+      final Completer<AtClient> open = Completer<AtClient>();
+      final StoredRecordsClient late = StoredRecordsClient();
+      int opens = 0;
+      final AtServerRecordStore slow = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) {
+          opens++;
+          return open.future;
+        },
+      );
+      expect(
+        await withRecordTimeoutsElapsed(() => slow.readConfig(endpoint1)),
+        isA<RecordReadFailed>(),
+      );
+
+      open.complete(late);
+      await slow.writeStatus(endpoint1, '{}');
+      await slow.close();
+
+      expect(opens, 1);
+      expect(late.putAsked, ['@vault:status.endpoint_1.fleet.atsc@endpoint_1']);
+      expect(late.events, ['stop']);
+    });
+
+    test(
+        'close does not wait for a client that is still opening, and an open '
+        'that fails after that is no uncaught error', () async {
+      final Completer<AtClient> open = Completer<AtClient>();
+      final AtServerRecordStore slow = AtServerRecordStore(
+        storagePath: scratch.path,
+        opener: (settings) => open.future,
+      );
+      await withRecordTimeoutsElapsed(() async {
+        await slow.readConfig(endpoint1);
+        await expectLater(slow.writeStatus(endpoint1, '{}'),
+            throwsA(isA<StatusNotWritten>()));
+      });
+
+      expect(await timersStartedBy(slow.close), isEmpty);
+
+      open.completeError(StateError('opened too late'));
+      await pumpEventQueue();
+    });
+
     test('close with no client opened does nothing', () async {
       await store().close();
 
       verifyNever(() => client.stop());
-    });
-
-    test('any other failure is a read that failed, saying what failed',
-        () async {
-      openError = UnAuthenticatedException('the atServer refused it');
-      expect(
-        await store().readConfig(endpoint1),
-        isA<RecordReadFailed>().having(
-            (f) => f.reason, 'reason', contains('the atServer refused it')),
-      );
-
-      openError = null;
-      get(() async => throw AtDecryptionException('cannot decrypt'));
-      expect(
-        await store().readConfig(endpoint1),
-        isA<RecordReadFailed>()
-            .having((f) => f.reason, 'reason', contains('cannot decrypt')),
-      );
     });
 
     test('a record sealed with a key the enrollment does not hold is a read '
@@ -1410,24 +1428,6 @@ void main() {
             .having((f) => f.missingKey, 'missingKey', isTrue)
             .having((f) => f.reason, 'reason', contains('not conveyed')),
       );
-    });
-
-    test('any other failure is not a read that failed for want of the key',
-        () async {
-      for (final Object error in [
-        AtDecryptionException('cannot decrypt'),
-        UnAuthorizedException('not authorised'),
-        AtClientException.message('wrapped'),
-      ]) {
-        get(() async => throw error);
-
-        expect(
-          await store().readConfig(endpoint1),
-          isA<RecordReadFailed>()
-              .having((f) => f.missingKey, 'missingKey', isFalse),
-          reason: '$error',
-        );
-      }
     });
 
     group('writes the status record', () {
@@ -1459,23 +1459,10 @@ void main() {
                 'fleet.atsc');
       });
 
-      test(
-          'and says the config Atsign has published no key for its status, '
-          'when the client finds none', () async {
-        put(() async => throw NamespaceKeyUnavailableException(
-            '@vault2', 'endpoint_1.fleet.atsc'));
-
-        await expectLater(
-          store().writeStatus(_vault2, '{}'),
-          throwsA(isA<StatusNotWritten>()
-              .having((e) => e.message, 'message',
-                  '@vault2 has published no key for its status')),
-        );
-      });
-
       test('and says what failed, with the error as given', () async {
         for (final Object error in [
           ...failuresAsThrown(),
+          NamespaceKeyUnavailableException('@vault', 'endpoint_1.fleet.atsc'),
           const SocketException('connection reset'),
         ]) {
           put(() async => throw error);

@@ -139,29 +139,29 @@ Future<void>? _startUpOf(AtClient client) =>
 /// endpoint's atServer, remotely, with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
-  final Duration _timeout;
   final Duration _startUpWait;
   final StartUpOf _startUpOfClient;
   final AtSignLogger _logger = AtSignLogger('atsc services');
+  Future<AtClient>? _opening;
   AtClient? _client;
 
   /// Creates a store whose client keeps its local files under
-  /// [storagePath], waiting at most [timeout] for each record and
-  /// [startUpWait] for the client's start-up when it closes. Only a test
+  /// [storagePath], waiting at most [defaultRecordTimeout] for each record
+  /// and [startUpWait] for the client's start-up when it closes. Only a test
   /// gives [opener], [startUpWait] or [startUpOf].
   AtServerRecordStore({
     required String storagePath,
-    Duration timeout = defaultRecordTimeout,
     Duration startUpWait = defaultStartUpWait,
     ClientOpener? opener,
     StartUpOf startUpOf = _startUpOf,
-  })  : _timeout = timeout,
-        _startUpWait = startUpWait,
+  })  : _startUpWait = startUpWait,
         _startUpOfClient = startUpOf,
         _opener = opener ?? clientOpener(storagePath);
 
+  /// The store's client, whose open the first call starts and every call
+  /// waits for with a bound of its own; an open that failed fails each call.
   Future<AtClient> _open(DaemonSettings settings) async =>
-      _client ??= await _bounded<AtClient>(_opener(settings));
+      _client = await _bounded<AtClient>(_opening ??= _opener(settings));
 
   @override
   Future<ConfigFetch> readConfig(DaemonSettings settings) async {
@@ -190,9 +190,9 @@ final class AtServerRecordStore implements RecordStore {
   }
 
   Future<T> _bounded<T>(Future<T> work) => work.timeout(
-        _timeout,
+        defaultRecordTimeout,
         onTimeout: () => throw TimeoutException(
-          'no answer came within ${_timeout.inSeconds} seconds',
+          'no answer came within ${defaultRecordTimeout.inSeconds} seconds',
         ),
       );
 
@@ -212,8 +212,6 @@ final class AtServerRecordStore implements RecordStore {
           ..shouldEncrypt = true
           ..useRemoteAtServer = true,
       ));
-    } on NamespaceKeyUnavailableException catch (e) {
-      throw StatusNotWritten('${e.atSign} has published no key for its status');
     } catch (e) {
       throw StatusNotWritten('$e');
     }
@@ -222,6 +220,9 @@ final class AtServerRecordStore implements RecordStore {
     }
   }
 
+  /// Stops the client once its start-up completes or the wait for that runs
+  /// out. A client still opening when the last wait for it ran out is left to
+  /// the exit that ends every `atsc services apply`.
   @override
   Future<void> close() async {
     final AtClient? client = _client;
