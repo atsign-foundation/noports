@@ -1,5 +1,6 @@
 #include "sshnpd/params.h"
 #include "sshnpd/permitopen.h"
+#include <atlogger/atlogger.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -640,6 +641,9 @@ int client_key_check_params_test() {
 #define A10 "aaaaaaaaaa"
 #define A50 A10 A10 A10 A10 A10
 #define HOST_OF_253 A50 A50 A50 A50 A50 "aaa"
+#define FILTERED_DEVICE_ATSIGN                                                                                         \
+  "Device atSign \"@a\" included in --manager list; filtering out\n"                                                   \
+  "Manager list is empty after filtering out device atSign\n"
 
 static void read_captured(FILE *file, char *buf, size_t len) {
   if (file == NULL) {
@@ -651,6 +655,9 @@ static void read_captured(FILE *file, char *buf, size_t len) {
 }
 
 static int parse_args(const char *const *args) {
+  // As main sets the logger before it parses
+  atlogger_set_logging_stream(stderr);
+  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_INFO);
   // NOTE: the parser writes into its arguments, so they can't be literals
   const char *argv[CASE_ARGS + 1] = {"sshnpd"};
   int argc = 1;
@@ -725,7 +732,9 @@ int refusal_points_to_help_test() {
       {"\"alice\" is not a valid atSign\n", {"-a", "alice", "-m", "@m"}},
       {"Expected a list of atSigns: \"n\"\n", {"-a", "@a", "-m", "@m,n,@o"}},
       {"Invalid manager atSign: \"@m@n\"\n", {"-a", "@a", "-m", "@m@n"}},
-      {"Manager list is empty after filtering out device atSign\n", {"-a", "@a", "-m", "@a"}},
+      {FILTERED_DEVICE_ATSIGN, {"-a", "@a", "-m", "@a"}},
+      {"sshnpd sets the from= option itself.\nInvalid Argument(s): policy-cache-size must be 0-64\n",
+       {"-a", "@a", "-m", "@m", "-S", "from=x", "--policy-cache-size", "65"}},
       {"Invalid policy-manager atSign: \"@p@q\"\n", {"-a", "@a", "-p", "@p@q"}},
   };
   int ret = 0;
