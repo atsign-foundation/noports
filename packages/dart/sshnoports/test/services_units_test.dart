@@ -1823,8 +1823,7 @@ void main() {
                 'fleet.atsc');
       });
 
-      test('so that the config Atsign\'s atServer keeps a copy with no expiry, '
-          'which goes when the record does', () async {
+      test('with a ttr of -1 and ccd true', () async {
         put(() async => true);
 
         expect(await store().writeStatus(endpoint1, '{}'), isNull);
