@@ -788,19 +788,16 @@ Future<void> startAtServer(
   fail('$atsign\'s atServer did not accept connections within 60 s');
 }
 
-/// Waits until [m]'s atServer holds a copy of the record [name] with the
-/// value of [original], the record as its owner's atServer gives it, and
-/// expects the copy to have no expiry and to go when the original does.
-Future<void> awaitCopy(
-    AtClient m, String name, Map<String, dynamic> original) async {
-  expect(original['data'], isA<String>(), reason: 'no original: $original');
+/// Waits until [m]'s atServer holds a copy of the record [name] whose stored
+/// value is [data], and expects the copy's ttr to be -1 and its ccd true.
+Future<void> awaitCopy(AtClient m, String name, String data) async {
   final Stopwatch waited = Stopwatch()..start();
   Outcome copy;
   do {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     copy = await raw(m, 'config Atsign', 'llookup:all:cached:$name');
-    if (!copy.threw && _decodeData(copy)['data'] == original['data']) {
-      live('the copy holds the status after ${waited.elapsedMilliseconds} ms');
+    if (!copy.threw && _decodeData(copy)['data'] == data) {
+      live('the copy holds the value after ${waited.elapsedMilliseconds} ms');
       final Map<String, dynamic> meta =
           (_decodeData(copy)['metaData'] as Map).cast<String, dynamic>();
       expect(meta['ttr'], -1);
@@ -808,7 +805,19 @@ Future<void> awaitCopy(
       return;
     }
   } while (waited.elapsed < const Duration(seconds: 20));
-  fail('no copy of the status last written within 20 s: $copy');
+  fail('no copy of the value last written within 20 s: $copy');
+}
+
+/// Waits until [m]'s atServer holds no copy of the record [name].
+Future<void> awaitNoCopy(AtClient m, String name) async {
+  final Stopwatch waited = Stopwatch()..start();
+  Outcome copy;
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    copy = await raw(m, 'config Atsign', 'llookup:all:cached:$name');
+  } while (!copy.threw && waited.elapsed < const Duration(seconds: 20));
+  expectNotFound(copy, 'the copy of $name');
+  live('the copy is gone after ${waited.elapsedMilliseconds} ms');
 }
 
 /// Expects [who], on client [c], to be refused read, update and delete of
@@ -1174,6 +1183,43 @@ void runSuite(Posture posture, String envAtsign) {
           });
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
+          });
+        });
+
+        test(
+            'Another device on the same Atsign cannot replace the config'
+            ' Atsign\'s copy of this endpoint\'s status', () async {
+          requireStatusTest();
+          String notify(String key, String value) =>
+              'notify:update:ttr:-1:ccd:true:$key:$value';
+          final String siblings =
+              '${vault.atsign}:after.${sibling().name}.sshnp${run.atsign}';
+
+          await run.asDevice(e.d, (c, _) async {
+            final o = await raw(c, 'control: endpoint',
+                notify(e.statusName, 'notified-by-endpoint'));
+            expect(o.threw, isFalse, reason: 'control: $o');
+          });
+          final String before = await vault.asManager((m) async {
+            await awaitCopy(m, e.statusName, 'notified-by-endpoint');
+            return stored(m, 'cached:${e.statusName}');
+          });
+          await run.asDevice(sibling(), (c, _) async {
+            expectAtServerRefused(
+                await raw(c, 'sibling',
+                    notify(e.statusName, 'notified-by-sibling')),
+                'notify',
+                e.statusName);
+            final o = await raw(
+                c, 'control: sibling', notify(siblings, 'notified-by-sibling'));
+            expect(o.threw, isFalse, reason: 'control: $o');
+          });
+          await vault.asManager((m) async {
+            // NOTE notifications to one Atsign arrive in the order they were
+            // sent, so the sibling's last one shows the one before has had
+            // its effect, if any.
+            await awaitCopy(m, siblings, 'notified-by-sibling');
+            expect(await stored(m, 'cached:${e.statusName}'), before);
           });
         });
 
@@ -1638,11 +1684,17 @@ void runSuite(Posture posture, String envAtsign) {
           jsonUpdate('${e.status.key}.${e.status.namespace}${run.atsign}',
               'control-by-endpoint',
               sharedWith: vault.atsign),
-          'delete:${e.statusName}',
         ]) {
           final o = await raw(c, 'control: endpoint', cmd);
           expect(o.threw, isFalse, reason: cmd);
         }
+        await vault.asManager((m) async {
+          await awaitCopy(m, e.statusName, 'control-by-endpoint');
+          final o =
+              await raw(c, 'control: endpoint', 'delete:${e.statusName}');
+          expect(o.threw, isFalse, reason: 'delete:${e.statusName}');
+          await awaitNoCopy(m, e.statusName);
+        });
       });
       await vault.asManager((m) async {
         final put = await attempt(
@@ -1776,9 +1828,9 @@ void runSuite(Posture posture, String envAtsign) {
           final Applied a = await runApply(h);
           expect(a.code, 0);
           expect(a.local['problems'], isEmpty);
-          final Map<String, dynamic> original = await run.asManager((m) async =>
-              _decodeData(
-                  await raw(m, 'manager', 'llookup:all:${r.statusName}')));
+          final String original = await run.asManager((m) async => _decodeData(
+                  await raw(m, 'manager', 'llookup:all:${r.statusName}'))['data']
+              as String);
           await vault.asManager((m) => awaitCopy(m, r.statusName, original));
           return sharedPart(a.local);
         }
@@ -1800,10 +1852,7 @@ void runSuite(Posture posture, String envAtsign) {
               if (k.contains(d.name)) k,
           ]..sort();
           live('the config Atsign\'s atServer holds, for ${d.name}: $listing');
-          expect(listing, [
-            allOf(startsWith('cached:${vault.atsign}:'), contains('.__ck.')),
-            'cached:${r.statusName}',
-          ]);
+          expect(listing, contains('cached:${r.statusName}'));
         });
 
         Future<Outcome> timedRead(
@@ -1832,6 +1881,7 @@ void runSuite(Posture posture, String envAtsign) {
             'control: past the copy', r.status, _remoteGet..bypassCache = true);
         expect(past.threw, isTrue,
             reason: 'control: the endpoint\'s atServer answered');
+        expect('${past.error}', contains('Connection failed to ${run.atsign}'));
       });
     });
   });

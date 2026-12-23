@@ -45,7 +45,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
-  name. Each run shares at most one status with the config Atsign.
+  name. Each run shares at most one status with the config Atsign, which is
+  one stored write on @vault's atServer for each endpoint.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
@@ -68,7 +69,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery and impersonation: the status can be written only by the
   endpoint's own enrollment and by enrollments approved for every namespace
   on @endpoint_1, which already control the endpoint. Another device on the
-  same Atsign cannot write or read it, so it cannot report for this one. This
+  same Atsign cannot write or read it, so it cannot report for this one. Nor
+  can it replace the copy @vault's atServer keeps, because @endpoint_1's
+  atServer refuses to send its notification of this endpoint's status. This
   holds only while the endpoint's enrollment holds nothing for writing on
   "atsc", "fleet.atsc" or "*".
   DoS: the version is at most 64 characters. Only root can write the install
@@ -421,6 +424,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     When endpoint_2 writes to @vault:status.endpoint_1.fleet.atsc@endpoint_1, and then deletes it
     Then @endpoint_1's atServer refuses both
     And the status is unchanged
+
+  Scenario: Another device on the same Atsign cannot replace the config Atsign's copy of this endpoint's status
+    Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
+    And @vault's atServer keeps a copy of the endpoint's status
+    When endpoint_2 sends @vault a notification that would replace that copy
+    Then @endpoint_1's atServer refuses it
+    And the copy on @vault's atServer is unchanged
 
   Scenario: Another device on the same Atsign cannot read this endpoint's status
     Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
