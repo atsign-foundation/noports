@@ -788,6 +788,15 @@ Future<void> startAtServer(
   fail('$atsign\'s atServer did not accept connections within 60 s');
 }
 
+/// The command that has the Atsign [key] is shared with keep [value] as its
+/// copy of [key].
+String notifyUpdate(String key, String value) =>
+    'notify:update:ttr:-1:ccd:true:$key:$value';
+
+/// The command that has the Atsign [key] is shared with remove its copy of
+/// [key].
+String notifyDelete(String key) => 'notify:delete:$key';
+
 /// Waits until [m]'s atServer holds a copy of the record [name] whose stored
 /// value is [data], and expects the copy's ttr to be -1 and its ccd true.
 Future<void> awaitCopy(AtClient m, String name, String data) async {
@@ -1187,37 +1196,40 @@ void runSuite(Posture posture, String envAtsign) {
         });
 
         test(
-            'Another device on the same Atsign cannot replace the config'
-            ' Atsign\'s copy of this endpoint\'s status', () async {
+            'Another device on the same Atsign cannot replace or remove the'
+            ' config Atsign\'s copy of this endpoint\'s status', () async {
           requireStatusTest();
-          String notify(String key, String value) =>
-              'notify:update:ttr:-1:ccd:true:$key:$value';
+          final String byEndpoint = 'by-endpoint-beside-${sibling().name}';
           final String siblings =
               '${vault.atsign}:after.${sibling().name}.sshnp${run.atsign}';
 
           await run.asDevice(e.d, (c, _) async {
             final o = await raw(c, 'control: endpoint',
-                notify(e.statusName, 'notified-by-endpoint'));
+                notifyUpdate(e.statusName, byEndpoint));
             expect(o.threw, isFalse, reason: 'control: $o');
           });
           final String before = await vault.asManager((m) async {
-            await awaitCopy(m, e.statusName, 'notified-by-endpoint');
+            await awaitCopy(m, e.statusName, byEndpoint);
             return stored(m, 'cached:${e.statusName}');
           });
           await run.asDevice(sibling(), (c, _) async {
             expectAtServerRefused(
                 await raw(c, 'sibling',
-                    notify(e.statusName, 'notified-by-sibling')),
+                    notifyUpdate(e.statusName, 'notified-by-sibling')),
                 'notify',
                 e.statusName);
-            final o = await raw(
-                c, 'control: sibling', notify(siblings, 'notified-by-sibling'));
+            expectAtServerRefused(
+                await raw(c, 'sibling', notifyDelete(e.statusName)),
+                'notify',
+                e.statusName);
+            final o = await raw(c, 'control: sibling',
+                notifyUpdate(siblings, 'notified-by-sibling'));
             expect(o.threw, isFalse, reason: 'control: $o');
           });
           await vault.asManager((m) async {
             // NOTE notifications to one Atsign arrive in the order they were
-            // sent, so the sibling's last one shows the one before has had
-            // its effect, if any.
+            // sent, so the sibling's last one shows the ones before have had
+            // their effect, if any.
             await awaitCopy(m, siblings, 'notified-by-sibling');
             expect(await stored(m, 'cached:${e.statusName}'), before);
           });
@@ -1694,6 +1706,15 @@ void runSuite(Posture posture, String envAtsign) {
               await raw(c, 'control: endpoint', 'delete:${e.statusName}');
           expect(o.threw, isFalse, reason: 'delete:${e.statusName}');
           await awaitNoCopy(m, e.statusName);
+
+          final kept = await raw(c, 'control: endpoint',
+              notifyUpdate(e.statusName, 'notified-by-endpoint'));
+          expect(kept.threw, isFalse, reason: 'control: $kept');
+          await awaitCopy(m, e.statusName, 'notified-by-endpoint');
+          final removed =
+              await raw(c, 'control: endpoint', notifyDelete(e.statusName));
+          expect(removed.threw, isFalse, reason: 'control: $removed');
+          await awaitNoCopy(m, e.statusName);
         });
       });
       await vault.asManager((m) async {
@@ -1882,6 +1903,13 @@ void runSuite(Posture posture, String envAtsign) {
         expect(past.threw, isTrue,
             reason: 'control: the endpoint\'s atServer answered');
         expect('${past.error}', contains('Connection failed to ${run.atsign}'));
+
+        final Records never = Records(run, run.newDevice(endpointGrants));
+        final none = await timedRead('no copy, key marked cached',
+            never.status..metadata.isCached = true, _remoteGet);
+        expect(none.threw, isTrue, reason: 'a status never written: $none');
+        expect('${none.error}',
+            contains('key not found : cached:${never.statusName} does not'));
       });
     });
   });
