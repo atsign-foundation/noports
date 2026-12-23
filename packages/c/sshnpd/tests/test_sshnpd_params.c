@@ -873,13 +873,18 @@ int errors_without_hint_test() {
   return ret;
 }
 
+// NOTE: every daemon run here must name a keys file and a root domain that can't be real ones
 static int run_daemon(const char *const *args) {
-  execv(SSHNPD_BINARY, (char *const *)args);
+  const char *argv[CASE_ARGS + 6] = {"sshnpd", "-k", "/dev/null", "--root-domain", "127.0.0.1:1"};
+  for (size_t i = 0; i < CASE_ARGS && args[i] != NULL; i++) {
+    argv[5 + i] = args[i];
+  }
+  execv(SSHNPD_BINARY, (char *const *)argv);
   return 2;
 }
 
 int daemon_logs_to_stderr_before_parsing_test() {
-  const char *args[] = {"sshnpd", "-a", "@a", "-m", "@a", NULL};
+  const char *args[] = {"-a", "@a", "-m", "@a", NULL};
   char out[4096];
   char err[4096];
   int status = run_capturing(run_daemon, args, out, err, sizeof(out));
