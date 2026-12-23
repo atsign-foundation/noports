@@ -736,6 +736,15 @@ void main() {
       ]);
     });
 
+    test('a proxy root server with a space before it', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write('$daemon  root: " proxy:my.proxy:64"\n'
+            "access:\n  managers: ['@manager']\n"),
+      ]);
+      expect(p.rootDomain, 'proxy:my.proxy:64');
+    });
+
     test('the key permissions, written as a block', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',
