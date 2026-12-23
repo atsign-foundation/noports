@@ -26,13 +26,6 @@ class ConfigCheck extends DiagnosticCheck {
         try {
           String content = await configFile.readAsString();
           
-          var importantLines = content
-              .split('\n')
-              .where(
-                  (line) => line.contains('manager') || line.contains('device'))
-              .map((l) => l.trim())
-              .join(', ');
-         
           var atkeysRaw = await PlatformUtils.instance.getAtKeys(content);
           var parsedKeys = atkeysRaw
               .split(',')
@@ -45,7 +38,7 @@ class ConfigCheck extends DiagnosticCheck {
           return CheckResult(
             checkName: name,
             status: CheckStatus.pass,
-            message: 'File found at: $path\n      Preview: $importantLines',
+            message: 'File found at: $path',
             duration: DateTime.now().difference(start),
           );
         } catch (e) {
