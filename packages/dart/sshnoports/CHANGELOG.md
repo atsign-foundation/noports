@@ -4,11 +4,8 @@
 
 ## v6.1.0
 
-* build: at_client 4.7.0, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
+* build: at_client 4.7.1, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
   0.5.0
-* feat: `atsc services` reads an endpoint's configuration from
-  `config.<device>.dev.fleet.atsc` and writes its status to
-  `status.<device>.ctl.fleet.atsc`
 * feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
   keyfile pass phrase from a file or standard input (`--passcode-file`,
   `--spp-file`, `--cramkey-file`, `--pass-phrase-file`), and at a terminal
@@ -27,6 +24,17 @@
 * fix: `at_activate otp` exits 1 when its request fails
 * fix: a program no longer retires a post-quantum key that its `--kems` list
   omits
+* feat: atsc services (still experimental and subject to change in 6.x)
+  * BREAKING CHANGE: an endpoint takes its configuration from a config
+    Atsign and shares its status with it; `services: config-atsign` in
+    `/etc/noports/sshnpd.yaml` is required
+  * BREAKING CHANGE: the records are now `config.<device>.fleet.atsc` and
+    `status.<device>.fleet.atsc`; an endpoint set up under 6.0.1 is set up
+    again
+  * BREAKING CHANGE: `apply --file` and the status's `running.from` are
+    removed
+  * an endpoint that cannot read its configuration keeps running the one it
+    saved
 
 ## v6.0.1
 
