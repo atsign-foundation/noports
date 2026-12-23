@@ -75,6 +75,20 @@ Feature: sshnpd says what is wrong with its settings file
     Then it exits with status 1
     And its error names /atsign/keys and does not contain the value
 
+  Scenario: HOME is not set and a default path needs it
+    Given an environment with no HOME
+    And the keys file or the storage path is left to its default
+    When sshnpd starts
+    Then it exits with status 78
+    And its error says HOME is not set and names what to give instead
+
+  Scenario: HOME is not set and no default path needs it
+    Given an environment with no HOME
+    And the keys file and the storage path are both given
+    When sshnpd starts
+    Then it goes on to read its keys file
+    And a session which needs the ssh directory says HOME is needed
+
   Scenario Outline: sshnpd prints what stopped it, not its usage text
     Given <mistake>
     When sshnpd starts

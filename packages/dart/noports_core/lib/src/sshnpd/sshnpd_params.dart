@@ -18,6 +18,9 @@ class SshnpdConfigurationError extends ArgumentError {
 class SshnpdParams {
   final String device;
   final String username;
+
+  /// Empty when the environment names no home directory, which [fromArgs]
+  /// allows only when the keys file and the storage path are both given.
   final String homeDirectory;
   final List<String> managerAtsigns;
   final String? policyManagerAtsign;
@@ -128,7 +131,19 @@ class SshnpdParams {
       );
     }
     final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
-    String homeDirectory = getHomeDirectory()!;
+    final String homeDirectory = getHomeDirectory() ?? '';
+    final String? keyFile = c.optionalValue(SshnpdOption.keyfile);
+    final String? storagePath = c.optionalValue(SshnpdOption.storagePath)?.path;
+    final List<String> needHome = [
+      if (keyFile == null) '--${SshnpdOption.keyfile.option.argName}',
+      if (storagePath == null) '--${SshnpdOption.storagePath.option.argName}',
+    ];
+    if (homeDirectory.isEmpty && needHome.isNotEmpty) {
+      throw SshnpdConfigurationError(
+        '${Platform.isWindows ? 'USERPROFILE' : 'HOME'} is not set: set it,'
+        ' or give ${needHome.join(' and ')}',
+      );
+    }
 
     final String device = snakifyDeviceName(c.value(SshnpdOption.device));
     bool makeDeviceInfoVisible =
@@ -162,8 +177,7 @@ class SshnpdParams {
       managerAtsigns: managers ?? [],
       policyManagerAtsign: policyManagerAtsign,
       atKeysFilePath:
-          c.optionalValue(SshnpdOption.keyfile) ??
-          getDefaultAtKeysFilePath(homeDirectory, deviceAtsign),
+          keyFile ?? getDefaultAtKeysFilePath(homeDirectory, deviceAtsign),
       passPhrase: c.optionalValue(SshnpdOption.passPhrase) ?? "",
       deviceAtsign: deviceAtsign,
       verbose: c.value(SshnpdOption.verbose),
@@ -184,7 +198,7 @@ class SshnpdParams {
       sshAlgorithm: c.value(SshnpdOption.sshAlgorithm),
       deviceGroup: c.value(SshnpdOption.deviceGroup),
       storagePath:
-          c.optionalValue(SshnpdOption.storagePath)?.path ??
+          storagePath ??
           standardAtClientStoragePath(
             baseDir: homeDirectory,
             atSign: deviceAtsign,
