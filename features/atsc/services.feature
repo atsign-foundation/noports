@@ -40,7 +40,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
   sets on it, so a new configuration is picked up at the first run after that
-  copy expires.
+  copy expires. @vault's atServer keeps its copy of a status until the next
+  one reaches it, and the status says when its run happened.
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
@@ -433,6 +434,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs for the first time
     And the endpoint then goes offline
     Then @vault reads that status
+
+  Scenario: The config Atsign reads the last status while the endpoint's atServer cannot be reached
+    Given atsc services apply has shared a status, and @vault's atServer has received it
+    And @endpoint_1's atServer can no longer be reached
+    When @vault reads the status
+    Then it reads the last status the endpoint shared, from the copy @vault's atServer keeps
 
   Scenario: The endpoint's status is sealed to the key its config Atsign published, and the next run cuts no new key
     Given @vault has published a namespace key at "fleet.atsc" and none for this device
