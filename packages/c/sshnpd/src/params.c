@@ -89,6 +89,9 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->normalized_manager_buf = NULL;
   params->policy = NULL;
   params->policy_cache_size = POLICY_CACHE_DEFAULT_SIZE;
+  params->permitopen_hosts = NULL;
+  params->permitopen_ports = NULL;
+  params->permitopen_str = NULL;
   params->device = "default";
   params->sshpublickey = 0;
   params->sshpublickey_permissions = NULL;

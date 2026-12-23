@@ -657,7 +657,8 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
     for (size_t i = 0; i < CASE_ARGS && args[i] != NULL; i++) {
       argv[argc++] = strdup(args[i]);
     }
-    sshnpd_params params = {0};
+    sshnpd_params params;
+    memset(&params, 0xff, sizeof(params));
     apply_default_values_to_sshnpd_params(&params);
     int ret = parse_sshnpd_params(&params, argc, argv);
     fflush(stdout);
