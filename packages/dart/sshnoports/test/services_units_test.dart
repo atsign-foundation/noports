@@ -5,8 +5,9 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
-    show SshnpdConfigurationError, SshnpdParams;
-import 'package:noports_core/utils.dart' show PostQuantumOptions;
+    show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
+import 'package:noports_core/utils.dart'
+    show PostQuantumOptions, invalidDeviceNameMsg;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -460,7 +461,10 @@ void main() {
         ),
         (
           'runtime:\n  kems: example\n',
-          ['no valid value at /runtime/kems, such as ml-kem-1024,x-wing'],
+          [
+            '/runtime/kems: "example" is not a KEM this release knows; it '
+                'accepts ml-kem-1024, x-wing, xwing'
+          ],
         ),
       ]) {
         final String file = write(
@@ -470,42 +474,121 @@ void main() {
         expect(
           () => readDaemonSettings(file),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              [for (final String s in says) '$file: $s'].join('; '))),
+              '$file: ${says.join('; ')}')),
           reason: settings,
         );
       }
     });
 
-    test('says what sshnpd says of the same file', () async {
-      Future<String> sshnpdSays(String file) async {
-        try {
-          await SshnpdParams.fromArgs(['--config', file]);
-        } on SshnpdConfigurationError catch (e) {
-          return '${e.message}';
-        }
-        fail('sshnpd takes $file');
+    Future<String> sshnpdSays(String file) async {
+      try {
+        await SshnpdParams.fromArgs(['--config', file]);
+      } on SshnpdConfigurationError catch (e) {
+        return '${e.message}';
       }
+      fail('sshnpd takes $file');
+    }
 
-      for (final (String settings, String Function(String) says) in [
+    test('says what sshnpd says of the same file', () async {
+      const String daemon = 'atsign:\n  atsign: endpoint_1\n';
+      const String managed = "access:\n  managers: ['@manager']\n";
+      const String named = 'device:\n  name: endpoint_1\n';
+
+      for (final (String settings, String says) in [
         (
-          'atsign:\n  atsign: endpoint_1\n  passphrase: @DUMMY-MARKER\n',
-          (f) => '$f is not valid YAML at line 3, column 15:'
+          '$daemon  passphrase: @DUMMY-MARKER\n',
+          ' is not valid YAML at line 3, column 15:'
               ' quote a value that starts with @',
         ),
         (
-          'atsign:\n  atsign: endpoint_1\n  passphrase: [DUMMY-MARKER]\n'
-              'device:\n  name: [DUMMY-MARKER]\n',
-          (f) => '$f: /atsign/passphrase must be text in quotes; '
-              '$f: /device/name must be text in quotes',
+          '$daemon  passphrase: 1234567890\n$managed$named',
+          ': /atsign/passphrase must be text in quotes',
+        ),
+        (
+          '$daemon  passphrase: true\n$managed$named',
+          ': /atsign/passphrase must be text in quotes',
+        ),
+        (
+          '$daemon  passphrase: [DUMMY-MARKER]\n${managed}device:\n'
+              '  name: [DUMMY-MARKER]\n',
+          ': /atsign/passphrase must be text in quotes; '
+              '/device/name must be text in quotes',
+        ),
+        (
+          '${daemon}ssh:\n  sshd-port: DUMMY-MARKER\n$managed$named',
+          ': /ssh/sshd-port must be a whole number from 1 to 65535',
+        ),
+        (
+          "${daemon}access:\n  managers: ['DUMMY-MARKER', 12]\n$named",
+          ': /access/managers must be a list of text',
+        ),
+        (
+          "${daemon}access:\n  managers:\n    DUMMY-MARKER: '@manager'\n$named",
+          ': /access/managers must be a list of text',
+        ),
+        (
+          'atsign:\n  atsign:\n$managed$named',
+          ': /atsign/atsign must be set',
+        ),
+        (
+          "atsign:\n  atsign: 'an example'\n$managed$named",
+          ': /atsign/atsign: invalid @sign: Cannot Contain whitespace'
+              ' characters',
+        ),
+        (
+          '$daemon${managed}device:\n  name: not/valid\n',
+          ': /device/name: $invalidDeviceNameMsg',
+        ),
+        (
+          '$daemon$managed${named}runtime:\n  kems: example\n',
+          ': /runtime/kems: "example" is not a KEM this release knows; it'
+              ' accepts ml-kem-1024, x-wing, xwing',
+        ),
+        (
+          '$daemon$managed${named}runtime:\n  kems: x-wing\n',
+          ': /runtime/kems "x-wing": a list must hold ml-kem-1024, which every'
+              ' NoPorts program mints, so that any two of them have a KEM in'
+              ' common',
         ),
       ]) {
         final String file = write(settings);
 
-        expect(await sshnpdSays(file), says(file));
+        expect(await sshnpdSays(file), '$file$says');
         expect(
           () => readDaemonSettings(file),
           throwsA(isA<SettingsException>()
-              .having((e) => e.message, 'message', says(file))),
+              .having((e) => e.message, 'message', '$file$says')),
+          reason: settings,
+        );
+      }
+    });
+
+    test(
+        'says what sshnpd says of each setting whose value is of no kind it '
+        'takes', () async {
+      for (final SshnpdOption o in SshnpdOption.values) {
+        final String? key = o.option.configKey;
+        if (key == null) continue;
+        final [_, String section, String name] = key.split('/');
+        final Map<String, Map<String, Object>> settings = {
+          'atsign': {'atsign': '@endpoint_1'},
+          'access': {
+            'managers': ['@manager']
+          },
+          'device': {'name': 'endpoint_1'},
+        };
+        (settings[section] ??= {})[name] = {'DUMMY-MARKER': 1};
+        final String file = write(jsonEncode(settings), services: '');
+
+        final String says = await sshnpdSays(file);
+
+        expect(says, startsWith('$file: $key must be '));
+        expect(says, isNot(contains('DUMMY-MARKER')));
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>()
+              .having((e) => e.message, 'message', says)),
+          reason: key,
         );
       }
     });

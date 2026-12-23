@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart'
@@ -104,6 +103,15 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
   return configAtsign;
 }
 
+/// What [check] returns, with what it refuses thrown as a [SettingsException].
+T _asSettings<T>(T Function() check) {
+  try {
+    return check();
+  } on SshnpdConfigurationError catch (e) {
+    throw SettingsException('${e.message}');
+  }
+}
+
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it,
 /// and the config Atsign, which sshnpd does not read.
 ///
@@ -111,51 +119,42 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
 /// is not valid, names no keys file when the home directory is not known, or
 /// names no config Atsign, one that is not a valid Atsign, or the endpoint's
-/// own. The message names the file and quotes nothing from it: it gives the
-/// line and column where the file is not valid YAML, the rule for an invalid
-/// device name, the type of an unexpected error, and the key of any other
-/// setting that is missing or invalid.
+/// own. The message names the file: it gives the line and column where the
+/// file is not valid YAML, the type of an unexpected error, and the key of a
+/// setting that is missing or invalid, with the reason for an invalid Atsign,
+/// device name or KEM list. A refused KEM list is the only text it quotes from
+/// the file.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
   final ParsedArgs args = SshnpdOption.parseArgs(['--config', path]);
-  final Configuration<SshnpdOption> c = runZoned(
-    () => Configuration<SshnpdOption>.resolveNoExcept(
-      options: SshnpdOption.values,
-      parsedArgs: args,
-      env: const {},
-      configBroker: broker,
-    ),
-    // NOTE a YAML warning is printed with the line of the file it is about.
-    zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
+  final Configuration<SshnpdOption> c =
+      Configuration<SshnpdOption>.resolveNoExcept(
+    options: SshnpdOption.values,
+    parsedArgs: args,
+    env: const {},
+    configBroker: broker,
   );
   final String? problem = broker.problem(c, args);
   if (problem != null) {
     throw SettingsException(problem);
   }
   final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
-  final String? atsign = canonicalAtsign(c.optionalValue(SshnpdOption.atsign));
-  if (atsign == null) {
-    throw SettingsException('$path names no valid Atsign at /atsign/atsign');
-  }
+  final String atsign = _asSettings(() => SshnpdParams.parseAtsign(
+      c.value(SshnpdOption.atsign),
+      setting: broker.nameOf(SshnpdOption.atsign, args)));
   if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
     throw SettingsException('$path names no device at /device/name');
   }
-  final String device = snakifyDeviceName(c.value(SshnpdOption.device));
-  if (invalidDeviceName(device)) {
-    throw SettingsException('$path: $invalidDeviceNameMsg');
-  }
+  final String device = _asSettings(() => SshnpdParams.parseDevice(
+      c.value(SshnpdOption.device),
+      setting: broker.nameOf(SshnpdOption.device, args)));
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
-  final List<String> kems;
-  try {
-    kems = PostQuantumOptions.parseKems(c.value(SshnpdOption.kems));
-  } on ArgumentError {
-    throw SettingsException('$path: no valid value at'
-        ' ${SshnpdOption.kems.option.configKey}, such as'
-        ' ${PostQuantumOptions.defaultKemsValue}');
-  }
+  final List<String> kems = _asSettings(() => SshnpdParams.parseKems(
+      c.value(SshnpdOption.kems),
+      setting: broker.nameOf(SshnpdOption.kems, args)));
   return DaemonSettings(
     atsign: atsign,
     device: device,

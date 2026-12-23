@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -575,11 +576,8 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       case '/access/permitopen':
       case '/ssh/publickey-permissions':
       case '/ssh/ephemeral-permissions':
-        if (value is YamlList) {
-          value = List.from(value);
-        }
-        if (value is List<dynamic>) {
-          value = value.cast<String>();
+        if (value is List && value.every((element) => element is String)) {
+          value = List<String>.from(value);
         }
     }
     return value;
@@ -592,20 +590,51 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     final String? configFileError = c.error(SshnpdOption.configFile);
     if (configFileError != null) return configFileError;
     if (_failure case final failure?) return failure.message;
+    final List<String> fromFile = [];
+    final List<String> others = [];
+    for (final SshnpdOption o in SshnpdOption.values) {
+      final String? error = c.error(o);
+      if (error == null) continue;
+      if (_source == null || args.wasParsed(o.option)) {
+        others.add(error);
+      } else {
+        final String key = o.option.configKey!;
+        fromFile.add(
+          _source!.valueOrNull(key) == null
+              ? '$key must be set'
+              : '$key must be ${_allowed(o.option)}',
+        );
+      }
+    }
     final List<String> bad = [
-      for (final SshnpdOption o in SshnpdOption.values)
-        if (c.error(o) case final String error)
-          _source == null || args.wasParsed(o.option)
-              ? error
-              : '$_path: ${o.option.configKey} must be ${_allowed(o.option)}',
+      if (fromFile.isNotEmpty) '$file: ${fromFile.join('; ')}',
+      ...others,
     ];
     return bad.isEmpty ? c.errors.firstOrNull : bad.join('; ');
   }
 
+  /// The settings file's path, or null when there is no file at it.
+  String? get file => _source == null ? null : _path;
+
+  /// What a message calls [option]: the file and the option's key in it, or
+  /// the flag when [args] holds the option or there is no file.
+  String nameOf(SshnpdOption option, ParsedArgs args) =>
+      file == null || args.wasParsed(option.option)
+      ? '--${option.option.argName}'
+      : '$file: ${option.option.configKey}';
+
   void _read(File file) {
     final String path = _path = file.path;
     try {
-      if (file.existsSync()) _source = ConfigurationParser.fromFile(path);
+      if (file.existsSync()) {
+        // NOTE a YAML warning is printed with the line it is about.
+        _source = runZoned(
+          () => ConfigurationParser.fromFile(path),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) {},
+          ),
+        );
+      }
     } on YamlException catch (e) {
       final span = e.span!;
       _failure = _SettingsFileException(

@@ -120,25 +120,30 @@ class SshnpdParams {
       throw SshnpdConfigurationError(problem);
     }
 
-    Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
+    String nameOf(SshnpdOption option) => broker.nameOf(option, parsedArgs);
+
+    Atsign deviceAtsign = parseAtsign(
+      c.value(SshnpdOption.atsign),
+      setting: nameOf(SshnpdOption.atsign),
+    );
 
     if (c.optionalValue(SshnpdOption.managers) == null &&
         c.optionalValue(SshnpdOption.policyManager) == null) {
+      final String? file = broker.file;
       throw SshnpdConfigurationError(
-        'At least one of --managers and --policy-manager'
-        ' options must be supplied.',
+        file == null
+            ? 'At least one of --managers and --policy-manager'
+                  ' options must be supplied.'
+            : '$file: ${SshnpdOption.managers.option.configKey} or'
+                  ' ${SshnpdOption.policyManager.option.configKey} must be set',
       );
     }
     String homeDirectory = getHomeDirectory()!;
 
-    // Do we have a valid device name?
-    String device = c.value(SshnpdOption.device);
-    // First of all let's snakify it
-    device = snakifyDeviceName(device);
-    // and now check it against desired regex
-    if (invalidDeviceName(device)) {
-      throw SshnpdConfigurationError(invalidDeviceNameMsg);
-    }
+    final String device = parseDevice(
+      c.value(SshnpdOption.device),
+      setting: nameOf(SshnpdOption.device),
+    );
     bool makeDeviceInfoVisible =
         !(c.optionalValue(SshnpdOption.hide) ?? !c.value(SshnpdOption.unHide));
     // Normalize/validate the sshPublicKeyPermissions
@@ -150,7 +155,10 @@ class SshnpdParams {
     // don't remove newlines, since internal whitespace may be important to what they are trying to do
     if (RegExp(r'[\r\n]').hasMatch(normalizedPermissions)) {
       // bad input... newlines are dangerous
-      throw SshnpdConfigurationError(invalidSshKeyPermissionsMsg);
+      throw SshnpdConfigurationError(
+        '${nameOf(SshnpdOption.sshPublicKeyPermissions)}:'
+        ' $invalidSshKeyPermissionsMsg',
+      );
     }
 
     var permitOpen = c.optionalValue(SshnpdOption.permitOpen)?.join(",");
@@ -163,21 +171,35 @@ class SshnpdParams {
     for (final String entry in permitOpen.split(',').map((e) => e.trim())) {
       final String? problem = UnixSocket.ruleProblem(entry);
       if (problem != null) {
-        throw SshnpdConfigurationError('Invalid --permit-open entry $problem');
+        throw SshnpdConfigurationError(
+          parsedArgs.wasParsed(SshnpdOption.permitOpen.option)
+              ? 'Invalid --permit-open entry $problem'
+              : '${nameOf(SshnpdOption.permitOpen)}: invalid entry $problem',
+        );
       }
     }
 
     final String rootDomain = c.value(SshnpdOption.rootServer);
-    AtRootDomain.parse(rootDomain);
+    try {
+      AtRootDomain.parse(rootDomain);
+    } on AtException catch (e) {
+      throw SshnpdConfigurationError(
+        '${nameOf(SshnpdOption.rootServer)}: ${e.message}',
+      );
+    }
 
     final managers = c
         .optionalValue(SshnpdOption.managers)
-        ?.map((m) => m.toAtsign())
+        ?.map((m) => parseAtsign(m, setting: nameOf(SshnpdOption.managers)))
         .toList();
 
-    final Atsign? policyManagerAtsign = c
-        .optionalValue(SshnpdOption.policyManager)
-        ?.toAtsign();
+    final String? policyManager = c.optionalValue(SshnpdOption.policyManager);
+    final Atsign? policyManagerAtsign = policyManager == null
+        ? null
+        : parseAtsign(
+            policyManager,
+            setting: nameOf(SshnpdOption.policyManager),
+          );
     return SshnpdParams(
       device: device,
       username: getUserName(throwIfNull: true)!,
@@ -223,15 +245,40 @@ class SshnpdParams {
           c.value(SshnpdOption.requireEnrollmentSignature),
       postQuantum: PostQuantumOptions(
         allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-        kems: _parseKems(c.value(SshnpdOption.kems)),
+        kems: parseKems(
+          c.value(SshnpdOption.kems),
+          setting: nameOf(SshnpdOption.kems),
+        ),
       ),
       unixSockets: c.value(SshnpdOption.unixSockets),
     );
   }
 
-  static List<String> _parseKems(String value) {
+  /// [value] as an Atsign, throwing a [SshnpdConfigurationError] that names
+  /// [setting] when it is not one.
+  static Atsign parseAtsign(String value, {required String setting}) {
     try {
-      return PostQuantumOptions.parseKems(value);
+      return value.toAtsign();
+    } on AtException catch (e) {
+      throw SshnpdConfigurationError('$setting: ${e.message}');
+    }
+  }
+
+  /// The device name [value] stands for, throwing a
+  /// [SshnpdConfigurationError] that names [setting] when it is not allowed.
+  static String parseDevice(String value, {required String setting}) {
+    final String device = snakifyDeviceName(value);
+    if (invalidDeviceName(device)) {
+      throw SshnpdConfigurationError('$setting: $invalidDeviceNameMsg');
+    }
+    return device;
+  }
+
+  /// The KEMs [value] names, throwing a [SshnpdConfigurationError] that names
+  /// [setting] when the list is not allowed.
+  static List<String> parseKems(String value, {required String setting}) {
+    try {
+      return PostQuantumOptions.parseKems(value, setting: setting);
     } on ArgumentError catch (e) {
       throw SshnpdConfigurationError(e.message);
     }

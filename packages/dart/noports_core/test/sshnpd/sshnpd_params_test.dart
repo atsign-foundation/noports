@@ -135,7 +135,7 @@ void main() {
           throwsA(isA<ArgumentError>().having(
             (e) => e.message,
             'message',
-            invalidSshKeyPermissionsMsg,
+            '--sshpublickey-permissions: $invalidSshKeyPermissionsMsg',
           )),
           reason: permissions,
         );

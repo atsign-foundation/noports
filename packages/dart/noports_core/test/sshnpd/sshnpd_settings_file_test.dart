@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
+import 'package:noports_core/utils.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
@@ -24,6 +26,18 @@ void main() {
       (File('${dir.path}/$name')..writeAsStringSync(content)).path;
 
   const String daemon = "atsign:\n  atsign: '@daemon'\n";
+  const String managed = "${daemon}access:\n  managers: ['@manager']\n";
+
+  List<String> printedBy(void Function() body) {
+    final List<String> printed = [];
+    runZoned(
+      body,
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) => printed.add(line),
+      ),
+    );
+    return printed;
+  }
 
   /// Starts sshnpd with [args] and expects it to refuse its configuration
   /// with [message], throwing and printing nothing that holds [absent].
@@ -115,6 +129,42 @@ void main() {
       }
     });
 
+    test('a line the YAML parser warns about is not printed, and does not stop'
+        ' a file', () async {
+      final String valid = write(
+        '%example text\n---\n$managed',
+        name: 'a.yaml',
+      );
+      final String broken = write(
+        '%example text\n---\n$daemon  passphrase: !!$marker\n',
+        name: 'b.yaml',
+      );
+      expect(printedBy(() => loadYaml(File(valid).readAsStringSync())), [
+        contains('%example text'),
+      ], reason: 'the control: the parser prints the line');
+
+      final List<String> printed = [];
+      await runZoned(
+        () async {
+          final SshnpdParams p = await SshnpdParams.fromArgs([
+            '--config',
+            valid,
+          ]);
+          expect(p.managerAtsigns, ['@manager']);
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => printed.add(line),
+        ),
+      );
+      expect(printed, isEmpty);
+
+      await expectRefused(
+        ['--config', broken],
+        '$broken is not valid YAML at line 5, column 15',
+        absent: '%example',
+      );
+    });
+
     test('the file is read once, and what stopped the read is thrown to every'
         ' later lookup', () {
       final String file = write('passphrase: @$marker\n');
@@ -175,6 +225,12 @@ void main() {
         '/access/managers must be a list of text',
         marker,
       ),
+      (
+        '/access/managers is a list holding a number',
+        "${daemon}access:\n  managers: ['$marker', 12]\n",
+        '/access/managers must be a list of text',
+        marker,
+      ),
     ]) {
       test(row, () async {
         final String file = write(yaml);
@@ -193,8 +249,39 @@ void main() {
       await expectRefused(
         ['--config', file],
         '$file: /ssh/algorithm must be one of ed25519|rsa; '
-        '$file: /runtime/storage-path must be a directory; '
-        '$file: /runtime/verbose must be true or false',
+        '/runtime/storage-path must be a directory; '
+        '/runtime/verbose must be true or false',
+      );
+    });
+
+    test('every setting in the file is named, with the file named once and'
+        ' with what it allows', () async {
+      final Map<String, Map<String, Object>> settings = {};
+      final List<String> keys = [
+        for (final SshnpdOption o in SshnpdOption.values)
+          if (o.option.configKey case final String key) key,
+      ];
+      for (final String key in keys) {
+        final [_, String section, String name] = key.split('/');
+        (settings[section] ??= {})[name] = {marker: 1};
+      }
+      final String file = write(jsonEncode(settings));
+
+      await expectLater(
+        SshnpdParams.fromArgs(['--config', file]),
+        throwsA(
+          isA<SshnpdConfigurationError>().having(
+            (e) => '${e.message}',
+            'message',
+            allOf([
+              startsWith('$file: '),
+              predicate((String m) => m.split(file).length == 2),
+              for (final String key in keys) contains('$key must be '),
+              isNot(contains('null')),
+              isNot(contains(marker)),
+            ]),
+          ),
+        ),
       );
     });
 
@@ -204,7 +291,143 @@ void main() {
       await expectRefused([
         '--config',
         file,
-      ], '$file: /atsign/atsign must be text in quotes');
+      ], '$file: /atsign/atsign must be set');
+    });
+  });
+
+  group('Scenario Outline: A setting of the right type whose value is not'
+      ' allowed', () {
+    for (final (String row, String yaml, String says) in [
+      (
+        '/atsign/root',
+        '$daemon  root: localhost:notaport\n'
+            "access:\n  managers: ['@manager']\n",
+        '/atsign/root: notaport is not a valid integer for root port',
+      ),
+      (
+        '/runtime/kems',
+        '${managed}runtime:\n  kems: example\n',
+        '/runtime/kems: "example" is not a KEM this release knows; it accepts'
+            ' ml-kem-1024, x-wing, xwing',
+      ),
+      (
+        '/runtime/kems without the required one',
+        '${managed}runtime:\n  kems: x-wing\n',
+        '/runtime/kems "x-wing": a list must hold ml-kem-1024, which every'
+            ' NoPorts program mints, so that any two of them have a KEM in'
+            ' common',
+      ),
+      (
+        '/access/permitopen',
+        "$managed  permitopen: ['http://example:80']\n",
+        '/access/permitopen: invalid entry http://example:80 : "http:"'
+            ' endpoints are not supported, only host:port and'
+            ' unix:<absolute path>',
+      ),
+      (
+        '/atsign/atsign',
+        "atsign:\n  atsign: 'an example'\n"
+            "access:\n  managers: ['@manager']\n",
+        '/atsign/atsign: invalid @sign: Cannot Contain whitespace characters',
+      ),
+      (
+        '/access/managers',
+        "${daemon}access:\n  managers: ['an example']\n",
+        '/access/managers: invalid @sign: Cannot Contain whitespace'
+            ' characters',
+      ),
+      (
+        '/access/policy',
+        "${daemon}access:\n  policy: 'an example'\n",
+        '/access/policy: invalid @sign: Cannot Contain whitespace characters',
+      ),
+      (
+        '/device/name',
+        '${managed}device:\n  name: not/valid\n',
+        '/device/name: $invalidDeviceNameMsg',
+      ),
+      (
+        '/ssh/publickey-permissions',
+        '${managed}ssh:\n  publickey-permissions: ["a\\nb"]\n',
+        '/ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
+      ),
+    ]) {
+      test(row, () async {
+        final String file = write(yaml);
+
+        await expectRefused(['--config', file], '$file: $says');
+      });
+    }
+
+    test('a file with no manager and no policy names both keys', () async {
+      final String file = write(daemon);
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file: /access/managers or /access/policy must be set');
+    });
+
+    test('a value from the command line is named by its flag, with a settings'
+        ' file and without one', () async {
+      const String manager = '@manager';
+      for (final String file in [write(managed), '${dir.path}/absent.yaml']) {
+        for (final (List<String> args, String says) in [
+          (
+            ['-a', 'an example', '-m', manager],
+            '--atsign: invalid @sign: Cannot Contain whitespace characters',
+          ),
+          (
+            ['-a', '@daemon', '-m', 'an example'],
+            '--managers: invalid @sign: Cannot Contain whitespace characters',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '-p', 'an example'],
+            '--policy-manager: invalid @sign: Cannot Contain whitespace'
+                ' characters',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '-d', 'not/valid'],
+            '--device: $invalidDeviceNameMsg',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '--root-server', 'h:notaport'],
+            '--root-server: notaport is not a valid integer for root port',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '-S', 'a\nb'],
+            '--sshpublickey-permissions: $invalidSshKeyPermissionsMsg',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '--po', 'ftp://h:21'],
+            'Invalid --permit-open entry ftp://h:21 : "ftp:" endpoints are not'
+                ' supported, only host:port and unix:<absolute path>',
+          ),
+          (
+            ['-a', '@daemon', '-m', manager, '--kems', 'example'],
+            '--kems: "example" is not a KEM this release knows; it accepts'
+                ' ml-kem-1024, x-wing, xwing',
+          ),
+        ]) {
+          await expectRefused(['--config', file, ...args], says);
+        }
+      }
+    });
+
+    test('with no settings file, a setting is called by its flag', () {
+      final SshnpdConfigBroker broker = SshnpdConfigBroker();
+      final ParsedArgs args = SshnpdOption.parseArgs([
+        '--config',
+        '${dir.path}/absent.yaml',
+      ]);
+      Configuration<SshnpdOption>.resolveNoExcept(
+        options: SshnpdOption.values,
+        parsedArgs: args,
+        configBroker: broker,
+      );
+
+      expect(broker.file, isNull);
+      expect(broker.nameOf(SshnpdOption.device, args), '--device');
     });
   });
 
