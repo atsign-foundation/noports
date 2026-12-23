@@ -24,9 +24,13 @@ AtKey configRecordKey({
 /// [configAtsign].
 ///
 /// Its metadata, a ttr of -1 and ccd, has [configAtsign]'s atServer keep a
-/// copy of each status it receives until the next one arrives or the record is
-/// deleted. A read answers from that copy, without reaching [atsign]'s
-/// atServer, unless it asks to bypass the cache.
+/// copy of the last status that reached it until the record is deleted. A read
+/// answers from that copy, which can be older than the endpoint's last run or
+/// belong to an endpoint that no longer runs: the status's `at` says when its
+/// run happened. A read that bypasses the cache goes to [atsign]'s atServer for
+/// the current record and waits on it. One sent to [configAtsign]'s atServer
+/// with the key marked as cached looks only for the copy, and fails at once
+/// when there is none.
 AtKey statusRecordKey({
   required String device,
   required String atsign,
