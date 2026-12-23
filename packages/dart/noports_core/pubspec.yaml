@@ -40,7 +40,7 @@ dependency_overrides:
 
 dev_dependencies:
   # NOTE build_runner 2.16.1 does not compile against analyzer 14.5.0
-  analyzer: '>=13.3.0 <14.5.0'
+  analyzer: ">=13.3.0 <15.0.0"
   build_runner: ^2.4.12
   json_serializable: ^6.8.0
   # NOTE json_serializable 6.15.0 does not compile against source_helper 1.4.0
