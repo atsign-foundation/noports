@@ -10,4 +10,4 @@ Their [license](https://github.com/cofyc/argparse/blob/master/LICENSE) hereby gr
 This copy differs from upstream. Among the differences:
 
 - `struct argparse` has an `error_hint` field. When it is set, it is printed
-  after a parse error, and an unknown option prints no usage text.
+  after a parse error that exits, and an unknown option prints no usage text.

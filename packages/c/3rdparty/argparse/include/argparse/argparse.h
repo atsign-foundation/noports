@@ -92,7 +92,7 @@ struct argparse {
   int flags;
   const char *description; // a description after usage
   const char *epilog;      // a description at the end
-  const char *error_hint;  // printed after a parse error, in place of any usage text
+  const char *error_hint;  // when set: no usage text on an error, and this is printed before exiting
   // internal context
   int argc;
   const char **argv;

@@ -20,6 +20,7 @@ int client_key_check_params_test();
 int refusal_points_to_help_test();
 int help_prints_usage_test();
 int root_domain_accepted_test();
+int ignored_option_prints_no_hint_test();
 
 int main() {
   int ret = 0;
@@ -75,6 +76,10 @@ int main() {
   }
   if (root_domain_accepted_test()) {
     printf("root_domain_accepted_test failed\n");
+    ret++;
+  }
+  if (ignored_option_prints_no_hint_test()) {
+    printf("ignored_option_prints_no_hint_test failed\n");
     ret++;
   }
 
@@ -640,7 +645,21 @@ static void read_captured(FILE *file, char *buf, size_t len) {
   fclose(file);
 }
 
-static int parse_capturing(const char *const *args, char *out, char *err, size_t len) {
+static int parse_args(const char *const *args) {
+  // NOTE: the parser writes into its arguments, so they can't be literals
+  const char *argv[CASE_ARGS + 1] = {"sshnpd"};
+  int argc = 1;
+  for (size_t i = 0; i < CASE_ARGS && args[i] != NULL; i++) {
+    argv[argc++] = strdup(args[i]);
+  }
+  sshnpd_params params;
+  memset(&params, 0xff, sizeof(params));
+  apply_default_values_to_sshnpd_params(&params);
+  return parse_sshnpd_params(&params, argc, argv);
+}
+
+// Returns what run does, or what it exits with, keeping what it prints
+static int run_capturing(int (*run)(const char *const *), const char *const *args, char *out, char *err, size_t len) {
   out[0] = '\0';
   err[0] = '\0';
   FILE *out_file = tmpfile();
@@ -654,16 +673,7 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
     if (dup2(fileno(out_file), STDOUT_FILENO) < 0 || dup2(fileno(err_file), STDERR_FILENO) < 0) {
       _exit(2);
     }
-    // NOTE: the parser writes into its arguments, so they can't be literals
-    const char *argv[CASE_ARGS + 1] = {"sshnpd"};
-    int argc = 1;
-    for (size_t i = 0; i < CASE_ARGS && args[i] != NULL; i++) {
-      argv[argc++] = strdup(args[i]);
-    }
-    sshnpd_params params;
-    memset(&params, 0xff, sizeof(params));
-    apply_default_values_to_sshnpd_params(&params);
-    int ret = parse_sshnpd_params(&params, argc, argv);
+    int ret = run(args);
     fflush(stdout);
     _exit(ret);
   }
@@ -720,7 +730,7 @@ int refusal_points_to_help_test() {
     char err[4096];
     char expected[256];
     snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
-    int status = parse_capturing(cases[c].args, out, err, sizeof(out));
+    int status = run_capturing(parse_args, cases[c].args, out, err, sizeof(out));
     if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL || out[0] != '\0') {
       printf("  expected status 1, \"%s\" on stderr without the usage text and an empty stdout, got status %d, "
              "stdout:\n%s\nstderr:\n%s\n",
@@ -735,7 +745,7 @@ int help_prints_usage_test() {
   const char *args[] = {"--help", NULL};
   char out[8192];
   char err[8192];
-  int status = parse_capturing(args, out, err, sizeof(out));
+  int status = run_capturing(parse_args, args, out, err, sizeof(out));
   if (status != 0 || strstr(out, USAGE_TEXT) == NULL || strstr(out, HELP_POINTER) != NULL ||
       strstr(err, HELP_POINTER) != NULL) {
     printf("  --help: expected status 0 and the usage text, got status %d and:\n%s\n", status, out);
@@ -765,4 +775,27 @@ int root_domain_accepted_test() {
     }
   }
   return ret;
+}
+
+static int parse_ignoring_unknown_options(const char *const *args) {
+  (void)args;
+  struct argparse_option options[] = {OPT_END()};
+  struct argparse argparse;
+  argparse_init(&argparse, options, NULL, ARGPARSE_IGNORE_UNKNOWN_ARGS);
+  argparse.error_hint = HELP_POINTER;
+  const char *argv[] = {"sshnpd", "--no-such-thing", NULL};
+  argparse_parse(&argparse, 2, argv);
+  return 0;
+}
+
+int ignored_option_prints_no_hint_test() {
+  char out[4096];
+  char err[4096];
+  int status = run_capturing(parse_ignoring_unknown_options, NULL, out, err, sizeof(out));
+  if (status != 0 || strcmp(err, "error: unknown option `--no-such-thing`\n") != 0 || out[0] != '\0') {
+    printf("  an ignored option: expected its error alone, got status %d, stdout:\n%s\nstderr:\n%s\n", status, out,
+           err);
+    return 1;
+  }
+  return 0;
 }

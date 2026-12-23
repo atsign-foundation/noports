@@ -247,12 +247,13 @@ int argparse_parse(struct argparse *self, int argc, const char **argv) {
 
   unknown:
     fprintf(stderr, "error: unknown option `%s`\n", self->argv[0]);
-    if (self->error_hint) {
-      fprintf(stderr, "%s\n", self->error_hint);
-    } else {
+    if (!self->error_hint) {
       argparse_usage(self);
     }
     if (!(self->flags & ARGPARSE_IGNORE_UNKNOWN_ARGS)) {
+      if (self->error_hint) {
+        fprintf(stderr, "%s\n", self->error_hint);
+      }
       exit(EXIT_FAILURE);
     }
   }
