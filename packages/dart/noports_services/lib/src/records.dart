@@ -29,8 +29,9 @@ AtKey configRecordKey({
 /// belong to an endpoint that no longer runs: the status's `at` says when its
 /// run happened. A read that bypasses the cache goes to [atsign]'s atServer for
 /// the current record and waits on it. One sent to [configAtsign]'s atServer
-/// with the key marked as cached looks only for the copy, and fails at once
-/// when there is none.
+/// with the key marked as cached looks for the copy, and fails at once when
+/// there is no copy of the status. Decrypting the status needs the copy of its
+/// content key, which [atsign]'s atServer shares the same way.
 AtKey statusRecordKey({
   required String device,
   required String atsign,

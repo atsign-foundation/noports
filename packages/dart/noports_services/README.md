@@ -50,16 +50,17 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
   with the endpoint by the config Atsign, which writes it on its own atServer;
 - the status is `@<config>:status.<device>.fleet.atsc@<atsign>`, shared with the
   config Atsign by the endpoint, which writes it. The config Atsign's atServer
-  keeps a copy of the last status that reached it, and a management service's
-  read answers from that copy without reaching the endpoint's atServer.
+  keeps a copy of the last status that reached it, and answers a management
+  service's read of the status from that copy.
 
 A status that is read may be older than the endpoint's last run, or belong to
 an endpoint that no longer runs: its `at` says when its run happened. A read
 that bypasses the cache (`bypassCache` in at_client's `GetRequestOptions`), or
 one made when there is no copy, goes to the endpoint's atServer for the current
-record and waits on it. A management service that must not wait sets
-`metadata.isCached` to true on the key and reads with `useRemoteAtServer`: that
-looks only for the copy, and fails at once when there is none.
+record and waits on it. A read with `metadata.isCached` set to true on the key
+and with `useRemoteAtServer` looks for the copy, and fails at once when there is
+no copy of the status. Decrypting the status needs the copy of its content key,
+which the endpoint's atServer shares the same way.
 
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
