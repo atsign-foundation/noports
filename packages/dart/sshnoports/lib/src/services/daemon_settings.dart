@@ -6,7 +6,6 @@ import 'package:at_client_cli/at_client_cli.dart'
 import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/utils.dart';
-import 'package:yaml/yaml.dart';
 
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
@@ -121,41 +120,22 @@ DaemonSettings readDaemonSettings(String path) {
     throw SettingsException('$path does not exist or is not a file');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
-  final Configuration<SshnpdOption> c;
-  final Object? configAtsign;
-  try {
-    (c, configAtsign) = runZoned(
-      () {
-        final c = Configuration<SshnpdOption>.resolveNoExcept(
-          options: SshnpdOption.values,
-          parsedArgs: SshnpdOption.parseArgs(['--config', path]),
-          env: const {},
-          configBroker: broker,
-        );
-        // NOTE throws when the broker could not read or parse the file.
-        return (c, broker.valueOrNull(_configAtsignKey, c));
-      },
-      // NOTE a YAML warning is printed with the line of the file it is about.
-      zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
-    );
-  } on YamlException catch (e) {
-    final span = e.span!;
-    throw SettingsException('$path is not valid YAML at line'
-        ' ${span.start.line + 1}, column ${span.start.column + 1}'
-        '${span.text == '@' ? ': quote a value that starts with @' : ''}');
-  } on FileSystemException catch (e) {
-    throw SettingsException(
-        '$path could not be read: ${e.osError?.message ?? e.message}');
-  } catch (e) {
-    throw SettingsException('$path could not be read (${e.runtimeType})');
+  final ParsedArgs args = SshnpdOption.parseArgs(['--config', path]);
+  final Configuration<SshnpdOption> c = runZoned(
+    () => Configuration<SshnpdOption>.resolveNoExcept(
+      options: SshnpdOption.values,
+      parsedArgs: args,
+      env: const {},
+      configBroker: broker,
+    ),
+    // NOTE a YAML warning is printed with the line of the file it is about.
+    zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
+  );
+  final String? problem = broker.problem(c, args);
+  if (problem != null) {
+    throw SettingsException(problem);
   }
-  final List<String?> invalid = [
-    for (final SshnpdOption o in SshnpdOption.values)
-      if (c.error(o) != null) o.option.configKey,
-  ];
-  if (invalid.isNotEmpty) {
-    throw SettingsException('$path: no valid value at ${invalid.join(', ')}');
-  }
+  final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
   final String? atsign = canonicalAtsign(c.optionalValue(SshnpdOption.atsign));
   if (atsign == null) {
     throw SettingsException('$path names no valid Atsign at /atsign/atsign');

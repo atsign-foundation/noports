@@ -95,11 +95,13 @@ class SshnpdParams {
     } on FormatException catch (e) {
       throw SshnpdConfigurationError(e.message);
     }
-    final Configuration c = Configuration<SshnpdOption>.resolveNoExcept(
-      options: SshnpdOption.values,
-      parsedArgs: parsedArgs,
-      configBroker: SshnpdConfigBroker(),
-    );
+    final SshnpdConfigBroker broker = SshnpdConfigBroker();
+    final Configuration<SshnpdOption> c =
+        Configuration<SshnpdOption>.resolveNoExcept(
+          options: SshnpdOption.values,
+          parsedArgs: parsedArgs,
+          configBroker: broker,
+        );
 
     if (c.value(SshnpdOption.version)) {
       versionCallback?.call();
@@ -113,8 +115,9 @@ class SshnpdParams {
       await doctorCallback?.call();
     }
 
-    if (c.errors.isNotEmpty) {
-      throw SshnpdConfigurationError(c.errors.first);
+    final String? problem = broker.problem(c, parsedArgs);
+    if (problem != null) {
+      throw SshnpdConfigurationError(problem);
     }
 
     Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/sshnpd.dart'
+    show SshnpdConfigurationError, SshnpdParams;
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
@@ -442,17 +444,23 @@ void main() {
     });
 
     test('names the key of each setting whose value is not of its kind', () {
-      for (final (String settings, String says) in [
-        ('  root: 12\n', '/atsign/root'),
-        ('  root: [example]\n', '/atsign/root'),
-        ('ssh:\n  sshd-port: 70000\n', '/ssh/sshd-port'),
+      for (final (String settings, List<String> says) in [
+        ('  root: 12\n', ['/atsign/root must be text in quotes']),
+        ('  root: [example]\n', ['/atsign/root must be text in quotes']),
+        (
+          'ssh:\n  sshd-port: 70000\n',
+          ['/ssh/sshd-port must be a whole number from 1 to 65535'],
+        ),
         (
           'ssh:\n  sshd-port: example\n  algorithm: example\n',
-          '/ssh/sshd-port, /ssh/algorithm',
+          [
+            '/ssh/sshd-port must be a whole number from 1 to 65535',
+            '/ssh/algorithm must be one of ed25519|rsa',
+          ],
         ),
         (
           'runtime:\n  kems: example\n',
-          '/runtime/kems, such as ml-kem-1024,x-wing',
+          ['no valid value at /runtime/kems, such as ml-kem-1024,x-wing'],
         ),
       ]) {
         final String file = write(
@@ -462,8 +470,42 @@ void main() {
         expect(
           () => readDaemonSettings(file),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              '$file: no valid value at $says')),
+              [for (final String s in says) '$file: $s'].join('; '))),
           reason: settings,
+        );
+      }
+    });
+
+    test('says what sshnpd says of the same file', () async {
+      Future<String> sshnpdSays(String file) async {
+        try {
+          await SshnpdParams.fromArgs(['--config', file]);
+        } on SshnpdConfigurationError catch (e) {
+          return '${e.message}';
+        }
+        fail('sshnpd takes $file');
+      }
+
+      for (final (String settings, String Function(String) says) in [
+        (
+          'atsign:\n  atsign: endpoint_1\n  passphrase: @DUMMY-MARKER\n',
+          (f) => '$f is not valid YAML at line 3, column 15:'
+              ' quote a value that starts with @',
+        ),
+        (
+          'atsign:\n  atsign: endpoint_1\n  passphrase: [DUMMY-MARKER]\n'
+              'device:\n  name: [DUMMY-MARKER]\n',
+          (f) => '$f: /atsign/passphrase must be text in quotes; '
+              '$f: /device/name must be text in quotes',
+        ),
+      ]) {
+        final String file = write(settings);
+
+        expect(await sshnpdSays(file), says(file));
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>()
+              .having((e) => e.message, 'message', says(file))),
         );
       }
     });

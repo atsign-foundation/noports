@@ -537,20 +537,39 @@ class _ArgParserReceiver implements OptionReceiver {
   }
 }
 
-class SshnpdConfigBroker implements ConfigurationBroker {
-  ({ConfigurationSource? config})? _cached;
+/// The settings file could not be read; [message] quotes nothing from it.
+class _SettingsFileException implements Exception {
+  final String message;
+
+  _SettingsFileException(this.message);
 
   @override
+  String toString() => message;
+}
+
+/// What [option] allows, in the words of its type.
+String _allowed(ConfigOptionBase option) => switch (option) {
+  FlagOption() => 'true or false',
+  IntOption(:final min, :final max) => 'a whole number from $min to $max',
+  EnumOption() => 'one of ${option.valueHelpString()}',
+  MultiOption() => 'a list of text',
+  DirOption() => 'a directory',
+  _ => 'text in quotes',
+};
+
+/// Gives options their values from sshnpd's settings file, read once.
+class SshnpdConfigBroker implements ConfigurationBroker {
+  String? _path;
+  ConfigurationSource? _source;
+  _SettingsFileException? _failure;
+
+  /// Throws an [Exception] naming the file, on every lookup, when the file
+  /// could not be read.
+  @override
   Object? valueOrNull(String key, Configuration<OptionDefinition> cfg) {
-    if (_cached == null) {
-      var file = cfg.value(SshnpdOption.configFile);
-      _cached ??= (
-        config: file.existsSync()
-            ? ConfigurationParser.fromFile(file.path)
-            : null,
-      );
-    }
-    var value = _cached?.config?.valueOrNull(key);
+    if (_path == null) _read(cfg.value(SshnpdOption.configFile));
+    if (_failure case final failure?) throw failure;
+    var value = _source?.valueOrNull(key);
     switch (key) {
       case '/access/managers':
       case '/access/permitopen':
@@ -564,5 +583,44 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         }
     }
     return value;
+  }
+
+  /// What stops [c], resolved from [args] through this broker, or null when
+  /// nothing does.
+  String? problem(Configuration<SshnpdOption> c, ParsedArgs args) {
+    // NOTE a --config that does not resolve marks every other option errored.
+    final String? configFileError = c.error(SshnpdOption.configFile);
+    if (configFileError != null) return configFileError;
+    if (_failure case final failure?) return failure.message;
+    final List<String> bad = [
+      for (final SshnpdOption o in SshnpdOption.values)
+        if (c.error(o) case final String error)
+          _source == null || args.wasParsed(o.option)
+              ? error
+              : '$_path: ${o.option.configKey} must be ${_allowed(o.option)}',
+    ];
+    return bad.isEmpty ? c.errors.firstOrNull : bad.join('; ');
+  }
+
+  void _read(File file) {
+    final String path = _path = file.path;
+    try {
+      if (file.existsSync()) _source = ConfigurationParser.fromFile(path);
+    } on YamlException catch (e) {
+      final span = e.span!;
+      _failure = _SettingsFileException(
+        '$path is not valid YAML at line ${span.start.line + 1},'
+        ' column ${span.start.column + 1}'
+        '${span.text == '@' ? ': quote a value that starts with @' : ''}',
+      );
+    } on FileSystemException catch (e) {
+      _failure = _SettingsFileException(
+        '$path could not be read: ${e.osError?.message ?? e.message}',
+      );
+    } catch (e) {
+      _failure = _SettingsFileException(
+        '$path could not be read (${e.runtimeType})',
+      );
+    }
   }
 }
