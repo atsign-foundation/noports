@@ -619,38 +619,40 @@ void main() {
       await expectRefused(['--config', file], overLineEnd(file, 3));
     });
 
-    test('/runtime/storage-path: refused before any storage is opened',
-        () async {
-      final String keys = write('{}', name: 'k.atKeys');
-      final String file = write(
-        "runtime:\n  storage-path: '${dir.path}/store\n"
-        "atsign:\n  passphrase: $marker'\n",
-      );
-      int opened = 0;
+    test(
+      '/runtime/storage-path: refused before any storage is opened',
+      () async {
+        final String keys = write('{}', name: 'k.atKeys');
+        final String file = write(
+          "runtime:\n  storage-path: '${dir.path}/store\n"
+          "atsign:\n  passphrase: $marker'\n",
+        );
+        int opened = 0;
 
-      await expectLater(
-        Sshnpd.fromCommandLineArgs(
-          [
-            '--config',
-            file,
-            ...['-a', '@daemon', '-m', '@manager', '-k', keys],
-          ],
-          atClientGenerator: (_) {
-            opened++;
-            throw StateError('storage is opened here');
-          },
-          version: 'test',
-        ),
-        throwsA(
-          isA<SshnpdConfigurationError>().having(
-            (e) => '${e.message}',
-            'message',
-            overLineEnd(file, 2),
+        await expectLater(
+          Sshnpd.fromCommandLineArgs(
+            [
+              '--config',
+              file,
+              ...['-a', '@daemon', '-m', '@manager', '-k', keys],
+            ],
+            atClientGenerator: (_) {
+              opened++;
+              throw StateError('storage is opened here');
+            },
+            version: 'test',
           ),
-        ),
-      );
-      expect(opened, 0);
-    });
+          throwsA(
+            isA<SshnpdConfigurationError>().having(
+              (e) => '${e.message}',
+              'message',
+              overLineEnd(file, 2),
+            ),
+          ),
+        );
+        expect(opened, 0);
+      },
+    );
 
     for (final (String row, String yaml, int line) in [
       (
@@ -668,7 +670,8 @@ void main() {
       ('a key', "$managed? \"a\n  $marker\"\n: 1\n", 5),
       (
         'a value in a map in a list',
-        "$managed""other:\n  - name: 'a\n\n      $marker'\n",
+        "$managed"
+            "other:\n  - name: 'a\n\n      $marker'\n",
         6,
       ),
     ]) {
@@ -704,8 +707,14 @@ void main() {
   group('Scenario: Text without quotes, or in a block, may run over lines', () {
     for (final (String row, String yaml) in [
       ('plain text', 'publickey-permissions: no-pty,\n    no-agent-forwarding'),
-      ('a literal block', 'publickey-permissions: |\n    no-pty, no-agent-forwarding'),
-      ('a folded block', 'publickey-permissions: >-\n    no-pty,\n    no-agent-forwarding'),
+      (
+        'a literal block',
+        'publickey-permissions: |\n    no-pty, no-agent-forwarding',
+      ),
+      (
+        'a folded block',
+        'publickey-permissions: >-\n    no-pty,\n    no-agent-forwarding',
+      ),
     ]) {
       test(row, () async {
         final SshnpdParams p = await SshnpdParams.fromArgs([
@@ -739,8 +748,10 @@ void main() {
     test('a proxy root server with a space before it', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',
-        write('$daemon  root: " proxy:my.proxy:64"\n'
-            "access:\n  managers: ['@manager']\n"),
+        write(
+          '$daemon  root: " proxy:my.proxy:64"\n'
+          "access:\n  managers: ['@manager']\n",
+        ),
       ]);
       expect(p.rootDomain, 'proxy:my.proxy:64');
     });
