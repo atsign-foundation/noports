@@ -54,13 +54,19 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
   service's read of the status from that copy.
 
 A status that is read may be older than the endpoint's last run, or belong to
-an endpoint that no longer runs: its `at` says when its run happened. A read
-that bypasses the cache (`bypassCache` in at_client's `GetRequestOptions`), or
-one made when there is no copy, goes to the endpoint's atServer for the current
-record and waits on it. A read with `metadata.isCached` set to true on the key
-and with `useRemoteAtServer` looks for the copy, and fails at once when there is
-no copy of the status. Decrypting the status needs the copy of its content key,
-which the endpoint's atServer shares the same way.
+an endpoint that no longer runs: its `at` says when its run happened. The copy
+of an endpoint that is gone stays until a delete of the status by the endpoint
+reaches the config Atsign's atServer, or the config Atsign deletes the copy
+there, with `metadata.isCached` set to true on the key and with
+`useRemoteAtServer`.
+
+A read that bypasses the cache (`bypassCache` in at_client's
+`GetRequestOptions`), or one made when there is no copy, goes to the endpoint's
+atServer for the current record and waits on it. A read with
+`metadata.isCached` set to true on the key and with `useRemoteAtServer` looks
+for the copy, and fails at once when there is no copy of the status. It still
+goes to the endpoint's atServer, and waits on it, when the config Atsign's
+atServer has no copy of the status's content key.
 
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
