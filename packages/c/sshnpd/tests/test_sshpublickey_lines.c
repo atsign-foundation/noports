@@ -162,7 +162,7 @@ static void free_parsed_params(sshnpd_params *params) {
 }
 
 // Runs parse_sshnpd_params, keeping what it logs in log_text and what it
-// prints in out
+// prints on stderr in out
 static int parse_capturing_log(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
   FILE *log = tmpfile();
   if (log == NULL) {
