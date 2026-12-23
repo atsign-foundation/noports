@@ -14,6 +14,7 @@
 
 #define LOGGER_TAG "sshnpd - params"
 #define default_permitopen "localhost:22,localhost:3389"
+#define help_hint "Run sshnpd --help for usage."
 #define default_client_key_check_secs 10
 #define max_client_key_check_secs 86400
 #define sshpublickey_permissions_newline_msg                                                                           \
@@ -102,7 +103,7 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
 }
 
 static int refuse(void) {
-  printf("Run sshnpd --help for usage.\n");
+  printf(help_hint "\n");
   return 1;
 }
 
@@ -175,6 +176,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
 
   Argparse argparse;
   argparse_init(&argparse, options, NULL, 0);
+  argparse.error_hint = help_hint;
 
   char description[24];
   snprintf(description, sizeof(description), "Version : %s\n", SSHNPD_VERSION);

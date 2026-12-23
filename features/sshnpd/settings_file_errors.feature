@@ -146,6 +146,7 @@ Feature: sshnpd says what is wrong with its settings file
       | with no --atsign                         |
       | with neither --manager nor a policy      |
       | with a --permit-open that does not parse |
+      | with an option sshnpd does not have      |
 
   Scenario: sshnpd and atsc services say the same
     Given a settings file with mistakes in its values

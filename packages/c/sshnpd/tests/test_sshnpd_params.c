@@ -671,6 +671,9 @@ int refusal_points_to_help_test() {
     const char *error;
     const char *args[CASE_ARGS];
   } cases[] = {
+      {"error: unknown option `--no-such-thing`\n", {"-a", "@a", "--no-such-thing"}},
+      {"error: option `-a` requires a value\n", {"-m", "@m", "-a"}},
+      {"error: option `--local-sshd-port` expects an integer value\n", {"--local-sshd-port", "abc"}},
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
