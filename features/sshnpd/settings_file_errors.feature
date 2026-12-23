@@ -137,8 +137,9 @@ Feature: sshnpd says what is wrong with its settings file
   Scenario Outline: The C daemon prints what stopped it, not its usage text
     Given a command line <mistake>
     When the C sshnpd starts
-    Then it prints the error and "Run sshnpd --help for usage."
+    Then it prints the error and "Run sshnpd --help for usage." on stderr
     And it does not print its usage text
+    And it exits with status 1
 
     Examples:
       | mistake                                  |
