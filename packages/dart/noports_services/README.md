@@ -72,7 +72,9 @@ atServer has no copy of the status's content key.
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
 enrollment grant on the device namespace, and `recordLines` for the lines
-`atsc services records` prints.
+`atsc services records` prints. `configAtsignSetting` is the pointer to that
+setting in the file, `/services/config-atsign`, for whoever writes it and for
+`atsc services`, which reads it.
 
 What `atsc services` does with the setting, and everything the endpoint's
 enrollment must and must not hold, are in the

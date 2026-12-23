@@ -8,6 +8,11 @@ void main() {
     expect(deviceNamespace('device_3'), 'device_3.fleet.atsc');
   });
 
+  test('an endpoint\'s settings file names its config Atsign under '
+      'services', () {
+    expect(configAtsignSetting, '/services/config-atsign');
+  });
+
   test('the configuration is the record the config Atsign shares with the '
       'endpoint', () {
     final key = configRecordKey(
