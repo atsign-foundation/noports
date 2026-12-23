@@ -51,6 +51,17 @@ Feature: sshnpd says what is wrong with its settings file
       | /runtime/kems               | without ml-kem-1024                  |
       | /device/name                | not a device name                    |
 
+  Scenario: A --config that names no file
+    Given a --config path at which there is no file
+    When sshnpd starts
+    Then it exits with status 78
+    And its error names --config and the path
+
+  Scenario: sshnpd needs no settings file at its default path
+    Given no --config and no file at the default path
+    When sshnpd starts with its settings on the command line
+    Then it starts
+
   Scenario: The keys file the settings file names is not there
     Given a settings file whose /atsign/keys names no file
     When sshnpd starts

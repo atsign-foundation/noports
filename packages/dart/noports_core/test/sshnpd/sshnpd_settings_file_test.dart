@@ -8,6 +8,8 @@ import 'package:noports_core/utils.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
+import 'default_settings_file.dart';
+
 /// Stands for anything a settings file holds that no message repeats.
 const String marker = 'DUMMY-MARKER';
 
@@ -386,7 +388,10 @@ void main() {
       'it is named by its flag, with a settings file and without one',
       () async {
         const String manager = '@manager';
-        for (final String file in [write(managed), '${dir.path}/absent.yaml']) {
+        for (final List<String> config in [
+          ['--config', write(managed)],
+          <String>[],
+        ]) {
           for (final (List<String> args, String says) in [
             (
               ['-a', 'an example', '-m', manager],
@@ -425,7 +430,10 @@ void main() {
                   ' ml-kem-1024, x-wing, xwing',
             ),
           ]) {
-            await expectRefused(['--config', file, ...args], says);
+            await withDefaultSettingsFile(
+              '${dir.path}/absent.yaml',
+              () => expectRefused([...config, ...args], says),
+            );
           }
         }
       },
@@ -434,14 +442,50 @@ void main() {
     test(
       'with no settings file, no manager and no policy names both flags',
       () async {
-        await expectRefused([
-          '--config',
+        await withDefaultSettingsFile(
           '${dir.path}/absent.yaml',
-          '-a',
-          '@daemon',
-        ], '--managers or --policy-manager must be set');
+          () => expectRefused([
+            '-a',
+            '@daemon',
+          ], '--managers or --policy-manager must be set'),
+        );
       },
     );
+  });
+
+  group('Scenario: A --config that names no file', () {
+    test('it is refused, naming --config and the path', () async {
+      final String absent = '${dir.path}/absent.yaml';
+
+      for (final List<String> args in [
+        <String>[],
+        ['-a', '@daemon', '-m', '@manager'],
+      ]) {
+        await expectRefused([
+          '--config',
+          absent,
+          ...args,
+        ], '--config: there is no file at $absent');
+      }
+    });
+  });
+
+  group('Scenario: sshnpd needs no settings file at its default path', () {
+    test('with no file there it takes the command line alone', () async {
+      final SshnpdParams p = await withDefaultSettingsFile(
+        '${dir.path}/absent.yaml',
+        () => SshnpdParams.fromArgs(['-a', '@daemon', '-m', '@manager']),
+      );
+      expect(p.managerAtsigns, ['@manager']);
+    });
+
+    test('a file there is read', () async {
+      final SshnpdParams p = await withDefaultSettingsFile(
+        write(managed),
+        () => SshnpdParams.fromArgs([]),
+      );
+      expect(p.managerAtsigns, ['@manager']);
+    });
   });
 
   group('Scenario: The keys file the settings file names is not there', () {
@@ -509,10 +553,10 @@ void main() {
 
     test('when there is no settings file and no --atsign, then no file is'
         ' named', () async {
-      await expectRefused([
-        '--config',
+      await withDefaultSettingsFile(
         '${dir.path}/absent.yaml',
-      ], 'option "--atsign" is mandatory');
+        () => expectRefused([], 'option "--atsign" is mandatory'),
+      );
     });
 
     test('when --config is not a file, then only that is said', () async {

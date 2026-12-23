@@ -687,6 +687,11 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     final String? configFileError = c.error(SshnpdOption.configFile);
     if (configFileError != null) return configFileError;
     if (_failure case final failure?) return failure.message;
+    // NOTE only the default path may name no file.
+    final File file = c.value(SshnpdOption.configFile);
+    if (args.wasParsed(SshnpdOption.configFile.option) && !file.existsSync()) {
+      return '--config: there is no file at ${file.path}';
+    }
     final List<String> fromFile = [];
     final List<String> others = [];
     for (final SshnpdOption o in SshnpdOption.values) {
