@@ -24,6 +24,18 @@ Feature: sshnpd says what is wrong with its settings file
     And its error names the file, the line and the column
     And its error contains no text from the file
 
+  Scenario Outline: A settings file of a kind sshnpd does not take
+    Given <file>
+    When sshnpd starts
+    Then it exits with status 78
+    And its error <says>
+    And its error contains no text from the file
+
+    Examples:
+      | file                                              | says                                 |
+      | a file whose name ends in none of .yaml .yml .json | names the file and those endings     |
+      | a .json file which is not valid JSON              | names the file and the character     |
+
   Scenario Outline: A setting whose value is of the wrong type or is not allowed
     Given a settings file in which <key> is <value>
     When sshnpd starts

@@ -878,15 +878,15 @@ void main() {
     });
 
     test(
-        'refuses a file the settings reader does not take, with the type of '
-        'the error and without its content', () {
+        'refuses a file the settings reader does not take, saying why and '
+        'without its content', () {
       const String content = '{"example": text}';
       expect(() => jsonDecode(content),
           throwsA(predicate((e) => '$e'.contains(content))),
           reason: 'the control: the error quotes the file');
-      for (final (String name, String type) in [
-        ('sshnpd.conf', 'UnsupportedError'),
-        ('sshnpd.json', 'FormatException'),
+      for (final (String name, String says) in [
+        ('sshnpd.conf', 'must end in .yaml, .yml or .json'),
+        ('sshnpd.json', 'is not valid JSON at character 13'),
       ]) {
         final File file = File(path.join(scratch.path, name))
           ..writeAsStringSync(content);
@@ -894,7 +894,7 @@ void main() {
         expect(
           () => readDaemonSettings(file.path),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              '${file.path} could not be read ($type)')),
+              '${file.path} $says')),
         );
       }
     });

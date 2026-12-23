@@ -123,19 +123,22 @@ void main() {
       );
     });
 
-    test('a file the reader does not take is named with the type of the'
-        ' error', () async {
-      for (final (String name, String type) in [
-        ('sshnpd.json', 'FormatException'),
-        ('sshnpd.conf', 'UnsupportedError'),
-      ]) {
-        final String file = write('{"passphrase": $marker}', name: name);
+    test('a .json file which is not valid JSON names the character', () async {
+      final String file = write('{"passphrase": $marker}', name: 'a.json');
 
-        await expectRefused([
-          '--config',
-          file,
-        ], '$file could not be read ($type)');
-      }
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file is not valid JSON at character 16');
+    });
+
+    test('a file with another ending names the endings it takes', () async {
+      final String file = write('passphrase: $marker', name: 'sshnpd.conf');
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file must end in .yaml, .yml or .json');
     });
 
     test('a line the YAML parser warns about is not printed, and does not stop'

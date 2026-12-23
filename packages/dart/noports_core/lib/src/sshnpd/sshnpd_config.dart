@@ -733,6 +733,14 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         ' column ${span.start.column + 1}'
         '${span.text == '@' ? ': quote a value that starts with @' : ''}',
       );
+    } on FormatException catch (e) {
+      _failure = _SettingsFileException(
+        '$path is not valid JSON at character ${e.offset! + 1}',
+      );
+    } on UnsupportedError {
+      _failure = _SettingsFileException(
+        '$path must end in .yaml, .yml or .json',
+      );
     } on FileSystemException catch (e) {
       _failure = _SettingsFileException(
         '$path could not be read: ${e.osError?.message ?? e.message}',
