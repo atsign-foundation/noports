@@ -5,11 +5,14 @@ Feature: sshnpd says what is wrong with its settings file
   78 and says where the mistake is. `atsc services` reads the same file,
   refuses a value sshnpd would refuse and says the same about it.
 
-  The message names the file. For a file that is not valid YAML it gives the
-  line and the column the parser stopped at, which is at or after the
-  mistake. For a setting it gives the setting's key in the file, such as
-  /ssh/sshd-port, and what is allowed there, and repeats no value read from
-  the file.
+  The message for a file sshnpd cannot read, or for a value in it that
+  sshnpd refuses, names the file. For a file that is not valid YAML it gives
+  the line and the column the parser stopped at, which is at or after the
+  mistake. Text in quotes must end on the line it starts on; the message
+  gives the line it starts on. For a setting it gives the setting's key in
+  the file, such as /ssh/sshd-port, and what is allowed there. A file naming
+  nobody to serve, an unset HOME and a missing keys file are reported
+  without the settings file's name.
 
   Races: the file is read once, when the program starts.
   Replay: nothing here is received from another party.
@@ -36,6 +39,26 @@ Feature: sshnpd says what is wrong with its settings file
       | a file whose name ends in none of .yaml .yml .json | names the file and those endings     |
       | a .json file which is not valid JSON              | names the file and the character     |
 
+  Scenario Outline: Text in quotes runs past the end of its line
+    Given a settings file in which <text> does not end on the line it starts on
+    When <program> reads it
+    Then it refuses the file, naming the file and the line the text starts on
+    And its error contains no other text from the file
+    And sshnpd exits with status 78 before it opens any storage
+
+    Examples:
+      | text                   | program       |
+      | /atsign/keys           | sshnpd        |
+      | /atsign/keys           | atsc services |
+      | /runtime/storage-path  | sshnpd        |
+      | an entry of a list     | sshnpd        |
+      | a key                  | sshnpd        |
+
+  Scenario: Text without quotes, or in a block, may run over lines
+    Given a settings file with a value written over several lines, not in quotes
+    When sshnpd starts
+    Then it takes the value
+
   Scenario Outline: A setting whose value is of the wrong type or is not allowed
     Given a settings file in which <key> is <value>
     When sshnpd starts
@@ -58,8 +81,6 @@ Feature: sshnpd says what is wrong with its settings file
       | /access/managers            | a list holding what is not an Atsign |
       | /access/policy              | not an Atsign                        |
       | /access/permitopen          | an entry that can never permit       |
-      | /access/permitopen          | an entry holding a space             |
-      | /atsign/root                | holding a space                      |
       | /runtime/kems               | a list                               |
       | /runtime/kems               | naming an unknown KEM                |
       | /runtime/kems               | without ml-kem-1024                  |
@@ -87,7 +108,7 @@ Feature: sshnpd says what is wrong with its settings file
     Given a settings file whose /atsign/keys names no file
     When sshnpd starts
     Then it exits with status 1
-    And its error names /atsign/keys and does not contain the value
+    And its error gives the path as the file writes it
 
   Scenario: HOME is not set
     Given an environment with no HOME, or an empty one

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
-    show Sshnpd, SshnpdConfigurationError, SshnpdOption, SshnpdParams;
+    show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
 import 'package:noports_core/utils.dart'
     show PostQuantumOptions, invalidDeviceNameMsg, invalidSshKeyPermissionsMsg;
 import 'package:noports_services/noports_services.dart';
@@ -559,8 +559,8 @@ void main() {
         ),
         (
           "$daemon$managed  permitopen: ['http://example:80']\n$named",
-          ': /access/permitopen must be host:port or unix:<path> entries with'
-              ' no spaces, <path> being the exact absolute path of a socket',
+          ': /access/permitopen must be host:port or unix:<path> entries,'
+              ' <path> being the exact absolute path of a socket',
         ),
         (
           '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',
@@ -590,53 +590,29 @@ void main() {
       }
     });
 
-    test('repeats no value of a file with a misplaced quote', () async {
+    test(
+        'Scenario Outline: Text in quotes runs past the end of its line: '
+        '/atsign/keys, read by atsc services', () {
       const String marker = 'DUMMY-MARKER';
       final String file = write(
-        "atsign:\n  atsign: '@endpoint_1'\n  root: 'my.root.example\n"
-        "  passphrase: $marker'\n"
-        "access:\n  managers: ['@manager']\n"
+        "atsign:\n  atsign: '@endpoint_1'\n  keys: \"/k/e.atKeys\n"
+        "  passphrase: $marker\"\n"
         'device:\n  name: endpoint_1\n',
       );
-      final String root = (loadYaml(File(file).readAsStringSync())
-          as Map)['atsign']['root'] as String;
       expect(
-        () => AtRootDomain.parse(root),
-        throwsA(predicate((e) => '$e'.contains(marker))),
-        reason: 'the control: the root parser quotes the value, which holds'
-            ' the next line',
+        (loadYaml(File(file).readAsStringSync()) as Map)['atsign']['keys'],
+        contains(marker),
+        reason: 'the control: the keys path holds the next line',
       );
 
-      final List<String> shown = [];
-      final List<Object> thrown = [];
-      await runZoned(
-        () async {
-          try {
-            await Sshnpd.fromCommandLineArgs(
-              ['--config', file],
-              atClientGenerator: (_) => throw StateError('no client is made'),
-              usageCallback: (e, s) => shown.add('$e'),
-              version: 'test',
-            );
-          } on SshnpdConfigurationError catch (e) {
-            thrown.add(e);
-          }
-          try {
-            readDaemonSettings(file);
-          } on SettingsException catch (e) {
-            thrown.add(e);
-          }
-        },
-        zoneSpecification: ZoneSpecification(
-          print: (self, parent, zone, line) => shown.add(line),
-        ),
+      expect(
+        () => readDaemonSettings(file),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$file: text in quotes must end on the line it starts on'
+                ' (line 3)')),
       );
-
-      expect(thrown, hasLength(2));
-      for (final Object text in [...thrown, ...shown]) {
-        expect('$text', contains('/atsign/root must be a host, or host:port'));
-        expect('$text', isNot(contains(marker)));
-      }
     });
 
     test(

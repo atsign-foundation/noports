@@ -551,12 +551,30 @@ class _SettingsFileException implements Exception {
   String toString() => message;
 }
 
+/// The first quoted text in [node] that does not end on the line it starts on.
+YamlScalar? _overLineEnd(Object? node) => switch (node) {
+  YamlMap(:final nodes) =>
+    nodes.entries
+        .expand((e) => [e.key, e.value])
+        .map(_overLineEnd)
+        .nonNulls
+        .firstOrNull,
+  YamlList(:final nodes) => nodes.map(_overLineEnd).nonNulls.firstOrNull,
+  YamlScalar(
+    style: ScalarStyle.SINGLE_QUOTED || ScalarStyle.DOUBLE_QUOTED,
+    :final span,
+  )
+      when span.start.line != span.end.line =>
+    node,
+  _ => null,
+};
+
 /// What [option] allows, in words that hold no value.
 String _allowed(SshnpdOption option) => switch (option) {
   SshnpdOption.rootServer => 'a host, or host:port',
   SshnpdOption.permitOpen =>
-    'host:port or unix:<path> entries with no spaces, <path> being the exact'
-        ' absolute path of a socket',
+    'host:port or unix:<path> entries, <path> being the exact absolute path'
+        ' of a socket',
   SshnpdOption.kems =>
     'one comma-separated text holding ml-kem-1024 and, optionally, x-wing'
         ' (or xwing)',
@@ -577,7 +595,8 @@ class SshnpdConfigBroker implements ConfigurationBroker {
   _SettingsFileException? _failure;
 
   /// Throws an [Exception] naming the file, on every lookup, when the file
-  /// could not be read.
+  /// could not be read, or holds quoted text that does not end on the line it
+  /// starts on.
   @override
   Object? valueOrNull(String key, Configuration<OptionDefinition> cfg) {
     if (_path == null) _read(cfg.value(SshnpdOption.configFile));
@@ -610,8 +629,8 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       throw SshnpdConfigurationError(problem);
     }
 
-    // NOTE a rule whose message quotes the value sets quotesValue, so that
-    // the message for a value from the file is built without it.
+    // NOTE a rule whose message quotes the value, or names a flag, sets
+    // quotesValue, so that a value from the file is named by its key.
     void check<V>(
       SshnpdOption<V> option,
       void Function(V value, String name) rule, {
@@ -637,11 +656,6 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       );
     }
 
-    // NOTE quoted text in the file can run over several lines, which a space
-    // then joins into the value.
-    bool spacedInFile(SshnpdOption option, String text) =>
-        !args.wasParsed(option.option) && text.trim().contains(RegExp(r'\s'));
-
     check(SshnpdOption.atsign, (v, _) => v.toAtsign());
     check(SshnpdOption.device, (v, name) {
       if (invalidDeviceName(snakifyDeviceName(v))) {
@@ -656,21 +670,17 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     });
     check(SshnpdOption.permitOpen, (v, name) {
       for (final String entry in v.join(',').split(',')) {
-        if (spacedInFile(SshnpdOption.permitOpen, entry)) {
-          throw ArgumentError('$name: an entry holds a space');
-        }
         final String? problem = UnixSocket.ruleProblem(entry.trim());
         if (problem != null) {
           throw ArgumentError('Invalid --permit-open entry $problem');
         }
       }
     }, quotesValue: true);
-    check(SshnpdOption.rootServer, (v, name) {
-      if (spacedInFile(SshnpdOption.rootServer, v)) {
-        throw ArgumentError('$name holds a space');
-      }
-      AtRootDomain.parse(v);
-    }, quotesValue: true);
+    check(
+      SshnpdOption.rootServer,
+      (v, _) => AtRootDomain.parse(v),
+      quotesValue: true,
+    );
     check(SshnpdOption.managers, (v, name) {
       for (final (int i, String manager) in v.indexed) {
         try {
@@ -728,12 +738,19 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     try {
       if (file.existsSync()) {
         // NOTE a YAML warning is printed with the line it is about.
-        _source = runZoned(
+        final ConfigurationSource source = runZoned(
           () => ConfigurationParser.fromFile(path),
           zoneSpecification: ZoneSpecification(
             print: (self, parent, zone, line) {},
           ),
         );
+        _source = source;
+        if (_overLineEnd(source.valueOrNull('')) case final YamlScalar text?) {
+          _failure = _SettingsFileException(
+            '$path: text in quotes must end on the line it starts on'
+            ' (line ${text.span.start.line + 1})',
+          );
+        }
       }
     } on YamlException catch (e) {
       final span = e.span!;

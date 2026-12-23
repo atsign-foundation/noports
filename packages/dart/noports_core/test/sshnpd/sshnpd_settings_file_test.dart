@@ -34,8 +34,8 @@ void main() {
       '/runtime/kems must be one comma-separated text holding ml-kem-1024 and,'
       ' optionally, x-wing (or xwing)';
   const String permitOpenAllows =
-      '/access/permitopen must be host:port or unix:<path> entries with no'
-      ' spaces, <path> being the exact absolute path of a socket';
+      '/access/permitopen must be host:port or unix:<path> entries, <path>'
+      ' being the exact absolute path of a socket';
 
   List<String> printedBy(void Function() body) {
     final List<String> printed = [];
@@ -292,25 +292,6 @@ void main() {
         marker,
       ),
       (
-        '/access/permitopen holds an entry with a space',
-        "$managed  permitopen: 'localhost:22\n    passphrase: $marker'\n",
-        permitOpenAllows,
-        marker,
-      ),
-      (
-        '/access/permitopen holds a socket entry with a space',
-        "$managed  permitopen: ['unix:/run/a\n    $marker']\n",
-        permitOpenAllows,
-        marker,
-      ),
-      (
-        '/atsign/root holds a space',
-        "$daemon  root: 'my.root.example\n  # $marker'\n"
-            "access:\n  managers: ['@manager']\n",
-        rootAllows,
-        marker,
-      ),
-      (
         '/atsign/atsign is not an Atsign',
         "atsign:\n  atsign: '$marker example'\n"
             "access:\n  managers: ['@manager']\n",
@@ -549,7 +530,120 @@ void main() {
     });
   });
 
-  group('Given a space beside a value, or on the command line', () {
+  String overLineEnd(String file, int line) =>
+      '$file: text in quotes must end on the line it starts on (line $line)';
+
+  group('Scenario Outline: Text in quotes runs past the end of its line', () {
+    test('/atsign/keys, read by sshnpd', () async {
+      final String file = write(
+        "atsign:\n  atsign: '@daemon'\n  keys: \"${dir.path}/absent\n"
+        "  passphrase: $marker\"\n"
+        "access:\n  managers: ['@manager']\n",
+      );
+
+      await expectRefused(['--config', file], overLineEnd(file, 3));
+    });
+
+    test('/runtime/storage-path: refused before any storage is opened',
+        () async {
+      final String keys = write('{}', name: 'k.atKeys');
+      final String file = write(
+        "runtime:\n  storage-path: '${dir.path}/store\n"
+        "atsign:\n  passphrase: $marker'\n",
+      );
+      int opened = 0;
+
+      await expectLater(
+        Sshnpd.fromCommandLineArgs(
+          [
+            '--config',
+            file,
+            ...['-a', '@daemon', '-m', '@manager', '-k', keys],
+          ],
+          atClientGenerator: (_) {
+            opened++;
+            throw StateError('storage is opened here');
+          },
+          version: 'test',
+        ),
+        throwsA(
+          isA<SshnpdConfigurationError>().having(
+            (e) => '${e.message}',
+            'message',
+            overLineEnd(file, 2),
+          ),
+        ),
+      );
+      expect(opened, 0);
+    });
+
+    for (final (String row, String yaml, int line) in [
+      (
+        'an entry of a list',
+        "$daemon"
+            "access:\n  managers: ['@manager', '@other\n    $marker']\n",
+        4,
+      ),
+      (
+        'an entry of a block list',
+        "$managed  permitopen:\n    - localhost:22\n"
+            "    - \"localhost:1\n    $marker\"\n",
+        7,
+      ),
+      ('a key', "$managed? \"a\n  $marker\"\n: 1\n", 5),
+      (
+        'a value in a map in a list',
+        "$managed""other:\n  - name: 'a\n\n      $marker'\n",
+        6,
+      ),
+    ]) {
+      test(row, () async {
+        final String file = write(yaml);
+
+        await expectRefused(['--config', file], overLineEnd(file, line));
+      });
+    }
+
+    test('quoted text on one line is taken, whatever its line ends', () async {
+      for (final String end in ['\n', '\r\n', '\r']) {
+        final SshnpdParams p = await SshnpdParams.fromArgs([
+          '--config',
+          write(
+            [
+              'atsign:',
+              '  atsign: "@daemon" # "a comment',
+              '  passphrase: \'it\'\'s one line\'',
+              'access:',
+              '  managers: ["@manager"]',
+              'ssh:',
+              '  publickey-permissions: "no-pty"',
+            ].join(end),
+          ),
+        ]);
+        expect(p.passPhrase, "it's one line", reason: end.codeUnits.toString());
+        expect(p.sshPublicKeyPermissions, 'no-pty');
+      }
+    });
+  });
+
+  group('Scenario: Text without quotes, or in a block, may run over lines', () {
+    for (final (String row, String yaml) in [
+      ('plain text', 'publickey-permissions: no-pty,\n    no-agent-forwarding'),
+      ('a literal block', 'publickey-permissions: |\n    no-pty, no-agent-forwarding'),
+      ('a folded block', 'publickey-permissions: >-\n    no-pty,\n    no-agent-forwarding'),
+    ]) {
+      test(row, () async {
+        final SshnpdParams p = await SshnpdParams.fromArgs([
+          '--config',
+          write('${managed}ssh:\n  $yaml\n'),
+        ]);
+
+        expect(p.sshPublicKeyPermissions, 'no-pty,no-agent-forwarding');
+      });
+    }
+  });
+
+  group('Given a space beside a value, or inside it', () {
     test('spaces around the entries and the root server are taken', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',
@@ -566,64 +660,48 @@ void main() {
       ]);
     });
 
-    test('a socket path with a space is taken from --permit-open', () async {
+    test('a socket path with a space is taken from the file', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',
-        write(managed),
-        '--permit-open',
-        'unix:/run/a b.sock',
+        write("$managed  permitopen: ['unix:/run/a b.sock']\n"),
       ]);
       expect(p.permitOpen, 'unix:/run/a b.sock');
     });
   });
 
   group('Scenario: The keys file the settings file names is not there', () {
-    Future<void> expectNoKeys(List<String> args, Matcher says) => expectLater(
-      Sshnpd.fromCommandLineArgs(
-        args,
-        atClientGenerator: (_) => throw StateError('no client is made'),
-        version: 'test',
-      ),
-      throwsA(
-        isA<ArgumentError>()
-            .having((e) => e, 'error', isNot(isA<SshnpdConfigurationError>()))
-            .having((e) => '${e.message}', 'message', says),
-      ),
-    );
+    test('the error gives the path as the file writes it', () async {
+      for (final String keys in [
+        '${dir.path}/absent.atKeys',
+        '~/absent.atKeys',
+      ]) {
+        final String file = write(
+          "atsign:\n  atsign: '@daemon'\n  keys: $keys\n"
+          "access:\n  managers: ['@manager']\n",
+        );
 
-    const String fromFile =
-        'Unable to find .atKeys file named by /atsign/keys in the settings file';
-
-    test('the error names the key and not the path', () async {
-      final String file = write(
-        "atsign:\n  atsign: '@daemon'\n  keys: '${dir.path}/absent\n"
-        "  passphrase: $marker'\n"
-        "access:\n  managers: ['@manager']\n",
-      );
-
-      await expectNoKeys(['--config', file], equals(fromFile));
-    });
-
-    test(
-      'a path from the command line, and the default one, are shown',
-      () async {
-        final String file = write(managed);
-
-        await expectNoKeys([
-          '--config',
-          file,
-          '--key-file',
-          '${dir.path}/absent.atKeys',
-        ], equals('Unable to find .atKeys file: ${dir.path}/absent.atKeys'));
-        await expectNoKeys(
-          ['--config', file, '-a', '@nokeys'],
-          allOf(
-            startsWith('Unable to find .atKeys file: '),
-            endsWith('@nokeys_key.atKeys'),
+        await expectLater(
+          Sshnpd.fromCommandLineArgs(
+            ['--config', file],
+            atClientGenerator: (_) => throw StateError('no client is made'),
+            version: 'test',
+          ),
+          throwsA(
+            isA<ArgumentError>()
+                .having(
+                  (e) => e,
+                  'error',
+                  isNot(isA<SshnpdConfigurationError>()),
+                )
+                .having(
+                  (e) => '${e.message}',
+                  'message',
+                  'Unable to find .atKeys file: $keys',
+                ),
           ),
         );
-      },
-    );
+      }
+    });
   });
 
   group('Given options that are not from a settings file', () {
