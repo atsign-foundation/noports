@@ -279,15 +279,6 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     return refuse();
   }
 
-  printf("permitting open:\n");
-  for (size_t i = 0; i < params->permitopen_len; i++) {
-    if (params->permitopen_ports[i] == 0) {
-      printf("%s:*\n", params->permitopen_hosts[i]);
-    } else {
-      printf("%s:%d\n", params->permitopen_hosts[i], params->permitopen_ports[i]);
-    }
-  }
-
   if (strlen(ssh_algorithm_input) != 0) {
     // Parse ssh_algorithm_input to its enum value
     if (strcmp(ssh_algorithm_input, "ssh-rsa") == 0) {
@@ -430,6 +421,15 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   for (char *c = params->device; c[0] != '\0'; c++) {
     if (*c >= 'A' && *c <= 'Z') {
       *c += ('a' - 'A');
+    }
+  }
+
+  printf("permitting open:\n");
+  for (size_t i = 0; i < params->permitopen_len; i++) {
+    if (params->permitopen_ports[i] == 0) {
+      printf("%s:*\n", params->permitopen_hosts[i]);
+    } else {
+      printf("%s:%d\n", params->permitopen_hosts[i], params->permitopen_ports[i]);
     }
   }
   return 0;

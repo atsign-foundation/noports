@@ -720,10 +720,9 @@ int refusal_points_to_help_test() {
     char expected[256];
     snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
     int status = parse_capturing(cases[c].args, out, err, sizeof(out));
-    if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL ||
-        strstr(out, cases[c].error) != NULL || strstr(out, HELP_POINTER) != NULL || strstr(out, USAGE_TEXT) != NULL) {
-      printf("  expected status 1 and \"%s\" on stderr only, without the usage text, got status %d, stdout:\n%s\n"
-             "stderr:\n%s\n",
+    if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL || out[0] != '\0') {
+      printf("  expected status 1, \"%s\" on stderr without the usage text and an empty stdout, got status %d, "
+             "stdout:\n%s\nstderr:\n%s\n",
              expected, status, out, err);
       ret = 1;
     }
