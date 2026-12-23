@@ -31,8 +31,8 @@
   list with no policy Atsign
 * fix: sshnpd writes its ephemeral key permissions on one authorized_keys
   line, and refuses a newline between them
-* fix: `sshnpd --doctor` prints the path of the service file it finds and
-  none of its lines
+* fix: `sshnpd --doctor` prints the path of the file it finds and none of
+  its lines
 * feat: atsc services (still experimental and subject to change in 6.x)
   * BREAKING CHANGE: an endpoint takes its configuration from a config
     Atsign and shares its status with it; `services: config-atsign` in
@@ -42,10 +42,8 @@
     again
   * BREAKING CHANGE: `apply --file` and the status's `running.from` are
     removed
-  * an endpoint that cannot read its configuration keeps running the one it
-    saved
-  * `atsc services` refuses a settings file sshnpd would refuse, with the
-    same message
+  * `atsc services` refuses a settings file it cannot read, or a value in it
+    sshnpd would refuse, with the same message
 
 ## v6.0.1
 
