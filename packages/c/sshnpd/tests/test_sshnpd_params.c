@@ -680,13 +680,11 @@ int client_key_check_params_test() {
 }
 
 #define HELP_POINTER "Run sshnpd --help for usage.\n"
-// Text only the usage text holds
 #define USAGE_TEXT "show this help message and exit"
+#define CASE_ARGS 8
 
-// Parses args (NULL terminated) in a child process, since --help exits,
-// copying what it writes to stdout into out. Returns the child's exit status,
-// which is what parse_sshnpd_params returned unless it exited itself, or -1.
 static int parse_capturing_stdout(const char *const *args, char *out, size_t out_len) {
+  out[0] = '\0';
   FILE *tmp = tmpfile();
   if (tmp == NULL) {
     return -1;
@@ -699,10 +697,10 @@ static int parse_capturing_stdout(const char *const *args, char *out, size_t out
     }
     atlogger_set_logging_stream(stdout);
     atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_ERROR);
-    // the parser writes into its arguments, so they can't be literals
-    const char *argv[16] = {"sshnpd"};
+    // NOTE: the parser writes into its arguments, so they can't be literals
+    const char *argv[CASE_ARGS + 1] = {"sshnpd"};
     int argc = 1;
-    for (size_t i = 0; args[i] != NULL && argc < 16; i++) {
+    for (size_t i = 0; i < CASE_ARGS && args[i] != NULL; i++) {
       argv[argc++] = strdup(args[i]);
     }
     sshnpd_params params = {0};
@@ -726,7 +724,7 @@ static int parse_capturing_stdout(const char *const *args, char *out, size_t out
 int refusal_points_to_help_test() {
   struct {
     const char *error;
-    const char *args[7];
+    const char *args[CASE_ARGS];
   } cases[] = {
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},

@@ -101,7 +101,6 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->require_enrollment_signature = false;
 }
 
-// Ends the refusal of what the user gave, after its error line
 static int refuse(void) {
   printf("Run sshnpd --help for usage.\n");
   return 1;
