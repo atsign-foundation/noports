@@ -135,7 +135,7 @@ DaemonSettings readDaemonSettings(String path) {
     keysFile:
         c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-    rootServer: c.value(SshnpdOption.rootServer),
+    rootServer: c.value(SshnpdOption.rootServer).trim(),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
     kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
   );

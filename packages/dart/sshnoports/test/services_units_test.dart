@@ -442,9 +442,11 @@ void main() {
     });
 
     test('names the key of each setting whose value is not of its kind', () {
+      const String badRoot =
+          '/atsign/root must be a host, host:port or proxy:host:port';
       for (final (String settings, List<String> says) in [
-        ('  root: 12\n', ['/atsign/root must be a host, or host:port']),
-        ('  root: [example]\n', ['/atsign/root must be a host, or host:port']),
+        ('  root: 12\n', [badRoot]),
+        ('  root: [example]\n', [badRoot]),
         (
           'ssh:\n  sshd-port: 70000\n',
           ['/ssh/sshd-port must be a whole number from 1 to 65535'],
@@ -487,7 +489,8 @@ void main() {
     }
 
     test('Scenario: sshnpd and atsc services say the same', () async {
-      const String rootAllows = ': /atsign/root must be a host, or host:port';
+      const String rootAllows =
+          ': /atsign/root must be a host, host:port or proxy:host:port';
       const String kemsAllows =
           ': /runtime/kems must be one comma-separated text holding'
           ' ml-kem-1024 and, optionally, x-wing (or xwing)';
@@ -528,7 +531,7 @@ void main() {
         ),
         (
           'atsign:\n  atsign:\n$managed$named',
-          ': /atsign/atsign must be set, as --atsign was not given',
+          ': /atsign/atsign must be set',
         ),
         (
           "atsign:\n  atsign: 'an example'\n$managed$named",
@@ -566,13 +569,11 @@ void main() {
           '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',
           ': /ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
         ),
-        // Two mistakes: both name the same one.
         (
           '$daemon  root: localhost:notaport\n$managed$named'
               'runtime:\n  kems: example\n',
           rootAllows,
         ),
-        // No manager and no policy, which only sshnpd needs, and a mistake.
         (
           '${daemon}device:\n  name: not/valid\n',
           ': /device/name: $invalidDeviceNameMsg',
@@ -671,6 +672,16 @@ void main() {
       expect(s.atsign, '@endpoint_1');
     });
 
+    test('takes the root server without the spaces around it', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '  root: " my.root.example "\n'
+        'device:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.rootServer, 'my.root.example');
+    });
+
     test('defaults the atDirectory and leaves out an empty passphrase', () {
       final DaemonSettings s = readDaemonSettings(write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
@@ -737,8 +748,11 @@ void main() {
       );
       expect(
         () => readDaemonSettings(path),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-            '$path: /atsign/root must be a host, or host:port')),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$path: /atsign/root must be a host, host:port or'
+                ' proxy:host:port')),
       );
     });
 
@@ -868,7 +882,7 @@ void main() {
           reason: 'the control: the error quotes the file');
       for (final (String name, String says) in [
         ('sshnpd.conf', 'must end in .yaml, .yml or .json'),
-        ('sshnpd.json', 'is not valid JSON at character 13'),
+        ('sshnpd.json', 'is not valid at character 13'),
       ]) {
         final File file = File(path.join(scratch.path, name))
           ..writeAsStringSync(content);

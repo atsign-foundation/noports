@@ -72,19 +72,26 @@ Feature: sshnpd says what is wrong with its settings file
       | /atsign/passphrase          | true                                 |
       | /atsign/passphrase          | a list                               |
       | /atsign/root                | a list                               |
-      | /atsign/root                | not a host or host:port              |
+      | /atsign/root                | not a host, host:port or proxy       |
       | /atsign/atsign              | not an Atsign                        |
       | /ssh/sshd-port              | text                                 |
       | /ssh/publickey-permissions  | holding a newline                    |
+      | /ssh/ephemeral-permissions  | holding a newline                    |
       | /access/managers            | a list holding a number              |
       | /access/managers            | a map                                |
       | /access/managers            | a list holding what is not an Atsign |
       | /access/policy              | not an Atsign                        |
-      | /access/permitopen          | an entry that can never permit       |
+      | /access/permitopen          | a URL, or a socket path not exact    |
       | /runtime/kems               | a list                               |
       | /runtime/kems               | naming an unknown KEM                |
       | /runtime/kems               | without ml-kem-1024                  |
       | /device/name                | not a device name                    |
+
+  Scenario: Spaces and newlines around a value are not part of it
+    Given a settings file with them around the root server, a manager and
+      a key-permissions value
+    When sshnpd starts
+    Then it takes each without them
 
   Scenario: A --config that names no file
     Given a --config path at which there is no file

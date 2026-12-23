@@ -29,7 +29,8 @@ void main() {
 
   const String daemon = "atsign:\n  atsign: '@daemon'\n";
   const String managed = "${daemon}access:\n  managers: ['@manager']\n";
-  const String rootAllows = '/atsign/root must be a host, or host:port';
+  const String rootAllows =
+      '/atsign/root must be a host, host:port or proxy:host:port';
   const String kemsAllows =
       '/runtime/kems must be one comma-separated text holding ml-kem-1024 and,'
       ' optionally, x-wing (or xwing)';
@@ -120,24 +121,6 @@ void main() {
       );
     });
 
-    test('a .json file which is not valid JSON names the character', () async {
-      final String file = write('{"passphrase": $marker}', name: 'a.json');
-
-      await expectRefused([
-        '--config',
-        file,
-      ], '$file is not valid JSON at character 16');
-    });
-
-    test('a file with another ending names the endings it takes', () async {
-      final String file = write('passphrase: $marker', name: 'sshnpd.conf');
-
-      await expectRefused([
-        '--config',
-        file,
-      ], '$file must end in .yaml, .yml or .json');
-    });
-
     test('a line the YAML parser warns about is not printed, and does not stop'
         ' a file', () async {
       final String valid = write(
@@ -212,6 +195,35 @@ void main() {
           ),
         );
       }
+    });
+  });
+
+  group('Scenario Outline: A settings file of a kind sshnpd does not take', () {
+    test('a .json file which is not valid JSON names the character', () async {
+      final String file = write('{"passphrase": $marker}', name: 'a.json');
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file is not valid at character 16');
+    });
+
+    test('a file with another ending names the endings it takes', () async {
+      final String file = write('passphrase: $marker', name: 'sshnpd.conf');
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file must end in .yaml, .yml or .json');
+    });
+
+    test('a tag the parser cannot decode is named by its character', () async {
+      final String file = write('passphrase: !<%ff> $marker\n');
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file is not valid at character 1');
     });
   });
 
@@ -292,6 +304,18 @@ void main() {
         marker,
       ),
       (
+        '/access/permitopen holds a URL after a comma',
+        "$managed  permitopen: 'localhost:22, http://$marker'\n",
+        permitOpenAllows,
+        marker,
+      ),
+      (
+        '/access/permitopen holds a socket path not exact, after a comma',
+        "$managed  permitopen: 'localhost:22, unix:/run/$marker/../b'\n",
+        permitOpenAllows,
+        marker,
+      ),
+      (
         '/atsign/atsign is not an Atsign',
         "atsign:\n  atsign: '$marker example'\n"
             "access:\n  managers: ['@manager']\n",
@@ -321,6 +345,12 @@ void main() {
         '/ssh/publickey-permissions',
         '${managed}ssh:\n  publickey-permissions: ["$marker\\nb"]\n',
         '/ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
+        marker,
+      ),
+      (
+        '/ssh/ephemeral-permissions',
+        '${managed}ssh:\n  ephemeral-permissions: ["$marker\\nb"]\n',
+        '/ssh/ephemeral-permissions: $invalidSshKeyPermissionsMsg',
         marker,
       ),
     ]) {
@@ -383,7 +413,7 @@ void main() {
       await expectRefused([
         '--config',
         file,
-      ], '$file: /atsign/atsign must be set, as --atsign was not given');
+      ], '$file: /atsign/atsign must be set');
     });
 
     test('a file with no manager and no policy is refused', () async {
@@ -509,6 +539,51 @@ void main() {
           ...args,
         ], '--config: there is no file at $absent');
       }
+    });
+  });
+
+  group('Given every setting of the file on the command line', () {
+    List<String> everySetting() => [
+      for (final SshnpdOption o in SshnpdOption.values)
+        if (o.option.configKey != null)
+          if (o.option is FlagOption)
+            '--${o.option.argName}'
+          else ...[
+            '--${o.option.argName}',
+            switch (o) {
+              SshnpdOption.atsign => '@daemon',
+              SshnpdOption.managers => '@manager',
+              SshnpdOption.policyManager => '@policy',
+              SshnpdOption.localSshdPort => '22',
+              SshnpdOption.clientKeyCheckSecs => '0',
+              SshnpdOption.sshClient => 'openssh',
+              SshnpdOption.sshAlgorithm => 'ed25519',
+              SshnpdOption.kems => 'ml-kem-1024',
+              SshnpdOption.rootServer => 'localhost',
+              SshnpdOption.permitOpen => 'localhost:22',
+              SshnpdOption.storagePath => dir.path,
+              _ => 'example',
+            },
+          ],
+    ];
+
+    test('a --config that is there is not said to be missing', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write(managed),
+        ...everySetting(),
+      ]);
+      expect(p.deviceAtsign, '@daemon');
+    });
+
+    test('a --config that names no file is still refused', () async {
+      final String absent = '${dir.path}/absent.yaml';
+
+      await expectRefused([
+        '--config',
+        absent,
+        ...everySetting(),
+      ], '--config: there is no file at $absent');
     });
   });
 
@@ -643,23 +718,39 @@ void main() {
     }
   });
 
-  group('Given a space beside a value, or inside it', () {
-    test('spaces around the entries and the root server are taken', () async {
+  group('Scenario: Spaces and newlines around a value are not part of it', () {
+    test('the root server, the managers and the permit-open entries', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',
         write(
-          '$daemon  root: "my.root.example "\n'
-          "access:\n  managers: ['@manager']\n"
+          '$daemon  root: " my.root.example "\n'
+          "access:\n  managers: '@manager, @other'\n"
           "  permitopen: 'localhost:22, localhost:3389'\n",
         ),
       ]);
-      expect(p.rootDomain, 'my.root.example ');
+      expect(p.rootDomain, 'my.root.example');
+      expect(p.managerAtsigns, ['@manager', '@other']);
       expect(p.permitOpen.split(',').map((e) => e.trim()), [
         'localhost:22',
         'localhost:3389',
       ]);
     });
 
+    test('the key permissions, written as a block', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write(
+          '${managed}ssh:\n'
+          '  publickey-permissions: |\n    no-pty\n'
+          '  ephemeral-permissions: |\n    PermitOpen="localhost:80"\n',
+        ),
+      ]);
+      expect(p.sshPublicKeyPermissions, 'no-pty');
+      expect(p.ephemeralPermissions, 'PermitOpen="localhost:80"');
+    });
+  });
+
+  group('Given a space inside a value', () {
     test('a socket path with a space is taken from the file', () async {
       final SshnpdParams p = await SshnpdParams.fromArgs([
         '--config',

@@ -6,7 +6,6 @@ import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:config/config.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/unix_socket.dart';
-import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_params.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:yaml/yaml.dart';
@@ -571,7 +570,7 @@ YamlScalar? _overLineEnd(Object? node) => switch (node) {
 
 /// What [option] allows, in words that hold no value.
 String _allowed(SshnpdOption option) => switch (option) {
-  SshnpdOption.rootServer => 'a host, or host:port',
+  SshnpdOption.rootServer => 'a host, host:port or proxy:host:port',
   SshnpdOption.permitOpen =>
     'host:port or unix:<path> entries, <path> being the exact absolute path'
         ' of a socket',
@@ -662,12 +661,17 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         throw ArgumentError('$name: $invalidDeviceNameMsg');
       }
     });
-    check(SshnpdOption.sshPublicKeyPermissions, (v, name) {
-      // NOTE each entry is written into a single authorized_keys line.
-      if (v.any((e) => e.trim().contains(RegExp(r'[\r\n]')))) {
-        throw ArgumentError('$name: $invalidSshKeyPermissionsMsg');
-      }
-    });
+    for (final SshnpdOption<List<String>> option in [
+      SshnpdOption.sshPublicKeyPermissions,
+      SshnpdOption.sshEphemeralPermissions,
+    ]) {
+      check(option, (v, name) {
+        // NOTE each entry is written into a single authorized_keys line.
+        if (v.any((e) => e.trim().contains(RegExp(r'[\r\n]')))) {
+          throw ArgumentError('$name: $invalidSshKeyPermissionsMsg');
+        }
+      });
+    }
     check(SshnpdOption.permitOpen, (v, name) {
       for (final String entry in v.join(',').split(',')) {
         final String? problem = UnixSocket.ruleProblem(entry.trim());
@@ -678,13 +682,13 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     }, quotesValue: true);
     check(
       SshnpdOption.rootServer,
-      (v, _) => AtRootDomain.parse(v),
+      (v, _) => AtRootDomain.parse(v.trim()),
       quotesValue: true,
     );
     check(SshnpdOption.managers, (v, name) {
       for (final (int i, String manager) in v.indexed) {
         try {
-          manager.toAtsign();
+          manager.trim().toAtsign();
         } on AtException catch (e) {
           throw ArgumentError('$name: entry ${i + 1}: ${e.message}');
         }
@@ -704,10 +708,12 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     // NOTE a --config that does not resolve marks every other option errored.
     final String? configFileError = c.error(SshnpdOption.configFile);
     if (configFileError != null) return configFileError;
+    // NOTE no option has asked for the file when the command line gives all.
+    final File file = c.value(SshnpdOption.configFile);
+    if (_path == null) _read(file);
     if (_failure case final failure?) return failure.message;
     // NOTE only the default path may name no file.
-    final File file = c.value(SshnpdOption.configFile);
-    if (args.wasParsed(SshnpdOption.configFile.option) && !file.existsSync()) {
+    if (args.wasParsed(SshnpdOption.configFile.option) && _source == null) {
       return '--config: there is no file at ${file.path}';
     }
     final List<String> fromFile = [];
@@ -721,7 +727,7 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         final String key = o.option.configKey!;
         fromFile.add(
           _source!.valueOrNull(key) == null
-              ? '$key must be set, as --${o.option.argName} was not given'
+              ? '$key must be set'
               : '$key must be ${_allowed(o)}',
         );
       }
@@ -760,7 +766,7 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       );
     } on FormatException catch (e) {
       _failure = _SettingsFileException(
-        '$path is not valid JSON at character ${e.offset! + 1}',
+        '$path is not valid at character ${e.offset! + 1}',
       );
     } on UnsupportedError {
       _failure = _SettingsFileException(

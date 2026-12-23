@@ -134,9 +134,8 @@ class SshnpdParams {
     final String device = snakifyDeviceName(c.value(SshnpdOption.device));
     bool makeDeviceInfoVisible =
         !(c.optionalValue(SshnpdOption.hide) ?? !c.value(SshnpdOption.unHide));
-    // Normalize/validate the sshPublicKeyPermissions
-    String normalizedPermissions = c
-        .value(SshnpdOption.sshPublicKeyPermissions)
+    String normalized(SshnpdOption<List<String>> option) => c
+        .value(option)
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .join(",");
@@ -150,7 +149,7 @@ class SshnpdParams {
         : '*:*';
     final managers = c
         .optionalValue(SshnpdOption.managers)
-        ?.map((m) => m.toAtsign())
+        ?.map((m) => m.trim().toAtsign())
         .toList();
 
     final Atsign? policyManagerAtsign = c
@@ -176,12 +175,10 @@ class SshnpdParams {
               ValueSourceType.defaultValue
           ? null
           : c.value(SshnpdOption.sshClient),
-      rootDomain: c.value(SshnpdOption.rootServer),
+      rootDomain: c.value(SshnpdOption.rootServer).trim(),
       localSshdPort: c.value(SshnpdOption.localSshdPort),
-      sshPublicKeyPermissions: normalizedPermissions,
-      ephemeralPermissions: c
-          .value(SshnpdOption.sshEphemeralPermissions)
-          .join(","),
+      sshPublicKeyPermissions: normalized(SshnpdOption.sshPublicKeyPermissions),
+      ephemeralPermissions: normalized(SshnpdOption.sshEphemeralPermissions),
       sshAlgorithm: c.value(SshnpdOption.sshAlgorithm),
       deviceGroup: c.value(SshnpdOption.deviceGroup),
       storagePath:
