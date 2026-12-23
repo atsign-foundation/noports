@@ -414,21 +414,6 @@ void main() {
       }
     });
 
-    test('with no settings file, a setting is called by its flag', () {
-      final SshnpdConfigBroker broker = SshnpdConfigBroker();
-      final ParsedArgs args = SshnpdOption.parseArgs([
-        '--config',
-        '${dir.path}/absent.yaml',
-      ]);
-      Configuration<SshnpdOption>.resolveNoExcept(
-        options: SshnpdOption.values,
-        parsedArgs: args,
-        configBroker: broker,
-      );
-
-      expect(broker.file, isNull);
-      expect(broker.nameOf(SshnpdOption.device, args), '--device');
-    });
   });
 
   group('Given options that are not from a settings file', () {

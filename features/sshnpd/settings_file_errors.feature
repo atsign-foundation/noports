@@ -2,8 +2,8 @@ Feature: sshnpd says what is wrong with its settings file
 
   sshnpd reads its settings from a YAML file, /etc/noports/sshnpd.yaml on a
   deb or rpm install. When the file cannot be used, sshnpd exits with status
-  78 and says where the mistake is. `atsc services` reads the same file and
-  says the same for a setting both read.
+  78 and says where the mistake is. `atsc services` reads the same file,
+  refuses a value sshnpd would refuse and says the same about it.
 
   The message names the file. For a file that is not valid YAML it gives the
   line and the column the parser stopped at, which is at or after the
@@ -64,10 +64,15 @@ Feature: sshnpd says what is wrong with its settings file
       | a mistake on the command line     |
 
   Scenario: sshnpd and atsc services say the same
-    Given a settings file with a mistake in a setting both programs read
+    Given a settings file with mistakes in its values
     When sshnpd starts
     And atsc services reads the file
-    Then both give the same message for that setting
+    Then both give the same message
+
+  Scenario: atsc services takes a file that names nobody to serve
+    Given a settings file naming no manager and no policy Atsign
+    When atsc services reads the file
+    Then it takes the file
 
   Scenario Outline: A broken settings file does not stop the options that need none
     Given a settings file that is not valid YAML

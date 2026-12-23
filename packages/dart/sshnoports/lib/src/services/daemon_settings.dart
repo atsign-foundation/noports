@@ -103,70 +103,40 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
   return configAtsign;
 }
 
-/// What [check] returns, with what it refuses thrown as a [SettingsException].
-T _asSettings<T>(T Function() check) {
-  try {
-    return check();
-  } on SshnpdConfigurationError catch (e) {
-    throw SettingsException('${e.message}');
-  }
-}
-
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it,
 /// and the config Atsign, which sshnpd does not read.
 ///
 /// Throws [SettingsException] when the file does not exist or cannot be read,
-/// names no valid Atsign, names no device or an invalid one, lists a KEM that
-/// is not valid, names a root server that is not valid, names no keys file
-/// when the home directory is not known, or names no config Atsign, one that
-/// is not a valid Atsign, or the endpoint's own. The message names the file:
-/// it gives the line and column where the file is not valid YAML, the type of
-/// an unexpected error, and the key of a setting that is missing or invalid,
-/// with the reason for an invalid Atsign, device name, KEM list or root
-/// server. A value of the wrong type is never in it.
+/// holds a value [SshnpdConfigBroker.resolve] refuses, names no Atsign or no
+/// device, names no keys file when the home directory is not known, or names
+/// no config Atsign, one that is not a valid Atsign, or the endpoint's own.
+/// The message names the file; a value of the wrong type is never in it.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
-  final ParsedArgs args = SshnpdOption.parseArgs(['--config', path]);
-  final Configuration<SshnpdOption> c =
-      Configuration<SshnpdOption>.resolveNoExcept(
-    options: SshnpdOption.values,
-    parsedArgs: args,
-    env: const {},
-    configBroker: broker,
-  );
-  final String? problem = broker.problem(c, args);
-  if (problem != null) {
-    throw SettingsException(problem);
+  final Configuration<SshnpdOption> c;
+  try {
+    c = broker.resolve(SshnpdOption.parseArgs(['--config', path]));
+  } on SshnpdConfigurationError catch (e) {
+    throw SettingsException('${e.message}');
   }
-  final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
-  final String atsign = _asSettings(() => SshnpdParams.parseAtsign(
-      c.value(SshnpdOption.atsign),
-      setting: broker.nameOf(SshnpdOption.atsign, args)));
   if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
     throw SettingsException('$path names no device at /device/name');
   }
-  final String device = _asSettings(() => SshnpdParams.parseDevice(
-      c.value(SshnpdOption.device),
-      setting: broker.nameOf(SshnpdOption.device, args)));
+  final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
+  final String atsign = canonicalAtsign(c.value(SshnpdOption.atsign))!;
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
-  final List<String> kems = _asSettings(() => SshnpdParams.parseKems(
-      c.value(SshnpdOption.kems),
-      setting: broker.nameOf(SshnpdOption.kems, args)));
-  final String rootServer = _asSettings(() => SshnpdParams.parseRoot(
-      c.value(SshnpdOption.rootServer),
-      setting: broker.nameOf(SshnpdOption.rootServer, args)));
   return DaemonSettings(
     atsign: atsign,
-    device: device,
+    device: snakifyDeviceName(c.value(SshnpdOption.device)),
     configAtsign: _configAtsign(path, configAtsign, atsign: atsign),
     keysFile:
         c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-    rootServer: rootServer,
+    rootServer: c.value(SshnpdOption.rootServer),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-    kems: kems,
+    kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
   );
 }

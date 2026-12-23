@@ -7,7 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
     show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
 import 'package:noports_core/utils.dart'
-    show PostQuantumOptions, invalidDeviceNameMsg;
+    show PostQuantumOptions, invalidDeviceNameMsg, invalidSshKeyPermissionsMsg;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -549,6 +549,37 @@ void main() {
           ': /runtime/kems "x-wing": a list must hold ml-kem-1024, which every'
               ' NoPorts program mints, so that any two of them have a KEM in'
               ' common',
+        ),
+        (
+          "${daemon}access:\n  managers: ['an example']\n$named",
+          ': /access/managers: invalid @sign: Cannot Contain whitespace'
+              ' characters',
+        ),
+        (
+          "${daemon}access:\n  policy: 'an example'\n$named",
+          ': /access/policy: invalid @sign: Cannot Contain whitespace'
+              ' characters',
+        ),
+        (
+          "$daemon$managed  permitopen: ['http://example:80']\n$named",
+          ': /access/permitopen: invalid entry http://example:80 : "http:"'
+              ' endpoints are not supported, only host:port and'
+              ' unix:<absolute path>',
+        ),
+        (
+          '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',
+          ': /ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
+        ),
+        // Two mistakes: both name the same one.
+        (
+          '$daemon  root: localhost:notaport\n$managed$named'
+              'runtime:\n  kems: example\n',
+          ': /atsign/root: notaport is not a valid integer for root port',
+        ),
+        // No manager and no policy, which only sshnpd needs, and a mistake.
+        (
+          '${daemon}device:\n  name: not/valid\n',
+          ': /device/name: $invalidDeviceNameMsg',
         ),
       ]) {
         final String file = write(settings);

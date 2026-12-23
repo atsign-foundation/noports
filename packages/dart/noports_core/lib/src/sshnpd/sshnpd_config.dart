@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:config/config.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
+import 'package:noports_core/src/common/validation_utils.dart';
+import 'package:noports_core/src/sshnpd/sshnpd_params.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:yaml/yaml.dart';
 
@@ -583,9 +587,79 @@ class SshnpdConfigBroker implements ConfigurationBroker {
     return value;
   }
 
-  /// What stops [c], resolved from [args] through this broker, or null when
-  /// nothing does.
-  String? problem(Configuration<SshnpdOption> c, ParsedArgs args) {
+  /// sshnpd's settings from [args] and the settings file, each value checked.
+  ///
+  /// Throws a [SshnpdConfigurationError] naming what is refused. Whether a
+  /// manager or a policy Atsign is named is not checked.
+  Configuration<SshnpdOption> resolve(ParsedArgs args) {
+    final Configuration<SshnpdOption> c =
+        Configuration<SshnpdOption>.resolveNoExcept(
+          options: SshnpdOption.values,
+          parsedArgs: args,
+          configBroker: this,
+        );
+    if (_problem(c, args) case final problem?) {
+      throw SshnpdConfigurationError(problem);
+    }
+
+    void check<V>(
+      SshnpdOption<V> option,
+      void Function(V value, String name) rule,
+    ) {
+      final V? value = c.optionalValue(option);
+      if (value == null) return;
+      final String name = args.wasParsed(option.option)
+          ? '--${option.option.argName}'
+          : '$_path: ${option.option.configKey}';
+      try {
+        rule(value, name);
+      } on AtException catch (e) {
+        throw SshnpdConfigurationError('$name: ${e.message}');
+      } on ArgumentError catch (e) {
+        throw SshnpdConfigurationError(e.message);
+      }
+    }
+
+    check(SshnpdOption.atsign, (v, _) => v.toAtsign());
+    check(SshnpdOption.device, (v, name) {
+      if (invalidDeviceName(snakifyDeviceName(v))) {
+        throw ArgumentError('$name: $invalidDeviceNameMsg');
+      }
+    });
+    check(SshnpdOption.sshPublicKeyPermissions, (v, name) {
+      // NOTE each entry is written into a single authorized_keys line.
+      if (v.any((e) => e.trim().contains(RegExp(r'[\r\n]')))) {
+        throw ArgumentError('$name: $invalidSshKeyPermissionsMsg');
+      }
+    });
+    check(SshnpdOption.permitOpen, (v, name) {
+      for (final String entry in v.join(',').split(',')) {
+        final String? problem = UnixSocket.ruleProblem(entry.trim());
+        if (problem != null) {
+          throw ArgumentError(
+            args.wasParsed(SshnpdOption.permitOpen.option)
+                ? 'Invalid --permit-open entry $problem'
+                : '$name: invalid entry $problem',
+          );
+        }
+      }
+    });
+    check(SshnpdOption.rootServer, (v, _) => AtRootDomain.parse(v));
+    check(SshnpdOption.managers, (v, _) {
+      for (final String manager in v) {
+        manager.toAtsign();
+      }
+    });
+    check(SshnpdOption.policyManager, (v, _) => v.toAtsign());
+    check(
+      SshnpdOption.kems,
+      (v, name) => PostQuantumOptions.parseKems(v, setting: name),
+    );
+    return c;
+  }
+
+  /// What stops [c] from resolving, or null when nothing does.
+  String? _problem(Configuration<SshnpdOption> c, ParsedArgs args) {
     // NOTE a --config that does not resolve marks every other option errored.
     final String? configFileError = c.error(SshnpdOption.configFile);
     if (configFileError != null) return configFileError;
@@ -607,21 +681,11 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       }
     }
     final List<String> bad = [
-      if (fromFile.isNotEmpty) '$file: ${fromFile.join('; ')}',
+      if (fromFile.isNotEmpty) '$_path: ${fromFile.join('; ')}',
       ...others,
     ];
     return bad.isEmpty ? c.errors.firstOrNull : bad.join('; ');
   }
-
-  /// The settings file's path, or null when there is no file at it.
-  String? get file => _source == null ? null : _path;
-
-  /// What a message calls [option]: the file and the option's key in it, or
-  /// the flag when [args] holds the option or there is no file.
-  String nameOf(SshnpdOption option, ParsedArgs args) =>
-      file == null || args.wasParsed(option.option)
-      ? '--${option.option.argName}'
-      : '$file: ${option.option.configKey}';
 
   void _read(File file) {
     final String path = _path = file.path;
