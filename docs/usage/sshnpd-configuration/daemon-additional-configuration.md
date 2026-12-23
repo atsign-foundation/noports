@@ -75,13 +75,15 @@ Port on which sshd is listening locally on localhost
 
 When --sshpublickey is enabled, sshnpd adds these authorized\_keys options to each key's line, after its own `from="127.0.0.1,::1"` option. For example, `-S no-pty` writes lines starting `from="127.0.0.1,::1",no-pty`.
 
-sshnpd sets the `from=` option itself, so it leaves out any `from` option given here, logging a warning at startup. A value holding a newline stops sshnpd at startup. The C daemon takes this option too.
+sshnpd sets the `from=` option itself, so it leaves out any `from` option given here, logging a warning at startup. A value holding a newline between options stops sshnpd at startup; a newline at either end is dropped. The C daemon takes this option too.
 
 (Defaults to "")
 
 ### --ephemeral-permissions
 
 The permissions which will be added to the authorized\_keys file for the ephemeral public keys which are generated when a client is connecting via forward ssh e.g. PermitOpen="host-1:3389",PermitOpen="localhost:80"
+
+A value holding a newline between options stops sshnpd at startup; a newline at either end is dropped.
 
 (Defaults to "")
 
