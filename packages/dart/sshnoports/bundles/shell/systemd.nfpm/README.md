@@ -133,7 +133,8 @@ share the configuration from the new config Atsign, so that the tunnels do not
 stop in between. A mistyped name that is a valid Atsign is such a change too.
 The status last shared with the old one stays on the endpoint's atServer, and
 the old one's atServer keeps its copy. Deleting the status record on the
-endpoint's atServer removes that copy too.
+endpoint's atServer removes that copy too, if the old one's atServer can be
+reached.
 
 Whenever no configuration is in force, each run that can use the settings file
 stops every tunnel. That includes when the record could not be read and none is
