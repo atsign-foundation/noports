@@ -117,13 +117,13 @@ T _asSettings<T>(T Function() check) {
 ///
 /// Throws [SettingsException] when the file does not exist or cannot be read,
 /// names no valid Atsign, names no device or an invalid one, lists a KEM that
-/// is not valid, names no keys file when the home directory is not known, or
-/// names no config Atsign, one that is not a valid Atsign, or the endpoint's
-/// own. The message names the file: it gives the line and column where the
-/// file is not valid YAML, the type of an unexpected error, and the key of a
-/// setting that is missing or invalid, with the reason for an invalid Atsign,
-/// device name or KEM list. A refused KEM list is the only text it quotes from
-/// the file.
+/// is not valid, names a root server that is not valid, names no keys file
+/// when the home directory is not known, or names no config Atsign, one that
+/// is not a valid Atsign, or the endpoint's own. The message names the file:
+/// it gives the line and column where the file is not valid YAML, the type of
+/// an unexpected error, and the key of a setting that is missing or invalid,
+/// with the reason for an invalid Atsign, device name, KEM list or root
+/// server. A value of the wrong type is never in it.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');
@@ -155,6 +155,9 @@ DaemonSettings readDaemonSettings(String path) {
   final List<String> kems = _asSettings(() => SshnpdParams.parseKems(
       c.value(SshnpdOption.kems),
       setting: broker.nameOf(SshnpdOption.kems, args)));
+  final String rootServer = _asSettings(() => SshnpdParams.parseRoot(
+      c.value(SshnpdOption.rootServer),
+      setting: broker.nameOf(SshnpdOption.rootServer, args)));
   return DaemonSettings(
     atsign: atsign,
     device: device,
@@ -162,7 +165,7 @@ DaemonSettings readDaemonSettings(String path) {
     keysFile:
         c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-    rootServer: c.value(SshnpdOption.rootServer),
+    rootServer: rootServer,
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
     kems: kems,
   );

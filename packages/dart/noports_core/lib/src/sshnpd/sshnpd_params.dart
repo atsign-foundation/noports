@@ -179,14 +179,10 @@ class SshnpdParams {
       }
     }
 
-    final String rootDomain = c.value(SshnpdOption.rootServer);
-    try {
-      AtRootDomain.parse(rootDomain);
-    } on AtException catch (e) {
-      throw SshnpdConfigurationError(
-        '${nameOf(SshnpdOption.rootServer)}: ${e.message}',
-      );
-    }
+    final String rootDomain = parseRoot(
+      c.value(SshnpdOption.rootServer),
+      setting: nameOf(SshnpdOption.rootServer),
+    );
 
     final managers = c
         .optionalValue(SshnpdOption.managers)
@@ -262,6 +258,17 @@ class SshnpdParams {
     } on AtException catch (e) {
       throw SshnpdConfigurationError('$setting: ${e.message}');
     }
+  }
+
+  /// [value] when it names a root server, throwing a
+  /// [SshnpdConfigurationError] that names [setting] when it does not.
+  static String parseRoot(String value, {required String setting}) {
+    try {
+      AtRootDomain.parse(value);
+    } on AtException catch (e) {
+      throw SshnpdConfigurationError('$setting: ${e.message}');
+    }
+    return value;
   }
 
   /// The device name [value] stands for, throwing a

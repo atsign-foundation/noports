@@ -668,6 +668,21 @@ void main() {
       );
     });
 
+    test('refuses a root server sshnpd would refuse, in sshnpd\'s words', () {
+      final String path = write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '  root: localhost:notaport\ndevice:\n  name: endpoint_1\n',
+      );
+      expect(
+        () => readDaemonSettings(path),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$path: /atsign/root: notaport is not a valid integer for root'
+                ' port')),
+      );
+    });
+
     test('refuses a file that names no device', () {
       expect(
         () => readDaemonSettings(write(
