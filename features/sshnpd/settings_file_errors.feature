@@ -134,6 +134,19 @@ Feature: sshnpd says what is wrong with its settings file
       | a settings file sshnpd cannot use |
       | a mistake on the command line     |
 
+  Scenario Outline: The C daemon prints what stopped it, not its usage text
+    Given a command line <mistake>
+    When the C sshnpd starts
+    Then it prints the error and "Run sshnpd --help for usage."
+    And it does not print its usage text
+
+    Examples:
+      | mistake                                  |
+      | whose --local-sshd-port is out of range  |
+      | with no --atsign                         |
+      | with neither --manager nor a policy      |
+      | with a --permit-open that does not parse |
+
   Scenario: sshnpd and atsc services say the same
     Given a settings file with mistakes in its values
     When sshnpd starts

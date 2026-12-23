@@ -101,6 +101,12 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->require_enrollment_signature = false;
 }
 
+// Ends the refusal of what the user gave, after its error line
+static int refuse(void) {
+  printf("Run sshnpd --help for usage.\n");
+  return 1;
+}
+
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   char *ssh_algorithm_input = "";
   char *manager = NULL;
@@ -183,45 +189,39 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     return 1;
   }
   if (params->sshpublickey_permissions != NULL && strpbrk(params->sshpublickey_permissions, "\r\n") != NULL) {
-    argparse_usage(&argparse);
     printf("Invalid Argument(s): %s\n", sshpublickey_permissions_newline_msg);
     free(params->sshpublickey_permissions);
     params->sshpublickey_permissions = NULL;
-    return 1;
+    return refuse();
   }
   if (sshnpd_permissions_leave_out_from(params->sshpublickey_permissions)) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "%s\n", sshpublickey_permissions_from_left_out_msg);
   }
 
   if (local_sshd_port < 1 || local_sshd_port > 65535) {
-    argparse_usage(&argparse);
     printf("Invalid Argument(s): local-sshd-port must be 1-65535\n");
-    return 1;
+    return refuse();
   }
   params->local_sshd_port = (uint16_t)local_sshd_port;
 
   if (policy_cache_size < 0 || policy_cache_size > POLICY_CACHE_MAX_SIZE) {
-    argparse_usage(&argparse);
     printf("Invalid Argument(s): policy-cache-size must be 0-%d\n", POLICY_CACHE_MAX_SIZE);
-    return 1;
+    return refuse();
   }
   params->policy_cache_size = (size_t)policy_cache_size;
 
   if (params->client_key_check_secs < 0 || params->client_key_check_secs > max_client_key_check_secs) {
-    argparse_usage(&argparse);
     printf("Invalid Argument(s): client-key-check-secs must be 0-%d\n", max_client_key_check_secs);
-    return 1;
+    return refuse();
   }
 
   // Mandatory options
   if (params->atsign == NULL) {
-    argparse_usage(&argparse);
     printf("Invalid Argument(s): Option atsign is mandatory\n");
-    return 1;
+    return refuse();
   } else if (manager == NULL && params->policy == NULL) {
-    argparse_usage(&argparse);
-    printf("Invalid Argument(s) One of --manager or --policy-manager must be provided");
-    return 1;
+    printf("Invalid Argument(s) One of --manager or --policy-manager must be provided\n");
+    return refuse();
   }
 
   if (permitopen == NULL) {
@@ -241,7 +241,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
                         false) != 0)) {
     printf("Failed to parse permit-open string\n");
     free(params->permitopen_str);
-    return 1;
+    return refuse();
   }
 
   printf("permitting open:\n");
@@ -260,19 +260,18 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     } else if (strcmp(ssh_algorithm_input, "ssh-ed25519") == 0) {
       params->ssh_algorithm = ED25519;
     } else {
-      argparse_usage(&argparse);
       printf("Invalid Argument(s): \"%s\" is not an allowed value for option "
              "\"ssh-algorithm\"\n",
              ssh_algorithm_input);
       free(params->permitopen_str);
-      return 1;
+      return refuse();
     }
   }
 
   if (params->atsign[0] != '@') {
     printf("Invalid Argument(s): \"%s\" is not a valid atSign\n", params->atsign);
     free(params->permitopen_str);
-    return 1;
+    return refuse();
   }
 
   int manager_end = 0;
@@ -311,7 +310,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
           printf("Invalid Argument(s): Expected a list of atSigns: \"%s\"\n", manager);
           free(params->manager_list);
           free(params->permitopen_str);
-          return 1;
+          return refuse();
         }
         // Keep track of the start of the next item
         params->manager_list[pos++] = manager + i + 1;
@@ -338,7 +337,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
         free(norm_buf);
         free(params->manager_list);
         free(params->permitopen_str);
-        return 1;
+        return refuse();
       }
       if (has_normalized_device_atsign && strcmp(slot, normalized_device_atsign) == 0) {
         atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN,
@@ -356,7 +355,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       params->manager_list_len = 0;
       free(params->permitopen_str);
       params->permitopen_str = NULL;
-      return 1;
+      return refuse();
     }
     params->manager_list_len = filtered_count;
     params->normalized_manager_buf = norm_buf;
@@ -385,7 +384,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       free(params->normalized_manager_buf);
       free(params->manager_list);
       free(params->permitopen_str);
-      return 1;
+      return refuse();
     }
     params->policy = normalized_policy;
   }

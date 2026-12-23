@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // Declare the tests
 int default_values_test();
@@ -17,6 +19,8 @@ int manager_list_trailing_comma_test();
 int manager_list_filter_device_atsign_test();
 int manager_list_filter_device_atsign_error_logged_test();
 int client_key_check_params_test();
+int refusal_points_to_help_test();
+int help_prints_usage_test();
 
 int main() {
   int ret = 0;
@@ -63,6 +67,15 @@ int main() {
   }
   if (client_key_check_params_test()) {
     printf("client_key_check_params_test failed\n");
+    ret++;
+  }
+
+  if (refusal_points_to_help_test()) {
+    printf("refusal_points_to_help_test failed\n");
+    ret++;
+  }
+  if (help_prints_usage_test()) {
+    printf("help_prints_usage_test failed\n");
     ret++;
   }
 
@@ -664,4 +677,93 @@ int client_key_check_params_test() {
     ret = 1;
   }
   return ret;
+}
+
+#define HELP_POINTER "Run sshnpd --help for usage.\n"
+// Text only the usage text holds
+#define USAGE_TEXT "show this help message and exit"
+
+// Parses args (NULL terminated) in a child process, since --help exits,
+// copying what it writes to stdout into out. Returns the child's exit status,
+// which is what parse_sshnpd_params returned unless it exited itself, or -1.
+static int parse_capturing_stdout(const char *const *args, char *out, size_t out_len) {
+  FILE *tmp = tmpfile();
+  if (tmp == NULL) {
+    return -1;
+  }
+  fflush(stdout);
+  pid_t pid = fork();
+  if (pid == 0) {
+    if (dup2(fileno(tmp), STDOUT_FILENO) < 0) {
+      _exit(2);
+    }
+    atlogger_set_logging_stream(stdout);
+    atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_ERROR);
+    // the parser writes into its arguments, so they can't be literals
+    const char *argv[16] = {"sshnpd"};
+    int argc = 1;
+    for (size_t i = 0; args[i] != NULL && argc < 16; i++) {
+      argv[argc++] = strdup(args[i]);
+    }
+    sshnpd_params params = {0};
+    apply_default_values_to_sshnpd_params(&params);
+    int ret = parse_sshnpd_params(&params, argc, argv);
+    fflush(stdout);
+    _exit(ret);
+  }
+  int status = 0;
+  if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
+    fclose(tmp);
+    return -1;
+  }
+  rewind(tmp);
+  size_t len = fread(out, 1, out_len - 1, tmp);
+  out[len] = '\0';
+  fclose(tmp);
+  return WEXITSTATUS(status);
+}
+
+int refusal_points_to_help_test() {
+  struct {
+    const char *error;
+    const char *args[7];
+  } cases[] = {
+      {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
+      {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
+      {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
+      {"Option atsign is mandatory\n", {"-m", "@m"}},
+      {"One of --manager or --policy-manager must be provided\n", {"-a", "@a"}},
+      {"malforms the authorized_keys file.\n", {"-a", "@a", "-m", "@m", "-S", "a\nb"}},
+      {"Failed to parse permit-open string\n", {"-a", "@a", "-m", "@m", "--permit-open", "nocolon"}},
+      {"is not an allowed value for option \"ssh-algorithm\"\n", {"-a", "@a", "-m", "@m", "--ssh-algorithm", "dsa"}},
+      {"\"alice\" is not a valid atSign\n", {"-a", "alice", "-m", "@m"}},
+      {"Expected a list of atSigns: \"@m\"\n", {"-a", "@a", "-m", "@m,n"}},
+      {"Invalid manager atSign: \"@m@n\"\n", {"-a", "@a", "-m", "@m@n"}},
+      {"Manager list is empty after filtering out device atSign\n", {"-a", "@a", "-m", "@a"}},
+      {"Invalid policy-manager atSign: \"@p@q\"\n", {"-a", "@a", "-p", "@p@q"}},
+  };
+  int ret = 0;
+
+  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    char out[4096];
+    char expected[256];
+    snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
+    int status = parse_capturing_stdout(cases[c].args, out, sizeof(out));
+    if (status != 1 || strstr(out, expected) == NULL || strstr(out, USAGE_TEXT) != NULL) {
+      printf("  expected status 1 and \"%s\" without the usage text, got status %d and:\n%s\n", expected, status, out);
+      ret = 1;
+    }
+  }
+  return ret;
+}
+
+int help_prints_usage_test() {
+  const char *args[] = {"--help", NULL};
+  char out[8192];
+  int status = parse_capturing_stdout(args, out, sizeof(out));
+  if (status != 0 || strstr(out, USAGE_TEXT) == NULL || strstr(out, HELP_POINTER) != NULL) {
+    printf("  --help: expected status 0 and the usage text, got status %d and:\n%s\n", status, out);
+    return 1;
+  }
+  return 0;
 }
