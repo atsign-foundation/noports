@@ -559,8 +559,8 @@ void main() {
         ),
         (
           "$daemon$managed  permitopen: ['http://example:80']\n$named",
-          ': /access/permitopen must be host:port or unix:<path> entries,'
-              ' <path> being the exact absolute path of a socket',
+          ': /access/permitopen must be host:port or unix:<path> entries with'
+              ' no spaces, <path> being the exact absolute path of a socket',
         ),
         (
           '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',

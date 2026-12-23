@@ -58,6 +58,8 @@ Feature: sshnpd says what is wrong with its settings file
       | /access/managers            | a list holding what is not an Atsign |
       | /access/policy              | not an Atsign                        |
       | /access/permitopen          | an entry that can never permit       |
+      | /access/permitopen          | an entry holding a space             |
+      | /atsign/root                | holding a space                      |
       | /runtime/kems               | a list                               |
       | /runtime/kems               | naming an unknown KEM                |
       | /runtime/kems               | without ml-kem-1024                  |

@@ -34,8 +34,8 @@ void main() {
       '/runtime/kems must be one comma-separated text holding ml-kem-1024 and,'
       ' optionally, x-wing (or xwing)';
   const String permitOpenAllows =
-      '/access/permitopen must be host:port or unix:<path> entries, <path>'
-      ' being the exact absolute path of a socket';
+      '/access/permitopen must be host:port or unix:<path> entries with no'
+      ' spaces, <path> being the exact absolute path of a socket';
 
   List<String> printedBy(void Function() body) {
     final List<String> printed = [];
@@ -278,6 +278,25 @@ void main() {
         marker,
       ),
       (
+        '/access/permitopen holds an entry with a space',
+        "$managed  permitopen: 'localhost:22\n    passphrase: $marker'\n",
+        permitOpenAllows,
+        marker,
+      ),
+      (
+        '/access/permitopen holds a socket entry with a space',
+        "$managed  permitopen: ['unix:/run/a\n    $marker']\n",
+        permitOpenAllows,
+        marker,
+      ),
+      (
+        '/atsign/root holds a space',
+        "$daemon  root: 'my.root.example\n  # $marker'\n"
+            "access:\n  managers: ['@manager']\n",
+        rootAllows,
+        marker,
+      ),
+      (
         '/atsign/atsign is not an Atsign',
         "atsign:\n  atsign: '$marker example'\n"
             "access:\n  managers: ['@manager']\n",
@@ -516,6 +535,34 @@ void main() {
         () => SshnpdParams.fromArgs([]),
       );
       expect(p.managerAtsigns, ['@manager']);
+    });
+  });
+
+  group('Given a space beside a value, or on the command line', () {
+    test('spaces around the entries and the root server are taken', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write(
+          '$daemon  root: "my.root.example "\n'
+          "access:\n  managers: ['@manager']\n"
+          "  permitopen: 'localhost:22, localhost:3389'\n",
+        ),
+      ]);
+      expect(p.rootDomain, 'my.root.example ');
+      expect(
+        p.permitOpen.split(',').map((e) => e.trim()),
+        ['localhost:22', 'localhost:3389'],
+      );
+    });
+
+    test('a socket path with a space is taken from --permit-open', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write(managed),
+        '--permit-open',
+        'unix:/run/a b.sock',
+      ]);
+      expect(p.permitOpen, 'unix:/run/a b.sock');
     });
   });
 
