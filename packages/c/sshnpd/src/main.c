@@ -237,54 +237,12 @@ int main(int argc, char **argv) {
     return res;
   }
 
-  // 6. Get root host and port
-  const size_t root_host_size = SSHNPD_HOST_NAME_MAX_LENGTH + 1;
-  char *root_host = malloc(sizeof(char) * root_host_size); 
-  if(root_host == NULL) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to allocate memory for root_host\n");
-    atcommons_memlist_failure_free(&memlist);
-    res = 1;
-    return res;
-  }
-  res = atcommons_memlist_add(&memlist, root_host, true, free_if_not_null);
-  if (res != 0) {
-    free(root_host);
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
-  memset(root_host, 0, sizeof(char) * root_host_size);
-  uint16_t root_port = 0;
-
-  // A 'proxy:' prefix on --root-domain (e.g. "proxy:proxy0001.atsign.org:443")
-  // means there is no atDirectory: every atServer connection goes to the given
-  // reverse proxy host and port instead. This matches the convention of the
-  // Dart at_lookup package, and lets a daemon run where only port 443 egress
-  // is allowed.
-  bool via_atserver_proxy = false;
-  const char *root_domain_str = params.root_domain;
-  if (root_domain_str != NULL && strncmp(root_domain_str, "proxy:", strlen("proxy:")) == 0) {
-    via_atserver_proxy = true;
-    root_domain_str += strlen("proxy:");
-  }
-
-  if (root_domain_str != NULL) {
-    // root_domain is something like 'root.atsign.wtf:64'
-    // get the host and port and set them
-    const char *colon_pos = strchr(root_domain_str, ':');
-    if (colon_pos != NULL) {
-      size_t host_len = colon_pos - root_domain_str;
-      snprintf(root_host, root_host_size, "%.*s", (int)host_len, root_domain_str);
-      root_port = (uint16_t)strtol(colon_pos + 1, NULL, 10);
-    } else {
-      // no port specified, use the default port
-      snprintf(root_host, root_host_size, "%s", root_domain_str);
-      root_port = DEFAULT_ROOT_PORT;
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Using root_host: \"%s\" and root_port: %d\n", root_host, root_port);
-    }
-  } else {
-    // use the default root domain
-    snprintf(root_host, root_host_size, "%s", DEFAULT_ROOT_HOST);
-    root_port = DEFAULT_ROOT_PORT;
+  // 6. Root host and port
+  char *root_host = params.root_host;
+  uint16_t root_port = params.root_port;
+  bool via_atserver_proxy = params.via_atserver_proxy;
+  if (params.root_port_defaulted) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Using root_host: \"%s\" and root_port: %d\n", root_host, root_port);
   }
   if (via_atserver_proxy) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,

@@ -108,7 +108,7 @@ int default_values_test() {
   if (params->ssh_algorithm != ED25519) {
     ret = 1;
   }
-  if (strcmp(params->root_domain, "root.atsign.org") != 0) {
+  if (strcmp(params->root_host, "root.atsign.org") != 0 || params->root_port != 64 || params->via_atserver_proxy) {
     ret = 1;
   }
   if (params->local_sshd_port != 22) {
@@ -170,7 +170,7 @@ int parse_params_test() {
   if (params->ssh_algorithm != RSA) {
     ret = 1;
   }
-  if (strcmp(params->root_domain, "vip.ve.atsign.zone") != 0) {
+  if (strcmp(params->root_host, "vip.ve.atsign.zone") != 0) {
     ret = 1;
   }
   if (params->local_sshd_port != 6222) {
@@ -755,22 +755,40 @@ int help_prints_usage_test() {
 }
 
 int root_domain_accepted_test() {
-  const char *accepted[] = {"a.b",
-                            "a.b:65535",
-                            "proxy:a.b",
-                            "proxy:a.b:443",
-                            HOST_OF_253,
-                            HOST_OF_253 ":64",
-                            "proxy:" HOST_OF_253,
-                            "proxy:" HOST_OF_253 ":443"};
+  struct {
+    const char *given; // NULL: no --root-domain
+    const char *host;
+    int port;
+    bool port_defaulted;
+    bool via_proxy;
+  } cases[] = {
+      {NULL, "root.atsign.org", 64, true, false},
+      {"a.b", "a.b", 64, true, false},
+      {"a.b:64", "a.b", 64, false, false},
+      {"a.b:65535", "a.b", 65535, false, false},
+      {"proxy:a.b", "a.b", 64, true, true},
+      {"proxy:a.b:443", "a.b", 443, false, true},
+      {HOST_OF_253, HOST_OF_253, 64, true, false},
+      {HOST_OF_253 ":64", HOST_OF_253, 64, false, false},
+      {"proxy:" HOST_OF_253, HOST_OF_253, 64, true, true},
+      {"proxy:" HOST_OF_253 ":443", HOST_OF_253, 443, false, true},
+  };
   int ret = 0;
 
-  for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
-    const char *argv[] = {"sshnpd", "-a", "@a", "-p", "@p", "--root-domain", accepted[i]};
-    sshnpd_params params = {0};
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    const char *argv[] = {"sshnpd", "-a", "@a", "-p", "@p", "--root-domain", cases[i].given};
+    sshnpd_params params;
+    memset(&params, 0xff, sizeof(params));
     apply_default_values_to_sshnpd_params(&params);
-    if (parse_sshnpd_params(&params, 7, argv) != 0) {
-      printf("  --root-domain %s was refused\n", accepted[i]);
+    const char *given = cases[i].given != NULL ? cases[i].given : "(not given)";
+    if (parse_sshnpd_params(&params, cases[i].given != NULL ? 7 : 5, argv) != 0) {
+      printf("  --root-domain %s was refused\n", given);
+      ret = 1;
+    } else if (strcmp(params.root_host, cases[i].host) != 0 || params.root_port != cases[i].port ||
+               params.root_port_defaulted != cases[i].port_defaulted ||
+               params.via_atserver_proxy != cases[i].via_proxy) {
+      printf("  --root-domain %s: got host \"%s\", port %d, port defaulted %d, via proxy %d\n", given,
+             params.root_host, params.root_port, params.root_port_defaulted, params.via_atserver_proxy);
       ret = 1;
     }
   }

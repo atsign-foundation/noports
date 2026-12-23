@@ -6,6 +6,7 @@
 #include <sshnpd/params.h>
 #include <sshnpd/permitopen.h>
 #include <sshnpd/policy_limits.h>
+#include <sshnpd/sshnpd.h>
 #include <sshnpd/version.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,7 +99,10 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
   params->hide = 0;
   params->verbose = 0;
   params->ssh_algorithm = ED25519;
-  params->root_domain = "root.atsign.org";
+  snprintf(params->root_host, sizeof(params->root_host), "%s", DEFAULT_ROOT_HOST);
+  params->root_port = DEFAULT_ROOT_PORT;
+  params->root_port_defaulted = true;
+  params->via_atserver_proxy = false;
   params->local_sshd_port = 22;
   params->storage_path = NULL;
   params->client_key_check_secs = default_client_key_check_secs;
@@ -110,8 +114,9 @@ static int refuse(void) {
   return 1;
 }
 
-static int check_root_domain(const char *root_domain) {
-  if (strncmp(root_domain, "proxy:", strlen("proxy:")) == 0) {
+static int split_root_domain(sshnpd_params *params, const char *root_domain) {
+  params->via_atserver_proxy = strncmp(root_domain, "proxy:", strlen("proxy:")) == 0;
+  if (params->via_atserver_proxy) {
     root_domain += strlen("proxy:");
   }
   const char *colon_pos = strchr(root_domain, ':');
@@ -124,6 +129,7 @@ static int check_root_domain(const char *root_domain) {
     fprintf(stderr, "Root domain host name is too long (it is > %d)\n", SSHNPD_HOST_NAME_MAX_LENGTH);
     return 1;
   }
+  snprintf(params->root_host, sizeof(params->root_host), "%.*s", (int)host_len, root_domain);
   if (colon_pos == NULL) {
     return 0;
   }
@@ -134,6 +140,8 @@ static int check_root_domain(const char *root_domain) {
     fprintf(stderr, "Root domain port is not a valid number: %s\n", port_str);
     return 1;
   }
+  params->root_port = (uint16_t)port;
+  params->root_port_defaulted = false;
   return 0;
 }
 
@@ -142,6 +150,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   char *manager = NULL;
   char *permitopen = NULL;
   char *ephemeral_permissions = NULL;
+  const char *root_domain = NULL;
   // OPT_INTEGER writes a full int through the pointer, so it must not point at
   // the uint16_t params->local_sshd_port directly
   int local_sshd_port = params->local_sshd_port;
@@ -177,7 +186,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
                  "client. (defaults to \"localhost:22,localhost:3389\")"),
       OPT_STRING(0, "ssh-algorithm", &ssh_algorithm_input, "SSH algorithm to use"),
       OPT_STRING(0, "ephemeral-permission", &ephemeral_permissions, "(Kept for compatibility)"),
-      OPT_STRING(0, "root-domain", &params->root_domain,
+      OPT_STRING(0, "root-domain", &root_domain,
                  "Root domain to use. If a host but no port is specified (e.g. 'root.atsign.org'), the default port 64 "
                  "will be appended (defaults to \"root.atsign.org:64\"). A 'proxy:' prefix (e.g. "
                  "\"proxy:proxy0001.atsign.org:443\") skips the atDirectory and connects to every atServer via that "
@@ -246,7 +255,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     return refuse();
   }
 
-  if (check_root_domain(params->root_domain) != 0) {
+  if (root_domain != NULL && split_root_domain(params, root_domain) != 0) {
     return refuse();
   }
 

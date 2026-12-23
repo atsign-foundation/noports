@@ -43,7 +43,12 @@ typedef struct {
   enum SupportedSshAlgorithm ssh_algorithm;
   char *ephemeral_permission;
 
-  char *root_domain;
+  // The atDirectory's address, or with via_atserver_proxy that of the reverse
+  // proxy every atServer is reached through, with no atDirectory lookups
+  char root_host[SSHNPD_HOST_NAME_MAX_LENGTH + 1];
+  uint16_t root_port;
+  bool root_port_defaulted;
+  bool via_atserver_proxy;
   uint16_t local_sshd_port;
 
   char *key_file;
