@@ -110,7 +110,7 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// holds a value [SshnpdConfigBroker.resolve] refuses, names no Atsign or no
 /// device, names no keys file when the home directory is not known, or names
 /// no config Atsign, one that is not a valid Atsign, or the endpoint's own.
-/// The message names the file; a value of the wrong type is never in it.
+/// The message names the file and repeats no value read from it.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');

@@ -123,8 +123,8 @@ class SshnpdParams {
         file.existsSync()
             ? '${file.path}: ${SshnpdOption.managers.option.configKey} or'
                   ' ${SshnpdOption.policyManager.option.configKey} must be set'
-            : 'At least one of --managers and --policy-manager'
-                  ' options must be supplied.',
+            : '--${SshnpdOption.managers.option.argName} or'
+                  ' --${SshnpdOption.policyManager.option.argName} must be set',
       );
     }
     final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();

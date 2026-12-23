@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
-    show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
+    show Sshnpd, SshnpdConfigurationError, SshnpdOption, SshnpdParams;
 import 'package:noports_core/utils.dart'
     show PostQuantumOptions, invalidDeviceNameMsg, invalidSshKeyPermissionsMsg;
 import 'package:noports_services/noports_services.dart';
@@ -446,8 +446,8 @@ void main() {
 
     test('names the key of each setting whose value is not of its kind', () {
       for (final (String settings, List<String> says) in [
-        ('  root: 12\n', ['/atsign/root must be text in quotes']),
-        ('  root: [example]\n', ['/atsign/root must be text in quotes']),
+        ('  root: 12\n', ['/atsign/root must be a host, or host:port']),
+        ('  root: [example]\n', ['/atsign/root must be a host, or host:port']),
         (
           'ssh:\n  sshd-port: 70000\n',
           ['/ssh/sshd-port must be a whole number from 1 to 65535'],
@@ -462,8 +462,8 @@ void main() {
         (
           'runtime:\n  kems: example\n',
           [
-            '/runtime/kems: "example" is not a KEM this release knows; it '
-                'accepts ml-kem-1024, x-wing, xwing'
+            '/runtime/kems must be one comma-separated text holding '
+                'ml-kem-1024 and, optionally, x-wing (or xwing)'
           ],
         ),
       ]) {
@@ -490,6 +490,10 @@ void main() {
     }
 
     test('says what sshnpd says of the same file', () async {
+      const String rootAllows = ': /atsign/root must be a host, or host:port';
+      const String kemsAllows =
+          ': /runtime/kems must be one comma-separated text holding'
+          ' ml-kem-1024 and, optionally, x-wing (or xwing)';
       const String daemon = 'atsign:\n  atsign: endpoint_1\n';
       const String managed = "access:\n  managers: ['@manager']\n";
       const String named = 'device:\n  name: endpoint_1\n';
@@ -520,15 +524,15 @@ void main() {
         ),
         (
           "${daemon}access:\n  managers: ['DUMMY-MARKER', 12]\n$named",
-          ': /access/managers must be a list of text',
+          ': /access/managers must be a list of text, or comma-separated text',
         ),
         (
           "${daemon}access:\n  managers:\n    DUMMY-MARKER: '@manager'\n$named",
-          ': /access/managers must be a list of text',
+          ': /access/managers must be a list of text, or comma-separated text',
         ),
         (
           'atsign:\n  atsign:\n$managed$named',
-          ': /atsign/atsign must be set',
+          ': /atsign/atsign must be set, as --atsign was not given',
         ),
         (
           "atsign:\n  atsign: 'an example'\n$managed$named",
@@ -541,19 +545,16 @@ void main() {
         ),
         (
           '$daemon$managed${named}runtime:\n  kems: example\n',
-          ': /runtime/kems: "example" is not a KEM this release knows; it'
-              ' accepts ml-kem-1024, x-wing, xwing',
+          kemsAllows,
         ),
         (
           '$daemon$managed${named}runtime:\n  kems: x-wing\n',
-          ': /runtime/kems "x-wing": a list must hold ml-kem-1024, which every'
-              ' NoPorts program mints, so that any two of them have a KEM in'
-              ' common',
+          kemsAllows,
         ),
         (
           "${daemon}access:\n  managers: ['an example']\n$named",
-          ': /access/managers: invalid @sign: Cannot Contain whitespace'
-              ' characters',
+          ': /access/managers: entry 1: invalid @sign: Cannot Contain'
+              ' whitespace characters',
         ),
         (
           "${daemon}access:\n  policy: 'an example'\n$named",
@@ -562,9 +563,8 @@ void main() {
         ),
         (
           "$daemon$managed  permitopen: ['http://example:80']\n$named",
-          ': /access/permitopen: invalid entry http://example:80 : "http:"'
-              ' endpoints are not supported, only host:port and'
-              ' unix:<absolute path>',
+          ': /access/permitopen must be host:port or unix:<path> entries,'
+              ' <path> being the exact absolute path of a socket',
         ),
         (
           '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',
@@ -574,7 +574,7 @@ void main() {
         (
           '$daemon  root: localhost:notaport\n$managed$named'
               'runtime:\n  kems: example\n',
-          ': /atsign/root: notaport is not a valid integer for root port',
+          rootAllows,
         ),
         // No manager and no policy, which only sshnpd needs, and a mistake.
         (
@@ -591,6 +591,55 @@ void main() {
               .having((e) => e.message, 'message', '$file$says')),
           reason: settings,
         );
+      }
+    });
+
+    test('repeats no value of a file with a misplaced quote', () async {
+      const String marker = 'DUMMY-MARKER';
+      final String file = write(
+        "atsign:\n  atsign: '@endpoint_1'\n  root: 'my.root.example\n"
+        "  passphrase: $marker'\n"
+        "access:\n  managers: ['@manager']\n"
+        'device:\n  name: endpoint_1\n',
+      );
+      final String root = (loadYaml(File(file).readAsStringSync())
+          as Map)['atsign']['root'] as String;
+      expect(
+        () => AtRootDomain.parse(root),
+        throwsA(predicate((e) => '$e'.contains(marker))),
+        reason: 'the control: the root parser quotes the value, which holds'
+            ' the next line',
+      );
+
+      final List<String> shown = [];
+      final List<Object> thrown = [];
+      await runZoned(
+        () async {
+          try {
+            await Sshnpd.fromCommandLineArgs(
+              ['--config', file],
+              atClientGenerator: (_) => throw StateError('no client is made'),
+              usageCallback: (e, s) => shown.add('$e'),
+              version: 'test',
+            );
+          } on SshnpdConfigurationError catch (e) {
+            thrown.add(e);
+          }
+          try {
+            readDaemonSettings(file);
+          } on SettingsException catch (e) {
+            thrown.add(e);
+          }
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => shown.add(line),
+        ),
+      );
+
+      expect(thrown, hasLength(2));
+      for (final Object text in [...thrown, ...shown]) {
+        expect('$text', contains('/atsign/root must be a host, or host:port'));
+        expect('$text', isNot(contains(marker)));
       }
     });
 
@@ -706,11 +755,8 @@ void main() {
       );
       expect(
         () => readDaemonSettings(path),
-        throwsA(isA<SettingsException>().having(
-            (e) => e.message,
-            'message',
-            '$path: /atsign/root: notaport is not a valid integer for root'
-                ' port')),
+        throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+            '$path: /atsign/root must be a host, or host:port')),
       );
     });
 

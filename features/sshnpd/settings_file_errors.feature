@@ -8,7 +8,8 @@ Feature: sshnpd says what is wrong with its settings file
   The message names the file. For a file that is not valid YAML it gives the
   line and the column the parser stopped at, which is at or after the
   mistake. For a setting it gives the setting's key in the file, such as
-  /ssh/sshd-port, and what is allowed there.
+  /ssh/sshd-port, and what is allowed there, and repeats no value read from
+  the file.
 
   Races: the file is read once, when the program starts.
   Replay: nothing here is received from another party.
@@ -23,7 +24,7 @@ Feature: sshnpd says what is wrong with its settings file
     And its error names the file, the line and the column
     And its error contains no text from the file
 
-  Scenario Outline: A setting whose value is of the wrong type
+  Scenario Outline: A setting whose value is of the wrong type or is not allowed
     Given a settings file in which <key> is <value>
     When sshnpd starts
     Then it exits with status 78
@@ -31,26 +32,30 @@ Feature: sshnpd says what is wrong with its settings file
     And its error does not contain the value
 
     Examples:
-      | key                 | value                    |
-      | /atsign/passphrase  | a number                 |
-      | /atsign/passphrase  | true                     |
-      | /atsign/passphrase  | a list                   |
-      | /ssh/sshd-port      | text                     |
-      | /access/managers    | a list holding a number  |
-      | /access/managers    | a map                    |
+      | key                         | value                                |
+      | /atsign/passphrase          | a number                             |
+      | /atsign/passphrase          | true                                 |
+      | /atsign/passphrase          | a list                               |
+      | /atsign/root                | a list                               |
+      | /atsign/root                | not a host or host:port              |
+      | /atsign/atsign              | not an Atsign                        |
+      | /ssh/sshd-port              | text                                 |
+      | /ssh/publickey-permissions  | holding a newline                    |
+      | /access/managers            | a list holding a number              |
+      | /access/managers            | a map                                |
+      | /access/managers            | a list holding what is not an Atsign |
+      | /access/policy              | not an Atsign                        |
+      | /access/permitopen          | an entry that can never permit       |
+      | /runtime/kems               | a list                               |
+      | /runtime/kems               | naming an unknown KEM                |
+      | /runtime/kems               | without ml-kem-1024                  |
+      | /device/name                | not a device name                    |
 
-  Scenario Outline: A setting of the right type whose value is not allowed
-    Given a settings file in which <key> has a value that is not allowed
+  Scenario: The keys file the settings file names is not there
+    Given a settings file whose /atsign/keys names no file
     When sshnpd starts
-    Then it exits with status 78
-    And its error names <key>
-    And its error may show the value
-
-    Examples:
-      | key                |
-      | /atsign/root       |
-      | /runtime/kems      |
-      | /access/permitopen |
+    Then it exits with status 1
+    And its error names /atsign/keys and does not contain the value
 
   Scenario Outline: sshnpd prints what stopped it, not its usage text
     Given <mistake>

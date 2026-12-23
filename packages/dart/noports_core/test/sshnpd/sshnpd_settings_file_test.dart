@@ -27,6 +27,13 @@ void main() {
 
   const String daemon = "atsign:\n  atsign: '@daemon'\n";
   const String managed = "${daemon}access:\n  managers: ['@manager']\n";
+  const String rootAllows = '/atsign/root must be a host, or host:port';
+  const String kemsAllows =
+      '/runtime/kems must be one comma-separated text holding ml-kem-1024 and,'
+      ' optionally, x-wing (or xwing)';
+  const String permitOpenAllows =
+      '/access/permitopen must be host:port or unix:<path> entries, <path>'
+      ' being the exact absolute path of a socket';
 
   List<String> printedBy(void Function() body) {
     final List<String> printed = [];
@@ -193,7 +200,8 @@ void main() {
     });
   });
 
-  group('Scenario Outline: A setting whose value is of the wrong type', () {
+  group('Scenario Outline: A setting whose value is of the wrong type or is'
+      ' not allowed', () {
     for (final (String row, String yaml, String says, String value) in [
       (
         '/atsign/passphrase is a number',
@@ -222,13 +230,82 @@ void main() {
       (
         '/access/managers is a map',
         "${daemon}access:\n  managers:\n    $marker: '@manager'\n",
-        '/access/managers must be a list of text',
+        '/access/managers must be a list of text, or comma-separated text',
         marker,
       ),
       (
         '/access/managers is a list holding a number',
         "${daemon}access:\n  managers: ['$marker', 12]\n",
-        '/access/managers must be a list of text',
+        '/access/managers must be a list of text, or comma-separated text',
+        marker,
+      ),
+      (
+        '/atsign/root is a list',
+        '$daemon  root: [$marker]\n',
+        rootAllows,
+        marker,
+      ),
+      (
+        '/runtime/kems is a list',
+        '${managed}runtime:\n  kems: [$marker]\n',
+        kemsAllows,
+        marker,
+      ),
+      (
+        '/atsign/root is not a host or host:port',
+        '$daemon  root: localhost:$marker\n'
+            "access:\n  managers: ['@manager']\n",
+        rootAllows,
+        marker,
+      ),
+      (
+        '/runtime/kems names an unknown KEM',
+        '${managed}runtime:\n  kems: $marker\n',
+        kemsAllows,
+        marker,
+      ),
+      (
+        '/runtime/kems without the required one',
+        '${managed}runtime:\n  kems: x-wing,x-wing\n',
+        kemsAllows,
+        'x-wing,x-wing',
+      ),
+      (
+        '/access/permitopen',
+        "$managed  permitopen: ['http://$marker:80']\n",
+        permitOpenAllows,
+        marker,
+      ),
+      (
+        '/atsign/atsign is not an Atsign',
+        "atsign:\n  atsign: '$marker example'\n"
+            "access:\n  managers: ['@manager']\n",
+        '/atsign/atsign: invalid @sign: Cannot Contain whitespace characters',
+        marker,
+      ),
+      (
+        '/access/managers holds an entry which is not an Atsign',
+        "${daemon}access:\n  managers: ['@manager', '$marker example']\n",
+        '/access/managers: entry 2: invalid @sign: Cannot Contain whitespace'
+            ' characters',
+        marker,
+      ),
+      (
+        '/access/policy is not an Atsign',
+        "${daemon}access:\n  policy: '$marker example'\n",
+        '/access/policy: invalid @sign: Cannot Contain whitespace characters',
+        marker,
+      ),
+      (
+        '/device/name',
+        '${managed}device:\n  name: $marker/x\n',
+        '/device/name: $invalidDeviceNameMsg',
+        marker,
+      ),
+      (
+        '/ssh/publickey-permissions',
+        '${managed}ssh:\n  publickey-permissions: ["$marker\\nb"]\n',
+        '/ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
         marker,
       ),
     ]) {
@@ -291,73 +368,8 @@ void main() {
       await expectRefused([
         '--config',
         file,
-      ], '$file: /atsign/atsign must be set');
+      ], '$file: /atsign/atsign must be set, as --atsign was not given');
     });
-  });
-
-  group('Scenario Outline: A setting of the right type whose value is not'
-      ' allowed', () {
-    for (final (String row, String yaml, String says) in [
-      (
-        '/atsign/root',
-        '$daemon  root: localhost:notaport\n'
-            "access:\n  managers: ['@manager']\n",
-        '/atsign/root: notaport is not a valid integer for root port',
-      ),
-      (
-        '/runtime/kems',
-        '${managed}runtime:\n  kems: example\n',
-        '/runtime/kems: "example" is not a KEM this release knows; it accepts'
-            ' ml-kem-1024, x-wing, xwing',
-      ),
-      (
-        '/runtime/kems without the required one',
-        '${managed}runtime:\n  kems: x-wing\n',
-        '/runtime/kems "x-wing": a list must hold ml-kem-1024, which every'
-            ' NoPorts program mints, so that any two of them have a KEM in'
-            ' common',
-      ),
-      (
-        '/access/permitopen',
-        "$managed  permitopen: ['http://example:80']\n",
-        '/access/permitopen: invalid entry http://example:80 : "http:"'
-            ' endpoints are not supported, only host:port and'
-            ' unix:<absolute path>',
-      ),
-      (
-        '/atsign/atsign',
-        "atsign:\n  atsign: 'an example'\n"
-            "access:\n  managers: ['@manager']\n",
-        '/atsign/atsign: invalid @sign: Cannot Contain whitespace characters',
-      ),
-      (
-        '/access/managers',
-        "${daemon}access:\n  managers: ['an example']\n",
-        '/access/managers: invalid @sign: Cannot Contain whitespace'
-            ' characters',
-      ),
-      (
-        '/access/policy',
-        "${daemon}access:\n  policy: 'an example'\n",
-        '/access/policy: invalid @sign: Cannot Contain whitespace characters',
-      ),
-      (
-        '/device/name',
-        '${managed}device:\n  name: not/valid\n',
-        '/device/name: $invalidDeviceNameMsg',
-      ),
-      (
-        '/ssh/publickey-permissions',
-        '${managed}ssh:\n  publickey-permissions: ["a\\nb"]\n',
-        '/ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
-      ),
-    ]) {
-      test(row, () async {
-        final String file = write(yaml);
-
-        await expectRefused(['--config', file], '$file: $says');
-      });
-    }
 
     test('a file with no manager and no policy names both keys', () async {
       final String file = write(daemon);
@@ -367,53 +379,118 @@ void main() {
         file,
       ], '$file: /access/managers or /access/policy must be set');
     });
+  });
 
-    test('a value from the command line is named by its flag, with a settings'
-        ' file and without one', () async {
-      const String manager = '@manager';
-      for (final String file in [write(managed), '${dir.path}/absent.yaml']) {
-        for (final (List<String> args, String says) in [
-          (
-            ['-a', 'an example', '-m', manager],
-            '--atsign: invalid @sign: Cannot Contain whitespace characters',
-          ),
-          (
-            ['-a', '@daemon', '-m', 'an example'],
-            '--managers: invalid @sign: Cannot Contain whitespace characters',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '-p', 'an example'],
-            '--policy-manager: invalid @sign: Cannot Contain whitespace'
-                ' characters',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '-d', 'not/valid'],
-            '--device: $invalidDeviceNameMsg',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '--root-server', 'h:notaport'],
-            '--root-server: notaport is not a valid integer for root port',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '-S', 'a\nb'],
-            '--sshpublickey-permissions: $invalidSshKeyPermissionsMsg',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '--po', 'ftp://h:21'],
-            'Invalid --permit-open entry ftp://h:21 : "ftp:" endpoints are not'
-                ' supported, only host:port and unix:<absolute path>',
-          ),
-          (
-            ['-a', '@daemon', '-m', manager, '--kems', 'example'],
-            '--kems: "example" is not a KEM this release knows; it accepts'
-                ' ml-kem-1024, x-wing, xwing',
-          ),
-        ]) {
-          await expectRefused(['--config', file, ...args], says);
+  group('Given a value from the command line', () {
+    test(
+      'it is named by its flag, with a settings file and without one',
+      () async {
+        const String manager = '@manager';
+        for (final String file in [write(managed), '${dir.path}/absent.yaml']) {
+          for (final (List<String> args, String says) in [
+            (
+              ['-a', 'an example', '-m', manager],
+              '--atsign: invalid @sign: Cannot Contain whitespace characters',
+            ),
+            (
+              ['-a', '@daemon', '-m', 'an example'],
+              '--managers: entry 1: invalid @sign: Cannot Contain whitespace'
+                  ' characters',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '-p', 'an example'],
+              '--policy-manager: invalid @sign: Cannot Contain whitespace'
+                  ' characters',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '-d', 'not/valid'],
+              '--device: $invalidDeviceNameMsg',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '--root-server', 'h:notaport'],
+              '--root-server: notaport is not a valid integer for root port',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '-S', 'a\nb'],
+              '--sshpublickey-permissions: $invalidSshKeyPermissionsMsg',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '--po', 'ftp://h:21'],
+              'Invalid --permit-open entry ftp://h:21 : "ftp:" endpoints are not'
+                  ' supported, only host:port and unix:<absolute path>',
+            ),
+            (
+              ['-a', '@daemon', '-m', manager, '--kems', 'example'],
+              '--kems: "example" is not a KEM this release knows; it accepts'
+                  ' ml-kem-1024, x-wing, xwing',
+            ),
+          ]) {
+            await expectRefused(['--config', file, ...args], says);
+          }
         }
-      }
+      },
+    );
+
+    test(
+      'with no settings file, no manager and no policy names both flags',
+      () async {
+        await expectRefused([
+          '--config',
+          '${dir.path}/absent.yaml',
+          '-a',
+          '@daemon',
+        ], '--managers or --policy-manager must be set');
+      },
+    );
+  });
+
+  group('Scenario: The keys file the settings file names is not there', () {
+    Future<void> expectNoKeys(List<String> args, Matcher says) => expectLater(
+      Sshnpd.fromCommandLineArgs(
+        args,
+        atClientGenerator: (_) => throw StateError('no client is made'),
+        version: 'test',
+      ),
+      throwsA(
+        isA<ArgumentError>()
+            .having((e) => e, 'error', isNot(isA<SshnpdConfigurationError>()))
+            .having((e) => '${e.message}', 'message', says),
+      ),
+    );
+
+    const String fromFile =
+        'Unable to find .atKeys file named by /atsign/keys in the settings file';
+
+    test('the error names the key and not the path', () async {
+      final String file = write(
+        "atsign:\n  atsign: '@daemon'\n  keys: '${dir.path}/absent\n"
+        "  passphrase: $marker'\n"
+        "access:\n  managers: ['@manager']\n",
+      );
+
+      await expectNoKeys(['--config', file], equals(fromFile));
     });
 
+    test(
+      'a path from the command line, and the default one, are shown',
+      () async {
+        final String file = write(managed);
+
+        await expectNoKeys([
+          '--config',
+          file,
+          '--key-file',
+          '${dir.path}/absent.atKeys',
+        ], equals('Unable to find .atKeys file: ${dir.path}/absent.atKeys'));
+        await expectNoKeys(
+          ['--config', file, '-a', '@nokeys'],
+          allOf(
+            startsWith('Unable to find .atKeys file: '),
+            endsWith('@nokeys_key.atKeys'),
+          ),
+        );
+      },
+    );
   });
 
   group('Given options that are not from a settings file', () {

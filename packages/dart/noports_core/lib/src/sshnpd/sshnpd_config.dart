@@ -552,14 +552,23 @@ class _SettingsFileException implements Exception {
   String toString() => message;
 }
 
-/// What [option] allows, in the words of its type.
-String _allowed(ConfigOptionBase option) => switch (option) {
-  FlagOption() => 'true or false',
-  IntOption(:final min, :final max) => 'a whole number from $min to $max',
-  EnumOption() => 'one of ${option.valueHelpString()}',
-  MultiOption() => 'a list of text',
-  DirOption() => 'a directory',
-  _ => 'text in quotes',
+/// What [option] allows, in words that hold no value.
+String _allowed(SshnpdOption option) => switch (option) {
+  SshnpdOption.rootServer => 'a host, or host:port',
+  SshnpdOption.permitOpen =>
+    'host:port or unix:<path> entries, <path> being the exact absolute path'
+        ' of a socket',
+  SshnpdOption.kems =>
+    'one comma-separated text holding ml-kem-1024 and, optionally, x-wing'
+        ' (or xwing)',
+  _ => switch (option.option) {
+    FlagOption() => 'true or false',
+    IntOption(:final min, :final max) => 'a whole number from $min to $max',
+    EnumOption() => 'one of ${option.option.valueHelpString()}',
+    MultiOption() => 'a list of text, or comma-separated text',
+    DirOption() => 'a directory',
+    _ => 'text in quotes',
+  },
 };
 
 /// Gives options their values from sshnpd's settings file, read once.
@@ -589,8 +598,8 @@ class SshnpdConfigBroker implements ConfigurationBroker {
 
   /// sshnpd's settings from [args] and the settings file, each value checked.
   ///
-  /// Throws a [SshnpdConfigurationError] naming what is refused. Whether a
-  /// manager or a policy Atsign is named is not checked.
+  /// Throws a [SshnpdConfigurationError] which repeats no value read from the
+  /// file. Whether a manager or a policy Atsign is named is not checked.
   Configuration<SshnpdOption> resolve(ParsedArgs args) {
     final Configuration<SshnpdOption> c =
         Configuration<SshnpdOption>.resolveNoExcept(
@@ -602,22 +611,31 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       throw SshnpdConfigurationError(problem);
     }
 
+    // NOTE a rule whose message quotes the value sets quotesValue, so that
+    // the message for a value from the file is built without it.
     void check<V>(
       SshnpdOption<V> option,
-      void Function(V value, String name) rule,
-    ) {
+      void Function(V value, String name) rule, {
+      bool quotesValue = false,
+    }) {
       final V? value = c.optionalValue(option);
       if (value == null) return;
-      final String name = args.wasParsed(option.option)
+      final bool flag = args.wasParsed(option.option);
+      final String name = flag
           ? '--${option.option.argName}'
           : '$_path: ${option.option.configKey}';
+      String? refusal;
       try {
         rule(value, name);
       } on AtException catch (e) {
-        throw SshnpdConfigurationError('$name: ${e.message}');
+        refusal = '$name: ${e.message}';
       } on ArgumentError catch (e) {
-        throw SshnpdConfigurationError(e.message);
+        refusal = '${e.message}';
       }
+      if (refusal == null) return;
+      throw SshnpdConfigurationError(
+        quotesValue && !flag ? '$name must be ${_allowed(option)}' : refusal,
+      );
     }
 
     check(SshnpdOption.atsign, (v, _) => v.toAtsign());
@@ -632,28 +650,33 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         throw ArgumentError('$name: $invalidSshKeyPermissionsMsg');
       }
     });
-    check(SshnpdOption.permitOpen, (v, name) {
+    check(SshnpdOption.permitOpen, (v, _) {
       for (final String entry in v.join(',').split(',')) {
         final String? problem = UnixSocket.ruleProblem(entry.trim());
         if (problem != null) {
-          throw ArgumentError(
-            args.wasParsed(SshnpdOption.permitOpen.option)
-                ? 'Invalid --permit-open entry $problem'
-                : '$name: invalid entry $problem',
-          );
+          throw ArgumentError('Invalid --permit-open entry $problem');
         }
       }
-    });
-    check(SshnpdOption.rootServer, (v, _) => AtRootDomain.parse(v));
-    check(SshnpdOption.managers, (v, _) {
-      for (final String manager in v) {
-        manager.toAtsign();
+    }, quotesValue: true);
+    check(
+      SshnpdOption.rootServer,
+      (v, _) => AtRootDomain.parse(v),
+      quotesValue: true,
+    );
+    check(SshnpdOption.managers, (v, name) {
+      for (final (int i, String manager) in v.indexed) {
+        try {
+          manager.toAtsign();
+        } on AtException catch (e) {
+          throw ArgumentError('$name: entry ${i + 1}: ${e.message}');
+        }
       }
     });
     check(SshnpdOption.policyManager, (v, _) => v.toAtsign());
     check(
       SshnpdOption.kems,
-      (v, name) => PostQuantumOptions.parseKems(v, setting: name),
+      (v, _) => PostQuantumOptions.parseKems(v),
+      quotesValue: true,
     );
     return c;
   }
@@ -675,8 +698,8 @@ class SshnpdConfigBroker implements ConfigurationBroker {
         final String key = o.option.configKey!;
         fromFile.add(
           _source!.valueOrNull(key) == null
-              ? '$key must be set'
-              : '$key must be ${_allowed(o.option)}',
+              ? '$key must be set, as --${o.option.argName} was not given'
+              : '$key must be ${_allowed(o)}',
         );
       }
     }

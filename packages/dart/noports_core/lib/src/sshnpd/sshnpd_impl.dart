@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:at_chops/at_chops.dart';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_client/at_client_mixins.dart';
+import 'package:at_client_cli/at_client_cli.dart' show getDefaultAtKeysFilePath;
 import 'package:noports_core/events.dart';
 import 'package:file/local.dart';
 import 'package:logging/logging.dart';
@@ -312,7 +313,20 @@ class SshnpdImpl
 
       // Check atKeyFile selected exists
       if (!await File(p.atKeysFilePath).exists()) {
-        throw ArgumentError('Unable to find .atKeys file: ${p.atKeysFilePath}');
+        // NOTE a path read from the settings file is never repeated.
+        final bool shown =
+            SshnpdOption.parseArgs(
+              args,
+            ).wasParsed(SshnpdOption.keyfile.option) ||
+            p.atKeysFilePath ==
+                getDefaultAtKeysFilePath(p.homeDirectory, p.deviceAtsign);
+        throw ArgumentError(
+          shown
+              ? 'Unable to find .atKeys file: ${p.atKeysFilePath}'
+              : 'Unable to find .atKeys file named by'
+                    ' ${SshnpdOption.keyfile.option.configKey}'
+                    ' in the settings file',
+        );
       }
 
       AtSignLogger.root_level = 'SEVERE';

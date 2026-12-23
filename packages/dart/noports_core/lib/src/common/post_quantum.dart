@@ -113,12 +113,8 @@ class PostQuantumOptions {
   /// Entries are trimmed and compared folded, `xwing` is read as `x-wing`,
   /// empty entries are skipped and a repeated KEM counts once. Throws an
   /// [ArgumentError] naming an entry that is not a KEM this release knows, or
-  /// when the list does not hold [requiredKem]; its message calls the list
-  /// [setting].
-  static List<String> parseKems(
-    String value, {
-    String setting = '--$kemsOption',
-  }) {
+  /// when the list does not hold [requiredKem].
+  static List<String> parseKems(String value) {
     final kems = <String>[];
     for (final entry in value.split(',')) {
       final spelt = entry.trim().toLowerCase();
@@ -126,7 +122,7 @@ class PostQuantumOptions {
       final kem = _kemSpellings[spelt];
       if (kem == null) {
         throw ArgumentError(
-          '$setting: "${entry.trim()}" is not a KEM'
+          '--$kemsOption: "${entry.trim()}" is not a KEM'
           ' this release knows; it accepts ${_kemSpellings.keys.join(', ')}',
         );
       }
@@ -134,7 +130,7 @@ class PostQuantumOptions {
     }
     if (!kems.contains(requiredKem)) {
       throw ArgumentError(
-        '$setting "$value": a list must hold'
+        '--$kemsOption "$value": a list must hold'
         ' $requiredKem, which every NoPorts program mints, so that any two'
         ' of them have a KEM in common',
       );
