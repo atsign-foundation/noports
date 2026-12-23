@@ -18,9 +18,6 @@ class SshnpdConfigurationError extends ArgumentError {
 class SshnpdParams {
   final String device;
   final String username;
-
-  /// Empty when the environment names no home directory, which [fromArgs]
-  /// allows only when the keys file and the storage path are both given.
   final String homeDirectory;
   final List<String> managerAtsigns;
   final String? policyManagerAtsign;
@@ -131,17 +128,10 @@ class SshnpdParams {
       );
     }
     final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
-    final String homeDirectory = getHomeDirectory() ?? '';
-    final String? keyFile = c.optionalValue(SshnpdOption.keyfile);
-    final String? storagePath = c.optionalValue(SshnpdOption.storagePath)?.path;
-    final List<String> needHome = [
-      if (keyFile == null) '--${SshnpdOption.keyfile.option.argName}',
-      if (storagePath == null) '--${SshnpdOption.storagePath.option.argName}',
-    ];
-    if (homeDirectory.isEmpty && needHome.isNotEmpty) {
+    final String? homeDirectory = getHomeDirectory();
+    if (homeDirectory == null || homeDirectory.isEmpty) {
       throw SshnpdConfigurationError(
-        '${Platform.isWindows ? 'USERPROFILE' : 'HOME'} is not set: set it,'
-        ' or give ${needHome.join(' and ')}',
+        '${Platform.isWindows ? 'USERPROFILE' : 'HOME'} is not set',
       );
     }
 
@@ -177,7 +167,8 @@ class SshnpdParams {
       managerAtsigns: managers ?? [],
       policyManagerAtsign: policyManagerAtsign,
       atKeysFilePath:
-          keyFile ?? getDefaultAtKeysFilePath(homeDirectory, deviceAtsign),
+          c.optionalValue(SshnpdOption.keyfile) ??
+          getDefaultAtKeysFilePath(homeDirectory, deviceAtsign),
       passPhrase: c.optionalValue(SshnpdOption.passPhrase) ?? "",
       deviceAtsign: deviceAtsign,
       verbose: c.value(SshnpdOption.verbose),
@@ -198,7 +189,7 @@ class SshnpdParams {
       sshAlgorithm: c.value(SshnpdOption.sshAlgorithm),
       deviceGroup: c.value(SshnpdOption.deviceGroup),
       storagePath:
-          storagePath ??
+          c.optionalValue(SshnpdOption.storagePath)?.path ??
           standardAtClientStoragePath(
             baseDir: homeDirectory,
             atSign: deviceAtsign,

@@ -34,58 +34,34 @@ void main() {
 
   tearDownAll(() => dir.deleteSync(recursive: true));
 
-  Future<String> withoutHome(List<String> args) async {
+  Future<String> withoutHome(List<String> args, {String? home}) async {
     final ProcessResult result = await Process.run(
       Platform.resolvedExecutable,
       [program, ...args],
-      environment: {'USER': 'example'},
+      environment: {'USER': 'example', 'HOME': ?home},
       includeParentEnvironment: false,
     );
     return '${result.stdout}'.trim();
   }
 
-  group('Scenario: HOME is not set and a default path needs it', () {
-    const String refused =
-        'SshnpdConfigurationError: HOME is not set: set it, or give';
-
-    test('the error names what to give instead', () async {
-      final List<(List<String>, String)> cases = [
-        ([], '--key-file and --storage-path'),
-        (['--key-file', '/absent/k.atKeys'], '--storage-path'),
-        (['--storage-path', '/absent/store'], '--key-file'),
-      ];
-      for (final (List<String> args, String needed) in cases) {
+  group('Scenario: HOME is not set', () {
+    test('sshnpd says so, whatever paths it is given', () async {
+      for (final List<String> args in [
+        <String>[],
+        ['--key-file', '/absent/k.atKeys', '--storage-path', '/absent/store'],
+      ]) {
         expect(
           await withoutHome(['--config', config, ...args]),
-          '$refused $needed',
+          'SshnpdConfigurationError: HOME is not set',
         );
       }
     });
-  });
 
-  group('Scenario: HOME is not set and no default path needs it', () {
-    test('sshnpd goes on to read its keys file', () async {
+    test('an empty HOME counts as not set', () async {
       expect(
-        await withoutHome([
-          '--config',
-          config,
-          '--key-file',
-          '/absent/k.atKeys',
-          '--storage-path',
-          '/absent/store',
-        ]),
-        'ArgumentError: Unable to find .atKeys file: /absent/k.atKeys',
+        await withoutHome(['--config', config], home: ''),
+        'SshnpdConfigurationError: HOME is not set',
       );
     });
-
-    test(
-      'a session which needs the ssh directory says HOME is needed',
-      () async {
-        expect(
-          await withoutHome([]),
-          startsWith('Unable to determine your home directory'),
-        );
-      },
-    );
   });
 }

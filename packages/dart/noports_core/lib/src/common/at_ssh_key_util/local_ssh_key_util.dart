@@ -46,9 +46,7 @@ class LocalSshKeyUtil implements AtSshKeyUtil {
     String? homeDirectory,
     this.cacheKeys = true,
     @visibleForTesting this.fs = const LocalFileSystem(),
-  }) : homeDirectory = homeDirectory == null || homeDirectory.isEmpty
-           ? getHomeDirectory(throwIfNull: true)!
-           : homeDirectory {
+  }) : homeDirectory = homeDirectory ?? getHomeDirectory(throwIfNull: true)! {
     sshHomeDirectory = path.normalize('${this.homeDirectory}/.ssh/');
     sshnpHomeDirectory = path.normalize('${this.homeDirectory}/.sshnp/');
 
