@@ -90,10 +90,7 @@ void main() {
   group('Scenario: A settings file that is not valid YAML', () {
     test('the error names the file, line and column', () async {
       for (final (String line, String says) in [
-        (
-          '  passphrase: @$marker',
-          'line 3, column 15: quote a value that starts with @',
-        ),
+        ('  passphrase: @$marker', 'line 3, column 15'),
         ('  passphrase: *$marker', 'line 3, column 15'),
         ('  passphrase: !!$marker', 'line 3, column 15'),
       ]) {
@@ -196,8 +193,7 @@ void main() {
             isA<Exception>().having(
               (e) => '$e',
               'text',
-              '$file is not valid YAML at line 1, column 13: quote a value'
-                  ' that starts with @',
+              '$file is not valid YAML at line 1, column 13',
             ),
           ),
         );

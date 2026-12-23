@@ -730,8 +730,7 @@ class SshnpdConfigBroker implements ConfigurationBroker {
       final span = e.span!;
       _failure = _SettingsFileException(
         '$path is not valid YAML at line ${span.start.line + 1},'
-        ' column ${span.start.column + 1}'
-        '${span.text == '@' ? ': quote a value that starts with @' : ''}',
+        ' column ${span.start.column + 1}',
       );
     } on FormatException catch (e) {
       _failure = _SettingsFileException(

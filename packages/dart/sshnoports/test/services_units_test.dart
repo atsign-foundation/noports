@@ -396,10 +396,7 @@ void main() {
 
     test('names the line and column where the file is not valid YAML', () {
       for (final (String lines, String says) in [
-        (
-          '  root: @example\n',
-          'line 4, column 9: quote a value that starts with @',
-        ),
+        ('  root: @example\n', 'line 4, column 9'),
         ('  root: %example\n', 'line 4, column 9'),
         (' root: example\n', 'line 4, column 2'),
         ('  root: example\n  root: example\n', 'line 5, column 3'),
@@ -501,8 +498,7 @@ void main() {
       for (final (String settings, String says) in [
         (
           '$daemon  passphrase: @DUMMY-MARKER\n',
-          ' is not valid YAML at line 3, column 15:'
-              ' quote a value that starts with @',
+          ' is not valid YAML at line 3, column 15',
         ),
         (
           '$daemon  passphrase: 1234567890\n$managed$named',
