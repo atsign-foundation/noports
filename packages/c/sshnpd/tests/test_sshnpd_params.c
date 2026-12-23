@@ -1,4 +1,3 @@
-#include <atlogger/atlogger.h>
 #include "sshnpd/params.h"
 #include "sshnpd/permitopen.h"
 #include <stdio.h>
@@ -652,7 +651,6 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
     if (dup2(fileno(out_file), STDOUT_FILENO) < 0 || dup2(fileno(err_file), STDERR_FILENO) < 0) {
       _exit(2);
     }
-    atlogger_set_logging_stream(stderr);
     // NOTE: the parser writes into its arguments, so they can't be literals
     const char *argv[CASE_ARGS + 1] = {"sshnpd"};
     int argc = 1;
@@ -708,10 +706,11 @@ int refusal_points_to_help_test() {
     char expected[256];
     snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
     int status = parse_capturing(cases[c].args, out, err, sizeof(out));
-    if (status != 1 || (strstr(out, expected) == NULL && strstr(err, expected) == NULL) ||
-        strstr(out, USAGE_TEXT) != NULL || strstr(err, USAGE_TEXT) != NULL) {
-      printf("  expected status 1 and \"%s\" without the usage text, got status %d, stdout:\n%s\nstderr:\n%s\n", expected,
-             status, out, err);
+    if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL ||
+        strstr(out, cases[c].error) != NULL || strstr(out, HELP_POINTER) != NULL || strstr(out, USAGE_TEXT) != NULL) {
+      printf("  expected status 1 and \"%s\" on stderr only, without the usage text, got status %d, stdout:\n%s\n"
+             "stderr:\n%s\n",
+             expected, status, out, err);
       ret = 1;
     }
   }
@@ -723,7 +722,8 @@ int help_prints_usage_test() {
   char out[8192];
   char err[8192];
   int status = parse_capturing(args, out, err, sizeof(out));
-  if (status != 0 || strstr(out, USAGE_TEXT) == NULL || strstr(out, HELP_POINTER) != NULL) {
+  if (status != 0 || strstr(out, USAGE_TEXT) == NULL || strstr(out, HELP_POINTER) != NULL ||
+      strstr(err, HELP_POINTER) != NULL) {
     printf("  --help: expected status 0 and the usage text, got status %d and:\n%s\n", status, out);
     return 1;
   }

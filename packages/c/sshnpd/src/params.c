@@ -103,7 +103,7 @@ void apply_default_values_to_sshnpd_params(sshnpd_params *params) {
 }
 
 static int refuse(void) {
-  printf(help_hint "\n");
+  fprintf(stderr, help_hint "\n");
   return 1;
 }
 
@@ -111,7 +111,7 @@ static int check_root_domain(const char *root_domain) {
   if (strncmp(root_domain, "proxy:", strlen("proxy:")) == 0) {
     root_domain += strlen("proxy:");
     if (root_domain[0] == '\0') {
-      printf("No host given after 'proxy:' in --root-domain\n");
+      fprintf(stderr, "No host given after 'proxy:' in --root-domain\n");
       return 1;
     }
   }
@@ -120,14 +120,14 @@ static int check_root_domain(const char *root_domain) {
     return 0;
   }
   if (colon_pos - root_domain >= SSHNPD_HOST_NAME_MAX_LENGTH) {
-    printf("Root domain host name is too long (it is >= %d\n", SSHNPD_HOST_NAME_MAX_LENGTH);
+    fprintf(stderr, "Root domain host name is too long (it is >= %d\n", SSHNPD_HOST_NAME_MAX_LENGTH);
     return 1;
   }
   const char *port_str = colon_pos + 1;
   char *port_end = NULL;
   long port = strtol(port_str, &port_end, 10);
   if (port_end == port_str || *port_end != '\0' || port < 1 || port > UINT16_MAX) {
-    printf("Root domain port is not a valid number: %s\n", port_str);
+    fprintf(stderr, "Root domain port is not a valid number: %s\n", port_str);
     return 1;
   }
   return 0;
@@ -210,13 +210,13 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   argc = argparse_parse(&argparse, argc, argv);
 
   if (appender.failed) {
-    printf("Failed to allocate memory for sshpublickey-permissions\n");
+    fprintf(stderr, "Failed to allocate memory for sshpublickey-permissions\n");
     free(params->sshpublickey_permissions);
     params->sshpublickey_permissions = NULL;
     return 1;
   }
   if (params->sshpublickey_permissions != NULL && strpbrk(params->sshpublickey_permissions, "\r\n") != NULL) {
-    printf("Invalid Argument(s): %s\n", sshpublickey_permissions_newline_msg);
+    fprintf(stderr, "Invalid Argument(s): %s\n", sshpublickey_permissions_newline_msg);
     free(params->sshpublickey_permissions);
     params->sshpublickey_permissions = NULL;
     return refuse();
@@ -226,19 +226,19 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   }
 
   if (local_sshd_port < 1 || local_sshd_port > 65535) {
-    printf("Invalid Argument(s): local-sshd-port must be 1-65535\n");
+    fprintf(stderr, "Invalid Argument(s): local-sshd-port must be 1-65535\n");
     return refuse();
   }
   params->local_sshd_port = (uint16_t)local_sshd_port;
 
   if (policy_cache_size < 0 || policy_cache_size > POLICY_CACHE_MAX_SIZE) {
-    printf("Invalid Argument(s): policy-cache-size must be 0-%d\n", POLICY_CACHE_MAX_SIZE);
+    fprintf(stderr, "Invalid Argument(s): policy-cache-size must be 0-%d\n", POLICY_CACHE_MAX_SIZE);
     return refuse();
   }
   params->policy_cache_size = (size_t)policy_cache_size;
 
   if (params->client_key_check_secs < 0 || params->client_key_check_secs > max_client_key_check_secs) {
-    printf("Invalid Argument(s): client-key-check-secs must be 0-%d\n", max_client_key_check_secs);
+    fprintf(stderr, "Invalid Argument(s): client-key-check-secs must be 0-%d\n", max_client_key_check_secs);
     return refuse();
   }
 
@@ -248,10 +248,10 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
 
   // Mandatory options
   if (params->atsign == NULL) {
-    printf("Invalid Argument(s): Option atsign is mandatory\n");
+    fprintf(stderr, "Invalid Argument(s): Option atsign is mandatory\n");
     return refuse();
   } else if (manager == NULL && params->policy == NULL) {
-    printf("Invalid Argument(s) One of --manager or --policy-manager must be provided\n");
+    fprintf(stderr, "Invalid Argument(s) One of --manager or --policy-manager must be provided\n");
     return refuse();
   }
 
@@ -262,7 +262,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     const char *effective_default = params->policy != NULL ? "*:*" : default_permitopen;
     params->permitopen_str = malloc(sizeof(char) * (strlen(effective_default) + 1));
     if (params->permitopen_str == NULL) {
-      printf("Failed to allocate memory for default permitopen string\n");
+      fprintf(stderr, "Failed to allocate memory for default permitopen string\n");
       return 1;
     }
     strcpy(params->permitopen_str, effective_default);
@@ -270,7 +270,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   }
   if ((parse_permitopen(permitopen, &params->permitopen_hosts, &params->permitopen_ports, &params->permitopen_len,
                         false) != 0)) {
-    printf("Failed to parse permit-open string\n");
+    fprintf(stderr, "Failed to parse permit-open string\n");
     free(params->permitopen_str);
     return refuse();
   }
@@ -291,16 +291,16 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     } else if (strcmp(ssh_algorithm_input, "ssh-ed25519") == 0) {
       params->ssh_algorithm = ED25519;
     } else {
-      printf("Invalid Argument(s): \"%s\" is not an allowed value for option "
-             "\"ssh-algorithm\"\n",
-             ssh_algorithm_input);
+      fprintf(stderr, "Invalid Argument(s): \"%s\" is not an allowed value for option "
+                      "\"ssh-algorithm\"\n",
+                      ssh_algorithm_input);
       free(params->permitopen_str);
       return refuse();
     }
   }
 
   if (params->atsign[0] != '@') {
-    printf("Invalid Argument(s): \"%s\" is not a valid atSign\n", params->atsign);
+    fprintf(stderr, "Invalid Argument(s): \"%s\" is not a valid atSign\n", params->atsign);
     free(params->permitopen_str);
     return refuse();
   }
@@ -324,7 +324,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     // malloc pointers to each string, but don't malloc any more memory for individual char storage
     params->manager_list = malloc((sep_count + 1) * sizeof(char *)); // FIXME: leak
     if (params->manager_list == NULL) {
-      printf("Failed to allocate memory for manager list\n");
+      fprintf(stderr, "Failed to allocate memory for manager list\n");
       free(params->permitopen_str);
       return 1;
     }
@@ -338,7 +338,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
           break;
         }
         if (manager[i + 1] != '@') {
-          printf("Invalid Argument(s): Expected a list of atSigns: \"%s\"\n", manager);
+          fprintf(stderr, "Invalid Argument(s): Expected a list of atSigns: \"%s\"\n", manager);
           free(params->manager_list);
           free(params->permitopen_str);
           return refuse();
@@ -351,7 +351,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
 
     char *norm_buf = malloc(params->manager_list_len * SSHNPD_ATSIGN_BUFFER_LEN);
     if (norm_buf == NULL) {
-      printf("Failed to allocate memory for normalized manager list\n");
+      fprintf(stderr, "Failed to allocate memory for normalized manager list\n");
       free(params->manager_list);
       free(params->permitopen_str);
       return 1;
@@ -364,7 +364,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     for (size_t i = 0; i < params->manager_list_len; i++) {
       char *slot = norm_buf + filtered_count * SSHNPD_ATSIGN_BUFFER_LEN;
       if (sshnpd_normalize_atsign(params->manager_list[i], slot, SSHNPD_ATSIGN_BUFFER_LEN) != 0) {
-        printf("Invalid manager atSign: \"%s\"\n", params->manager_list[i]);
+        fprintf(stderr, "Invalid manager atSign: \"%s\"\n", params->manager_list[i]);
         free(norm_buf);
         free(params->manager_list);
         free(params->permitopen_str);
@@ -378,7 +378,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
       params->manager_list[filtered_count++] = slot;
     }
     if (filtered_count == 0) {
-      printf("Manager list is empty after filtering out device atSign\n");
+      fprintf(stderr, "Manager list is empty after filtering out device atSign\n");
       free(norm_buf);
       free(params->manager_list);
       params->manager_list = NULL;
@@ -402,14 +402,14 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   if (params->policy != NULL) {
     char *normalized_policy = malloc(SSHNPD_ATSIGN_BUFFER_LEN);
     if (normalized_policy == NULL) {
-      printf("Failed to allocate memory for normalized policy atSign\n");
+      fprintf(stderr, "Failed to allocate memory for normalized policy atSign\n");
       free(params->normalized_manager_buf);
       free(params->manager_list);
       free(params->permitopen_str);
       return 1;
     }
     if (sshnpd_normalize_atsign(params->policy, normalized_policy, SSHNPD_ATSIGN_BUFFER_LEN) != 0) {
-      printf("Invalid policy-manager atSign: \"%s\"\n", params->policy);
+      fprintf(stderr, "Invalid policy-manager atSign: \"%s\"\n", params->policy);
       free(normalized_policy);
       free(params->normalized_manager_buf);
       free(params->manager_list);
