@@ -125,6 +125,12 @@ Feature: sshnpd says what is wrong with its settings file
     When atsc services reads the file
     Then it takes the file
 
+  Scenario: The doctor names the file it found and prints none of its lines
+    Given a service file, or on Windows a settings file, holding text
+    When sshnpd --doctor checks its configuration
+    Then it prints the path of the file
+    And it prints none of its lines
+
   Scenario Outline: A broken settings file does not stop the options that need none
     Given a settings file that is not valid YAML
     When sshnpd is run with <option>
