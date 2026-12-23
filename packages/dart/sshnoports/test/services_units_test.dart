@@ -1823,6 +1823,21 @@ void main() {
                 'fleet.atsc');
       });
 
+      test('so that the config Atsign\'s atServer keeps a copy with no expiry, '
+          'which goes when the record does', () async {
+        put(() async => true);
+
+        expect(await store().writeStatus(endpoint1, '{}'), isNull);
+
+        final AtKey key = verify(() => client.put(
+              captureAny(),
+              '{}',
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).captured.single as AtKey;
+        expect(key.metadata.ttr, -1);
+        expect(key.metadata.ccd, isTrue);
+      });
+
       test('and says what failed, with the error as given', () async {
         for (final Object error in [
           ...failuresAsThrown(),

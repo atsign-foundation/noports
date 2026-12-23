@@ -34,6 +34,18 @@ void main() {
     expect(key.namespace, 'device_3.fleet.atsc');
   });
 
+  test('the config Atsign\'s atServer may keep its copy of the status until '
+      'the status changes or is deleted', () {
+    final key = statusRecordKey(
+      device: 'device_3',
+      atsign: '@owner_7',
+      configAtsign: '@vault',
+    );
+
+    expect(key.metadata.ttr, -1);
+    expect(key.metadata.ccd, isTrue);
+  });
+
   test('an endpoint needs read and write on its device namespace only', () {
     expect(deviceRecordsGrant('device_3'), {'device_3.fleet.atsc': 'rw'});
   });
