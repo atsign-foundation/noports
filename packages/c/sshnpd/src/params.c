@@ -341,7 +341,9 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
           break;
         }
         if (manager[i + 1] != '@') {
-          fprintf(stderr, "Invalid Argument(s): Expected a list of atSigns: \"%s\"\n", manager);
+          const char *refused = manager + i + 1;
+          fprintf(stderr, "Invalid Argument(s): Expected a list of atSigns: \"%.*s\"\n", (int)strcspn(refused, ","),
+                  refused);
           free(params->manager_list);
           free(params->permitopen_str);
           return refuse();

@@ -698,7 +698,7 @@ int refusal_points_to_help_test() {
        {"-a", "@a", "-m", "@m", "--permit-open", "a:*x"}},
       {"is not an allowed value for option \"ssh-algorithm\"\n", {"-a", "@a", "-m", "@m", "--ssh-algorithm", "dsa"}},
       {"\"alice\" is not a valid atSign\n", {"-a", "alice", "-m", "@m"}},
-      {"Expected a list of atSigns: \"@m\"\n", {"-a", "@a", "-m", "@m,n"}},
+      {"Expected a list of atSigns: \"n\"\n", {"-a", "@a", "-m", "@m,n,@o"}},
       {"Invalid manager atSign: \"@m@n\"\n", {"-a", "@a", "-m", "@m@n"}},
       {"Manager list is empty after filtering out device atSign\n", {"-a", "@a", "-m", "@a"}},
       {"Invalid policy-manager atSign: \"@p@q\"\n", {"-a", "@a", "-p", "@p@q"}},
