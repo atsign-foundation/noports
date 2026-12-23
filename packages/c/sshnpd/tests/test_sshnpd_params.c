@@ -632,6 +632,9 @@ int client_key_check_params_test() {
 #define HOST_OF_253 A50 A50 A50 A50 A50 "aaa"
 
 static void read_captured(FILE *file, char *buf, size_t len) {
+  if (file == NULL) {
+    return;
+  }
   rewind(file);
   buf[fread(buf, 1, len - 1, file)] = '\0';
   fclose(file);
@@ -642,11 +645,11 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
   err[0] = '\0';
   FILE *out_file = tmpfile();
   FILE *err_file = tmpfile();
-  if (out_file == NULL || err_file == NULL) {
-    return -1;
+  pid_t pid = -1;
+  if (out_file != NULL && err_file != NULL) {
+    fflush(stdout);
+    pid = fork();
   }
-  fflush(stdout);
-  pid_t pid = fork();
   if (pid == 0) {
     if (dup2(fileno(out_file), STDOUT_FILENO) < 0 || dup2(fileno(err_file), STDERR_FILENO) < 0) {
       _exit(2);
@@ -665,12 +668,10 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
     _exit(ret);
   }
   int status = 0;
-  if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
-    return -1;
-  }
+  bool exited = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status);
   read_captured(out_file, out, len);
   read_captured(err_file, err, len);
-  return WEXITSTATUS(status);
+  return exited ? WEXITSTATUS(status) : -1;
 }
 
 int refusal_points_to_help_test() {
