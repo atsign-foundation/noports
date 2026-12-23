@@ -254,7 +254,7 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
     fprintf(stderr, "Invalid Argument(s): Option atsign is mandatory\n");
     return refuse();
   } else if (manager == NULL && params->policy == NULL) {
-    fprintf(stderr, "Invalid Argument(s) One of --manager or --policy-manager must be provided\n");
+    fprintf(stderr, "Invalid Argument(s): One of --manager or --policy-manager must be provided\n");
     return refuse();
   }
 

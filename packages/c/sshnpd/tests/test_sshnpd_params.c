@@ -689,7 +689,7 @@ int refusal_points_to_help_test() {
       {"Root domain host name is too long (it is >= 253\n",
        {"-a", "@a", "-m", "@m", "--root-domain", HOST_OF_253 ":64"}},
       {"Option atsign is mandatory\n", {"-m", "@m"}},
-      {"One of --manager or --policy-manager must be provided\n", {"-a", "@a"}},
+      {"Invalid Argument(s): One of --manager or --policy-manager must be provided\n", {"-a", "@a"}},
       {"malforms the authorized_keys file.\n", {"-a", "@a", "-m", "@m", "-S", "a\nb"}},
       {"Failed to parse permit-open string\n", {"-a", "@a", "-m", "@m", "--permit-open", "nocolon"}},
       {"Argument error, received x for port, must be a number 1-65535 or '*'\nFailed to parse permit-open string\n",
