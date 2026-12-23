@@ -21,6 +21,10 @@ const int configurationExitStatus = 78;
 int sshnpdExitStatus(ArgumentError error) =>
     error is SshnpdConfigurationError ? configurationExitStatus : 1;
 
+/// What is printed for a daemon that refused to start with [error].
+String sshnpdRefusal(ArgumentError error) =>
+    error.name == null && error.message != null ? '${error.message}' : '$error';
+
 /// Runs sshnpd with the command-line arguments [args].
 Future<void> main(List<String> args) async {
   AtSignLogger.root_level = 'SEVERE';
@@ -41,11 +45,6 @@ Future<void> main(List<String> args) async {
         postQuantum: p.postQuantum,
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),
-      usageCallback: (e, s) {
-        stderr.write(formatCliHelp(
-            description: _description, optionsUsage: SshnpdOption.usage));
-        stderr.writeln('\n$e');
-      },
       helpCallback: () {
         stdout.write(formatCliHelp(
             description: _description, optionsUsage: SshnpdOption.usage));
@@ -62,6 +61,8 @@ Future<void> main(List<String> args) async {
       version: packageVersion,
     );
   } on ArgumentError catch (e) {
+    stderr.writeln(sshnpdRefusal(e));
+    stderr.writeln('Run sshnpd --help for usage.');
     exit(sshnpdExitStatus(e));
   } on AtException catch (e) {
     stderr.writeln('Error: ${e.message}');

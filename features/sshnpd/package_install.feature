@@ -54,7 +54,7 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
     And the user sshnpd's override names exists
     And /etc/noports/sshnpd.yaml <shape>
     When sshnpd.service starts
-    Then sshnpd prints its usage and the error, and exits with status 78
+    Then sshnpd prints the error and where to find its usage, and exits with status 78
     And systemd does not start it again 3 seconds later
     And systemd starts it again 5 minutes later, and every 5 minutes after that
 

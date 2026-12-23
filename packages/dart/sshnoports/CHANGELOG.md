@@ -24,6 +24,15 @@
 * fix: `at_activate otp` exits 1 when its request fails
 * fix: a program no longer retires a post-quantum key that its `--kems` list
   omits
+* fix: sshnpd says what is wrong in a settings file it cannot use, by line
+  or by setting, and points to `--help` instead of printing its usage
+* fix: sshnpd refuses a settings file in which text in quotes runs past the
+  end of its line, a `--config` that names no file, and an empty managers
+  list with no policy Atsign
+* fix: sshnpd writes its ephemeral key permissions on one authorized_keys
+  line, and refuses a newline between them
+* fix: `sshnpd --doctor` prints the path of the service file it finds and
+  none of its lines
 * feat: atsc services (still experimental and subject to change in 6.x)
   * BREAKING CHANGE: an endpoint takes its configuration from a config
     Atsign and shares its status with it; `services: config-atsign` in
@@ -35,6 +44,8 @@
     removed
   * an endpoint that cannot read its configuration keeps running the one it
     saved
+  * `atsc services` refuses a settings file sshnpd would refuse, with the
+    same message
 
 ## v6.0.1
 

@@ -927,7 +927,7 @@ s24() {
   x journalctl -u sshnpd.service -u sshnpd-retry.timer --no-pager >"$JOBDIR/sshnpd.journal" 2>&1
   meas "journal: $(grep -m1 -e 'Failed to enqueue OnFailure' -e 'Started sshnpd-retry.timer' "$JOBDIR/sshnpd.journal" | sed 's/^.*systemd\[1\]: //')"
   if [ "$ARM" = treal ]; then
-    meas "the daemon's last error: $(grep 'Invalid argument' "$JOBDIR/sshnpd.journal" | tail -n 1 | sed 's/^.*\]: //')"
+    meas "the daemon's last error: $(grep '\]: /etc/noports/sshnpd\.yaml' "$JOBDIR/sshnpd.journal" | tail -n 1 | sed 's/^.*\]: //')"
   fi
   if [ "$TIMER" = shipped ]; then
     meas "timer: $(x systemctl cat sshnpd-retry.timer | grep -E '^# |^OnActiveSec' | tr '\n' ' ')"
@@ -1310,7 +1310,10 @@ cmd_real() {
         # NOTE the first run of this invocation, as systemd restarts a daemon that exits 1
         x journalctl "_SYSTEMD_INVOCATION_ID=$id" + "INVOCATION_ID=$id" -o cat --no-pager >"$JOBDIR/$shape.journal" 2>&1
         usage=$(grep -c '^Usage: sshnpd' "$JOBDIR/$shape.journal")
-        err=$(grep -m 1 '^Invalid argument\|^Error' "$JOBDIR/$shape.journal")
+        want "usage printed" "$usage" 0
+        want "usage pointer printed" "$(grep -c '^Run sshnpd --help for usage\.$' "$JOBDIR/$shape.journal")" 1
+        err=$(grep -m 1 '^/etc/noports/sshnpd\.yaml\|^Unable to find \.atKeys file\|^At least one of --managers' "$JOBDIR/$shape.journal")
+        want_cmd "error printed" test -n "$err"
         exited=$(grep -m 1 'Main process exited' "$JOBDIR/$shape.journal" | sed 's/.*Main process exited, //')
         verdict=PASS
         [ -n "$F" ] && verdict=FAIL

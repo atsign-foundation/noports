@@ -24,7 +24,7 @@ Also change the username and make sure that username running sshnpd has the
 starts the `srv` installed there too.
 Run the following command to view full usage information of sshnpd:
 ```sh
-/usr/local/bin/sshnpd
+/usr/local/bin/sshnpd --help
 ```
 
 ### Usage

@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:mocktail/mocktail.dart';
-import 'package:noports_core/utils.dart' show PostQuantumOptions;
+import 'package:noports_core/sshnpd.dart'
+    show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
+import 'package:noports_core/utils.dart'
+    show PostQuantumOptions, invalidDeviceNameMsg, invalidSshKeyPermissionsMsg;
 import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
@@ -393,10 +396,7 @@ void main() {
 
     test('names the line and column where the file is not valid YAML', () {
       for (final (String lines, String says) in [
-        (
-          '  root: @example\n',
-          'line 4, column 9: quote a value that starts with @',
-        ),
+        ('  root: @example\n', 'line 4, column 9'),
         ('  root: %example\n', 'line 4, column 9'),
         (' root: example\n', 'line 4, column 2'),
         ('  root: example\n  root: example\n', 'line 5, column 3'),
@@ -442,17 +442,28 @@ void main() {
     });
 
     test('names the key of each setting whose value is not of its kind', () {
-      for (final (String settings, String says) in [
-        ('  root: 12\n', '/atsign/root'),
-        ('  root: [example]\n', '/atsign/root'),
-        ('ssh:\n  sshd-port: 70000\n', '/ssh/sshd-port'),
+      const String badRoot =
+          '/atsign/root must be a host, host:port or proxy:host:port';
+      for (final (String settings, List<String> says) in [
+        ('  root: 12\n', [badRoot]),
+        ('  root: [example]\n', [badRoot]),
+        (
+          'ssh:\n  sshd-port: 70000\n',
+          ['/ssh/sshd-port must be a whole number from 1 to 65535'],
+        ),
         (
           'ssh:\n  sshd-port: example\n  algorithm: example\n',
-          '/ssh/sshd-port, /ssh/algorithm',
+          [
+            '/ssh/sshd-port must be a whole number from 1 to 65535',
+            '/ssh/algorithm must be one of ed25519|rsa',
+          ],
         ),
         (
           'runtime:\n  kems: example\n',
-          '/runtime/kems, such as ml-kem-1024,x-wing',
+          [
+            '/runtime/kems must be one comma-separated text holding '
+                'ml-kem-1024 and, optionally, x-wing (or xwing)'
+          ],
         ),
       ]) {
         final String file = write(
@@ -462,8 +473,175 @@ void main() {
         expect(
           () => readDaemonSettings(file),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              '$file: no valid value at $says')),
+              '$file: ${says.join('; ')}')),
           reason: settings,
+        );
+      }
+    });
+
+    Future<String> sshnpdSays(String file) async {
+      try {
+        await SshnpdParams.fromArgs(['--config', file]);
+      } on SshnpdConfigurationError catch (e) {
+        return '${e.message}';
+      }
+      fail('sshnpd takes $file');
+    }
+
+    test('Scenario: sshnpd and atsc services say the same', () async {
+      const String rootAllows =
+          ': /atsign/root must be a host, host:port or proxy:host:port';
+      const String kemsAllows =
+          ': /runtime/kems must be one comma-separated text holding'
+          ' ml-kem-1024 and, optionally, x-wing (or xwing)';
+      const String daemon = 'atsign:\n  atsign: endpoint_1\n';
+      const String managed = "access:\n  managers: ['@manager']\n";
+      const String named = 'device:\n  name: endpoint_1\n';
+
+      for (final (String settings, String says) in [
+        (
+          '$daemon  passphrase: @DUMMY-MARKER\n',
+          ' is not valid YAML at line 3, column 15',
+        ),
+        (
+          '$daemon  passphrase: 1234567890\n$managed$named',
+          ': /atsign/passphrase must be text in quotes',
+        ),
+        (
+          '$daemon  passphrase: true\n$managed$named',
+          ': /atsign/passphrase must be text in quotes',
+        ),
+        (
+          '$daemon  passphrase: [DUMMY-MARKER]\n${managed}device:\n'
+              '  name: [DUMMY-MARKER]\n',
+          ': /atsign/passphrase must be text in quotes; '
+              '/device/name must be text in quotes',
+        ),
+        (
+          '${daemon}ssh:\n  sshd-port: DUMMY-MARKER\n$managed$named',
+          ': /ssh/sshd-port must be a whole number from 1 to 65535',
+        ),
+        (
+          "${daemon}access:\n  managers: ['DUMMY-MARKER', 12]\n$named",
+          ': /access/managers must be a list of text, or comma-separated text',
+        ),
+        (
+          "${daemon}access:\n  managers:\n    DUMMY-MARKER: '@manager'\n$named",
+          ': /access/managers must be a list of text, or comma-separated text',
+        ),
+        (
+          'atsign:\n  atsign:\n$managed$named',
+          ': /atsign/atsign must be set',
+        ),
+        (
+          "atsign:\n  atsign: 'an example'\n$managed$named",
+          ': /atsign/atsign: invalid @sign: Cannot Contain whitespace'
+              ' characters',
+        ),
+        (
+          '$daemon${managed}device:\n  name: not/valid\n',
+          ': /device/name: $invalidDeviceNameMsg',
+        ),
+        (
+          '$daemon$managed${named}runtime:\n  kems: example\n',
+          kemsAllows,
+        ),
+        (
+          '$daemon$managed${named}runtime:\n  kems: x-wing\n',
+          kemsAllows,
+        ),
+        (
+          "${daemon}access:\n  managers: ['an example']\n$named",
+          ': /access/managers: entry 1: invalid @sign: Cannot Contain'
+              ' whitespace characters',
+        ),
+        (
+          "${daemon}access:\n  policy: 'an example'\n$named",
+          ': /access/policy: invalid @sign: Cannot Contain whitespace'
+              ' characters',
+        ),
+        (
+          "$daemon$managed  permitopen: ['http://example:80']\n$named",
+          ': /access/permitopen must be host:port or unix:<path> entries,'
+              ' <path> being the exact absolute path of a socket',
+        ),
+        (
+          '$daemon$managed${named}ssh:\n  publickey-permissions: ["a\\nb"]\n',
+          ': /ssh/publickey-permissions: $invalidSshKeyPermissionsMsg',
+        ),
+        (
+          '$daemon  root: localhost:notaport\n$managed$named'
+              'runtime:\n  kems: example\n',
+          rootAllows,
+        ),
+        (
+          '${daemon}device:\n  name: not/valid\n',
+          ': /device/name: $invalidDeviceNameMsg',
+        ),
+      ]) {
+        final String file = write(settings);
+
+        expect(await sshnpdSays(file), '$file$says');
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>()
+              .having((e) => e.message, 'message', '$file$says')),
+          reason: settings,
+        );
+      }
+    });
+
+    test(
+        'Scenario Outline: Text in quotes runs past the end of its line: '
+        '/atsign/keys, read by atsc services', () {
+      const String marker = 'DUMMY-MARKER';
+      final String file = write(
+        "atsign:\n  atsign: '@endpoint_1'\n  keys: \"/k/e.atKeys\n"
+        "  passphrase: $marker\"\n"
+        'device:\n  name: endpoint_1\n',
+      );
+      expect(
+        (loadYaml(File(file).readAsStringSync()) as Map)['atsign']['keys'],
+        contains(marker),
+        reason: 'the control: the keys path holds the next line',
+      );
+
+      expect(
+        () => readDaemonSettings(file),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$file: text in quotes must end on the line it starts on'
+                ' (line 3)')),
+      );
+    });
+
+    test(
+        'says what sshnpd says of each setting whose value is of no kind it '
+        'takes', () async {
+      for (final SshnpdOption o in SshnpdOption.values) {
+        final String? key = o.option.configKey;
+        if (key == null) continue;
+        final [_, String section, String name] = key.split('/');
+        final Map<String, Map<String, Object>> settings = {
+          'atsign': {'atsign': '@endpoint_1'},
+          'access': {
+            'managers': ['@manager']
+          },
+          'device': {'name': 'endpoint_1'},
+        };
+        (settings[section] ??= {})[name] = {'DUMMY-MARKER': 1};
+        final String file = write(jsonEncode(settings), services: '');
+
+        final String says = await sshnpdSays(file);
+
+        expect(says, startsWith('$file: $key must be '));
+        expect(says, isNot(contains('DUMMY-MARKER')));
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>()
+              .having((e) => e.message, 'message', says)),
+          reason: key,
         );
       }
     });
@@ -482,6 +660,26 @@ void main() {
           reason: value,
         );
       }
+    });
+
+    test(
+        'Scenario: atsc services takes a file that names nobody to serve', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.atsign, '@endpoint_1');
+    });
+
+    test('takes the root server without the spaces around it', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '  root: " my.root.example "\n'
+        'device:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.rootServer, 'my.root.example');
     });
 
     test('defaults the atDirectory and leaves out an empty passphrase', () {
@@ -540,6 +738,21 @@ void main() {
         )),
         throwsA(isA<SettingsException>()
             .having((e) => e.message, 'message', contains('ml-kem-1024'))),
+      );
+    });
+
+    test('refuses a root server sshnpd would refuse, in sshnpd\'s words', () {
+      final String path = write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        '  root: localhost:notaport\ndevice:\n  name: endpoint_1\n',
+      );
+      expect(
+        () => readDaemonSettings(path),
+        throwsA(isA<SettingsException>().having(
+            (e) => e.message,
+            'message',
+            '$path: /atsign/root must be a host, host:port or'
+                ' proxy:host:port')),
       );
     });
 
@@ -661,15 +874,15 @@ void main() {
     });
 
     test(
-        'refuses a file the settings reader does not take, with the type of '
-        'the error and without its content', () {
+        'refuses a file the settings reader does not take, saying why and '
+        'without its content', () {
       const String content = '{"example": text}';
       expect(() => jsonDecode(content),
           throwsA(predicate((e) => '$e'.contains(content))),
           reason: 'the control: the error quotes the file');
-      for (final (String name, String type) in [
-        ('sshnpd.conf', 'UnsupportedError'),
-        ('sshnpd.json', 'FormatException'),
+      for (final (String name, String says) in [
+        ('sshnpd.conf', 'must end in .yaml, .yml or .json'),
+        ('sshnpd.json', 'is not valid at character 13'),
       ]) {
         final File file = File(path.join(scratch.path, name))
           ..writeAsStringSync(content);
@@ -677,7 +890,7 @@ void main() {
         expect(
           () => readDaemonSettings(file.path),
           throwsA(isA<SettingsException>().having((e) => e.message, 'message',
-              '${file.path} could not be read ($type)')),
+              '${file.path} $says')),
         );
       }
     });

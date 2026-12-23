@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:at_client_cli/at_client_cli.dart'
@@ -6,7 +5,6 @@ import 'package:at_client_cli/at_client_cli.dart'
 import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/utils.dart';
-import 'package:yaml/yaml.dart';
 
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
@@ -109,82 +107,36 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 /// and the config Atsign, which sshnpd does not read.
 ///
 /// Throws [SettingsException] when the file does not exist or cannot be read,
-/// names no valid Atsign, names no device or an invalid one, lists a KEM that
-/// is not valid, names no keys file when the home directory is not known, or
-/// names no config Atsign, one that is not a valid Atsign, or the endpoint's
-/// own. The message names the file and quotes nothing from it: it gives the
-/// line and column where the file is not valid YAML, the rule for an invalid
-/// device name, the type of an unexpected error, and the key of any other
-/// setting that is missing or invalid.
+/// holds a value [SshnpdConfigBroker.resolve] refuses, names no Atsign or no
+/// device, names no keys file when the home directory is not known, or names
+/// no config Atsign, one that is not a valid Atsign, or the endpoint's own.
+/// The message names the file and repeats no value read from it.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
     throw SettingsException('$path does not exist or is not a file');
   }
   final SshnpdConfigBroker broker = SshnpdConfigBroker();
   final Configuration<SshnpdOption> c;
-  final Object? configAtsign;
   try {
-    (c, configAtsign) = runZoned(
-      () {
-        final c = Configuration<SshnpdOption>.resolveNoExcept(
-          options: SshnpdOption.values,
-          parsedArgs: SshnpdOption.parseArgs(['--config', path]),
-          env: const {},
-          configBroker: broker,
-        );
-        // NOTE throws when the broker could not read or parse the file.
-        return (c, broker.valueOrNull(_configAtsignKey, c));
-      },
-      // NOTE a YAML warning is printed with the line of the file it is about.
-      zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
-    );
-  } on YamlException catch (e) {
-    final span = e.span!;
-    throw SettingsException('$path is not valid YAML at line'
-        ' ${span.start.line + 1}, column ${span.start.column + 1}'
-        '${span.text == '@' ? ': quote a value that starts with @' : ''}');
-  } on FileSystemException catch (e) {
-    throw SettingsException(
-        '$path could not be read: ${e.osError?.message ?? e.message}');
-  } catch (e) {
-    throw SettingsException('$path could not be read (${e.runtimeType})');
-  }
-  final List<String?> invalid = [
-    for (final SshnpdOption o in SshnpdOption.values)
-      if (c.error(o) != null) o.option.configKey,
-  ];
-  if (invalid.isNotEmpty) {
-    throw SettingsException('$path: no valid value at ${invalid.join(', ')}');
-  }
-  final String? atsign = canonicalAtsign(c.optionalValue(SshnpdOption.atsign));
-  if (atsign == null) {
-    throw SettingsException('$path names no valid Atsign at /atsign/atsign');
+    c = broker.resolve(SshnpdOption.parseArgs(['--config', path]));
+  } on SshnpdConfigurationError catch (e) {
+    throw SettingsException('${e.message}');
   }
   if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
     throw SettingsException('$path names no device at /device/name');
   }
-  final String device = snakifyDeviceName(c.value(SshnpdOption.device));
-  if (invalidDeviceName(device)) {
-    throw SettingsException('$path: $invalidDeviceNameMsg');
-  }
+  final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
+  final String atsign = canonicalAtsign(c.value(SshnpdOption.atsign))!;
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
-  final List<String> kems;
-  try {
-    kems = PostQuantumOptions.parseKems(c.value(SshnpdOption.kems));
-  } on ArgumentError {
-    throw SettingsException('$path: no valid value at'
-        ' ${SshnpdOption.kems.option.configKey}, such as'
-        ' ${PostQuantumOptions.defaultKemsValue}');
-  }
   return DaemonSettings(
     atsign: atsign,
-    device: device,
+    device: snakifyDeviceName(c.value(SshnpdOption.device)),
     configAtsign: _configAtsign(path, configAtsign, atsign: atsign),
     keysFile:
         c.optionalValue(SshnpdOption.keyfile) ?? _defaultKeysFile(path, atsign),
     passPhrase: passPhrase == null || passPhrase.isEmpty ? null : passPhrase,
-    rootServer: c.value(SshnpdOption.rootServer),
+    rootServer: c.value(SshnpdOption.rootServer).trim(),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-    kems: kems,
+    kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
   );
 }
