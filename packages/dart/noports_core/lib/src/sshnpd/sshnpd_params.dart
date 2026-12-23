@@ -1,9 +1,10 @@
+import 'dart:io';
+
 import 'package:at_client_cli/at_client_cli.dart';
 import 'package:config/config.dart';
 import 'package:noports_core/src/common/default_args.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/types.dart';
-import 'package:noports_core/src/common/unix_socket.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/sshnpd/sshnpd_config.dart';
 
@@ -95,60 +96,49 @@ class SshnpdParams {
     } on FormatException catch (e) {
       throw SshnpdConfigurationError(e.message);
     }
-    final Configuration c = Configuration<SshnpdOption>.resolveNoExcept(
-      options: SshnpdOption.values,
-      parsedArgs: parsedArgs,
-      configBroker: SshnpdConfigBroker(),
-    );
-
-    if (c.value(SshnpdOption.version)) {
+    // NOTE these are taken from the command line alone, so that they work
+    // whatever the settings file holds.
+    bool given(SshnpdOption<bool> option) =>
+        parsedArgs.flag(option.option as FlagOption);
+    if (given(SshnpdOption.version)) {
       versionCallback?.call();
     }
 
-    if (c.value(SshnpdOption.help)) {
+    if (given(SshnpdOption.help)) {
       helpCallback?.call();
     }
 
-    if (c.value(SshnpdOption.doctor)) {
+    if (given(SshnpdOption.doctor)) {
       await doctorCallback?.call();
     }
 
-    if (c.errors.isNotEmpty) {
-      throw SshnpdConfigurationError(c.errors.first);
-    }
+    final Configuration<SshnpdOption> c = SshnpdConfigBroker().resolve(
+      parsedArgs,
+    );
 
-    Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
-
-    if (c.optionalValue(SshnpdOption.managers) == null &&
+    if ((c.optionalValue(SshnpdOption.managers)?.isEmpty ?? true) &&
         c.optionalValue(SshnpdOption.policyManager) == null) {
       throw SshnpdConfigurationError(
         'At least one of --managers and --policy-manager'
         ' options must be supplied.',
       );
     }
-    String homeDirectory = getHomeDirectory()!;
-
-    // Do we have a valid device name?
-    String device = c.value(SshnpdOption.device);
-    // First of all let's snakify it
-    device = snakifyDeviceName(device);
-    // and now check it against desired regex
-    if (invalidDeviceName(device)) {
-      throw SshnpdConfigurationError(invalidDeviceNameMsg);
+    final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
+    final String? homeDirectory = getHomeDirectory();
+    if (homeDirectory == null) {
+      throw SshnpdConfigurationError(
+        '${Platform.isWindows ? 'USERPROFILE' : 'HOME'} is not set',
+      );
     }
+
+    final String device = snakifyDeviceName(c.value(SshnpdOption.device));
     bool makeDeviceInfoVisible =
         !(c.optionalValue(SshnpdOption.hide) ?? !c.value(SshnpdOption.unHide));
-    // Normalize/validate the sshPublicKeyPermissions
-    String normalizedPermissions = c
-        .value(SshnpdOption.sshPublicKeyPermissions)
+    String normalized(SshnpdOption<List<String>> option) => c
+        .value(option)
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .join(",");
-    // don't remove newlines, since internal whitespace may be important to what they are trying to do
-    if (RegExp(r'[\r\n]').hasMatch(normalizedPermissions)) {
-      // bad input... newlines are dangerous
-      throw SshnpdConfigurationError(invalidSshKeyPermissionsMsg);
-    }
 
     var permitOpen = c.optionalValue(SshnpdOption.permitOpen)?.join(",");
     // #1295 - if we have a policy-manager arg and no permit-open arg
@@ -157,19 +147,9 @@ class SshnpdParams {
     permitOpen ??= c.optionalValue(SshnpdOption.policyManager) == null
         ? DefaultSshnpdArgs.permitOpen
         : '*:*';
-    for (final String entry in permitOpen.split(',').map((e) => e.trim())) {
-      final String? problem = UnixSocket.ruleProblem(entry);
-      if (problem != null) {
-        throw SshnpdConfigurationError('Invalid --permit-open entry $problem');
-      }
-    }
-
-    final String rootDomain = c.value(SshnpdOption.rootServer);
-    AtRootDomain.parse(rootDomain);
-
     final managers = c
         .optionalValue(SshnpdOption.managers)
-        ?.map((m) => m.toAtsign())
+        ?.map((m) => m.trim().toAtsign())
         .toList();
 
     final Atsign? policyManagerAtsign = c
@@ -195,12 +175,10 @@ class SshnpdParams {
               ValueSourceType.defaultValue
           ? null
           : c.value(SshnpdOption.sshClient),
-      rootDomain: rootDomain,
+      rootDomain: c.value(SshnpdOption.rootServer).trim(),
       localSshdPort: c.value(SshnpdOption.localSshdPort),
-      sshPublicKeyPermissions: normalizedPermissions,
-      ephemeralPermissions: c
-          .value(SshnpdOption.sshEphemeralPermissions)
-          .join(","),
+      sshPublicKeyPermissions: normalized(SshnpdOption.sshPublicKeyPermissions),
+      ephemeralPermissions: normalized(SshnpdOption.sshEphemeralPermissions),
       sshAlgorithm: c.value(SshnpdOption.sshAlgorithm),
       deviceGroup: c.value(SshnpdOption.deviceGroup),
       storagePath:
@@ -220,17 +198,9 @@ class SshnpdParams {
           c.value(SshnpdOption.requireEnrollmentSignature),
       postQuantum: PostQuantumOptions(
         allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
-        kems: _parseKems(c.value(SshnpdOption.kems)),
+        kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
       ),
       unixSockets: c.value(SshnpdOption.unixSockets),
     );
-  }
-
-  static List<String> _parseKems(String value) {
-    try {
-      return PostQuantumOptions.parseKems(value);
-    } on ArgumentError catch (e) {
-      throw SshnpdConfigurationError(e.message);
-    }
   }
 }
