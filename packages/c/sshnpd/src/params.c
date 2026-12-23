@@ -113,18 +113,19 @@ static int refuse(void) {
 static int check_root_domain(const char *root_domain) {
   if (strncmp(root_domain, "proxy:", strlen("proxy:")) == 0) {
     root_domain += strlen("proxy:");
-    if (root_domain[0] == '\0') {
-      fprintf(stderr, "No host given after 'proxy:' in --root-domain\n");
-      return 1;
-    }
   }
   const char *colon_pos = strchr(root_domain, ':');
+  size_t host_len = colon_pos != NULL ? (size_t)(colon_pos - root_domain) : strlen(root_domain);
+  if (host_len == 0) {
+    fprintf(stderr, "No host given in --root-domain\n");
+    return 1;
+  }
+  if (host_len > SSHNPD_HOST_NAME_MAX_LENGTH) {
+    fprintf(stderr, "Root domain host name is too long (it is > %d)\n", SSHNPD_HOST_NAME_MAX_LENGTH);
+    return 1;
+  }
   if (colon_pos == NULL) {
     return 0;
-  }
-  if (colon_pos - root_domain >= SSHNPD_HOST_NAME_MAX_LENGTH) {
-    fprintf(stderr, "Root domain host name is too long (it is >= %d\n", SSHNPD_HOST_NAME_MAX_LENGTH);
-    return 1;
   }
   const char *port_str = colon_pos + 1;
   char *port_end = NULL;

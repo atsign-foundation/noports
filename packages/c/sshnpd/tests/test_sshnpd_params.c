@@ -684,10 +684,19 @@ int refusal_points_to_help_test() {
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
-      {"No host given after 'proxy:' in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy:"}},
+      {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ""}},
+      {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ":64"}},
+      {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy:"}},
+      {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy::443"}},
       {"Root domain port is not a valid number: abc\n", {"-a", "@a", "-m", "@m", "--root-domain", "a.b:abc"}},
-      {"Root domain host name is too long (it is >= 253\n",
-       {"-a", "@a", "-m", "@m", "--root-domain", HOST_OF_253 ":64"}},
+      {"Root domain host name is too long (it is > 253)\n",
+       {"-a", "@a", "-m", "@m", "--root-domain", HOST_OF_253 "a"}},
+      {"Root domain host name is too long (it is > 253)\n",
+       {"-a", "@a", "-m", "@m", "--root-domain", HOST_OF_253 "a:64"}},
+      {"Root domain host name is too long (it is > 253)\n",
+       {"-a", "@a", "-m", "@m", "--root-domain", "proxy:" HOST_OF_253 "a"}},
+      {"Root domain host name is too long (it is > 253)\n",
+       {"-a", "@a", "-m", "@m", "--root-domain", "proxy:" HOST_OF_253 "a:443"}},
       {"Option atsign is mandatory\n", {"-m", "@m"}},
       {"Invalid Argument(s): One of --manager or --policy-manager must be provided\n", {"-a", "@a"}},
       {"malforms the authorized_keys file.\n", {"-a", "@a", "-m", "@m", "-S", "a\nb"}},
@@ -736,7 +745,14 @@ int help_prints_usage_test() {
 }
 
 int root_domain_accepted_test() {
-  const char *accepted[] = {"a.b", "a.b:65535", "proxy:a.b", "proxy:a.b:443"};
+  const char *accepted[] = {"a.b",
+                            "a.b:65535",
+                            "proxy:a.b",
+                            "proxy:a.b:443",
+                            HOST_OF_253,
+                            HOST_OF_253 ":64",
+                            "proxy:" HOST_OF_253,
+                            "proxy:" HOST_OF_253 ":443"};
   int ret = 0;
 
   for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
