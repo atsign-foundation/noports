@@ -17,7 +17,6 @@ int device_lower_test();
 int manager_list_test();
 int manager_list_trailing_comma_test();
 int manager_list_filter_device_atsign_test();
-int manager_list_filter_device_atsign_error_logged_test();
 int client_key_check_params_test();
 int refusal_points_to_help_test();
 int help_prints_usage_test();
@@ -59,10 +58,6 @@ int main() {
   }
   if (manager_list_filter_device_atsign_test()) {
     printf("manager_list_filter_device_atsign_test failed\n");
-    ret++;
-  }
-  if (manager_list_filter_device_atsign_error_logged_test()) {
-    printf("manager_list_filter_device_atsign_error_logged_test failed\n");
     ret++;
   }
   if (client_key_check_params_test()) {
@@ -584,60 +579,6 @@ int manager_list_filter_device_atsign_test() {
   return 0;
 }
 
-int manager_list_filter_device_atsign_error_logged_test() {
-  FILE *tmp = tmpfile();
-  if (tmp == NULL) {
-    return 1;
-  }
-  atlogger_set_logging_stream(tmp);
-  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_INFO);
-
-  sshnpd_params *params = malloc(sizeof(sshnpd_params));
-  if (params == NULL) {
-    fclose(tmp);
-    return 1;
-  }
-
-  char *manager_str = strdup("@device");
-  if (manager_str == NULL) {
-    free(params);
-    fclose(tmp);
-    return 1;
-  }
-
-  const char *argv[] = {
-      "sshnpd", "-a", "@device", "-m", manager_str, "-d", "my_device",
-  };
-
-  apply_default_values_to_sshnpd_params(params);
-  int parse_ret = parse_sshnpd_params(params, 7, argv);
-
-  // Restore logger stream and level
-  atlogger_set_logging_stream(stdout);
-  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_NONE);
-
-  free(manager_str);
-  free(params);
-
-  if (parse_ret == 0) {
-    fclose(tmp);
-    return 1;
-  }
-
-  rewind(tmp);
-  char log_buf[1024];
-  size_t bytes_read = fread(log_buf, 1, sizeof(log_buf) - 1, tmp);
-  log_buf[bytes_read] = '\0';
-  fclose(tmp);
-
-  if (strstr(log_buf, "ERROR") == NULL || strstr(log_buf, "Manager list is empty after filtering out device atSign") == NULL) {
-    printf("Expected ERROR log about empty manager list, got:\n%s\n", log_buf);
-    return 1;
-  }
-
-  return 0;
-}
-
 // Parses --client-key-check-secs value (when not NULL) and, when require,
 // --require-enrollment-signature, returning what parse_sshnpd_params does
 static int parse_client_key_check(const char *value, bool require, sshnpd_params *params) {
@@ -683,20 +624,27 @@ int client_key_check_params_test() {
 #define USAGE_TEXT "show this help message and exit"
 #define CASE_ARGS 8
 
-static int parse_capturing_stdout(const char *const *args, char *out, size_t out_len) {
+static void read_captured(FILE *file, char *buf, size_t len) {
+  rewind(file);
+  buf[fread(buf, 1, len - 1, file)] = '\0';
+  fclose(file);
+}
+
+static int parse_capturing(const char *const *args, char *out, char *err, size_t len) {
   out[0] = '\0';
-  FILE *tmp = tmpfile();
-  if (tmp == NULL) {
+  err[0] = '\0';
+  FILE *out_file = tmpfile();
+  FILE *err_file = tmpfile();
+  if (out_file == NULL || err_file == NULL) {
     return -1;
   }
   fflush(stdout);
   pid_t pid = fork();
   if (pid == 0) {
-    if (dup2(fileno(tmp), STDOUT_FILENO) < 0) {
+    if (dup2(fileno(out_file), STDOUT_FILENO) < 0 || dup2(fileno(err_file), STDERR_FILENO) < 0) {
       _exit(2);
     }
-    atlogger_set_logging_stream(stdout);
-    atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_ERROR);
+    atlogger_set_logging_stream(stderr);
     // NOTE: the parser writes into its arguments, so they can't be literals
     const char *argv[CASE_ARGS + 1] = {"sshnpd"};
     int argc = 1;
@@ -711,13 +659,10 @@ static int parse_capturing_stdout(const char *const *args, char *out, size_t out
   }
   int status = 0;
   if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
-    fclose(tmp);
     return -1;
   }
-  rewind(tmp);
-  size_t len = fread(out, 1, out_len - 1, tmp);
-  out[len] = '\0';
-  fclose(tmp);
+  read_captured(out_file, out, len);
+  read_captured(err_file, err, len);
   return WEXITSTATUS(status);
 }
 
@@ -744,11 +689,14 @@ int refusal_points_to_help_test() {
 
   for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
     char out[4096];
+    char err[4096];
     char expected[256];
     snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
-    int status = parse_capturing_stdout(cases[c].args, out, sizeof(out));
-    if (status != 1 || strstr(out, expected) == NULL || strstr(out, USAGE_TEXT) != NULL) {
-      printf("  expected status 1 and \"%s\" without the usage text, got status %d and:\n%s\n", expected, status, out);
+    int status = parse_capturing(cases[c].args, out, err, sizeof(out));
+    if (status != 1 || (strstr(out, expected) == NULL && strstr(err, expected) == NULL) ||
+        strstr(out, USAGE_TEXT) != NULL || strstr(err, USAGE_TEXT) != NULL) {
+      printf("  expected status 1 and \"%s\" without the usage text, got status %d, stdout:\n%s\nstderr:\n%s\n", expected,
+             status, out, err);
       ret = 1;
     }
   }
@@ -758,7 +706,8 @@ int refusal_points_to_help_test() {
 int help_prints_usage_test() {
   const char *args[] = {"--help", NULL};
   char out[8192];
-  int status = parse_capturing_stdout(args, out, sizeof(out));
+  char err[8192];
+  int status = parse_capturing(args, out, err, sizeof(out));
   if (status != 0 || strstr(out, USAGE_TEXT) == NULL || strstr(out, HELP_POINTER) != NULL) {
     printf("  --help: expected status 0 and the usage text, got status %d and:\n%s\n", status, out);
     return 1;
