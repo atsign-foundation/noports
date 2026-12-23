@@ -1,6 +1,5 @@
 #include "sshnpd/params.h"
 #include "sshnpd/permitopen.h"
-#include <atlogger/atlogger.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -646,9 +645,11 @@ int client_key_check_params_test() {
 #define A10 "aaaaaaaaaa"
 #define A50 A10 A10 A10 A10 A10
 #define HOST_OF_253 A50 A50 A50 A50 A50 "aaa"
-#define FILTERED_DEVICE_ATSIGN                                                                                         \
-  "Device atSign \"@a\" included in --manager list; filtering out\n"                                                   \
-  "Manager list is empty after filtering out device atSign\n"
+
+typedef struct {
+  const char *error;
+  const char *args[CASE_ARGS];
+} refusal_case;
 
 static void read_captured(FILE *file, char *buf, size_t len) {
   if (file == NULL) {
@@ -660,9 +661,6 @@ static void read_captured(FILE *file, char *buf, size_t len) {
 }
 
 static int parse_args(const char *const *args) {
-  // As main sets the logger before it parses
-  atlogger_set_logging_stream(stderr);
-  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_INFO);
   // NOTE: the parser writes into its arguments, so they can't be literals
   const char *argv[CASE_ARGS + 1] = {"sshnpd"};
   int argc = 1;
@@ -701,11 +699,27 @@ static int run_capturing(int (*run)(const char *const *), const char *const *arg
   return exited ? WEXITSTATUS(status) : -1;
 }
 
+static int expect_refusals(int (*run)(const char *const *), const refusal_case *cases, size_t count) {
+  int ret = 0;
+
+  for (size_t c = 0; c < count; c++) {
+    char out[4096];
+    char err[4096];
+    char expected[256];
+    snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
+    int status = run_capturing(run, cases[c].args, out, err, sizeof(out));
+    if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL || out[0] != '\0') {
+      printf("  expected status 1, \"%s\" on stderr without the usage text and an empty stdout, got status %d, "
+             "stdout:\n%s\nstderr:\n%s\n",
+             expected, status, out, err);
+      ret = 1;
+    }
+  }
+  return ret;
+}
+
 int refusal_points_to_help_test() {
-  struct {
-    const char *error;
-    const char *args[CASE_ARGS];
-  } cases[] = {
+  const refusal_case cases[] = {
       {"error: unknown option `--no-such-thing`\n", {"-a", "@a", "--no-such-thing"}},
       {"error: option `-a` requires a value\n", {"-m", "@m", "-a"}},
       {"error: option `--local-sshd-port` expects an integer value\n", {"--local-sshd-port", "abc"}},
@@ -737,27 +751,9 @@ int refusal_points_to_help_test() {
       {"\"alice\" is not a valid atSign\n", {"-a", "alice", "-m", "@m"}},
       {"Expected a list of atSigns: \"n\"\n", {"-a", "@a", "-m", "@m,n,@o"}},
       {"Invalid manager atSign: \"@m@n\"\n", {"-a", "@a", "-m", "@m@n"}},
-      {FILTERED_DEVICE_ATSIGN, {"-a", "@a", "-m", "@a"}},
-      {"sshnpd sets the from= option itself.\nInvalid Argument(s): policy-cache-size must be 0-64\n",
-       {"-a", "@a", "-m", "@m", "-S", "from=x", "--policy-cache-size", "65"}},
       {"Invalid policy-manager atSign: \"@p@q\"\n", {"-a", "@a", "-p", "@p@q"}},
   };
-  int ret = 0;
-
-  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
-    char out[4096];
-    char err[4096];
-    char expected[256];
-    snprintf(expected, sizeof(expected), "%s%s", cases[c].error, HELP_POINTER);
-    int status = run_capturing(parse_args, cases[c].args, out, err, sizeof(out));
-    if (status != 1 || strstr(err, expected) == NULL || strstr(err, USAGE_TEXT) != NULL || out[0] != '\0') {
-      printf("  expected status 1, \"%s\" on stderr without the usage text and an empty stdout, got status %d, "
-             "stdout:\n%s\nstderr:\n%s\n",
-             expected, status, out, err);
-      ret = 1;
-    }
-  }
-  return ret;
+  return expect_refusals(parse_args, cases, sizeof(cases) / sizeof(cases[0]));
 }
 
 int help_prints_usage_test() {
@@ -884,15 +880,12 @@ static int run_daemon(const char *const *args) {
 }
 
 int daemon_logs_to_stderr_before_parsing_test() {
-  const char *args[] = {"-a", "@a", "-m", "@a", NULL};
-  char out[4096];
-  char err[4096];
-  int status = run_capturing(run_daemon, args, out, err, sizeof(out));
-  if (status != 1 || strstr(err, FILTERED_DEVICE_ATSIGN HELP_POINTER) == NULL || out[0] != '\0') {
-    printf("  sshnpd: expected status 1, its warning and refusal on stderr and an empty stdout, got status %d, "
-           "stdout:\n%s\nstderr:\n%s\n",
-           status, out, err);
-    return 1;
-  }
-  return 0;
+  const refusal_case cases[] = {
+      {"Device atSign \"@a\" included in --manager list; filtering out\n"
+       "Manager list is empty after filtering out device atSign\n",
+       {"-a", "@a", "-m", "@a"}},
+      {"sshnpd sets the from= option itself.\nInvalid Argument(s): policy-cache-size must be 0-64\n",
+       {"-a", "@a", "-m", "@m", "-S", "from=x", "--policy-cache-size", "65"}},
+  };
+  return expect_refusals(run_daemon, cases, sizeof(cases) / sizeof(cases[0]));
 }
