@@ -1312,7 +1312,7 @@ cmd_real() {
         usage=$(grep -c '^Usage: sshnpd' "$JOBDIR/$shape.journal")
         want "usage printed" "$usage" 0
         want "usage pointer printed" "$(grep -c '^Run sshnpd --help for usage\.$' "$JOBDIR/$shape.journal")" 1
-        err=$(grep -m 1 '^/etc/noports/sshnpd\.yaml\|^Unable to find \.atKeys file' "$JOBDIR/$shape.journal")
+        err=$(grep -m 1 '^/etc/noports/sshnpd\.yaml\|^Unable to find \.atKeys file\|^At least one of --managers' "$JOBDIR/$shape.journal")
         want_cmd "error printed" test -n "$err"
         exited=$(grep -m 1 'Main process exited' "$JOBDIR/$shape.journal" | sed 's/.*Main process exited, //')
         verdict=PASS
