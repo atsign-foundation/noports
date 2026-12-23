@@ -962,6 +962,15 @@ void runSuite(Posture posture, String envAtsign) {
       return '${o.result}';
     }
 
+    /// Waits until the config Atsign's atServer holds a copy of [r]'s status
+    /// as the endpoint's atServer stores it.
+    Future<void> awaitCopyOfStored(Records r) async {
+      final String original = await run.asManager((m) async => _decodeData(
+              await raw(m, 'manager', 'llookup:all:${r.statusName}'))['data']
+          as String);
+      await vault.asManager((m) => awaitCopy(m, r.statusName, original));
+    }
+
     /// Shares [version] with [d] as its configuration from the config
     /// Atsign.
     Future<void> shareConfig(Device d, int version) =>
@@ -1202,6 +1211,7 @@ void runSuite(Posture posture, String envAtsign) {
           final String byEndpoint = 'by-endpoint-beside-${sibling().name}';
           final String siblings =
               '${vault.atsign}:after.${sibling().name}.sshnp${run.atsign}';
+          final String real = await readStatusAsVault(e);
 
           await run.asDevice(e.d, (c, _) async {
             final o = await raw(c, 'control: endpoint',
@@ -1233,6 +1243,9 @@ void runSuite(Posture posture, String envAtsign) {
             await awaitCopy(m, siblings, 'notified-by-sibling');
             expect(await stored(m, 'cached:${e.statusName}'), before);
           });
+          await run.asDevice(e.d,
+              (_, store) => shareStatus(store, run.settingsFor(e.d), real));
+          await awaitCopyOfStored(e);
         });
 
         test(
@@ -1849,10 +1862,7 @@ void runSuite(Posture posture, String envAtsign) {
           final Applied a = await runApply(h);
           expect(a.code, 0);
           expect(a.local['problems'], isEmpty);
-          final String original = await run.asManager((m) async => _decodeData(
-                  await raw(m, 'manager', 'llookup:all:${r.statusName}'))['data']
-              as String);
-          await vault.asManager((m) => awaitCopy(m, r.statusName, original));
+          await awaitCopyOfStored(r);
           return sharedPart(a.local);
         }
 
@@ -1907,9 +1917,8 @@ void runSuite(Posture posture, String envAtsign) {
         final Records never = Records(run, run.newDevice(endpointGrants));
         final none = await timedRead('no copy, key marked cached',
             never.status..metadata.isCached = true, _remoteGet);
-        expect(none.threw, isTrue, reason: 'a status never written: $none');
-        expect('${none.error}',
-            contains('key not found : cached:${never.statusName} does not'));
+        expect(none.error, isA<AtKeyNotFoundException>(),
+            reason: 'a status never written: $none');
       });
     });
   });
