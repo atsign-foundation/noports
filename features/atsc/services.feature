@@ -36,6 +36,8 @@ Feature: An endpoint runs the tunnels its configuration lists
     the file /var/lib/noports/installed, which only root can change.
 
   Races: only one run works at a time, so two runs can never mix their changes.
+  A read by @vault that bypasses the cache while a run is writing can leave the
+  older status as the copy on @vault's atServer until the next run.
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
@@ -46,7 +48,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
   name. Each run shares at most one status with the config Atsign, whose
-  atServer stores one copy per endpoint, replaced by each run.
+  atServer stores one copy per endpoint, replaced by each run with a write and
+  a commit that the config Atsign's syncing clients pull.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
