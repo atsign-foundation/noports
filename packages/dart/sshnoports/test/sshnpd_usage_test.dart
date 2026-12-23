@@ -34,36 +34,40 @@ void main() {
         environment: {'HOME': dir.path},
       );
 
-  test('a settings file sshnpd cannot use', () async {
-    final String file = write("atsign:\n  atsign: '@daemon'\n");
+  group('Scenario Outline: sshnpd prints what stopped it, not its usage text',
+      () {
+    test('a settings file sshnpd cannot use', () async {
+      final String file = write("atsign:\n  atsign: '@daemon'\n");
 
-    final ProcessResult result = await sshnpd(['--config', file]);
+      final ProcessResult result = await sshnpd(['--config', file]);
 
-    expect(result.exitCode, 78);
-    expect(result.stdout, isEmpty);
-    expect(
-      const LineSplitter().convert('${result.stderr}'),
-      [
-        '$file: /access/managers or /access/policy must be set',
-        'Run sshnpd --help for usage.',
-      ],
-    );
-  });
+      expect(result.exitCode, 78);
+      expect(result.stdout, isEmpty);
+      expect(
+        const LineSplitter().convert('${result.stderr}'),
+        [
+          '$file: /access/managers or /access/policy must be set',
+          'Run sshnpd --help for usage.',
+        ],
+      );
+    });
 
-  test('a mistake on the command line', () async {
-    final String file = write(
-      "atsign:\n  atsign: '@daemon'\naccess:\n  managers: ['@manager']\n",
-    );
+    test('a mistake on the command line', () async {
+      final String file = write(
+        "atsign:\n  atsign: '@daemon'\naccess:\n  managers: ['@manager']\n",
+      );
 
-    final ProcessResult result =
-        await sshnpd(['--config', file, '--device', 'not/valid']);
+      final ProcessResult result =
+          await sshnpd(['--config', file, '--device', 'not/valid']);
 
-    expect(result.exitCode, 78);
-    expect(result.stdout, isEmpty);
-    final List<String> lines = const LineSplitter().convert('${result.stderr}');
-    expect(lines, hasLength(2));
-    expect(lines.first, startsWith('--device: '));
-    expect(lines.last, 'Run sshnpd --help for usage.');
+      expect(result.exitCode, 78);
+      expect(result.stdout, isEmpty);
+      final List<String> lines =
+          const LineSplitter().convert('${result.stderr}');
+      expect(lines, hasLength(2));
+      expect(lines.first, startsWith('--device: '));
+      expect(lines.last, 'Run sshnpd --help for usage.');
+    });
   });
 
   test('--help prints the usage text', () async {

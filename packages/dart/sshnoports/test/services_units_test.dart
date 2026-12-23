@@ -486,7 +486,7 @@ void main() {
       fail('sshnpd takes $file');
     }
 
-    test('says what sshnpd says of the same file', () async {
+    test('Scenario: sshnpd and atsc services say the same', () async {
       const String rootAllows = ': /atsign/root must be a host, or host:port';
       const String kemsAllows =
           ': /runtime/kems must be one comma-separated text holding'
@@ -683,6 +683,16 @@ void main() {
           reason: value,
         );
       }
+    });
+
+    test(
+        'Scenario: atsc services takes a file that names nobody to serve', () {
+      final DaemonSettings s = readDaemonSettings(write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+      ));
+
+      expect(s.atsign, '@endpoint_1');
     });
 
     test('defaults the atDirectory and leaves out an empty passphrase', () {

@@ -174,6 +174,20 @@ void main() {
       );
     });
 
+    test('a file is read once, so a later change does not show', () {
+      final String file = write(daemon);
+      final SshnpdConfigBroker broker = SshnpdConfigBroker();
+      final Configuration<SshnpdOption> c =
+          Configuration<SshnpdOption>.resolveNoExcept(
+            options: SshnpdOption.values,
+            parsedArgs: SshnpdOption.parseArgs(['--config', file]),
+            configBroker: broker,
+          );
+      write("atsign:\n  atsign: '@later'\n");
+
+      expect(broker.valueOrNull('/atsign/atsign', c), '@daemon');
+    });
+
     test('the file is read once, and what stopped the read is thrown to every'
         ' later lookup', () {
       final String file = write('passphrase: @$marker\n');
@@ -549,10 +563,10 @@ void main() {
         ),
       ]);
       expect(p.rootDomain, 'my.root.example ');
-      expect(
-        p.permitOpen.split(',').map((e) => e.trim()),
-        ['localhost:22', 'localhost:3389'],
-      );
+      expect(p.permitOpen.split(',').map((e) => e.trim()), [
+        'localhost:22',
+        'localhost:3389',
+      ]);
     });
 
     test('a socket path with a space is taken from --permit-open', () async {

@@ -13,8 +13,8 @@ Feature: sshnpd says what is wrong with its settings file
 
   Races: the file is read once, when the program starts.
   Replay: nothing here is received from another party.
-  DoS: a file that cannot be used stops the daemon, as before; writing the
-  file needs root already.
+  DoS: a file that cannot be used stops the daemon; writing the file needs
+  root already.
   Forgery and impersonation: no Atsign acts here; the file is root's.
 
   Scenario: A settings file that is not valid YAML
