@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#define SSHNPD_HOST_NAME_MAX_LENGTH 253
+
 typedef struct argparse_option ArgparseOption;
 typedef struct argparse Argparse;
 

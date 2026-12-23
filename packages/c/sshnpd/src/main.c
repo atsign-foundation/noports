@@ -238,8 +238,7 @@ int main(int argc, char **argv) {
   }
 
   // 6. Get root host and port
-  const size_t host_name_max_length = 253;
-  const size_t root_host_size = host_name_max_length + 1; // 253 is the max length of a hostname, +1 for null terminator
+  const size_t root_host_size = SSHNPD_HOST_NAME_MAX_LENGTH + 1;
   char *root_host = malloc(sizeof(char) * root_host_size); 
   if(root_host == NULL) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to allocate memory for root_host\n");
@@ -266,11 +265,6 @@ int main(int argc, char **argv) {
   if (root_domain_str != NULL && strncmp(root_domain_str, "proxy:", strlen("proxy:")) == 0) {
     via_atserver_proxy = true;
     root_domain_str += strlen("proxy:");
-    if (root_domain_str[0] == '\0') {
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "No host given after 'proxy:' in --root-domain\n");
-      atcommons_memlist_failure_free(&memlist);
-      return 1;
-    }
   }
 
   if (root_domain_str != NULL) {
@@ -279,23 +273,8 @@ int main(int argc, char **argv) {
     const char *colon_pos = strchr(root_domain_str, ':');
     if (colon_pos != NULL) {
       size_t host_len = colon_pos - root_domain_str;
-      if (host_len >= host_name_max_length) {
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Root domain host name is too long (it is >= %lu\n", host_name_max_length);
-        atcommons_memlist_failure_free(&memlist);
-        res = 1;
-        return res;
-      }
       snprintf(root_host, root_host_size, "%.*s", (int)host_len, root_domain_str);
-      const char *port_str = colon_pos + 1;
-      char *port_end = NULL;
-      long port_val = strtol(port_str, &port_end, 10);
-      if (port_end == port_str || *port_end != '\0' || port_val < 1 || port_val > UINT16_MAX) {
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Root domain port is not a valid number: %s\n", port_str);
-        atcommons_memlist_failure_free(&memlist);
-        res = 1;
-        return res;
-      }
-      root_port = (uint16_t)port_val;
+      root_port = (uint16_t)strtol(colon_pos + 1, NULL, 10);
     } else {
       // no port specified, use the default port
       snprintf(root_host, root_host_size, "%s", root_domain_str);

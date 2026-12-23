@@ -20,6 +20,7 @@ int manager_list_filter_device_atsign_test();
 int client_key_check_params_test();
 int refusal_points_to_help_test();
 int help_prints_usage_test();
+int root_domain_accepted_test();
 
 int main() {
   int ret = 0;
@@ -71,6 +72,10 @@ int main() {
   }
   if (help_prints_usage_test()) {
     printf("help_prints_usage_test failed\n");
+    ret++;
+  }
+  if (root_domain_accepted_test()) {
+    printf("root_domain_accepted_test failed\n");
     ret++;
   }
 
@@ -623,6 +628,9 @@ int client_key_check_params_test() {
 #define HELP_POINTER "Run sshnpd --help for usage.\n"
 #define USAGE_TEXT "show this help message and exit"
 #define CASE_ARGS 8
+#define A10 "aaaaaaaaaa"
+#define A50 A10 A10 A10 A10 A10
+#define HOST_OF_253 A50 A50 A50 A50 A50 "aaa"
 
 static void read_captured(FILE *file, char *buf, size_t len) {
   rewind(file);
@@ -677,6 +685,10 @@ int refusal_points_to_help_test() {
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
+      {"No host given after 'proxy:' in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy:"}},
+      {"Root domain port is not a valid number: abc\n", {"-a", "@a", "-m", "@m", "--root-domain", "a.b:abc"}},
+      {"Root domain host name is too long (it is >= 253\n",
+       {"-a", "@a", "-m", "@m", "--root-domain", HOST_OF_253 ":64"}},
       {"Option atsign is mandatory\n", {"-m", "@m"}},
       {"One of --manager or --policy-manager must be provided\n", {"-a", "@a"}},
       {"malforms the authorized_keys file.\n", {"-a", "@a", "-m", "@m", "-S", "a\nb"}},
@@ -716,4 +728,20 @@ int help_prints_usage_test() {
     return 1;
   }
   return 0;
+}
+
+int root_domain_accepted_test() {
+  const char *accepted[] = {"a.b", "a.b:65535", "proxy:a.b", "proxy:a.b:443"};
+  int ret = 0;
+
+  for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
+    const char *argv[] = {"sshnpd", "-a", "@a", "-p", "@p", "--root-domain", accepted[i]};
+    sshnpd_params params = {0};
+    apply_default_values_to_sshnpd_params(&params);
+    if (parse_sshnpd_params(&params, 7, argv) != 0) {
+      printf("  --root-domain %s was refused\n", accepted[i]);
+      ret = 1;
+    }
+  }
+  return ret;
 }

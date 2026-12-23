@@ -107,6 +107,32 @@ static int refuse(void) {
   return 1;
 }
 
+static int check_root_domain(const char *root_domain) {
+  if (strncmp(root_domain, "proxy:", strlen("proxy:")) == 0) {
+    root_domain += strlen("proxy:");
+    if (root_domain[0] == '\0') {
+      printf("No host given after 'proxy:' in --root-domain\n");
+      return 1;
+    }
+  }
+  const char *colon_pos = strchr(root_domain, ':');
+  if (colon_pos == NULL) {
+    return 0;
+  }
+  if (colon_pos - root_domain >= SSHNPD_HOST_NAME_MAX_LENGTH) {
+    printf("Root domain host name is too long (it is >= %d\n", SSHNPD_HOST_NAME_MAX_LENGTH);
+    return 1;
+  }
+  const char *port_str = colon_pos + 1;
+  char *port_end = NULL;
+  long port = strtol(port_str, &port_end, 10);
+  if (port_end == port_str || *port_end != '\0' || port < 1 || port > UINT16_MAX) {
+    printf("Root domain port is not a valid number: %s\n", port_str);
+    return 1;
+  }
+  return 0;
+}
+
 int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
   char *ssh_algorithm_input = "";
   char *manager = NULL;
@@ -213,6 +239,10 @@ int parse_sshnpd_params(sshnpd_params *params, int argc, const char **argv) {
 
   if (params->client_key_check_secs < 0 || params->client_key_check_secs > max_client_key_check_secs) {
     printf("Invalid Argument(s): client-key-check-secs must be 0-%d\n", max_client_key_check_secs);
+    return refuse();
+  }
+
+  if (check_root_domain(params->root_domain) != 0) {
     return refuse();
   }
 
