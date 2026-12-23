@@ -81,7 +81,7 @@ Feature: sshnpd says what is wrong with its settings file
     And no policy Atsign
     When sshnpd starts
     Then it exits with status 78
-    And its error names /access/managers and /access/policy
+    And its error says a manager or a policy Atsign is needed
 
   Scenario: The keys file the settings file names is not there
     Given a settings file whose /atsign/keys names no file

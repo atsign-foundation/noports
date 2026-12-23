@@ -37,7 +37,10 @@ void main() {
         ' daemon refuses its configuration', () async {
       await expectLater(
         resolve('atsign:\n  atsign: "@daemon"\n'),
-        refusedAsConfiguration('/access/managers or /access/policy must be set'),
+        refusedAsConfiguration(
+          'At least one of --managers and --policy-manager'
+          ' options must be supplied.',
+        ),
       );
     });
 

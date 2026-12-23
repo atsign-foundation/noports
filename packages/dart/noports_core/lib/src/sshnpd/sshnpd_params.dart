@@ -118,13 +118,9 @@ class SshnpdParams {
 
     if ((c.optionalValue(SshnpdOption.managers)?.isEmpty ?? true) &&
         c.optionalValue(SshnpdOption.policyManager) == null) {
-      final File file = c.value(SshnpdOption.configFile);
       throw SshnpdConfigurationError(
-        file.existsSync()
-            ? '${file.path}: ${SshnpdOption.managers.option.configKey} or'
-                  ' ${SshnpdOption.policyManager.option.configKey} must be set'
-            : '--${SshnpdOption.managers.option.argName} or'
-                  ' --${SshnpdOption.policyManager.option.argName} must be set',
+        'At least one of --managers and --policy-manager'
+        ' options must be supplied.',
       );
     }
     final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();

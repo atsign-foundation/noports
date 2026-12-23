@@ -405,13 +405,13 @@ void main() {
       ], '$file: /atsign/atsign must be set, as --atsign was not given');
     });
 
-    test('a file with no manager and no policy names both keys', () async {
+    test('a file with no manager and no policy is refused', () async {
       final String file = write(daemon);
 
-      await expectRefused([
-        '--config',
-        file,
-      ], '$file: /access/managers or /access/policy must be set');
+      await expectRefused(
+        ['--config', file],
+        'At least one of --managers and --policy-manager options must be supplied.',
+      );
     });
   });
 
@@ -419,13 +419,13 @@ void main() {
       ' manager', () {
     const String none = '${daemon}access:\n  managers: []\n';
 
-    test('with no policy Atsign it names both keys', () async {
+    test('with no policy Atsign it is refused', () async {
       final String file = write(none);
 
-      await expectRefused([
-        '--config',
-        file,
-      ], '$file: /access/managers or /access/policy must be set');
+      await expectRefused(
+        ['--config', file],
+        'At least one of --managers and --policy-manager options must be supplied.',
+      );
     });
 
     test('with a policy Atsign it is taken', () async {
@@ -503,18 +503,15 @@ void main() {
       },
     );
 
-    test(
-      'with no settings file, no manager and no policy names both flags',
-      () async {
-        await withDefaultSettingsFile(
-          '${dir.path}/absent.yaml',
-          () => expectRefused([
-            '-a',
-            '@daemon',
-          ], '--managers or --policy-manager must be set'),
-        );
-      },
-    );
+    test('with no settings file, no manager and no policy is refused', () async {
+      await withDefaultSettingsFile(
+        '${dir.path}/absent.yaml',
+        () => expectRefused(
+          ['-a', '@daemon'],
+          'At least one of --managers and --policy-manager options must be supplied.',
+        ),
+      );
+    });
   });
 
   group('Scenario: A --config that names no file', () {

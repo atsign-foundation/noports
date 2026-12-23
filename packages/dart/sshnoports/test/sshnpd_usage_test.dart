@@ -46,7 +46,8 @@ void main() {
       expect(
         const LineSplitter().convert('${result.stderr}'),
         [
-          '$file: /access/managers or /access/policy must be set',
+          'At least one of --managers and --policy-manager'
+              ' options must be supplied.',
           'Run sshnpd --help for usage.',
         ],
       );
