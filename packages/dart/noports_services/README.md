@@ -86,7 +86,8 @@ endpoint's configuration.
 ## How the records change
 
 The rules inside a schema never change: a record that one release accepts
-under a schema, every release that reads that schema accepts.
+under a schema, every release that reads that schema accepts. While atsc
+services is experimental, in 6.x, they may.
 
 A new configuration field comes only with a new configuration schema. An
 endpoint refuses a configuration in a schema it does not read, and keeps
