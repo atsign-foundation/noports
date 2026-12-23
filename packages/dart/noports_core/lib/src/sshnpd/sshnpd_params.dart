@@ -116,7 +116,7 @@ class SshnpdParams {
       parsedArgs,
     );
 
-    if (c.optionalValue(SshnpdOption.managers) == null &&
+    if ((c.optionalValue(SshnpdOption.managers)?.isEmpty ?? true) &&
         c.optionalValue(SshnpdOption.policyManager) == null) {
       final File file = c.value(SshnpdOption.configFile);
       throw SshnpdConfigurationError(

@@ -383,6 +383,29 @@ void main() {
     });
   });
 
+  group('Scenario: A settings file with an empty managers list names no'
+      ' manager', () {
+    const String none = '${daemon}access:\n  managers: []\n';
+
+    test('with no policy Atsign it names both keys', () async {
+      final String file = write(none);
+
+      await expectRefused([
+        '--config',
+        file,
+      ], '$file: /access/managers or /access/policy must be set');
+    });
+
+    test('with a policy Atsign it is taken', () async {
+      final SshnpdParams p = await SshnpdParams.fromArgs([
+        '--config',
+        write("$none  policy: '@policy'\n"),
+      ]);
+      expect(p.managerAtsigns, isEmpty);
+      expect(p.policyManagerAtsign, '@policy');
+    });
+  });
+
   group('Given a value from the command line', () {
     test(
       'it is named by its flag, with a settings file and without one',
