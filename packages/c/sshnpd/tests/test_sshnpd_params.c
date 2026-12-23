@@ -23,6 +23,7 @@ int help_prints_usage_test();
 int root_domain_accepted_test();
 int ignored_option_prints_no_hint_test();
 int errors_without_hint_test();
+int daemon_logs_to_stderr_before_parsing_test();
 
 int main() {
   int ret = 0;
@@ -86,6 +87,10 @@ int main() {
   }
   if (errors_without_hint_test()) {
     printf("errors_without_hint_test failed\n");
+    ret++;
+  }
+  if (daemon_logs_to_stderr_before_parsing_test()) {
+    printf("daemon_logs_to_stderr_before_parsing_test failed\n");
     ret++;
   }
 
@@ -866,4 +871,23 @@ int errors_without_hint_test() {
     }
   }
   return ret;
+}
+
+static int run_daemon(const char *const *args) {
+  execv(SSHNPD_BINARY, (char *const *)args);
+  return 2;
+}
+
+int daemon_logs_to_stderr_before_parsing_test() {
+  const char *args[] = {"sshnpd", "-a", "@a", "-m", "@a", NULL};
+  char out[4096];
+  char err[4096];
+  int status = run_capturing(run_daemon, args, out, err, sizeof(out));
+  if (status != 1 || strstr(err, FILTERED_DEVICE_ATSIGN HELP_POINTER) == NULL || out[0] != '\0') {
+    printf("  sshnpd: expected status 1, its warning and refusal on stderr and an empty stdout, got status %d, "
+           "stdout:\n%s\nstderr:\n%s\n",
+           status, out, err);
+    return 1;
+  }
+  return 0;
 }
