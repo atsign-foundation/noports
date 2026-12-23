@@ -1310,6 +1310,7 @@ cmd_real() {
         # NOTE the first run of this invocation, as systemd restarts a daemon that exits 1
         x journalctl "_SYSTEMD_INVOCATION_ID=$id" + "INVOCATION_ID=$id" -o cat --no-pager >"$JOBDIR/$shape.journal" 2>&1
         usage=$(grep -c '^Usage: sshnpd' "$JOBDIR/$shape.journal")
+        want "usage printed" "$usage" 0
         err=$(grep -m 1 '^Invalid argument\|^Error' "$JOBDIR/$shape.journal")
         exited=$(grep -m 1 'Main process exited' "$JOBDIR/$shape.journal" | sed 's/.*Main process exited, //')
         verdict=PASS

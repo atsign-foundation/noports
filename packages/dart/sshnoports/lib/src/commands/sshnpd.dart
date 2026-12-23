@@ -42,9 +42,8 @@ Future<void> main(List<String> args) async {
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),
       usageCallback: (e, s) {
-        stderr.write(formatCliHelp(
-            description: _description, optionsUsage: SshnpdOption.usage));
-        stderr.writeln('\n$e');
+        stderr.writeln(e);
+        stderr.writeln('Run sshnpd --help for usage.');
       },
       helpCallback: () {
         stdout.write(formatCliHelp(

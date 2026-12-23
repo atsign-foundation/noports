@@ -52,6 +52,17 @@ Feature: sshnpd says what is wrong with its settings file
       | /runtime/kems      |
       | /access/permitopen |
 
+  Scenario Outline: sshnpd prints what stopped it, not its usage text
+    Given <mistake>
+    When sshnpd starts
+    Then it prints the error and "Run sshnpd --help for usage."
+    And it does not print its usage text
+
+    Examples:
+      | mistake                           |
+      | a settings file sshnpd cannot use |
+      | a mistake on the command line     |
+
   Scenario: sshnpd and atsc services say the same
     Given a settings file with a mistake in a setting both programs read
     When sshnpd starts

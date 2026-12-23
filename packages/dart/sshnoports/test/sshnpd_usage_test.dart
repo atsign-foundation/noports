@@ -1,0 +1,76 @@
+/// Catalogue: features/sshnpd/settings_file_errors.feature
+@Timeout(Duration(minutes: 5))
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as path;
+import 'package:test/test.dart';
+
+void main() {
+  late Directory dir;
+  late String atsc;
+
+  setUpAll(() async {
+    dir = Directory.systemTemp.createTempSync('sshnpd_usage_test');
+    atsc = path.join(dir.path, 'atsc.dill');
+    final ProcessResult result = await Process.run(
+      Platform.resolvedExecutable,
+      ['compile', 'kernel', path.join('bin', 'atsc.dart'), '-o', atsc],
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+  });
+
+  tearDownAll(() => dir.deleteSync(recursive: true));
+
+  String write(String content) =>
+      (File(path.join(dir.path, 'sshnpd.yaml'))..writeAsStringSync(content))
+          .path;
+
+  Future<ProcessResult> sshnpd(List<String> args) => Process.run(
+        Platform.resolvedExecutable,
+        [atsc, 'sshnpd', ...args],
+        environment: {'HOME': dir.path},
+      );
+
+  test('a settings file sshnpd cannot use', () async {
+    final String file = write("atsign:\n  atsign: '@daemon'\n");
+
+    final ProcessResult result = await sshnpd(['--config', file]);
+
+    expect(result.exitCode, 78);
+    expect(result.stdout, isEmpty);
+    expect(
+      const LineSplitter().convert('${result.stderr}'),
+      [
+        'Invalid argument(s): $file:'
+            ' /access/managers or /access/policy must be set',
+        'Run sshnpd --help for usage.',
+      ],
+    );
+  });
+
+  test('a mistake on the command line', () async {
+    final String file = write(
+      "atsign:\n  atsign: '@daemon'\naccess:\n  managers: ['@manager']\n",
+    );
+
+    final ProcessResult result =
+        await sshnpd(['--config', file, '--device', 'not/valid']);
+
+    expect(result.exitCode, 78);
+    expect(result.stdout, isEmpty);
+    final List<String> lines = const LineSplitter().convert('${result.stderr}');
+    expect(lines, hasLength(2));
+    expect(lines.first, startsWith('Invalid argument(s): --device: '));
+    expect(lines.last, 'Run sshnpd --help for usage.');
+  });
+
+  test('--help prints the usage text', () async {
+    final ProcessResult result = await sshnpd(['--help']);
+
+    expect(result.exitCode, 0);
+    expect('${result.stdout}', contains('Usage: sshnpd'));
+  });
+}
