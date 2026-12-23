@@ -406,6 +406,15 @@ void main() {
     });
   });
 
+  group('Given the environment', () {
+    test('no option names a variable of it, as sshnpd reads none', () {
+      expect([
+        for (final SshnpdOption o in SshnpdOption.values)
+          if (o.option.envName != null) o.option.argName,
+      ], isEmpty);
+    });
+  });
+
   group('Given a value from the command line', () {
     test(
       'it is named by its flag, with a settings file and without one',

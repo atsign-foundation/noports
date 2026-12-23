@@ -36,7 +36,6 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
   configFile(
     FileOption(
       argName: "config",
-      envName: "SSHNPD_CONFIG",
       helpText: "The path to a config file",
       fromDefault: _defaultConfigFilePath,
       mandatory: false,
