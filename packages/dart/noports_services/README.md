@@ -49,7 +49,9 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 - the configuration is `@<atsign>:config.<device>.fleet.atsc@<config>`, shared
   with the endpoint by the config Atsign, which writes it on its own atServer;
 - the status is `@<config>:status.<device>.fleet.atsc@<atsign>`, shared with the
-  config Atsign by the endpoint, which writes it.
+  config Atsign by the endpoint, which writes it. The config Atsign's atServer
+  keeps a copy of the latest status it has received, so a management service
+  reads it without reaching the endpoint's atServer.
 
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
