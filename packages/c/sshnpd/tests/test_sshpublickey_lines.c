@@ -133,7 +133,6 @@ static int expect_log(const char *test, bool contains, const char *text) {
   return 0;
 }
 
-// Runs parse_sshnpd_params, keeping what it prints on stderr in out
 static int parse_capturing_stderr(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
   fflush(stderr);
   int saved = dup(STDERR_FILENO);
@@ -161,8 +160,6 @@ static void free_parsed_params(sshnpd_params *params) {
   free(params->permitopen_str);
 }
 
-// Runs parse_sshnpd_params, keeping what it logs in log_text and what it
-// prints on stderr in out
 static int parse_capturing_log(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
   FILE *log = tmpfile();
   if (log == NULL) {

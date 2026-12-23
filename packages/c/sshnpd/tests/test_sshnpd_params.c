@@ -673,7 +673,6 @@ static int parse_args(const char *const *args) {
   return parse_sshnpd_params(&params, argc, argv);
 }
 
-// Returns what run does, or what it exits with, keeping what it prints
 static int run_capturing(int (*run)(const char *const *), const char *const *args, char *out, char *err, size_t len) {
   out[0] = '\0';
   err[0] = '\0';
@@ -771,7 +770,7 @@ int help_prints_usage_test() {
 
 int root_domain_accepted_test() {
   struct {
-    const char *given; // NULL: no --root-domain
+    const char *given;
     const char *host;
     int port;
     bool port_defaulted;
