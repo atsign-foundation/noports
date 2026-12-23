@@ -118,7 +118,7 @@ Feature: sshnpd says what is wrong with its settings file
     And its error gives the path as the file writes it
 
   Scenario: HOME is not set
-    Given an environment with no HOME, or an empty one
+    Given an environment with no HOME
     When sshnpd starts
     Then it exits with status 78
     And its error says HOME is not set

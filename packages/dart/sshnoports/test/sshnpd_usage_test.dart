@@ -28,10 +28,12 @@ void main() {
       (File(path.join(dir.path, 'sshnpd.yaml'))..writeAsStringSync(content))
           .path;
 
-  Future<ProcessResult> sshnpd(List<String> args) => Process.run(
+  Future<ProcessResult> sshnpd(List<String> args, {bool home = true}) =>
+      Process.run(
         Platform.resolvedExecutable,
         [atsc, 'sshnpd', ...args],
-        environment: {'HOME': dir.path},
+        environment: home ? {'HOME': dir.path} : const {},
+        includeParentEnvironment: home,
       );
 
   group('Scenario Outline: sshnpd prints what stopped it, not its usage text',
@@ -70,6 +72,29 @@ void main() {
       expect(lines.last, 'Run sshnpd --help for usage.');
     });
   });
+
+  group('Scenario: HOME is not set', () {
+    test('sshnpd says so, whatever paths it is given', () async {
+      final String file = write(
+        "atsign:\n  atsign: '@daemon'\naccess:\n  managers: ['@manager']\n",
+      );
+
+      for (final List<String> paths in [
+        <String>[],
+        ['--key-file', '/absent/k.atKeys', '--storage-path', '/absent/store'],
+      ]) {
+        final ProcessResult result =
+            await sshnpd(['--config', file, ...paths], home: false);
+
+        expect(result.exitCode, 78);
+        expect(result.stdout, isEmpty);
+        expect(const LineSplitter().convert('${result.stderr}'), [
+          'HOME is not set',
+          'Run sshnpd --help for usage.',
+        ]);
+      }
+    });
+  }, testOn: '!windows');
 
   test('--help prints the usage text', () async {
     final ProcessResult result = await sshnpd(['--help']);

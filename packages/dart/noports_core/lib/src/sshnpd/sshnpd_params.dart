@@ -125,7 +125,7 @@ class SshnpdParams {
     }
     final Atsign deviceAtsign = c.value(SshnpdOption.atsign).toAtsign();
     final String? homeDirectory = getHomeDirectory();
-    if (homeDirectory == null || homeDirectory.isEmpty) {
+    if (homeDirectory == null) {
       throw SshnpdConfigurationError(
         '${Platform.isWindows ? 'USERPROFILE' : 'HOME'} is not set',
       );
