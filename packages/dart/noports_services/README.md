@@ -41,32 +41,41 @@ the rest. The text `parse` is given is at most 256 KiB.
 
 ## Where the records are stored
 
-Both live on the endpoint's own atServer, as self keys of its Atsign:
+Each endpoint has its own device namespace, `<device>.fleet.atsc`, and both
+records are shared between its Atsign and one config Atsign, which the
+endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
+`config-atsign: <config>`:
 
-- the configuration is `config.<device>.dev.fleet.atsc@<atsign>`, written by
-  the management service;
-- the status is `status.<device>.ctl.fleet.atsc@<atsign>`, written by the
-  endpoint.
+- the configuration is `@<atsign>:config.<device>.fleet.atsc@<config>`, shared
+  with the endpoint by the config Atsign, which writes it on its own atServer;
+- the status is `@<config>:status.<device>.fleet.atsc@<atsign>`, shared with the
+  config Atsign by the endpoint, which writes it.
 
-The endpoint's enrollment holds
-`sshnp:rw,noports:rw,sshrvd:rw,<device>.dev.fleet.atsc:r,<device>.ctl.fleet.atsc:rw`
-and nothing on `atsc`, `fleet.atsc`, `dev.fleet.atsc`, `ctl.fleet.atsc` or `*`,
-so it can read its configuration and write its status, and no other device on
-the Atsign can read or write either. Control Center publishes the first namespace
-keys of `<device>.dev.fleet.atsc` and `<device>.ctl.fleet.atsc` before it
-approves the device; the endpoint seals its status to the key at
-`<device>.ctl.fleet.atsc`, writes no status when none is published there, and
-never writes it under legacy encryption. An endpoint managed this way must not
-enroll with `--key-exchange legacy` or `--posture legacy`: it would then never
-be given the key to its configuration.
+The package builds these names: `configRecordKey`, `statusRecordKey`,
+`deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
+enrollment grant on the device namespace, and `recordLines` for the lines
+`atsc services records` prints.
+
+What `atsc services` does with the setting, and everything the endpoint's
+enrollment must and must not hold, are in the
+[systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
+
+Whoever manages the endpoint publishes its namespace key at
+`<device>.fleet.atsc` before approving the device, and publishes, as the config
+Atsign, a key that covers the status, such as one at `fleet.atsc`. The endpoint
+seals its status to the most specific key the config Atsign has published, files
+the content key under `<device>.fleet.atsc`, writes no status when none is
+published, and never writes it under legacy encryption. An endpoint managed
+this way must not enroll with `--key-exchange legacy` or `--posture legacy`: it
+would then never be given the key to its configuration.
 
 `atsc services records` on an endpoint prints one line per record NoPorts reads
-or writes, as `<role> <key>` with `<device>` and `<atsign>` left as
+or writes, as `<role> <key>` with `<device>`, `<atsign>` and `<config>` left as
 placeholders:
 
 ```text
-config config.<device>.dev.fleet.atsc@<atsign>
-status status.<device>.ctl.fleet.atsc@<atsign>
+config @<atsign>:config.<device>.fleet.atsc@<config>
+status @<config>:status.<device>.fleet.atsc@<atsign>
 ```
 
 A role word is stable and lines may be added, so an installer matches each line
@@ -153,12 +162,11 @@ void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
     readsSchemas: supportedSchemas.toList()..sort(),
-    packageVersion: '6.0.1',
+    packageVersion: '6.1.0',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
     configUnreadable: null,
     running: RunningConfig(
       version: 5,
-      from: ConfigSource.atserver,
       sshnpd: const ServiceStatus(state: ServiceState.running, restarts: 0),
       tunnels: const [
         TunnelStatus(
@@ -177,26 +185,25 @@ It prints one line like this, shown here wrapped:
 
 ```json
 {"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
- "packageVersion":"6.0.1","packageInstalledAt":"2026-12-09T11:30:00.000Z",
- "running":{"version":5,"from":"atserver",
+ "packageVersion":"6.1.0","packageInstalledAt":"2026-12-09T11:30:00.000Z",
+ "running":{"version":5,
   "sshnpd":{"state":"running","restarts":0},
   "tunnels":[{"name":"mqtt","state":"failing","restarts":12}]},
  "turnedDown":null}
 ```
 
-`running` is null whenever no configuration is in force on the endpoint:
-before one has been accepted, or when the endpoint has lost its saved copy
-and cannot get a usable one from the atServer. While it is null the status
-holds no daemon state and no tunnels. When the atServer holds no
-configuration and none is saved, the run stops any tunnels and starts
-`sshnpd` if it is down. Whenever no configuration is in force the run stops
-every tunnel, including when the atServer could not be reached or the record
-could not be read and none is saved; it starts `sshnpd`, if it is down, only
-when the atServer holds no configuration record for the device (a record that
-is turned down is one). To keep `sshnpd` stopped on an endpoint, store a
-configuration for it with `sshnpd` off, or stop `atsc services apply` from
-running, for example by disabling `atsc-apply.timer`; stopping `sshnpd` by
-hand lasts only until the next run.
+`running` is null whenever no configuration is in force on the endpoint: before
+one has been accepted, or when the endpoint has lost its saved copy and cannot
+get a usable one from the config Atsign. While it is null the status holds no
+daemon state and no tunnels. When the config Atsign has shared no configuration
+and none is saved, the run stops any tunnels and starts `sshnpd` if it is down.
+Whenever no configuration is in force, every run that can use the settings file
+stops every tunnel, including when the record could not be read and none is
+saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
+no configuration record for the device (a record that is turned down is one). To
+keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
+off, or stop `atsc services apply` from running, for example by disabling
+`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run.
 
 | Field | Rule |
 |---|---|
@@ -205,7 +212,7 @@ hand lasts only until the next run.
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
-| `running` | null, or `version`, `from` (`atserver` or `file`), `sshnpd` and `tunnels` |
+| `running` | null, or `version`, `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
 | `state` | `running`, `starting`, `failing` or `off` |

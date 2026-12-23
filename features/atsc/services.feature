@@ -12,51 +12,64 @@ Feature: An endpoint runs the tunnels its configuration lists
   device, @hub. The broker can only be reached through a NoPorts tunnel.
 
   Where things live:
-  - The endpoint knows who it is (its Atsign, device name and keys) from its
-    own settings file, /etc/noports/sshnpd.yaml. The configuration cannot
-    change that, or any other setting of the daemon.
-  - The configuration is stored on the endpoint's own atServer, as the
-    record config.endpoint_1.dev.fleet.atsc@endpoint_1. The endpoint's
-    enrollment can read that record and cannot change it: beside the
-    namespaces NoPorts needs, it is granted endpoint_1.dev.fleet.atsc for
-    reading only. The customer's management service writes it. The endpoint
-    keeps a copy of the last one it ran, for when the atServer cannot be
-    reached. (For demos only, one can also be applied by hand from a file: see
-    the scenario marked @interim.)
-  - The status is stored on the endpoint's own atServer, as the record
-    status.endpoint_1.ctl.fleet.atsc@endpoint_1. The endpoint's enrollment
-    holds endpoint_1.ctl.fleet.atsc for reading and writing
-    (endpoint_1.ctl.fleet.atsc:rw), and no other device's enrollment on
-    @endpoint_1 can read or write it.
+  - The endpoint knows who it is (its Atsign, device name and keys) and its
+    config Atsign from its own settings file, /etc/noports/sshnpd.yaml: the
+    config Atsign is the setting services: config-atsign. It may be the
+    same Atsign as the policy Atsign (access: policy) or another. The
+    configuration cannot change any setting of the endpoint or the daemon.
+    In these scenarios the config Atsign is @vault.
+  - The configuration is a record the config Atsign shares with the
+    endpoint: @endpoint_1:config.endpoint_1.fleet.atsc@vault. It lives on
+    @vault's atServer, which no enrollment of @endpoint_1 can write. The
+    endpoint's enrollment holds endpoint_1.fleet.atsc for reading and
+    writing, beside the namespaces NoPorts needs. The endpoint keeps a copy
+    of the last one it ran, for when it cannot be read.
+  - The status is a record the endpoint shares with its config Atsign:
+    @vault:status.endpoint_1.fleet.atsc@endpoint_1, in the same namespace.
+    No other device's enrollment on @endpoint_1 can read or write it.
+  - Keys: Control Center publishes @endpoint_1's namespace key at
+    endpoint_1.fleet.atsc before it approves the device, and @vault seals
+    the configuration to it. @vault publishes one namespace key at
+    fleet.atsc, and every endpoint seals its status to it, keeping its own
+    copy of the status's content key under endpoint_1.fleet.atsc.
   - The NoPorts package notes when it was installed, upgraded or reinstalled in
     the file /var/lib/noports/installed, which only root can change.
 
   Races: only one run works at a time, so two runs can never mix their changes.
-  Replay: only the endpoint's own atServer could hand back an old
-  configuration, and we do not design against that.
-  DoS: the only writer of the configuration is the customer's management
-  service, which already controls the endpoint.
+  Replay: only @endpoint_1's atServer or @vault's could hand back an old
+  configuration, and we do not design against that. @endpoint_1's atServer
+  may answer from its copy of @vault's record for as long as the ttr @vault
+  sets on it, so a new configuration is picked up at the first run after that
+  copy expires.
+  DoS: the only writer of the configuration is the config Atsign, which
+  already decides what the endpoint runs. Any Atsign can share a record with
+  @endpoint_1; the endpoint reads only the one its config Atsign shares, by
+  name. Each run shares at most one status with the config Atsign.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
-  Forgery (configuration): the endpoint's own keys cannot write or delete its
-  configuration, and neither can another device enrolled on the same Atsign;
-  the atServer refuses both. This holds only while the endpoint's enrollment
-  holds nothing for writing on "atsc", "fleet.atsc", "dev.fleet.atsc" or "*".
+  Forgery (configuration): the endpoint's own keys cannot change what its
+  config Atsign shares, because @endpoint_1's atServer refuses a write of a
+  record whose sharer is another Atsign, and a delete reaches only the
+  endpoint's own storage, never @vault's; another device enrolled on
+  @endpoint_1 cannot read it. A record another Atsign shares is a different
+  record, which the endpoint never reads. Only root on the endpoint can
+  change config-atsign, and root already holds the endpoint's keys.
   Impersonation (configuration): another device enrolled on the same Atsign
-  cannot read this endpoint's configuration.
+  cannot read this endpoint's configuration; this holds only while its
+  enrollment holds nothing on "atsc", "fleet.atsc" or "*".
 
   Races (version and install time): a run that overlaps an upgrade can report
   the new value of one beside the old value of the other; the first run after
   the upgrade has finished reports both right.
-  Replay (version and install time): only the endpoint's own atServer could
-  hand back an old status, and we do not design against that.
+  Replay (version and install time): only @endpoint_1's atServer or @vault's
+  could hand back an old status, and we do not design against that.
   Forgery and impersonation: the status can be written only by the
   endpoint's own enrollment and by enrollments approved for every namespace
   on @endpoint_1, which already control the endpoint. Another device on the
   same Atsign cannot write or read it, so it cannot report for this one. This
   holds only while the endpoint's enrollment holds nothing for writing on
-  "atsc", "fleet.atsc", "ctl.fleet.atsc" or "*".
+  "atsc", "fleet.atsc" or "*".
   DoS: the version is at most 64 characters. Only root can write the install
   file, and root already controls the endpoint.
 
@@ -74,18 +87,19 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   DoS (key housekeeping): the wait is bounded at 30 seconds, so a stalled
   atServer delays a run by at most that.
-  Races (keys): the daemon and atsc services share the keys file. Control
-  Center publishes the first namespace keys of the configuration and status
-  records before it approves the device, so both programs find them already
-  published; a later key, after a revocation or a year, may be made by the
-  device. When atsc services finds no key for its status it writes none
-  and says so; it never writes its status under legacy encryption, whatever
-  the daemon's allow-legacy-encryption setting says. atsc services no
-  longer stops part way through its key housekeeping, unless the 30 second
-  bound runs out.
+  Races (keys): sshnpd and atsc services both keep the namespace keys of the
+  endpoint's enrollment, taking turns, with the daemon's key settings. Both
+  find the first key at endpoint_1.fleet.atsc already published when whoever
+  approved the enrollment published it, as Control Center does; a later key,
+  after a revocation or a year, may be made by the device. atsc services
+  publishes the daemon's namespace keys when they are not there yet. When
+  @vault has published no key that covers the status, atsc services writes
+  none and says so; it never writes its status under legacy encryption,
+  whatever the daemon's allow-legacy-encryption setting says. It finishes its
+  key housekeeping before it stops, unless the 30 second bound runs out.
 
   Background:
-    Given a Linux endpoint whose settings file names Atsign @endpoint_1 and device "endpoint_1"
+    Given a Linux endpoint whose settings file names Atsign @endpoint_1, device "endpoint_1" and config Atsign @vault
     And NoPorts is installed on it, and atsc services records lists the record names these scenarios use
 
   # What a configuration does
@@ -155,52 +169,55 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   # Where the configuration comes from
 
-  Scenario: The endpoint reads its configuration from the record its enrollment can only read
-    Given a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+  Scenario: The endpoint reads the configuration its config Atsign shares with it
+    Given @vault has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@vault
     When atsc services apply runs
     Then the endpoint runs that configuration
 
-  Scenario: A configuration stored under the earlier name is not read
-    Given a configuration is stored as services_config.endpoint_1.sshnp@endpoint_1
-    And nothing is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+  @forgery
+  Scenario: The configuration comes from the config Atsign, whatever the policy Atsign is
+    Given the settings file names @policy as the policy Atsign and @vault as the config Atsign
+    And @policy has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@policy
+    And @vault has shared another as @endpoint_1:config.endpoint_1.fleet.atsc@vault
+    When atsc services apply runs
+    Then the endpoint runs the configuration @vault shared
+
+  @forgery
+  Scenario: A configuration another Atsign shares is not read
+    Given @hub has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@hub
+    And @vault has shared no configuration with @endpoint_1
     When atsc services apply runs
     Then the endpoint runs as an endpoint with no configuration yet
 
   @forgery
-  Scenario: An endpoint cannot change or delete its own configuration
-    Given the endpoint's enrollment holds endpoint_1.dev.fleet.atsc for reading only
-    And a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+  Scenario: An endpoint cannot change or delete the configuration its config Atsign shares
+    Given @vault has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@vault
     When a program with the endpoint's keys writes that record, and then deletes it
-    Then both are refused
-    And @endpoint_1's atServer refuses each when it is sent to it directly
-    And the stored configuration is unchanged
+    Then the write is refused
+    And @endpoint_1's atServer refuses the write when it is sent to it directly
+    And neither changes the configuration @vault shares
+    And the endpoint, and @vault, still read the configuration @vault shared
 
   @forgery @impersonation
   Scenario: Another device on the same Atsign can neither read nor change this endpoint's configuration
-    Given a second device "endpoint_1b" enrolled on @endpoint_1, granted endpoint_1b.dev.fleet.atsc for reading only
-    And a configuration is stored as config.endpoint_1.dev.fleet.atsc@endpoint_1
+    Given a second device "endpoint_1b" enrolled on @endpoint_1, granted endpoint_1b.fleet.atsc for reading and writing
+    And @vault has shared a configuration as @endpoint_1:config.endpoint_1.fleet.atsc@vault
     When a program with the second device's keys reads that record, writes it, and deletes it
     Then @endpoint_1's atServer refuses all three
-    And the stored configuration is unchanged
+    And the endpoint still reads the configuration @vault shared
 
   Scenario: A new configuration is picked up at the next run
     Given the endpoint is running version 4 of its configuration
-    And version 5 has been stored on @endpoint_1's atServer
+    And @vault has since shared version 5
     When atsc services apply runs
     Then the endpoint is running version 5
 
   Scenario: An endpoint with no configuration yet runs the daemon and no tunnels
-    Given nothing has been stored as @endpoint_1's configuration
+    Given @vault has shared no configuration with @endpoint_1
     When atsc services apply runs
     Then sshnpd is running and no tunnel is running
     And the status says the endpoint has no configuration yet
     And the status says nothing about a configuration that could not be read
-
-  Scenario: When the atServer cannot be reached, the endpoint carries on as it was
-    Given the endpoint is running version 4 of its configuration
-    And @endpoint_1's atServer cannot be reached
-    When atsc services apply runs
-    Then everything version 4 lists is still running
 
   Scenario: After a restart with no network, the endpoint runs its last configuration
     Given the endpoint was running version 4 of its configuration
@@ -211,7 +228,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: A machine enrolled as another device does not run the earlier device's configuration
     Given an endpoint that applied version 2 of the configuration of device "pump" on @endpoint_1,
       with its tunnel "echo" running
-    And its settings now name device "valve" on @endpoint_2, which has no configuration record
+    And its settings now name device "valve" on @endpoint_2, with which @vault has shared no configuration
     When atsc services apply runs
     Then it stops the tunnel "echo"
     And the status it writes for "valve" names no configuration
@@ -224,7 +241,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: A machine enrolled as another device runs the daemon again
     Given an endpoint that applied the configuration of device "pump" on @endpoint_1, with the daemon switched off
-    And its settings now name device "valve" on @endpoint_2, which has no configuration record
+    And its settings now name device "valve" on @endpoint_2, with which @vault has shared no configuration
     When atsc services apply runs
     Then the daemon is running, as it is on an endpoint with no configuration yet
 
@@ -234,17 +251,39 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then atsc services tunnel exits 78 and systemd does not start it again
     And the next atsc services apply that wants the tunnel "ssh" starts it
 
-  # Interim, for demos only: lets the team try an endpoint by hand before
-  # Control Center can publish a configuration. It goes away once publishing
-  # from Control Center is in place.
-  @interim
-  Scenario: For demos, a configuration can be applied once from a file on the endpoint
-    Given nothing has been stored as @endpoint_1's configuration
-    And a file tunnels.json on the endpoint holds a configuration
-    When someone runs atsc services apply --file tunnels.json
-    Then the endpoint runs what tunnels.json lists
-    And the status says the configuration came from a file on the endpoint
-    And it keeps running that way until a configuration is stored on @endpoint_1's atServer, which the next run then follows
+  # The config Atsign setting
+
+  Scenario Outline: Without a usable config Atsign, atsc services apply does nothing and says why
+    Given the settings file's /services/config-atsign <is>
+    And the endpoint was running version 4 of its configuration
+    When atsc services apply runs
+    Then nothing is started or stopped
+    And it reads no configuration and shares no status
+    And it says <what is wrong>, and exits 1
+
+    Examples:
+      | is                    | what is wrong                                                      |
+      | is missing            | the settings file names no config Atsign at /services/config-atsign |
+      | is not a valid Atsign | /services/config-atsign is not a valid Atsign                      |
+      | is @endpoint_1        | the config Atsign must be another Atsign than the endpoint's own   |
+
+  Scenario: Without a usable config Atsign, a tunnel does not start
+    Given the settings file names no usable config Atsign
+    When systemd starts the tunnel "mqtt"
+    Then atsc services tunnel says what is wrong with /services/config-atsign and exits 78
+    And systemd does not start it again until atsc services apply next runs with a usable config Atsign
+
+  Scenario: Without a usable config Atsign, atsc services status says what is wrong
+    Given the settings file names no usable config Atsign
+    When someone runs atsc services status
+    Then it says what is wrong with /services/config-atsign
+
+  Scenario: A configuration saved from another config Atsign is not run
+    Given an endpoint that applied version 2 of the configuration @vault shared, with its tunnel "echo" running
+    And its settings now name config Atsign @vault2, which has shared no configuration with @endpoint_1
+    When atsc services apply runs
+    Then it stops the tunnel "echo"
+    And the status it shares with @vault2 names no configuration
 
   # Configurations that are turned down
 
@@ -281,7 +320,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: An endpoint that does not hold its configuration's key says so, and keeps running the last one
     Given the endpoint is running version 4 of its configuration
-    And version 5 has been stored on @endpoint_1's atServer, sealed with a key the endpoint's enrollment does not hold
+    And @vault has shared version 5, sealed with a key the endpoint's enrollment does not hold
     When atsc services apply runs
     Then nothing changes: everything version 4 lists is still running
     And the status says version 4 is running
@@ -289,19 +328,11 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: A new endpoint that does not hold its configuration's key starts nothing, and says why
     Given the endpoint has never run a configuration
-    And a configuration has been stored on @endpoint_1's atServer, sealed with a key the endpoint's enrollment does not hold
+    And @vault has shared a configuration, sealed with a key the endpoint's enrollment does not hold
     When atsc services apply runs
     Then nothing is started or stopped
     And the status says no configuration is running
     And it says the configuration could not be opened because the endpoint does not hold its key
-
-  Scenario: A configuration that cannot be read for another reason is reported without the reason
-    Given the endpoint is running version 4 of its configuration
-    And reading the configuration from @endpoint_1's atServer fails, but not because the endpoint lacks its key or the atServer cannot be reached
-    When atsc services apply runs
-    Then everything version 4 lists is still running
-    And the status says the configuration could not be read, and does not say why
-    And atsc services status and the journal give the reason
 
   Scenario: Once the configuration can be read again, the status stops saying it could not
     Given the last status said the configuration could not be opened because the endpoint does not hold its key
@@ -309,6 +340,25 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then the endpoint runs the stored configuration
     And the status says nothing about a configuration that could not be read
+
+  # Runs that cannot read or share
+
+  Scenario: When the configuration cannot be read, the endpoint carries on and the next run tries again
+    Given the endpoint is running version 4 of its configuration
+    And reading the configuration @vault shares fails, or gets no answer within 30 seconds, for any reason but a missing key
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And atsc services status and the journal say the configuration could not be read in this run, with the error as it was given
+    And it still tries to share its status, which says the configuration could not be read, and does not say why
+    And it exits 0
+
+  Scenario: When the status cannot be shared, the run says so and the next run tries again
+    Given the endpoint is running version 4 of its configuration
+    And sharing the status with @vault fails, or gets no answer within 30 seconds, for any reason
+    When atsc services apply runs
+    Then everything version 4 lists is still running
+    And atsc services status and the journal say the status was not shared in this run, with the error as it was given
+    And it exits 0
 
   # Runs
 
@@ -360,54 +410,57 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   # Status
 
-  Scenario: The status is written where only this endpoint can write it
+  Scenario: The status is shared with the config Atsign
     When atsc services apply runs
-    Then the status is stored as status.endpoint_1.ctl.fleet.atsc@endpoint_1
-    And nothing is written to services_status.endpoint_1.sshnp@endpoint_1
+    Then the status is stored as @vault:status.endpoint_1.fleet.atsc@endpoint_1
 
   Scenario: Another device on the same Atsign cannot change this endpoint's status
     Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
-    And the endpoint has written its status
-    When endpoint_2 writes to status.endpoint_1.ctl.fleet.atsc@endpoint_1, and then deletes it
+    And the endpoint has shared its status
+    When endpoint_2 writes to @vault:status.endpoint_1.fleet.atsc@endpoint_1, and then deletes it
     Then @endpoint_1's atServer refuses both
     And the status is unchanged
 
   Scenario: Another device on the same Atsign cannot read this endpoint's status
     Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
-    And the endpoint has written its status
-    When endpoint_2 reads status.endpoint_1.ctl.fleet.atsc@endpoint_1
+    And the endpoint has shared its status
+    When endpoint_2 reads @vault:status.endpoint_1.fleet.atsc@endpoint_1
     Then @endpoint_1's atServer refuses it
     And a listing of @endpoint_1's keys by endpoint_2 does not show the record
 
-  Scenario: Control Center can read the first status a new endpoint writes, without the endpoint online
-    Given the endpoint has just been enrolled through Control Center and has never written a status
+  Scenario: The config Atsign can read the first status a new endpoint shares, without the endpoint online
+    Given the endpoint has just been enrolled through Control Center and has never shared a status
     When atsc services apply runs for the first time
     And the endpoint then goes offline
-    Then Control Center reads that status
+    Then @vault reads that status
 
-  Scenario: The key the endpoint's status is sealed to is the one Control Center published
-    Given Control Center approved the device, having published the namespace key of "<device>.ctl.fleet.atsc"
+  Scenario: The endpoint's status is sealed to the key its config Atsign published, and the next run cuts no new key
+    Given @vault has published a namespace key at "fleet.atsc" and none for this device
+    When atsc services apply runs, and then runs again
+    Then each status is sealed to @vault's key at "fleet.atsc", and @vault reads it
+    And the endpoint keeps the status's content key under "endpoint_1.fleet.atsc"
+    And the second run writes no new content key
+
+  Scenario: The endpoint's own key is still the one Control Center published
+    Given Control Center approved the device, having published the namespace key of "endpoint_1.fleet.atsc"
     When sshnpd and atsc services apply have each run on the endpoint
-    Then the key published at "<device>.ctl.fleet.atsc" is still the one Control Center published
-    And the endpoint's status is sealed to it
+    Then the key published at "endpoint_1.fleet.atsc" is still the one Control Center published
+
+  Scenario: atsc services and sshnpd make the endpoint's keys alike
+    Given a newly approved endpoint on which sshnpd has not run
+    When atsc services apply runs, and then sshnpd starts
+    Then the namespace keys atsc services published for the daemon's namespaces use the key algorithms the settings file names
+    And sshnpd uses those keys rather than making others
 
   Scenario: The endpoint never writes its status under legacy encryption
-    Given the endpoint finds no namespace key at "<device>.ctl.fleet.atsc" when it writes its status
+    Given @vault has published no namespace key that covers the status record
     When atsc services apply runs
     Then it writes no status
-    And it says there is no key at "<device>.ctl.fleet.atsc", and that Control Center publishes it when it approves the device
+    And it says @vault has published no key for its status
     And it exits 0
 
-  Scenario: An endpoint that cannot write its status still runs its configuration
-    Given the endpoint's enrollment was approved without endpoint_1.ctl.fleet.atsc
-    And version 4 of its configuration is stored on @endpoint_1's atServer
-    When atsc services apply runs
-    Then the endpoint is running version 4
-    And no status is written on the atServer, under either name
-    And atsc services status and the journal say the status could not be written
-
   Scenario: Every run reports what the endpoint is running
-    When atsc services apply runs and can reach @endpoint_1's atServer
+    When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
     Then the status on the atServer says when the run happened and which version of the configuration is running
     And for the daemon and for each tunnel it gives the state and how many times it restarted since the last run
     And it lists the configuration schemas this NoPorts build reads
@@ -432,7 +485,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     And it says how many times "mqtt" restarted
 
   Scenario: Every run reports which NoPorts version is installed
-    When atsc services apply runs and can reach @endpoint_1's atServer
+    When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
     Then the status gives the version of the NoPorts package that atsc is part of
 
   Scenario: The status says when NoPorts was last installed or upgraded
@@ -480,5 +533,5 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: atsc services records names the two records without the endpoint's settings
     Given the settings file has been removed
     When someone who is not root runs atsc services records
-    Then it prints the two lines "config config.<device>.dev.fleet.atsc@<atsign>" and "status status.<device>.ctl.fleet.atsc@<atsign>", and nothing else
+    Then it prints the two lines "config @<atsign>:config.<device>.fleet.atsc@<config>" and "status @<config>:status.<device>.fleet.atsc@<atsign>", and nothing else
     And it exits 0 without reading the settings file, opening a client, reaching the network or touching the state directory

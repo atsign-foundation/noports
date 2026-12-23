@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_client/src/client/pq_client_bootstrap.dart'
+    show PqClientBootstrap;
 import 'package:at_lookup/at_lookup.dart'
     show AtLookUpException, AtLookUpExceptionUtil;
 import 'package:at_utils/at_logger.dart';
@@ -23,6 +26,7 @@ import 'package:test/test.dart';
 const DaemonSettings endpoint1 = DaemonSettings(
   atsign: '@endpoint_1',
   device: 'endpoint_1',
+  configAtsign: '@vault',
   keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
   passPhrase: null,
   rootServer: 'root.atsign.org',
@@ -129,27 +133,38 @@ AtClientException thrownByClient(AtLookUpException lookup) =>
         ..originalError = lookup,
     );
 
-/// The lookup exception at_lookup throws for [failure] during a verb.
-AtLookUpException lookupFailedWith(Exception failure) => AtLookUpException(
-      AtLookUpExceptionUtil.getErrorCode(failure),
-      failure.toString(),
-      cause: failure,
-    );
-
-/// What at_client throws for a connection that dropped during a read.
-AtClientException droppedConnection() =>
-    thrownByClient(lookupFailedWith(ConnectionInvalidException('closed')));
-
-/// What at_client throws for a read that timed out, as an
-/// [AtTimeoutException] and as at_lookup's reply-less "Request timed out".
-List<AtClientException> timedOutReads() => [
-      thrownByClient(lookupFailedWith(AtTimeoutException('no reply'))),
-      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
-    ];
-
 /// What at_client throws for an atServer's AT0009 reply.
 AtClientException refusedByAtServer() => thrownByClient(
       AtLookUpException.errorReply('AT0009', 'not authorised for this key'),
+    );
+
+/// What at_client throws for a connection that dropped, a request that timed
+/// out, and an atServer's reply that it failed or refused.
+List<AtClientException> failuresAsThrown() => [
+      thrownByClient(AtLookUpException(
+        AtLookUpExceptionUtil.getErrorCode(
+            ConnectionInvalidException('connection closed')),
+        'connection closed',
+      )),
+      thrownByClient(AtLookUpException('AT0014', 'Request timed out')),
+      thrownByClient(
+          AtLookUpException.errorReply('AT0011', 'Internal server exception')),
+      refusedByAtServer(),
+    ];
+
+/// Runs [body] with every timer of [defaultRecordTimeout], which
+/// [defaultStartUpWait] equals, firing at once, as though that long had passed
+/// with no answer.
+Future<T> withRecordTimeoutsElapsed<T>(Future<T> Function() body) => runZoned(
+      body,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) =>
+            parent.createTimer(
+          zone,
+          duration == defaultRecordTimeout ? Duration.zero : duration,
+          callback,
+        ),
+      ),
     );
 
 /// A logging handler that keeps the messages it is given.
@@ -177,8 +192,14 @@ class FakeRecordStore implements RecordStore {
   /// How many times the configuration record was read.
   int reads = 0;
 
+  /// The config Atsign of each read of the configuration record, in order.
+  final List<String> readFrom = [];
+
   /// The status texts written, in order.
   final List<String> written = [];
+
+  /// The config Atsign each status text was shared with, in order.
+  final List<String> sharedWith = [];
 
   /// Whether writing the status fails.
   bool failWrite = false;
@@ -189,16 +210,17 @@ class FakeRecordStore implements RecordStore {
   @override
   Future<ConfigFetch> readConfig(DaemonSettings settings) async {
     reads++;
+    readFrom.add(settings.configAtsign);
     if (failWith case final Object e) throw e;
     return fetch;
   }
 
   @override
-  Future<void> writeStatus(DaemonSettings settings, String text) async {
-    if (failWrite) {
-      throw const StatusNotWritten('refused', unreachable: false);
-    }
+  Future<String?> writeStatus(DaemonSettings settings, String text) async {
+    if (failWrite) return 'refused';
     written.add(text);
+    sharedWith.add(settings.configAtsign);
+    return null;
   }
 
   /// Called when the store is closed, when set.
@@ -208,9 +230,27 @@ class FakeRecordStore implements RecordStore {
   Future<void> close() async => onClose?.call();
 }
 
+/// A client's post-quantum start-up, which completes when the future
+/// [_complete] gives does.
+class FakeStartUp extends Fake implements PqClientBootstrap {
+  final Future<void> Function() _complete;
+
+  FakeStartUp(this._complete);
+
+  /// A start-up that never completes.
+  FakeStartUp.never() : this(() => Completer<void>().future);
+
+  @override
+  Future<void> get startupComplete => _complete();
+}
+
 /// An [AtClient] holding the records of one atServer by the text of their
 /// keys: it answers `get` from [stored], and keeps what `put` writes.
-class StoredRecordsClient extends Fake implements AtClient {
+class StoredRecordsClient extends Fake implements AtClientImpl {
+  /// The client's post-quantum start-up, or null for none.
+  @override
+  PqClientBootstrap? pqBootstrap;
+
   /// The records the atServer holds, by key.
   final Map<String, String> stored = {};
 
@@ -223,6 +263,16 @@ class StoredRecordsClient extends Fake implements AtClient {
   /// Thrown by every `put`, when set.
   Object? putFails;
 
+  /// Whether every `get` waits for an answer that never comes.
+  bool getHangs = false;
+
+  /// Whether every `put` waits for an answer that never comes.
+  bool putHangs = false;
+
+  /// Every key a `put` was asked to write, in order, whether or not it was
+  /// written.
+  final List<String> putAsked = [];
+
   /// The options each key was last put with, by key.
   final Map<String, PutRequestOptions?> putOptions = {};
 
@@ -233,6 +283,7 @@ class StoredRecordsClient extends Fake implements AtClient {
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
+    if (getHangs) return Completer<AtValue>().future;
     if (getFails case final Object e) throw e;
     final String? text = stored[key.toString()];
     if (text == null) throw AtKeyNotFoundException('no such key');
@@ -245,6 +296,8 @@ class StoredRecordsClient extends Fake implements AtClient {
     dynamic value, {
     PutRequestOptions? putRequestOptions,
   }) async {
+    putAsked.add(key.toString());
+    if (putHangs) return Completer<bool>().future;
     if (putFails case final Object e) throw e;
     putOptions[key.toString()] = putRequestOptions;
     stored[key.toString()] = '$value';
@@ -377,10 +430,10 @@ class Endpoint {
         installedAt: () => installedAt,
       );
 
-  /// Runs `atsc services apply` once, with [file] as `--file` gives it, and
-  /// throws unless every status it wrote passes the record's own checks.
-  Future<ApplyResult> apply({ConfigFile? file}) async {
-    final ApplyResult result = await reconciler().apply(file: file);
+  /// Runs `atsc services apply` once, and throws unless every status it wrote
+  /// passes the record's own checks.
+  Future<String?> apply() async {
+    final String? error = await reconciler().apply();
     for (final String? text in [
       state.files[statusFile],
       if (records.written.isNotEmpty) records.written.last,
@@ -390,15 +443,14 @@ class Endpoint {
         throw StateError('the status written fails its checks: $problems');
       }
     }
-    return result;
+    return error;
   }
 
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.
   Future<void> running(String text) async {
     records.fetch = ConfigText(text);
-    final ApplyResult result = await apply();
-    if (result.exitCode != 0) throw StateError('${result.error}');
+    if (await apply() case final String error) throw StateError(error);
     events.clear();
   }
 
@@ -406,13 +458,10 @@ class Endpoint {
   Map<String, Object?> get status =>
       jsonDecode(state.files[statusFile]!) as Map<String, Object?>;
 
-  /// The version and source of the configuration the last run saved as
-  /// running, or null when none was.
-  Map<String, Object?>? get inForce => switch (status['running']) {
-        final Map<String, Object?> running => {
-            'version': running['version'],
-            'from': running['from'],
-          },
+  /// The version of the configuration the last run saved as running, or null
+  /// when none was.
+  Object? get inForce => switch (status['running']) {
+        final Map<String, Object?> running => running['version'],
         _ => null,
       };
 
@@ -462,20 +511,19 @@ class DiskEndpoint {
   /// Where this endpoint's install note is, when the package wrote one.
   late String installNote = path.join(dir.path, 'installed');
 
-  /// Writes the settings file, with [passPhrase] when given.
-  void writeSettings(String? passPhrase) =>
-      File(path.join(dir.path, 'sshnpd.yaml')).writeAsStringSync(
+  /// The settings file.
+  String get settings => path.join(dir.path, 'sshnpd.yaml');
+
+  /// Writes the settings file, with [passPhrase] when given, and
+  /// [configAtsign], or none when it is null.
+  void writeSettings(String? passPhrase, {String? configAtsign = '@vault'}) =>
+      File(settings).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
-        'device:\n  name: endpoint_1\n',
+        'device:\n  name: endpoint_1\n'
+        '${configAtsign == null ? '' : 'services:\n'
+            '  config-atsign: "$configAtsign"\n'}',
       );
-
-  /// Writes [text] to the file [name] beside the state directory.
-  String write(String name, String text) {
-    final String file = path.join(dir.path, name);
-    File(file).writeAsStringSync(text);
-    return file;
-  }
 
   /// The text of every file under the state directory, by relative path.
   Map<String, String> get keptFiles => {
@@ -499,7 +547,7 @@ class DiskEndpoint {
     RecordStore Function(String storagePath)? records,
   }) =>
       ServicesHost(
-        settingsPath: path.join(dir.path, 'sshnpd.yaml'),
+        settingsPath: settings,
         stateDir: state,
         services: SystemctlServiceManager(run: (exe, args) async {
           systemctl.add(args);
