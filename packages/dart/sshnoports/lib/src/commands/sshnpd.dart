@@ -41,10 +41,6 @@ Future<void> main(List<String> args) async {
         postQuantum: p.postQuantum,
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),
-      usageCallback: (e, s) {
-        stderr.writeln(e);
-        stderr.writeln('Run sshnpd --help for usage.');
-      },
       helpCallback: () {
         stdout.write(formatCliHelp(
             description: _description, optionsUsage: SshnpdOption.usage));
@@ -61,6 +57,8 @@ Future<void> main(List<String> args) async {
       version: packageVersion,
     );
   } on ArgumentError catch (e) {
+    stderr.writeln(e.message);
+    stderr.writeln('Run sshnpd --help for usage.');
     exit(sshnpdExitStatus(e));
   } on AtException catch (e) {
     stderr.writeln('Error: ${e.message}');

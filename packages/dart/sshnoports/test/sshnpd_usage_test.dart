@@ -44,8 +44,7 @@ void main() {
     expect(
       const LineSplitter().convert('${result.stderr}'),
       [
-        'Invalid argument(s): $file:'
-            ' /access/managers or /access/policy must be set',
+        '$file: /access/managers or /access/policy must be set',
         'Run sshnpd --help for usage.',
       ],
     );
@@ -63,7 +62,7 @@ void main() {
     expect(result.stdout, isEmpty);
     final List<String> lines = const LineSplitter().convert('${result.stderr}');
     expect(lines, hasLength(2));
-    expect(lines.first, startsWith('Invalid argument(s): --device: '));
+    expect(lines.first, startsWith('--device: '));
     expect(lines.last, 'Run sshnpd --help for usage.');
   });
 
