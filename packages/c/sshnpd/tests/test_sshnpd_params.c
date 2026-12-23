@@ -21,6 +21,7 @@ int refusal_points_to_help_test();
 int help_prints_usage_test();
 int root_domain_accepted_test();
 int ignored_option_prints_no_hint_test();
+int errors_without_hint_test();
 
 int main() {
   int ret = 0;
@@ -80,6 +81,10 @@ int main() {
   }
   if (ignored_option_prints_no_hint_test()) {
     printf("ignored_option_prints_no_hint_test failed\n");
+    ret++;
+  }
+  if (errors_without_hint_test()) {
+    printf("errors_without_hint_test failed\n");
     ret++;
   }
 
@@ -816,4 +821,40 @@ int ignored_option_prints_no_hint_test() {
     return 1;
   }
   return 0;
+}
+
+static int parse_without_hint(const char *const *args) {
+  int count = 0;
+  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER(0, "count", &count, "a count", NULL, 0, 0), OPT_END()};
+  struct argparse argparse;
+  argparse_init(&argparse, options, NULL, 0);
+  const char *argv[] = {"srv", args[0], args[1], NULL};
+  argparse_parse(&argparse, args[1] != NULL ? 3 : 2, argv);
+  return 0;
+}
+
+int errors_without_hint_test() {
+  struct {
+    const char *args[2];
+    const char *error;
+    bool usage;
+  } cases[] = {
+      {{"--no-such-thing"}, "error: unknown option `--no-such-thing`\n", true},
+      {{"--count"}, "error: option `--count` requires a value\n", false},
+      {{"--count", "abc"}, "error: option `--count` expects an integer value\n", false},
+  };
+  int ret = 0;
+
+  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    char out[4096];
+    char err[4096];
+    int status = run_capturing(parse_without_hint, cases[c].args, out, err, sizeof(out));
+    bool printed_as_expected = cases[c].usage ? strstr(out, USAGE_TEXT) != NULL : out[0] == '\0';
+    if (status != 1 || strcmp(err, cases[c].error) != 0 || !printed_as_expected) {
+      printf("  expected status 1 and \"%s\" alone on stderr, usage text %d, got status %d, stdout:\n%s\nstderr:\n%s\n",
+             cases[c].error, cases[c].usage, status, out, err);
+      ret = 1;
+    }
+  }
+  return ret;
 }
