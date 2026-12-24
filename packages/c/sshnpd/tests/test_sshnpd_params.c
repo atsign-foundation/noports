@@ -722,6 +722,8 @@ int refusal_points_to_help_test() {
       {"error: unknown option `--no-such-thing`\n", {"-a", "@a", "--no-such-thing"}},
       {"error: option `-a` requires a value\n", {"-m", "@m", "-a"}},
       {"error: option `--local-sshd-port` expects an integer value\n", {"--local-sshd-port", "abc"}},
+      {"error: option `--local-sshd-port` expects an integer value\n",
+       {"-a", "@a", "-m", "@m", "--local-sshd-port", "22abc"}},
       {"error: option `--local-sshd-port` expects an integer value\n", {"-a", "@a", "-m", "@m", "--local-sshd-port="}},
       {"error: option `--local-sshd-port` expects an integer value\n",
        {"-a", "@a", "-m", "@m", "--local-sshd-port", ""}},

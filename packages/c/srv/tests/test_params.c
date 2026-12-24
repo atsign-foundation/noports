@@ -65,6 +65,7 @@ static int integer_values_refused_test() {
       {"error: option `-p` expects an integer value\n", {"-h", "a.b", "-p", ""}},
       {"error: option `--local-port` expects an integer value\n", {"-h", "a.b", "-p", "443", "--local-port="}},
       {"error: option `--local-port` expects an integer value\n", {"-h", "a.b", "-p", "443", "--local-port", ""}},
+      {"error: option `--local-port` expects an integer value\n", {"-h", "a.b", "-p", "443", "--local-port", "22abc"}},
       {"error: option `--timeout` expects an integer value\n", {"-h", "a.b", "-p", "443", "--timeout="}},
       {"error: option `--timeout` expects an integer value\n", {"-h", "a.b", "-p", "443", "--timeout", ""}},
       {"error: option `--timeout` numerical result out of range\n", {"-h", "a.b", "-p", "443", "--timeout", "4294967296"}},
