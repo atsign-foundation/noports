@@ -74,7 +74,7 @@ static int argparse_getvalue(struct argparse *self, const struct argparse_option
     }
     break;
   case ARGPARSE_OPT_INTEGER: {
-    const char *value = "";
+    const char *value = NULL;
     errno = 0;
     if (self->optvalue) {
       value = self->optvalue;
