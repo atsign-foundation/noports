@@ -727,26 +727,10 @@ int refusal_points_to_help_test() {
       {"error: unknown option `--no-such-thing`\n", {"-a", "@a", "--no-such-thing"}},
       {"error: option `-a` requires a value\n", {"-m", "@m", "-a"}},
       {"error: option `--local-sshd-port` expects an integer value\n", {"--local-sshd-port", "abc"}},
-      {"error: option `--local-sshd-port` expects an integer value\n",
-       {"-a", "@a", "-m", "@m", "--local-sshd-port", "22abc"}},
-      {"error: option `--local-sshd-port` expects an integer value\n", {"-a", "@a", "-m", "@m", "--local-sshd-port="}},
-      {"error: option `--local-sshd-port` expects an integer value\n",
-       {"-a", "@a", "-m", "@m", "--local-sshd-port", ""}},
-      {"error: option `--policy-cache-size` expects an integer value\n",
-       {"-a", "@a", "-m", "@m", "--policy-cache-size="}},
-      {"error: option `--policy-cache-size` expects an integer value\n",
-       {"-a", "@a", "-m", "@m", "--policy-cache-size", ""}},
       {"error: option `--client-key-check-secs` expects an integer value\n",
        {"-a", "@a", "-m", "@m", "--client-key-check-secs="}},
-      {"error: option `--client-key-check-secs` expects an integer value\n",
-       {"-a", "@a", "-m", "@m", "--client-key-check-secs", ""}},
-      {"error: option `--client-key-check-secs` numerical result out of range\n",
-       {"-a", "@a", "-m", "@m", "--client-key-check-secs", "4294967296"}},
-      {"error: option `--client-key-check-secs` numerical result out of range\n",
-       {"-a", "@a", "-m", "@m", "--client-key-check-secs", "2147483648"}},
-      {"error: option `--client-key-check-secs` numerical result out of range\n",
-       {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-2147483649"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "2147483647"}},
+      {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-2147483648"}},
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
@@ -892,7 +876,7 @@ int ignored_option_prints_no_hint_test() {
 static int parse_without_hint(const char *const *args) {
   int count = 0;
   int bits = 0;
-  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER(0, "count", &count, "a count", NULL, 0, 0),
+  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER('c', "count", &count, "a count", NULL, 0, 0),
                                       OPT_BIT(0, "bit", &bits, "a bit", NULL, 1, 0), OPT_END()};
   struct argparse argparse;
   argparse_init(&argparse, options, NULL, 0);
@@ -910,6 +894,12 @@ int errors_without_hint_test() {
       {{"--no-such-thing"}, "error: unknown option `--no-such-thing`\n", true},
       {{"--count"}, "error: option `--count` requires a value\n", false},
       {{"--count", "abc"}, "error: option `--count` expects an integer value\n", false},
+      {{"--count="}, "error: option `--count` expects an integer value\n", false},
+      {{"--count", ""}, "error: option `--count` expects an integer value\n", false},
+      {{"-c", ""}, "error: option `-c` expects an integer value\n", false},
+      {{"--count", "22abc"}, "error: option `--count` expects an integer value\n", false},
+      {{"--count", "2147483648"}, "error: option `--count` numerical result out of range\n", false},
+      {{"--count", "-2147483649"}, "error: option `--count` numerical result out of range\n", false},
       {{"--bit=0"}, "error: option `--bit` takes no value\n", false},
   };
   int ret = 0;
