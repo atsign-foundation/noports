@@ -13,3 +13,5 @@ This copy differs from upstream. Among the differences:
   after a parse error that exits, and an unknown option prints no usage text.
 - An integer option given an empty value is refused with "expects an integer
   value".
+- An integer option given a value that does not fit in an `int` is refused with
+  "numerical result out of range".

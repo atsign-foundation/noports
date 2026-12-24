@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <srv/params.h>
 #include <stdio.h>
 #include <string.h>
@@ -57,7 +58,7 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
   return exited ? WEXITSTATUS(status) : -1;
 }
 
-static int empty_integer_refused_test() {
+static int integer_values_refused_test() {
   const refusal_case cases[] = {
       {"error: option `--port` expects an integer value\n", {"-h", "a.b", "--port="}},
       {"error: option `--port` expects an integer value\n", {"-h", "a.b", "--port", ""}},
@@ -66,6 +67,9 @@ static int empty_integer_refused_test() {
       {"error: option `--local-port` expects an integer value\n", {"-h", "a.b", "-p", "443", "--local-port", ""}},
       {"error: option `--timeout` expects an integer value\n", {"-h", "a.b", "-p", "443", "--timeout="}},
       {"error: option `--timeout` expects an integer value\n", {"-h", "a.b", "-p", "443", "--timeout", ""}},
+      {"error: option `--timeout` numerical result out of range\n", {"-h", "a.b", "-p", "443", "--timeout", "4294967296"}},
+      {"error: option `--timeout` numerical result out of range\n", {"-h", "a.b", "-p", "443", "--timeout", "2147483648"}},
+      {"error: option `--timeout` numerical result out of range\n", {"-h", "a.b", "-p", "443", "--timeout", "-2147483649"}},
   };
   int ret = 0;
 
@@ -84,22 +88,30 @@ static int empty_integer_refused_test() {
 }
 
 static int integer_values_accepted_test() {
-  const char *args[] = {"-h", "a.b", "--port=443", "--local-port", "22", "--timeout", "0", NULL};
-  srv_params_t params;
-  int status = parse_args(args, &params);
-  if (status != 0 || params.port != 443 || params.local_port != 22 || params.timeout != 0) {
-    printf("  expected port 443, local port 22 and timeout 0, got status %d, %d, %d, %d\n", status, params.port,
-           params.local_port, params.timeout);
-    return 1;
+  const struct {
+    const char *timeout;
+    int expected;
+  } cases[] = {{"0", 0}, {"2147483647", INT_MAX}};
+  int ret = 0;
+
+  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    const char *args[] = {"-h", "a.b", "--port=443", "--local-port", "22", "--timeout", cases[c].timeout, NULL};
+    srv_params_t params;
+    int status = parse_args(args, &params);
+    if (status != 0 || params.port != 443 || params.local_port != 22 || params.timeout != cases[c].expected) {
+      printf("  expected port 443, local port 22 and timeout %d, got status %d, %d, %d, %d\n", cases[c].expected,
+             status, params.port, params.local_port, params.timeout);
+      ret = 1;
+    }
   }
-  return 0;
+  return ret;
 }
 
 int main() {
   int ret = 0;
 
-  if (empty_integer_refused_test()) {
-    printf("empty_integer_refused_test failed\n");
+  if (integer_values_refused_test()) {
+    printf("integer_values_refused_test failed\n");
     ret++;
   }
   if (integer_values_accepted_test()) {

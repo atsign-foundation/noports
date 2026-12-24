@@ -8,6 +8,7 @@
 #include <argparse/argparse.h>
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,11 +85,12 @@ static int argparse_getvalue(struct argparse *self, const struct argparse_option
     } else {
       argparse_error(self, opt, "requires a value", flags);
     }
-    *(int *)opt->value = strtol(value, (char **)&s, 0);
-    if (errno == ERANGE)
+    long number = strtol(value, (char **)&s, 0);
+    if (errno == ERANGE || number < INT_MIN || number > INT_MAX)
       argparse_error(self, opt, "numerical result out of range", flags);
     if (s == value || s[0] != '\0') // no digits or contains invalid characters
       argparse_error(self, opt, "expects an integer value", flags);
+    *(int *)opt->value = (int)number;
     break;
   }
   case ARGPARSE_OPT_FLOAT:
