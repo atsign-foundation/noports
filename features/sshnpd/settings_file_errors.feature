@@ -142,13 +142,15 @@ Feature: sshnpd says what is wrong with its settings file
     And it exits with status 1
 
     Examples:
-      | mistake                                   |
-      | whose --local-sshd-port is out of range   |
-      | with no --atsign                          |
-      | with neither --manager nor a policy       |
-      | with a --permit-open that does not parse  |
-      | with an empty value for an integer option |
-      | with an option sshnpd does not have       |
+      | mistake                                             |
+      | whose --local-sshd-port is out of range             |
+      | with no --atsign                                    |
+      | with neither --manager nor a policy                 |
+      | with a --permit-open that does not parse            |
+      | with an empty value for an integer option           |
+      | with a value that does not fit in an integer option |
+      | with a value given to a yes/no option               |
+      | with an option sshnpd does not have                 |
 
   Scenario: sshnpd and atsc services say the same
     Given a settings file with mistakes in its values
