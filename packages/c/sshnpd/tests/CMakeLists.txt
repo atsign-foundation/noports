@@ -14,3 +14,6 @@ foreach(file ${files})
   )
   add_test(NAME ${filename} COMMAND $<TARGET_FILE:${filename}>)
 endforeach()
+
+target_compile_definitions(test_sshnpd_params PRIVATE SSHNPD_BINARY="$<TARGET_FILE:sshnpd>")
+add_dependencies(test_sshnpd_params sshnpd)
