@@ -2,7 +2,6 @@
 #include <stdio.h>
 
 int main() {
-  // NOTE: a refused value exits inside the parser, so the test is named before it parses
   printf("integer_values_accepted_test\n");
   const char *argv[] = {"srv", "-h", "a.b", "--port=443", "--local-port", "2222", "--timeout", "60"};
   srv_params_t params;
