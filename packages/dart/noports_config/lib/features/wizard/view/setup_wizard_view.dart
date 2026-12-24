@@ -169,6 +169,10 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       _failure = null;
       _phase = _Phase.saving;
     });
+    // The cubit's cached status is null until some page queries it, which
+    // on a first run (wizard shown straight away) has not happened yet.
+    await service.refresh();
+    if (!mounted) return;
     var installed = service.state.status?.isInstalled ?? false;
     final legacy = service.state.status?.warning != null;
     // One administrator prompt for the save and the start together, where
