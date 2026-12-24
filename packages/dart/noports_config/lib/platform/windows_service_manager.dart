@@ -123,7 +123,7 @@ class WindowsServiceManager extends ServiceManager {
         "-MaxEvents $lines | Sort-Object TimeCreated | ForEach-Object { "
         "'{0:yyyy-MM-dd HH:mm:ss} [{1}] {2}' -f \$_.TimeCreated, \$_.LevelDisplayName, \$_.Message }";
     final result = await Process.run(
-      windowsSystemExe(r'WindowsPowerShell\\v1.0\\powershell.exe'),
+      windowsSystemExe(r'WindowsPowerShell\v1.0\powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', script],
     );
     final out = result.stdout.toString().trim();
