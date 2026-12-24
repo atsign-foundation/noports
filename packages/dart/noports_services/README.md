@@ -1,8 +1,9 @@
 # noports_services
 
 The two JSON records that a NoPorts endpoint and its management service
-exchange, and the one set of rules that checks them. It is pure Dart: no file,
-network or Atsign client access.
+exchange, and the one set of rules that checks them; also where the endpoint's
+settings file names its config Atsign. It is pure Dart: no file, network or
+Atsign client access.
 
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
   off, and a list of tunnels.
@@ -72,9 +73,11 @@ atServer has no copy of the status's content key.
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
 enrollment grant on the device namespace, and `recordLines` for the lines
-`atsc services records` prints. `configAtsignSetting` is the pointer to that
-setting in the file, `/services/config-atsign`, for whoever writes it and for
-`atsc services`, which reads it.
+`atsc services records` prints.
+
+`configAtsignSetting`, `/services/config-atsign`, is the pointer, in the form
+`package:config` takes, at which `atsc services` reads the config Atsign in an
+endpoint's `/etc/noports/sshnpd.yaml`.
 
 What `atsc services` does with the setting, and everything the endpoint's
 enrollment must and must not hold, are in the
