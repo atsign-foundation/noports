@@ -4,12 +4,12 @@ import 'package:at_client_cli/at_client_cli.dart';
 import 'package:meta/meta.dart';
 import 'package:noports_core/commands.dart';
 import 'package:noports_core/src/commands/activate/activate_params.dart';
-import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:path/path.dart' as path;
 
 /// The lifecycle verbs [Activate] runs, as one object a test can stand in
 /// for: the verbs themselves are extension methods on `Atsign`, which no
-/// mock can intercept.
+/// mock can intercept. The NoPorts Configuration app enrolls through the
+/// same object, so a device is enrolled one way everywhere.
 class ActivateFlows {
   /// Flows over [lookUps] and the atDirectory [atDirectory] finds from a
   /// preference; by default secure sockets and the atDirectory the

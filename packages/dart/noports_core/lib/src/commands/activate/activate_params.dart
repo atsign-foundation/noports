@@ -2,7 +2,6 @@ import 'package:args/args.dart';
 import 'package:at_client/at_client.dart' show PqPosture;
 import 'package:at_commons/atsign.dart';
 import 'package:noports_core/commands.dart';
-import 'package:noports_core/src/commands/utils/constants.dart';
 import 'package:noports_core/src/commands/utils/enrolling_posture.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
 

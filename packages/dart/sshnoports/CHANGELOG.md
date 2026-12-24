@@ -4,6 +4,16 @@
 
 ## v6.1.0
 
+* feat: NoPorts Configuration, a desktop app for the device side: edit
+  `sshnpd.yaml` with the daemon's own options and checks, start, stop and
+  watch the sshnpd service, enroll the device's keys through APKAM (approved
+  from NoPorts Desktop) or import a key file, and run diagnostics. The MSI
+  installs it with a Start Menu shortcut and an offer to open it when the
+  install finishes; the release build that ships it on Windows, Linux and
+  macOS is a separate change
+* chore: on Linux the app makes the sshnpd unit run as the user who enrolled,
+  as universal.sh does, and saves `/etc/noports/sshnpd.yaml` root-owned and
+  readable through that user's group only
 * build: at_client 4.7.1, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
   0.5.0
 * feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
