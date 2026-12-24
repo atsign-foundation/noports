@@ -2,7 +2,6 @@
 #include <stdio.h>
 
 int main() {
-  printf("integer_values_accepted_test\n");
   const char *argv[] = {"srv", "-h", "a.b", "--port=443", "--local-port", "2222", "--timeout", "60"};
   srv_params_t params;
   apply_default_values_to_srv_params(&params);
