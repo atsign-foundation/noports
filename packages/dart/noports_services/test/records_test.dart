@@ -32,6 +32,8 @@ void main() {
     expect(key.toString(), '@vault:status.device_3.fleet.atsc@owner_7');
     expect(key.key, 'status');
     expect(key.namespace, 'device_3.fleet.atsc');
+    expect(key.metadata.ttr, -1);
+    expect(key.metadata.ccd, isTrue);
   });
 
   test('an endpoint needs read and write on its device namespace only', () {

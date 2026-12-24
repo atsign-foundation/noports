@@ -1,8 +1,9 @@
 # noports_services
 
 The two JSON records that a NoPorts endpoint and its management service
-exchange, and the one set of rules that checks them. It is pure Dart: no file,
-network or Atsign client access.
+exchange, and the one set of rules that checks them. It also exports the name
+of the setting in which an endpoint's settings file names its config Atsign.
+It is pure Dart: no file, network or Atsign client access.
 
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
   off, and a list of tunnels.
@@ -49,12 +50,34 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 - the configuration is `@<atsign>:config.<device>.fleet.atsc@<config>`, shared
   with the endpoint by the config Atsign, which writes it on its own atServer;
 - the status is `@<config>:status.<device>.fleet.atsc@<atsign>`, shared with the
-  config Atsign by the endpoint, which writes it.
+  config Atsign by the endpoint, which writes it. The config Atsign's atServer
+  keeps a copy of the last status that reached it, and answers a management
+  service's read of the status from that copy.
+
+A status that is read may be older than the endpoint's last run, or belong to
+an endpoint that no longer runs: its `at` says when its run happened. The copy
+of an endpoint that is gone stays until the status is deleted on the endpoint's
+atServer and that delete reaches the config Atsign's. The config Atsign can
+delete the copy itself, with `metadata.isCached` set to true on the key and
+with `useRemoteAtServer`; while the endpoint's atServer still holds the status,
+the next read that is not marked cached brings the copy back.
+
+A read that bypasses the cache (`bypassCache` in at_client's
+`GetRequestOptions`), or one made when there is no copy, goes to the endpoint's
+atServer for the current record and waits on it. A read with
+`metadata.isCached` set to true on the key and with `useRemoteAtServer` looks
+for the copy, and fails at once when there is no copy of the status. It still
+goes to the endpoint's atServer, and waits on it, when the config Atsign's
+atServer has no copy of the status's content key.
 
 The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
 enrollment grant on the device namespace, and `recordLines` for the lines
 `atsc services records` prints.
+
+`configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
+(RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
+`/etc/noports/sshnpd.yaml`: the key `config-atsign` under `services:`.
 
 What `atsc services` does with the setting, and everything the endpoint's
 enrollment must and must not hold, are in the
