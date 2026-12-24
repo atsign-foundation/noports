@@ -3,12 +3,6 @@ import 'package:at_commons/at_commons.dart';
 /// The namespace every endpoint's device namespace sits under.
 const String fleetNamespace = 'fleet.atsc';
 
-/// The place in an endpoint's daemon settings file that names its config
-/// Atsign, as the pointer a settings reader takes. Whoever provisions the
-/// endpoint writes the config Atsign there and `atsc services` reads it;
-/// sshnpd does not.
-const String configAtsignSetting = '/services/config-atsign';
-
 /// The namespace of the configuration and status records of [device], the
 /// device's name as the endpoint uses it, in lower case as record names are.
 String deviceNamespace(String device) =>
