@@ -64,36 +64,36 @@ Then run the installer without `sudo`.
 
 ### Verify the Upgrade
 
-To check the current version of sshnpd installed on your machine, simply run it:
+To check the current version of sshnpd installed on your machine, run it with `--version`:
 
 {% tabs %}
 {% tab title="Linux" %}
 ```sh
-$HOME/.local/bin/sshnpd
+$HOME/.local/bin/sshnpd --version
 ```
 
 Or, if you installed as root:
 
 ```
-/usr/local/bin/sshnpd
+/usr/local/bin/sshnpd --version
 ```
 
-The first line of output should contain the version information:
+The output gives the version:
 
 ```sh
-Version : x.x.x
+sshnpd x.x.x (core x.x.x)
 ```
 {% endtab %}
 
 {% tab title="macOS" %}
 ```sh
-$HOME/.local/bin/sshnpd
+$HOME/.local/bin/sshnpd --version
 ```
 
-The first line of output should contain the version information:
+The output gives the version:
 
 ```sh
-Version : x.x.x
+sshnpd x.x.x (core x.x.x)
 ```
 {% endtab %}
 {% endtabs %}

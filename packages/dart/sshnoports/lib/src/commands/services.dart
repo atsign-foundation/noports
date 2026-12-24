@@ -5,8 +5,11 @@ import 'package:args/command_runner.dart';
 import 'package:at_client_cli/at_client_cli.dart'
     show AtSignLogger, StdErrLoggingHandler;
 import 'package:noports_core/utils.dart';
+import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/npt.dart' as npt;
+import 'package:sshnoports/src/commands/sshnpd.dart'
+    show configurationExitStatus;
 import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/install_note.dart';
@@ -75,10 +78,6 @@ Future<void> _npt(List<String> args) {
   return npt.main(args);
 }
 
-/// The exit code of `atsc services tunnel` when the configuration in force
-/// gives it no tunnel to run, which the `npt@` unit does not restart on.
-const int tunnelRefusedExitCode = 78;
-
 /// Runs `atsc services` with [args] on [host], and answers the exit code.
 Future<int> runServices(List<String> args, ServicesHost host) async {
   try {
@@ -117,7 +116,9 @@ final class _Runner extends CommandRunner<int> {
   String get usageFooter =>
       '\nExit codes: 0 when the command did its job, whatever state the'
       ' services are in (the status says that); 1 when it could not run,'
-      ' or when a configuration given with --file was turned down.';
+      ' such as when apply cannot use the settings file;'
+      ' $configurationExitStatus when tunnel cannot use it or has no tunnel to'
+      ' run.';
 
   @override
   void printUsage() => host.out.writeln(usage);
@@ -142,7 +143,8 @@ abstract class _ServicesCommand extends Command<int> {
   }
 
   /// What `status` prints. A user other than the state directory's owner
-  /// can read only the status, so the saved configuration is optional.
+  /// can read only the status, so the saved configuration is optional. When
+  /// the settings file cannot be used, says why on [ServicesHost.err].
   Future<String> describe() async {
     final StateDir state = FileStateDir(host.stateDir);
     String? applied;
@@ -154,8 +156,8 @@ abstract class _ServicesCommand extends Command<int> {
     DaemonSettings? settings;
     try {
       settings = readDaemonSettings(host.settingsPath);
-    } on SettingsException {
-      settings = null;
+    } on SettingsException catch (e) {
+      host.err.writeln(e.message);
     }
     return describeServices(
       appliedText: applied,
@@ -166,36 +168,20 @@ abstract class _ServicesCommand extends Command<int> {
 }
 
 final class _Apply extends _ServicesCommand {
-  _Apply(super.host) {
-    argParser.addOption(
-      'file',
-      help: 'Apply the configuration in this file, for demos, instead of'
-          " reading the endpoint's atServer. The next run that finds a"
-          ' configuration on the atServer follows that one.',
-    );
-  }
+  _Apply(super.host);
 
   @override
   final String name = 'apply';
 
   @override
   final String description = 'Starts and stops the daemon and the tunnels to'
-      " match the endpoint's configuration, and writes the status. Run it as"
-      ' the user sshnpd runs as.';
+      " match the configuration the endpoint's config Atsign shares with it,"
+      ' and shares the status with the config Atsign. Run it as the user'
+      ' sshnpd runs as.';
 
   @override
   Future<int> run() async {
     rest(0);
-    ConfigFile? file;
-    final String? filePath = argResults!['file'];
-    if (filePath != null) {
-      try {
-        file = (path: filePath, text: File(filePath).readAsStringSync());
-      } on FileSystemException catch (e) {
-        host.err.writeln('$filePath could not be read: ${e.osError ?? e}');
-        return 1;
-      }
-    }
     final String? problem =
         await prepareStateDir(host.stateDir, root: host.root());
     if (problem != null) {
@@ -205,7 +191,7 @@ final class _Apply extends _ServicesCommand {
     final RecordStore records =
         host.records(path.join(host.stateDir, storageDir));
     try {
-      final ApplyResult result = await Reconciler(
+      final String? error = await Reconciler(
         services: host.services,
         records: records,
         state: FileStateDir(host.stateDir),
@@ -213,10 +199,13 @@ final class _Apply extends _ServicesCommand {
         settings: () => readDaemonSettings(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
-      ).apply(file: file);
-      if (result.error != null) host.err.writeln(result.error);
-      if (result.ran) host.out.write(await describe());
-      return result.exitCode;
+      ).apply();
+      if (error != null) {
+        host.err.writeln(error);
+        return 1;
+      }
+      host.out.write(await describe());
+      return 0;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;
@@ -235,10 +224,10 @@ final class _Records extends _ServicesCommand {
 
   @override
   final String description = 'Prints one line, "<role> <key>", for each record'
-      ' this NoPorts reads or writes, with <device> and <atsign> left as'
-      ' placeholders; it reads no settings and needs no network. A role word is'
-      ' stable and lines may be added, so a script should match each line it'
-      ' depends on exactly.';
+      ' this NoPorts reads or writes, with <device>, <atsign> and <config>'
+      ' (the config Atsign) left as placeholders; it reads no settings and'
+      ' needs no network. A role word is stable and lines may be added, so a'
+      ' script should match each line it depends on exactly.';
 
   @override
   Future<int> run() async {
@@ -310,10 +299,7 @@ final class _Tunnel extends _ServicesCommand {
       await state.write(startedFile(tunnel), jsonEncode(args));
     } on SettingsException catch (e) {
       host.err.writeln(e.message);
-      return 1;
-    } on TunnelException catch (e) {
-      host.err.writeln(e.message);
-      return tunnelRefusedExitCode;
+      return configurationExitStatus;
     } on FileSystemException catch (e) {
       host.err.writeln('${e.path ?? host.stateDir}: ${e.osError ?? e}');
       return 1;

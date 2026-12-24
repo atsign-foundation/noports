@@ -10,10 +10,14 @@
 #                         ports after it; unset, 64 and 25000-25039
 #
 # Needs `127.0.0.1 vip.ve.atsign.zone` in /etc/hosts, Docker, Dart, and
-# `dart pub get` run once in packages/dart/sshnoports. The run activates
-# @gareth (post-quantum) and @jeremy (legacy) with their CRAM secrets, so it
-# needs a VE of its own: pkamLoad is never started. Exits with the test's
-# exit code.
+# `dart pub get` run once in packages/dart/sshnoports. The run activates, with
+# their CRAM secrets, @gareth (an endpoint's Atsign, post-quantum), @jeremy (an
+# endpoint's Atsign, legacy), @denise (the endpoints' config Atsign) and @don
+# (another Atsign: it shares records with the endpoints, publishes no key for
+# their status, and stands for an Atsign no program has used yet), so it needs
+# a VE of its own: pkamLoad is never started. The test stops and starts
+# @denise's atServer inside the VE's container, which it is given as
+# NOPORTS_VE_CONTAINER. Exits with the test's exit code.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +27,8 @@ VE_IMAGE="${VE_IMAGE:-atsigncompany/virtualenv:vip}"
 BASE="${VIRTUALENV_BASE_PORT:-}"
 PQ_ATSIGN=gareth
 LEGACY_ATSIGN=jeremy
+CONFIG_ATSIGN=denise
+OTHER_ATSIGN=don
 
 if [ -n "$BASE" ]; then
   ROOT_PORT=$BASE
@@ -36,6 +42,7 @@ fi
 NAME="np-cfgrec-${BASE:-default}-$$"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/np-cfgrec.XXXXXX")"
 PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
+DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 
 # Runs "$@" for at most $1 seconds, sending TERM and then KILL from here,
 # since docker ignores SIGALRM.
@@ -84,7 +91,9 @@ for _ in $(seq 1 90); do
   status="$(bounded 10 docker exec "$NAME" supervisorctl status 2>/dev/null || true)"
   if grep -q "_root.*RUNNING\|root.*RUNNING" <<<"$status" &&
     grep -q "@$PQ_ATSIGN .*RUNNING" <<<"$status" &&
-    grep -q "@$LEGACY_ATSIGN .*RUNNING" <<<"$status"; then
+    grep -q "@$LEGACY_ATSIGN .*RUNNING" <<<"$status" &&
+    grep -q "@$CONFIG_ATSIGN .*RUNNING" <<<"$status" &&
+    grep -q "@$OTHER_ATSIGN .*RUNNING" <<<"$status"; then
     ready=yes
     break
   fi
@@ -102,7 +111,7 @@ done
 
 umask 077
 mkdir -p "$WORK/cram" "$WORK/run" "$WORK/home"
-for atsign in "$PQ_ATSIGN" "$LEGACY_ATSIGN"; do
+for atsign in "$PQ_ATSIGN" "$LEGACY_ATSIGN" "$CONFIG_ATSIGN" "$OTHER_ATSIGN"; do
   secret="$(bounded 10 docker exec "$NAME" sh -c \
     "grep -h -- '-a @$atsign ' /etc/supervisor/conf.d/*.conf" |
     awk '{ for (i = 1; i < NF; i++) if ($i == "-s") print $(i + 1) }')"
@@ -117,9 +126,13 @@ set +e
 (
   cd "$PACKAGE" &&
     env HOME="$WORK/home" PUB_CACHE="$PUB_CACHE" \
+      DOCKER_CONFIG="$DOCKER_CONFIG" \
       NOPORTS_VE_ROOT="vip.ve.atsign.zone:$ROOT_PORT" \
       NOPORTS_VE_PQ_ATSIGN="@$PQ_ATSIGN" \
       NOPORTS_VE_LEGACY_ATSIGN="@$LEGACY_ATSIGN" \
+      NOPORTS_VE_CONFIG_ATSIGN="@$CONFIG_ATSIGN" \
+      NOPORTS_VE_OTHER_ATSIGN="@$OTHER_ATSIGN" \
+      NOPORTS_VE_CONTAINER="$NAME" \
       NOPORTS_VE_CRAM_DIR="$WORK/cram" \
       NOPORTS_VE_WORK_DIR="$WORK/run" \
       perl -e 'alarm 1500; exec @ARGV' -- \

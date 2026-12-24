@@ -46,6 +46,7 @@ jobs:
         working-directory: packages/dart/sshnoports
         run: |
           dart run build_runner build --delete-conflicting-outputs
+          git diff --exit-code -- lib/src/version.dart
           mkdir -p "$RUNNER_TEMP/bin"
           dart compile exe bin/atsc.dart -o "$RUNNER_TEMP/bin/atsc"
           dart compile exe bin/srv.dart -o "$RUNNER_TEMP/bin/srv"
@@ -128,6 +129,9 @@ jobs:
       - name: dart run build_runner build
         working-directory: packages/dart/noports_core
         run: dart run build_runner build
+      - name: version.dart matches pubspec.yaml
+        working-directory: packages/dart/noports_core
+        run: git diff --exit-code -- lib/src/version.dart
       - name: dart analyze
         working-directory: packages/dart/noports_core
         run: dart analyze

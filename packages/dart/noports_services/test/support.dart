@@ -55,7 +55,6 @@ Map<String, Object?> statusMap({
 }) {
   final running = <String, Object?>{
     'version': 5,
-    'from': 'atserver',
     'sshnpd': {'state': 'running', 'restarts': 0},
     'tunnels': [
       {

@@ -11,24 +11,6 @@ import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
 
-/// A configuration given by hand, from the file at [path].
-typedef ConfigFile = ({String path, String text});
-
-/// What a run of [Reconciler.apply] ended with.
-final class ApplyResult {
-  /// The process exit code: 0 when the run did its job, 1 when it could not
-  /// run or the configuration given by hand was turned down.
-  final int exitCode;
-
-  /// Why the exit code is 1; null when it is 0.
-  final String? error;
-
-  /// Whether the run got as far as writing a status.
-  final bool ran;
-
-  const ApplyResult._(this.exitCode, this.error, {this.ran = false});
-}
-
 enum _Action { started, retried, restarted, failed }
 
 _Action _startFrom(UnitState state) =>
@@ -85,31 +67,27 @@ final class Reconciler {
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
-  /// Runs once: takes the lock, reads the configuration from [file] when
-  /// given or else from the atServer, saves it when it is new and valid,
-  /// starts and stops units to match the configuration in force, and
-  /// writes the status. Closes the record store before it lets the next run
-  /// start.
-  Future<ApplyResult> apply({ConfigFile? file}) async {
+  /// Runs once: takes the lock, reads the configuration from the record the
+  /// config Atsign shares, saves it when it is new and valid, starts and stops
+  /// units to match the configuration in force, and shares the status with the
+  /// config Atsign. With settings it cannot use it does none of these. Closes
+  /// the record store before it lets the next run start. Answers why it could
+  /// not run, or null when it ran.
+  Future<String?> apply() async {
     if (!await _takeLock()) {
-      return ApplyResult._(
-        1,
-        'another atsc services apply run has held the lock for'
-        ' ${_lockWait.inSeconds} seconds; nothing was changed',
-      );
+      return 'another atsc services apply run has held the lock for'
+          ' ${_lockWait.inSeconds} seconds; nothing was changed';
     }
     try {
       final DaemonSettings settings;
       try {
         settings = _settings();
       } on SettingsException catch (e) {
-        return ApplyResult._(1, e.message);
+        return '${e.message}; nothing was started or stopped';
       }
       _problems.clear();
-      final TurnedDown? turnedDown = await _run(settings, file);
-      return file != null && turnedDown != null
-          ? ApplyResult._(1, 'Turned down: ${turnedDown.reason}', ran: true)
-          : const ApplyResult._(0, null, ran: true);
+      await _run(settings);
+      return null;
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
       try {
@@ -134,57 +112,39 @@ final class Reconciler {
     _problems.add(message);
   }
 
-  Future<TurnedDown?> _run(DaemonSettings settings, ConfigFile? file) async {
+  Future<void> _run(DaemonSettings settings) async {
     final String? savedText = await _state.read(appliedFile);
-    SavedConfig? saved =
-        savedText == null ? null : SavedConfig.decode(savedText);
+    final ServicesConfig? saved = decodeSavedConfig(savedText, settings);
     if (savedText != null && saved == null) {
-      _warn('$appliedFile could not be read; it is ignored');
-    } else if (saved != null && !saved.isFor(settings)) {
       await _state.delete(appliedFile);
-      final bool namesIdentity = saved.namesIdentity;
-      saved = null;
-      _warn(namesIdentity
-          ? '$appliedFile is for another Atsign or device; it is removed'
-          : '$appliedFile names no Atsign or device, so NoPorts 6.0.1 or'
-              ' earlier wrote it; it is removed, and the endpoint must be'
-              ' created again');
+      _warn('$appliedFile is not a saved configuration for this Atsign, device'
+          ' and config Atsign; it is removed, and its tunnels stop unless this'
+          ' run reads a configuration that lists them');
     }
 
-    final ConfigFetch fetch = file != null
-        ? ConfigText(file.text)
-        : await _records.readConfig(settings);
-    SavedConfig? inForce = saved;
+    final ConfigFetch fetch = await _records.readConfig(settings);
+    ServicesConfig? inForce = saved;
     TurnedDown? turnedDown;
     ConfigUnreadable? configUnreadable;
     switch (fetch) {
       case ConfigText(:final text):
-        final ConfigSource from =
-            file != null ? ConfigSource.file : ConfigSource.atserver;
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
-            inForce = SavedConfig(
-              value,
-              from,
-              atsign: settings.atsign,
-              device: settings.device,
-            );
-            if (inForce != saved) {
-              await _state.write(appliedFile, inForce.encode());
+            inForce = value;
+            if (value != saved) {
+              await _state.write(
+                  appliedFile, encodeSavedConfig(value, settings));
             }
           case Refused(:final problems, :final version):
             turnedDown = TurnedDown(
               version: version,
-              reason: '${file == null ? '' : '${file.path}: '}'
-                  '${problems.join('; ')}',
+              reason: problems.join('; '),
             );
         }
       case NoConfigRecord():
         break;
-      case AtServerUnreachable(:final reason):
-        _warn('The atServer could not be reached: $reason');
       case RecordReadFailed(:final reason, :final missingKey):
-        _warn('The configuration record could not be read: $reason');
+        _warn('The configuration could not be read in this run: $reason');
         configUnreadable =
             missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
     }
@@ -212,15 +172,10 @@ final class Reconciler {
             installedAt,
           );
 
-    if (fetch is! AtServerUnreachable) {
-      try {
+    final String? notShared =
         await _records.writeStatus(settings, status.encode());
-      } on StatusNotWritten catch (e) {
-        _warn(e.unreachable
-            ? 'The status was not written: the atServer could not be'
-                ' reached: $e'
-            : 'The status was not written: $e');
-      }
+    if (notShared != null) {
+      _warn('The status was not shared in this run: $notShared');
     }
     await _state.write(
       statusFile,
@@ -234,17 +189,15 @@ final class Reconciler {
         ],
       }),
     );
-    return turnedDown;
   }
 
   Future<ServicesStatus> _converge(
     DaemonSettings settings,
-    SavedConfig inForce,
+    ServicesConfig config,
     TurnedDown? turnedDown,
     ConfigUnreadable? configUnreadable,
     DateTime? installedAt,
   ) async {
-    final ServicesConfig config = inForce.config;
     final Map<String, _Action> actions = {};
 
     Future<bool> act(
@@ -346,7 +299,6 @@ final class Reconciler {
       packageInstalledAt: installedAt,
       running: RunningConfig(
         version: config.version,
-        from: inForce.from,
         sshnpd: ServiceStatus(state: daemonState, restarts: daemonRestarts),
         tunnels: tunnels,
       ),

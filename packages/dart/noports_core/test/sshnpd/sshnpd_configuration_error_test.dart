@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:noports_core/sshnpd.dart';
 import 'package:test/test.dart';
 
+import 'default_settings_file.dart';
+
 void main() {
   Future<SshnpdParams> resolve(String yaml, [List<String> args = const []]) {
     final Directory dir = Directory.systemTemp.createTempSync('sshnpd_cfg');
@@ -35,7 +37,10 @@ void main() {
         ' daemon refuses its configuration', () async {
       await expectLater(
         resolve('atsign:\n  atsign: "@daemon"\n'),
-        refusedAsConfiguration('--managers and --policy-manager'),
+        refusedAsConfiguration(
+          'At least one of --managers and --policy-manager'
+          ' options must be supplied.',
+        ),
       );
     });
 
@@ -116,10 +121,13 @@ void main() {
   group('Given the daemon started from its command line', () {
     const String noKeys = '/no/such/dir/@daemon_key.atKeys';
 
-    Future<Sshnpd> start(List<String> args) => Sshnpd.fromCommandLineArgs(
-      [...args, '-k', noKeys],
-      atClientGenerator: (_) => throw StateError('no client is made'),
-      version: 'test',
+    Future<Sshnpd> start(List<String> args) => withDefaultSettingsFile(
+      noSettingsFile,
+      () => Sshnpd.fromCommandLineArgs(
+        [...args, '-k', noKeys],
+        atClientGenerator: (_) => throw StateError('no client is made'),
+        version: 'test',
+      ),
     );
 
     Matcher refusedBeforeKeys(String text) => throwsA(
@@ -200,10 +208,13 @@ void main() {
     test('when the keys file it names does not exist, then the daemon refuses'
         ' with an ArgumentError that is not a configuration error', () async {
       await expectLater(
-        Sshnpd.fromCommandLineArgs(
-          '-a @daemon -m @bob -k /no/such/dir/@daemon_key.atKeys'.split(' '),
-          atClientGenerator: (_) => throw StateError('no client is made'),
-          version: 'test',
+        withDefaultSettingsFile(
+          noSettingsFile,
+          () => Sshnpd.fromCommandLineArgs(
+            '-a @daemon -m @bob -k /no/such/dir/@daemon_key.atKeys'.split(' '),
+            atClientGenerator: (_) => throw StateError('no client is made'),
+            version: 'test',
+          ),
         ),
         throwsA(
           isA<ArgumentError>()

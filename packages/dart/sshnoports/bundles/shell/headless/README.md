@@ -18,7 +18,7 @@ Also make sure that username running sshnpd has the .atkeys file in place at
 starts the `srv` installed there too.
 Run the following command to view full usage information of sshnpd:
 ```sh
-~/.local/bin/sshnpd
+~/.local/bin/sshnpd --help
 ```
 
 `install.sh headless sshnpd` installs the binaries to `~/.local/bin`, or to the

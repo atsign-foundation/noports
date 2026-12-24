@@ -32,6 +32,7 @@
 - feat: srvd sends session telemetry to `SrvdParams.telemetryCollectorAtsign`
 - feat: a tunnel relays a server's answer after its client finishes sending,
   for up to 2 minutes (`SrvdParams.halfCloseTimeoutSecs` at the relay)
+- feat: `SshnpdConfigBroker.resolve` reads and checks a daemon's settings
 - fix: on Linux and macOS, a program collects the srv it started once it
   ends; srv calls the new `leadNewPosixSession()`
 - fix: srvd and the daemon refuse a session id that is not a UUID

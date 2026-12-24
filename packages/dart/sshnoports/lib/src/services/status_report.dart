@@ -8,21 +8,17 @@ import 'saved_config.dart';
 /// What `atsc services status` prints, from the saved configuration's text
 /// [appliedText] and the last status's text [statusText], either of which
 /// may be absent, for the endpoint [settings] describe, or null when they
-/// cannot be read. A saved configuration applied under another Atsign or
-/// device, or when [settings] is null, counts as absent. Without the saved
-/// configuration it shows the status alone, with no column for what the
-/// configuration asks.
+/// cannot be read. A saved configuration that is not for the endpoint
+/// ([decodeSavedConfig]), or any when [settings] is null, counts as absent.
+/// Without the saved configuration it shows the status alone, with no column
+/// for what the configuration asks.
 String describeServices({
   String? appliedText,
   String? statusText,
   required DaemonSettings? settings,
 }) {
-  final SavedConfig? decoded =
-      appliedText == null ? null : SavedConfig.decode(appliedText);
-  final SavedConfig? saved =
-      decoded != null && settings != null && decoded.isFor(settings)
-          ? decoded
-          : null;
+  final ServicesConfig? saved =
+      settings == null ? null : decodeSavedConfig(appliedText, settings);
   final Object? tree = statusText == null ? null : _decode(statusText);
   final ServicesStatus? status = switch (ServicesStatus.read(tree)) {
     Parsed(:final value) => value,
@@ -31,20 +27,9 @@ String describeServices({
   final StringBuffer out = StringBuffer();
 
   final RunningConfig? inForce = status?.running;
-  final ({int version, ConfigSource from})? running = saved != null
-      ? (version: saved.config.version, from: saved.from)
-      : inForce == null
-          ? null
-          : (version: inForce.version, from: inForce.from);
-  if (running == null) {
-    out.writeln('Configuration: none yet');
-  } else {
-    final String from = switch (running.from) {
-      ConfigSource.atserver => "the endpoint's atServer",
-      ConfigSource.file => 'a file on the endpoint',
-    };
-    out.writeln('Configuration: version ${running.version}, from $from');
-  }
+  final int? version = saved?.version ?? inForce?.version;
+  out.writeln(
+      'Configuration: ${version == null ? 'none yet' : 'version $version'}');
   if (status == null) {
     out.writeln(statusText == null
         ? 'Status: none yet; atsc services apply has not run'
@@ -76,13 +61,13 @@ String describeServices({
     if (saved != null || daemon != null)
       (
         'sshnpd',
-        saved?.config.sshnpd,
+        saved?.sshnpd,
         daemon?.state,
         daemon?.restarts,
       ),
     for (final (String name, bool? on) in saved == null
         ? [for (final TunnelStatus t in reported) (t.name, null)]
-        : [for (final TunnelConfig t in saved.config.tunnels) (t.name, t.on)])
+        : [for (final TunnelConfig t in saved.tunnels) (t.name, t.on)])
       (
         'tunnel $name',
         on,

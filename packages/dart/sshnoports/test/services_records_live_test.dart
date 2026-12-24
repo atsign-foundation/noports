@@ -1,4 +1,4 @@
-@Timeout(Duration(minutes: 15))
+@Timeout(Duration(minutes: 20))
 library;
 
 import 'dart:async';
@@ -6,25 +6,46 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:at_client/src/client/pq_client_bootstrap.dart'
+    show PqStartupGates;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
 import 'package:noports_core/utils.dart';
+import 'package:noports_services/noports_services.dart'
+    show
+        ServicesConfig,
+        configRecordKey,
+        deviceNamespace,
+        deviceRecordsGrant,
+        fleetNamespace,
+        statusRecordKey;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/record_store.dart';
+import 'package:sshnoports/src/services/saved_config.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
+import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:test/test.dart';
 
 /// Runs only against a virtual environment named by `NOPORTS_VE_ROOT`, which
-/// `tests/tools/ve/run_services_records_live.sh` starts and names.
+/// `tests/tools/ve/run_services_records_live.sh` starts and names, with the
+/// config Atsign, another Atsign and the VE's container it also names.
 final Map<String, String> _env = Platform.environment;
 final String? _root = _env['NOPORTS_VE_ROOT'];
-final String? _skip = _root == null
-    ? 'needs a virtual environment: run'
-        ' tests/tools/ve/run_services_records_live.sh'
-    : null;
+final String? _configAtsign = _env['NOPORTS_VE_CONFIG_ATSIGN'];
+final String? _otherAtsign = _env['NOPORTS_VE_OTHER_ATSIGN'];
+final String? _container = _env['NOPORTS_VE_CONTAINER'];
+final String? _skip =
+    [_root, _configAtsign, _otherAtsign, _container].contains(null)
+        ? 'needs a virtual environment: run'
+            ' tests/tools/ve/run_services_records_live.sh'
+        : null;
+
+/// An Atsign the settings files name as the daemon's manager; nothing here
+/// runs as it.
+final String _managerName = _env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy';
 
 const String _veHost = 'vip.ve.atsign.zone';
 
@@ -76,6 +97,14 @@ Future<Outcome> attempt(String label, Future<Object?> Function() body) async {
   return o;
 }
 
+/// Shares [text] as the status through [store], and throws why when it is not
+/// shared.
+Future<void> shareStatus(
+    RecordStore store, DaemonSettings settings, String text) async {
+  final String? notShared = await store.writeStatus(settings, text);
+  if (notShared != null) throw StateError(notShared);
+}
+
 /// Sends [command] on [client]'s own authenticated connection.
 Future<Outcome> raw(AtClient client, String who, String command) => attempt(
       '$who raw "$command"',
@@ -83,22 +112,30 @@ Future<Outcome> raw(AtClient client, String who, String command) => attempt(
           client.getRemoteSecondary()!.executeCommand('$command\n', auth: true),
     );
 
-/// Expects [o] to be the atServer refusing [verb] on [key], and prints the
-/// atServer's text.
-void expectAtServerRefused(Outcome o, String verb, String key) {
-  expect(o.threw, isTrue, reason: 'the atServer accepted $verb of $key: $o');
-  expect(
-    '${o.error}',
-    contains('not authorized to $verb key: $key'),
-    reason: 'refused for another reason than the grant: ${o.errorText}',
-  );
-  live('REFUSED-BY-ATSERVER $verb $key: ${o.errorText}');
+/// Expects [o] to be the atServer refusing [verb] on [key] for the grant,
+/// and prints the atServer's text.
+void expectAtServerRefused(Outcome o, String verb, String key) =>
+    expectAtServerRefusedWith(o, 'not authorized to $verb key: $key');
+
+/// Expects [o] to be a refusal whose text holds [text], and prints it.
+void expectAtServerRefusedWith(Outcome o, String text) {
+  expect(o.threw, isTrue, reason: 'accepted: $o');
+  expect('${o.error}', contains(text),
+      reason: 'refused for another reason: ${o.errorText}');
+  live('REFUSED-BY-ATSERVER: ${o.errorText}');
 }
 
 /// Expects [o] to have thrown, without the value, and prints what threw.
 void expectClientCallRefused(Outcome o, String what) {
   expect(o.threw, isTrue, reason: '$what was not refused: $o');
   live('REFUSED $what: ${o.errorText}');
+}
+
+/// Expects [o] to be a lookup of a record that does not exist.
+void expectNotFound(Outcome o, String what) {
+  expect(o.threw, isTrue, reason: '$what exists: $o');
+  expect('${o.error}', contains('does not exist'),
+      reason: '$what failed for another reason: ${o.errorText}');
 }
 
 List<String> scanned(Outcome o) {
@@ -108,11 +145,19 @@ List<String> scanned(Outcome o) {
   return (jsonDecode(json) as List).cast<String>();
 }
 
-Map<String, dynamic> appMetadataOf(Outcome meta) {
-  final String r = '${meta.result}'.trim();
+/// Every key [c]'s scan lists, hidden ones included.
+Future<List<String>> scanAll(AtClient c, String who) async =>
+    scanned(await raw(c, who, 'scan:showHidden:true'));
+
+Map<String, dynamic> _decodeData(Outcome o) {
+  final String r = '${o.result}'.trim();
   final Object? decoded =
       jsonDecode(r.startsWith('data:') ? r.substring(5) : r);
-  Object? app = decoded is Map ? decoded['appMetadata'] : null;
+  return decoded is Map ? decoded.cast<String, dynamic>() : {};
+}
+
+Map<String, dynamic> appMetadataOf(Outcome meta) {
+  Object? app = _decodeData(meta)['appMetadata'];
   if (app is String) app = jsonDecode(app);
   return app is Map ? app.cast<String, dynamic>() : <String, dynamic>{};
 }
@@ -129,6 +174,21 @@ final class LogTee implements LoggingHandler {
     records.add(record);
     _next(record);
   }
+
+  /// The messages that hold [text].
+  List<String> saying(String text) => [
+        for (final LogRecord r in records)
+          if (r.message.contains(text)) r.message,
+      ];
+}
+
+/// Makes a [LogTee] the default handler until the test ends.
+LogTee teeLogs() {
+  final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
+  final LogTee tee = LogTee(before);
+  AtSignLogger.defaultLoggingHandler = tee;
+  addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+  return tee;
 }
 
 /// What one store's close found: whether the client's start-up was still
@@ -148,16 +208,54 @@ PutRequestOptions get _remotePut =>
 DeleteRequestOptions get _remoteDelete =>
     DeleteRequestOptions()..useRemoteAtServer = true;
 
+/// The start-up with the two asks for namespace privates a client lacks
+/// off, every other step as it is.
+const PqStartupGates withoutAsks = PqStartupGates(
+  requestMissingPrivates: false,
+  askOnReadMiss: false,
+);
+
+/// [p] with its start-up steps set to [gates], every other option as it is.
+AtClientPreference withGates(AtClientPreference p, PqStartupGates gates) {
+  final AtClientPreference g = AtClientPreference(
+    posture: p.posture,
+    pqStartupGates: gates,
+    authenticationKeyAlgorithm: p.authenticationKeyAlgorithm,
+    dataSigningKeyAlgorithms: p.dataSigningKeyAlgorithms,
+    sealsToKeyAlgorithms: p.sealsToKeyAlgorithms,
+    keyEstablishmentAlgorithms: p.keyEstablishmentAlgorithms,
+  )
+    ..namespace = p.namespace
+    ..rootDomain = p.rootDomain
+    ..rootPort = p.rootPort
+    ..notificationReplay = p.notificationReplay
+    ..atClientParticulars = p.atClientParticulars
+    ..allowLegacyCryptoFallback = p.allowLegacyCryptoFallback
+    ..seedNamespaceKeys = p.seedNamespaceKeys;
+  expect(g.rolloutDifferencesFrom(p), hasLength(1),
+      reason: 'only the start-up steps differ');
+  return g;
+}
+
 /// The posture a run's Atsign, enrollments and clients use.
 enum Posture { pqActive, legacy }
 
-/// One device enrolled on the run's Atsign.
+/// One device enrolled on a run's Atsign.
 final class Device {
   final String name;
   final String keysFile;
   final Map<String, String> grants;
   Device(this.name, this.keysFile, this.grants);
 }
+
+/// The namespaces of the daemon's records.
+Map<String, String> daemonGrants() =>
+    {'sshnp': 'rw', 'noports': 'rw', 'sshrvd': 'rw'};
+
+/// The grant of an endpoint's enrollment: the daemon's namespaces and its
+/// own device namespace.
+Map<String, String> endpointGrants(String device) =>
+    {...daemonGrants(), ...deviceRecordsGrant(device)};
 
 /// One run: an Atsign activated by a manager enrollment, its devices, and
 /// how each opens.
@@ -179,13 +277,17 @@ final class Run {
   SecondaryAddressFinder get finder =>
       CacheableSecondaryAddressFinder(root.rootDomain, root.rootPort);
 
-  AtClientPreference managerPreference() {
+  /// The manager's preference; with [legacyShares] it may share with an
+  /// Atsign that has no post-quantum key.
+  AtClientPreference managerPreference({bool legacyShares = false}) {
     final AtClientPreference p = pq
-        ? AtClientPreference(
-            posture: PqPosture.pqActive,
+        ? (AtClientPreference(
+            posture: legacyShares
+                ? PqPosture.pqActive.copyWith(disallowLegacyEncryption: false)
+                : PqPosture.pqActive,
             keyEstablishmentAlgorithms: _kems,
             sealsToKeyAlgorithms: _kems,
-          )
+          )..allowLegacyCryptoFallback = legacyShares)
         : AtClientPreference();
     return p
       ..rootDomain = root.rootDomain
@@ -194,10 +296,12 @@ final class Run {
   }
 
   /// The daemon settings a device's `atsc services` reads: the default
-  /// configuration, which allows legacy encryption.
+  /// configuration, which allows legacy encryption, with the config Atsign of
+  /// the run.
   DaemonSettings settingsFor(Device d) => DaemonSettings(
         atsign: atsign,
         device: d.name,
+        configAtsign: _configAtsign!,
         keysFile: d.keysFile,
         passPhrase: null,
         rootServer: rootServer,
@@ -207,18 +311,23 @@ final class Run {
 
   /// The preference a device opens with: the daemon's at pqActive, or the
   /// legacy posture's. [services] gives the preference `atsc services` opens
-  /// with, which cannot fall back to legacy encryption.
+  /// with, which cannot fall back to legacy encryption. [gates] sets the
+  /// post-quantum start-up's steps when given.
   AtClientPreference devicePreference(Device d,
-      {bool seed = true, bool services = false}) {
+      {bool seed = true, bool services = false, PqStartupGates? gates}) {
     if (pq) {
-      return cliPreference(
+      final AtClientPreference p = cliPreference(
         namespace: DefaultArgs.namespace,
         rootDomain: rootServer,
         appName: 'atsc.services',
         postQuantum: services
             ? recordStorePostQuantum(settingsFor(d))
-            : settingsFor(d).postQuantum,
+            : PostQuantumOptions(
+                allowLegacyEncryption: settingsFor(d).allowLegacyEncryption,
+                kems: settingsFor(d).kems,
+              ),
       )..seedNamespaceKeys = seed;
+      return gates == null ? p : withGates(p, gates);
     }
     return AtClientPreference()
       ..rootDomain = root.rootDomain
@@ -227,31 +336,36 @@ final class Run {
       ..atClientParticulars = cliParticulars('atsc.services');
   }
 
-  Future<AtClient> openManager() async {
+  Future<AtClient> openManager({bool legacyShares = false}) async {
     final AtClient c = await Atsign(atsign).open(
       keys: FileAtKeysIo(filePath: (_) => managerKeys),
-      preference: managerPreference(),
+      preference: managerPreference(legacyShares: legacyShares),
       storage: InMemoryAtClientStorage(atSign: atsign, closedByClient: true),
       lookUps: lookUps,
       secondaryAddressFinder: finder,
       serviceFactory: ServiceFactoryWithNoOpSyncService(),
     );
-    await awaitStartUp('manager', c);
+    await awaitStartUp('manager of $atsign', c);
     return c;
   }
 
   /// Opens [d] as `atsc services` opens its client, through [clientOpener],
-  /// at either posture of Atsign. [seed] false opens it with namespace-key
-  /// seeding off, which [clientOpener] cannot give.
-  Future<AtClient> openDevice(Device d, {bool seed = true}) async {
-    final String storage = storageOf(d);
-    if (seed) return clientOpener(storage)(settingsFor(d));
+  /// whose options are [recordStorePostQuantum]'s with namespace-key seeding
+  /// on. [seed] false opens it with the same options but seeding off, and
+  /// [gates] with the same options but those start-up steps, which
+  /// [clientOpener] does not give; [storagePath] is where it keeps its files
+  /// when it is not [storageOf] [d].
+  Future<AtClient> openDevice(Device d,
+      {bool seed = true, PqStartupGates? gates, String? storagePath}) async {
+    final String storage = storagePath ?? storageOf(d);
+    if (seed && gates == null) return clientOpener(storage)(settingsFor(d));
     for (final live in AtClientImpl.liveClientsFor(atsign)) {
       await live.stop();
     }
     final AtClient c = await Atsign(atsign).open(
       keys: CliKeys.fileFor(atsign, path: d.keysFile, passPhrase: ''),
-      preference: devicePreference(d, seed: seed, services: true),
+      preference:
+          devicePreference(d, seed: seed, services: true, gates: gates),
       storage: HiveAtClientStorage(
         atSign: atsign,
         storagePath: storage,
@@ -295,11 +409,12 @@ final class Run {
     }
   }
 
-  Future<T> asManager<T>(Future<T> Function(AtClient c) body) async {
+  Future<T> asManager<T>(Future<T> Function(AtClient c) body,
+      {bool legacyShares = false}) async {
     for (final live in AtClientImpl.liveClientsFor(atsign)) {
       await live.stop();
     }
-    final AtClient c = await openManager();
+    final AtClient c = await openManager(legacyShares: legacyShares);
     try {
       return await body(c);
     } finally {
@@ -319,9 +434,9 @@ final class Run {
       secondaryAddressFinder: finder,
     );
     try {
-      await awaitStartUp('manager (activation)', m);
+      await awaitStartUp('manager of $atsign (activation)', m);
       final grants = await m.ownGrants();
-      live('manager enrollment ${m.enrollmentId}: $grants');
+      live('manager enrollment of $atsign ${m.enrollmentId}: $grants');
       expect(grants.namespaces, {'*': 'rw', '__manage': 'rw'});
       await raw(m, 'manager', 'info');
     } finally {
@@ -331,12 +446,16 @@ final class Run {
 
   /// Enrolls [d] with the manager's passcode, approves it as the manager,
   /// and completes its keys, minting first each namespace in [mintFirst] as
-  /// the manager; answers the device's enrollment id.
+  /// the manager, as Control Center does; answers the device's enrollment
+  /// id. [seed] says whether the device's first client seeds namespace keys,
+  /// and [gates] sets its start-up steps when given.
   Future<String> enroll(Device d,
       {List<String> mintFirst = const [],
       bool seed = true,
+      PqStartupGates? gates,
       EnrollmentKeyExchangeMode? keyExchange}) async {
-    final AtClientPreference pref = devicePreference(d, seed: seed);
+    final AtClientPreference pref =
+        devicePreference(d, seed: seed, gates: gates);
     final PendingEnrollment pending = await asManager((m) async {
       for (final ns in mintFirst) {
         final r = await m.ensureReachable(ns);
@@ -376,32 +495,60 @@ final class Run {
       await c.stop();
     }
   }
+
+  /// The device [name] on this Atsign, its keys file in [dir].
+  Device deviceNamed(
+          String name, Map<String, String> Function(String name) grants) =>
+      Device(name, '$dir/$name.atKeys', grants(name));
+
+  /// A device on this Atsign with a new name, its keys file in [dir].
+  Device newDevice(Map<String, String> Function(String name) grants) {
+    final String name = uuidV4();
+    expect(
+        name,
+        matches(RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+    expect(invalidDeviceName(name), isFalse, reason: name);
+    return deviceNamed(name, grants);
+  }
 }
 
-/// The two records of [d], and everything the tests read back.
+/// The two records of [d] on [run], with the config Atsign [configAtsign],
+/// or the run's config Atsign when it is not given.
 final class Records {
   final Run run;
   final Device d;
-  Records(this.run, this.d);
+  final String configAtsign;
+  Records(this.run, this.d, {String? configAtsign})
+      : configAtsign = configAtsign ?? _configAtsign!;
 
-  AtKey get config => configRecordKey(run.settingsFor(d));
-  AtKey get status => statusRecordKey(run.settingsFor(d));
+  AtKey get config => configRecordKey(
+      device: d.name, atsign: run.atsign, configAtsign: configAtsign);
+  AtKey get status => statusRecordKey(
+      device: d.name, atsign: run.atsign, configAtsign: configAtsign);
   String get configName => '$config';
   String get statusName => '$status';
 }
 
-final String _configValue = jsonEncode({
-  'schema': 1,
-  'version': 4,
-  'sshnpd': true,
-  'tunnels': <Object>[],
-});
+/// A configuration of [version] that runs the daemon and no tunnel.
+String configText(int version) => jsonEncode({
+      'schema': 1,
+      'version': version,
+      'sshnpd': true,
+      'tunnels': <Object>[],
+    });
+
+final String _configValue = configText(4);
 
 String _statusValue(String who) => jsonEncode({
       'schema': 1,
       'writtenBy': who,
       'at': DateTime.now().toUtc().toIso8601String(),
     });
+
+/// The status a run shared, as the run's local status gives it.
+Map<String, Object?> sharedPart(Map<String, Object?> local) =>
+    Map.of(local)..remove('problems');
 
 /// The enrollment ids that signed the namespace key advertisement in
 /// [response], the atServer's answer to a lookup of the published record.
@@ -419,39 +566,144 @@ List<String> signersOf(String response) {
   return ids;
 }
 
-/// Runs `atsc sshnpd` for [d] until it logs that its start-up is complete,
-/// then stops it with SIGTERM; answers the lines it logged.
-Future<List<String>> runDaemonStartUp(
-    Run run, Device d, String manager) async {
+/// The [field] of each key in the namespace key advertisement in
+/// [response].
+List<String> _keyFields(String response, String field) {
+  final Match? m =
+      RegExp(r'payload\\*"\s*:\s*\\*"([A-Za-z0-9_-]+)').firstMatch(response);
+  if (m == null) return const [];
+  final Object? payload = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(m.group(1)!))));
+  return [
+    if (payload is Map && payload['keys'] is List)
+      for (final Object? k in payload['keys'] as List)
+        if (k is Map && k[field] is String) k[field] as String,
+  ];
+}
+
+/// The key algorithms of the namespace key advertisement in [response].
+List<String> algorithmsOf(String response) => _keyFields(response, 'alg');
+
+/// The key ids of the namespace key advertisement in [response].
+List<String> kidsOf(String response) => _keyFields(response, 'kid');
+
+/// One endpoint's settings file and state directory on this machine, for
+/// runs of `atsc services apply` and sshnpd.
+final class Host {
+  final Run run;
+  final Device d;
+  final String dir;
+
+  /// Writes the settings file naming [configAtsign], and [policy] and [kems]
+  /// when given.
+  Host(this.run, this.d, String label,
+      {required String configAtsign, String? policy, String? kems})
+      : dir = '${run.dir}/hosts/$label-${d.name}' {
+    Directory(state).createSync(recursive: true);
+    File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
+        '  keys: ${d.keysFile}\n  root: ${run.rootServer}\n'
+        'device:\n  name: ${d.name}\n'
+        'access:\n  managers:\n    - "$_managerName"\n'
+        '${policy == null ? '' : '  policy: "$policy"\n'}'
+        '${kems == null ? '' : 'runtime:\n  kems: $kems\n'}'
+        'services:\n  config-atsign: "$configAtsign"\n');
+  }
+
+  String get settings => '$dir/sshnpd.yaml';
+  String get state => '$dir/state';
+}
+
+/// What one run of `atsc services apply` gave: its exit code, its output,
+/// the systemctl calls that start, stop or restart a unit, and the local
+/// status it left.
+typedef Applied = ({
+  int code,
+  String out,
+  String err,
+  List<List<String>> changes,
+  Map<String, Object?> local,
+});
+
+/// Runs `atsc services apply` once on [h], on the real record store, with
+/// systemd replaced by a stub that reports every unit active when [active]
+/// and inactive otherwise. [gates] sets the post-quantum start-up steps of
+/// the client the store opens, when given.
+Future<Applied> runApply(Host h,
+    {bool active = false, PqStartupGates? gates}) async {
+  final StringBuffer out = StringBuffer();
+  final StringBuffer err = StringBuffer();
+  final List<List<String>> calls = [];
+  final int code = await runServices(
+    ['apply'],
+    ServicesHost(
+      settingsPath: h.settings,
+      stateDir: h.state,
+      records: (String path) => AtServerRecordStore(
+        storagePath: path,
+        opener: gates == null
+            ? null
+            : (_) => h.run.openDevice(h.d, gates: gates, storagePath: path),
+      ),
+      services: SystemctlServiceManager(run: (exe, args) async {
+        calls.add(args);
+        return ProcessResult(
+            0,
+            0,
+            args.first == 'show'
+                ? 'ActiveState=${active ? 'active' : 'inactive'}\nNRestarts=0\n'
+                : '',
+            '');
+      }),
+      npt: (args) async {},
+      root: () => false,
+      installedAt: () => null,
+      out: out,
+      err: err,
+    ),
+  );
+  final Map<String, Object?> local =
+      (jsonDecode(File('${h.state}/$statusFile').readAsStringSync()) as Map)
+          .cast<String, Object?>();
+  final List<List<String>> changes = [
+    for (final List<String> call in calls)
+      if (const {'start', 'stop', 'restart'}.contains(call.first)) call,
+  ];
+  live('atsc services apply for ${h.d.name} exited $code; changes $changes;'
+      ' out: ${_one(out)}; err: ${_one(err)}');
+  live('local status: ${_one(jsonEncode(local)).clip(900)}');
+  return (
+    code: code,
+    out: '$out',
+    err: '$err',
+    changes: changes,
+    local: local,
+  );
+}
+
+/// The version of the configuration the local status says is running, or
+/// null when it says none is.
+int? runningVersion(Map<String, Object?> status) =>
+    (status['running'] as Map?)?['version'] as int?;
+
+/// Runs sshnpd from [h]'s settings file until it logs that its start-up is
+/// complete, then stops it with SIGTERM; answers the lines it logged.
+Future<List<String>> runDaemonStartUp(Host h) async {
   const String startUpComplete = 'Starting heartbeat';
   expect(File('bin/atsc.dart').existsSync(), isTrue,
       reason: 'run from packages/dart/sshnoports');
-  final Process daemon = await Process.start(Platform.resolvedExecutable, [
-    'bin/atsc.dart',
-    'sshnpd',
-    '-a',
-    run.atsign,
-    '-m',
-    manager,
-    '-d',
-    d.name,
-    '-k',
-    d.keysFile,
-    '--root-server',
-    run.rootServer,
-    '-v',
-  ]);
+  final Process daemon = await Process.start(Platform.resolvedExecutable,
+      ['bin/atsc.dart', 'sshnpd', '--config', h.settings, '-v']);
   final List<String> lines = [];
   final Completer<void> ready = Completer<void>();
   void collect(Stream<List<int>> stream) => stream
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())
-      .listen((String line) {
-    lines.add(line);
-    if (line.contains(startUpComplete) && !ready.isCompleted) {
-      ready.complete();
-    }
-  });
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((String line) {
+        lines.add(line);
+        if (line.contains(startUpComplete) && !ready.isCompleted) {
+          ready.complete();
+        }
+      });
   collect(daemon.stdout);
   collect(daemon.stderr);
   final Future<int> exited = daemon.exitCode;
@@ -463,7 +715,8 @@ Future<List<String>> runDaemonStartUp(
           '${lines.take(40).join('\n')}')),
     ]).timeout(const Duration(minutes: 3));
     daemon.kill(ProcessSignal.sigterm);
-    live('sshnpd for ${d.name} exited ${await exited.timeout(const Duration(minutes: 1))}'
+    live('sshnpd for ${h.d.name} exited'
+        ' ${await exited.timeout(const Duration(minutes: 1))}'
         ' after "$startUpComplete"');
   } finally {
     daemon.kill(ProcessSignal.sigkill);
@@ -471,35 +724,73 @@ Future<List<String>> runDaemonStartUp(
   return lines;
 }
 
-/// Runs `atsc services apply` for [d] once, on the real record store, with
-/// systemd replaced by a stub; answers its exit code.
-Future<int> runApply(Run run, Device d, String settings, String state) async {
+/// Runs `supervisorctl` with [args] in the VE's container; answers its
+/// output.
+Future<String> supervisor(List<String> args) async {
+  final Process p = await Process.start(
+      'docker', ['exec', _container!, 'supervisorctl', ...args]);
   final StringBuffer out = StringBuffer();
-  final StringBuffer err = StringBuffer();
-  final int code = await runServices(
-    ['apply'],
-    ServicesHost(
-      settingsPath: settings,
-      stateDir: state,
-      services: SystemctlServiceManager(
-        run: (exe, args) async => ProcessResult(
-            0, 0, args.first == 'show' ? 'ActiveState=inactive\nNRestarts=0\n' : '', ''),
-      ),
-      npt: (args) async {},
-      root: () => false,
-      installedAt: () => null,
-      out: out,
-      err: err,
-    ),
-  );
-  live('atsc services apply for ${d.name} exited $code; out: ${_one(out)};'
-      ' err: ${_one(err)}');
-  return code;
+  final List<Future<void>> read = [
+    p.stdout.transform(utf8.decoder).forEach(out.write),
+    p.stderr.transform(utf8.decoder).forEach(out.write),
+  ];
+  final int code = await p.exitCode.timeout(const Duration(seconds: 60),
+      onTimeout: () {
+    p.kill(ProcessSignal.sigkill);
+    return -1;
+  });
+  await Future.wait(read).timeout(const Duration(seconds: 5),
+      onTimeout: () => const []);
+  live('supervisorctl ${args.join(' ')} exited $code: ${_one(out).clip(600)}');
+  return '$out';
+}
+
+/// The VE's supervisor program that runs [atsign]'s atServer.
+Future<String> atServerProgram(String atsign) async {
+  final String status = await supervisor(['status']);
+  final Match? m =
+      RegExp('^(\\S+_${RegExp.escape(atsign)})\\s', multiLine: true)
+          .firstMatch(status);
+  expect(m, isNotNull, reason: 'no program for $atsign in: $status');
+  return m!.group(1)!;
+}
+
+/// Whether [atsign]'s atServer, at the address the atDirectory gives,
+/// completes a TLS handshake; the container's published port accepts a TCP
+/// connection whether or not the atServer behind it runs.
+Future<bool> acceptsConnections(AtRootDomain root, String atsign) async {
+  final SecondaryAddress a =
+      await CacheableSecondaryAddressFinder(root.rootDomain, root.rootPort)
+          .findSecondary(atsign);
+  try {
+    final SecureSocket s = await SecureSocket.connect(a.host, a.port,
+            onBadCertificate: (_) => true,
+            timeout: const Duration(seconds: 5))
+        .timeout(const Duration(seconds: 10));
+    s.destroy();
+    live('$atsign at ${a.host}:${a.port} completes a TLS handshake');
+    return true;
+  } catch (e) {
+    live('$atsign at ${a.host}:${a.port} completes no TLS handshake: $e');
+    return false;
+  }
+}
+
+/// Starts [program] if it is stopped and waits until [atsign]'s atServer
+/// accepts connections.
+Future<void> startAtServer(
+    AtRootDomain root, String program, String atsign) async {
+  await supervisor(['start', program]);
+  for (int i = 0; i < 60; i++) {
+    if (await acceptsConnections(root, atsign)) return;
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  fail('$atsign\'s atServer did not accept connections within 60 s');
 }
 
 /// Expects [who], on client [c], to be refused read, update and delete of
-/// [key] by the atServer and through its own client, using [write] for the
-/// client's update.
+/// [key], an own record of [c]'s Atsign, by the atServer and through its
+/// own client, using [write] for the client's update.
 Future<void> expectRefusedAll(
   AtClient c,
   String who,
@@ -519,10 +810,90 @@ Future<void> expectRefusedAll(
   expectClientCallRefused(del, '$who delete of $name');
   expectAtServerRefused(await raw(c, who, 'llookup:$name'), 'llookup', name);
   expectAtServerRefused(
-      await raw(c, who, 'update:$name forged-by-$who'), 'update', name);
+      await raw(c, who, 'update:$name written-by-$who'), 'update', name);
   expectAtServerRefused(await raw(c, who, 'delete:$name'), 'delete', name);
 }
 
+/// The `update:json` command that writes [value] at [atKey].
+String jsonUpdate(String atKey, String value, {String? sharedWith}) =>
+    'update:json:${jsonEncode({
+          'atKey': atKey,
+          'value': value,
+          'sharedWith': sharedWith,
+          'metadata': Metadata(),
+        })}';
+
+/// Expects a client write of [r]'s configuration, which the config Atsign
+/// shares, to be refused for [who] on [c], and the same write, and one of the
+/// atServer's copy of the record, sent to its atServer directly; answers what
+/// a client delete, and deletes of the record and of its copy sent to the
+/// atServer directly, gave.
+Future<({Outcome client, Outcome atServer, Outcome copy})>
+    attemptConfigChanges(AtClient c, String who, Records r) async {
+  final put = await attempt(
+      '$who client write ${r.configName}',
+      () => c.put(r.config, '{"other":true}',
+          putRequestOptions: _remotePut));
+  expect(put.threw || put.result == false, isTrue,
+      reason: '$who client write was accepted: $put');
+  live('REFUSED $who client write: $put');
+  final String notOurs = 'sharedBy atsign ${r.configAtsign} should be same as'
+      ' current atsign ${r.run.atsign}';
+  expectAtServerRefusedWith(
+      await raw(c, who, 'update:${r.configName} written-by-$who'), notOurs);
+  expectAtServerRefusedWith(
+      await raw(
+          c, who, jsonUpdate('cached:${r.configName}', 'written-by-$who')),
+      notOurs);
+  final del = await attempt('$who client delete ${r.configName}',
+      () => c.delete(r.config, deleteRequestOptions: _remoteDelete));
+  final rm = await raw(c, who, 'delete:${r.configName}');
+  final copy = await raw(c, who, 'delete:cached:${r.configName}');
+  return (client: del, atServer: rm, copy: copy);
+}
+
+/// Activates [atsign] at [posture] on [root], with its files under the
+/// run's work directory.
+Future<Run> activatedRun(
+    Posture posture, String atsign, AtRootDomain root) async {
+  final String name = atsign.replaceFirst('@', '');
+  final String cram = File('${_env['NOPORTS_VE_CRAM_DIR']}/$name.cram')
+      .readAsStringSync()
+      .trim();
+  final Directory dir = Directory(
+      '${_env['NOPORTS_VE_WORK_DIR'] ?? Directory.systemTemp.path}/$name')
+    ..createSync(recursive: true);
+  final Run run = Run(posture, atsign, cram, dir.path, root);
+  await run.activate();
+  return run;
+}
+
+/// The VE's atDirectory, refused unless it is the VE's host on loopback.
+Future<AtRootDomain> veRoot() async {
+  final AtRootDomain root = AtRootDomain.parse(_root!);
+  final List<InternetAddress> at =
+      await InternetAddress.lookup(root.rootDomain);
+  if (root.rootDomain != _veHost || at.any((a) => !a.isLoopback)) {
+    fail('refusing atDirectory $_root: only $_veHost on loopback');
+  }
+  return root;
+}
+
+/// The config Atsign, playing Control Center's: it publishes one key, at
+/// [fleetNamespace], and shares each endpoint's configuration with it.
+late Run vault;
+
+/// Another Atsign: it shares records with the endpoints and publishes no key
+/// at [fleetNamespace], and no program has used it as an endpoint's Atsign
+/// before the test that does.
+late Run other;
+
+late AtRootDomain veRootDomain;
+
+/// Runs the suite on the endpoint Atsign `envAtsign` names, of [posture].
+/// With [Posture.legacy] nothing publishes a key for a device before it is
+/// approved, so the config Atsign shares each configuration under legacy
+/// encryption.
 void runSuite(Posture posture, String envAtsign) {
   final String? atsign = _env[envAtsign];
   group(posture.name, skip: atsign == null ? '$envAtsign not set' : null, () {
@@ -530,27 +901,19 @@ void runSuite(Posture posture, String envAtsign) {
     late Device endpoint;
     late Device ownPair;
     late Device wide;
-    Device? fallback;
+    late Device pump;
+    late Device bigpump;
+    Device? unshared;
     Device? housekeeping;
-    Device? unkeyed;
+    Device? unreached;
     late Records e;
-    final Map<String, String> baseline = {};
-    String? statusWritten;
-    bool statusAbsent = false;
+    Map<String, Object?>? firstStatus;
+    bool statusApplied = false;
 
     /// The namespaces Control Center publishes the keys of before it approves
-    /// a device: the device's configuration and status.
+    /// a device: the device's own.
     List<String> controlCenter(String name) =>
-        ['$name.dev.fleet.atsc', '$name.ctl.fleet.atsc'];
-
-    Map<String, String> wideGrants() =>
-        {'sshnp': 'rw', 'noports': 'rw', 'sshrvd': 'rw'};
-
-    Map<String, String> pairGrants(String name) => {
-          ...wideGrants(),
-          '$name.dev.fleet.atsc': 'r',
-          '$name.ctl.fleet.atsc': 'rw',
-        };
+        run.pq ? [deviceNamespace(name)] : [];
 
     Future<String> stored(AtClient m, String name) async {
       final o = await raw(m, 'manager', 'llookup:all:$name');
@@ -558,385 +921,213 @@ void runSuite(Posture posture, String envAtsign) {
       return '${o.result}';
     }
 
+    /// Shares [version] with [d] as its configuration from the config
+    /// Atsign.
+    Future<void> shareConfig(Device d, int version) =>
+        vault.asManager((m) async {
+          final Records r = Records(run, d);
+          final put = await attempt('config Atsign put ${r.configName}',
+              () => m.put(r.config, configText(version),
+                  putRequestOptions: _remotePut
+                    ..sealToNamespace = run.pq ? r.config.namespace : null));
+          expect(put.result, isTrue);
+        }, legacyShares: !run.pq);
+
+    Future<String> readStatusAsVault(Records r) =>
+        vault.asManager((m) async {
+          final v = await attempt('config Atsign get ${r.statusName}',
+              () => m.get(r.status, getRequestOptions: _remoteGet));
+          expect(v.threw, isFalse, reason: 'the config Atsign cannot read it');
+          return (v.result as AtValue).value as String;
+        });
+
     void requireStatusTest() {
-      if (run.pq ? statusWritten == null : !statusAbsent) {
+      if (!statusApplied) {
         fail('no status outcome was recorded by the test before');
       }
     }
 
-    Future<void> expectNoStatusStored(AtClient m, Records r) async {
-      final meta = await raw(m, 'manager', 'llookup:meta:${r.statusName}');
-      expect(meta.threw, isTrue, reason: 'a status was written: $meta');
-      expect('${meta.error}', contains('does not exist'));
-    }
-
-    /// Runs `atsc services apply` for [d], whose status namespace has no
-    /// published key, and expects exit 0, no status written, no key minted
-    /// and no wait for one.
-    Future<void> expectApplyWritesNoStatus(Device d) async {
-      final Records l = Records(run, d);
-      final List<String> nskeys = [
-        for (final ns in [l.status.namespace, l.config.namespace])
-          'public:__nskey.$ns${run.atsign}',
-      ];
-      Future<List<Outcome>> published() => run.asManager((m) async => [
-            for (final key in nskeys) await raw(m, 'manager', 'llookup:$key'),
-          ]);
-      for (final o in await published()) {
-        expect(o.threw, isTrue, reason: 'a key is published: $o');
-      }
-
-      final String settings = '${run.dir}/${d.name}.sshnpd.yaml';
-      File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
-          '  keys: ${d.keysFile}\n  root: ${run.rootServer}\n'
-          'device:\n  name: ${d.name}\naccess:\n  managers:\n'
-          '    - "${_env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy'}"\n');
-      final String state = '${run.dir}/${d.name}-state';
-      Directory(state).createSync(recursive: true);
-
-      final Stopwatch took = Stopwatch()..start();
-      final int code = await runApply(run, d, settings, state);
-      took.stop();
-      live('no-key endpoint apply took ${took.elapsedMilliseconds} ms');
-      final String local = File('$state/status.json').readAsStringSync();
-      live('no-key endpoint local status: ${_one(local).clip(600)}');
-
-      expect(code, 0);
-      expect(took.elapsed, lessThan(const Duration(seconds: 20)),
-          reason: 'apply waited for a key: ${took.elapsed}');
-      expect(local, contains('there is no key at ${l.status.namespace}'),
-          reason: 'the local status does not say the key is missing');
-      expect(local, isNot(contains('could not be reached')));
-      for (final o in await published()) {
-        expect(o.threw, isTrue, reason: 'the endpoint minted a key: $o');
-      }
-      await run.asManager((m) => expectNoStatusStored(m, l));
-    }
-
     setUpAll(() async {
-      final AtRootDomain root = AtRootDomain.parse(_root!);
-      final List<InternetAddress> at =
-          await InternetAddress.lookup(root.rootDomain);
-      if (root.rootDomain != _veHost || at.any((a) => !a.isLoopback)) {
-        fail('refusing atDirectory $_root: only $_veHost on loopback');
-      }
-      final String name = atsign!.replaceFirst('@', '');
-      final String cram = File('${_env['NOPORTS_VE_CRAM_DIR']}/$name.cram')
-          .readAsStringSync()
-          .trim();
-      final Directory dir = Directory(
-          '${_env['NOPORTS_VE_WORK_DIR'] ?? Directory.systemTemp.path}/$name')
-        ..createSync(recursive: true);
-      AtSignLogger.root_level = 'warning';
-      run = Run(posture, atsign, cram, dir.path, root);
-      live('posture ${posture.name}, Atsign $atsign, atDirectory $_root');
-
-      String keysOf(String n) => '${dir.path}/$n.atKeys';
-      final String eName = uuidV4();
-      final String aName = uuidV4();
-      final String bName = uuidV4();
-      for (final n in [eName, aName, bName]) {
-        expect(
-            n,
-            matches(RegExp(
-                r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
-        expect(invalidDeviceName(n), isFalse, reason: n);
-      }
-      endpoint = Device(eName, keysOf(eName), pairGrants(eName));
-      ownPair = Device(aName, keysOf(aName), pairGrants(aName));
-      wide = Device(bName, keysOf(bName), wideGrants());
-      live('endpoint $eName; sibling with its own pair $aName;'
-          ' wide sibling $bName');
-
-      await run.activate();
-      await run.enroll(endpoint, mintFirst: run.pq ? controlCenter(eName) : []);
-      await run.enroll(ownPair, mintFirst: run.pq ? controlCenter(aName) : []);
+      run = await activatedRun(posture, atsign!, veRootDomain);
+      live('posture ${posture.name}, Atsign $atsign, config Atsign'
+          ' ${vault.atsign}, atDirectory $_root');
+      endpoint = run.newDevice(endpointGrants);
+      ownPair = run.newDevice(endpointGrants);
+      wide = run.newDevice((_) => daemonGrants());
+      pump = run.deviceNamed('pump', endpointGrants);
+      bigpump = run.deviceNamed('bigpump', endpointGrants);
+      live('endpoint ${endpoint.name}; sibling with its own namespace'
+          ' ${ownPair.name}; sibling with the daemon\'s namespaces only'
+          ' ${wide.name}');
+      await run.enroll(endpoint, mintFirst: controlCenter(endpoint.name));
+      await run.enroll(ownPair, mintFirst: controlCenter(ownPair.name));
       await run.enroll(wide);
+      await run.enroll(pump, mintFirst: controlCenter(pump.name));
+      await run.enroll(bigpump, mintFirst: controlCenter(bigpump.name));
       if (run.pq) {
-        final String lName = uuidV4();
-        fallback = Device(lName, keysOf(lName), pairGrants(lName));
-        live('endpoint opened with seeding off: $lName');
-        await run.enroll(fallback!, seed: false);
-        final String hName = uuidV4();
-        housekeeping = Device(hName, keysOf(hName), pairGrants(hName));
+        unshared = run.newDevice(endpointGrants);
+        live('endpoint the config Atsign shares nothing with:'
+            ' ${unshared!.name}');
+        await run.enroll(unshared!, mintFirst: controlCenter(unshared!.name));
+        housekeeping = run.newDevice(endpointGrants);
         live('endpoint whose store is opened and closed as atsc services'
-            ' does: $hName');
-        await run.enroll(housekeeping!, mintFirst: controlCenter(hName));
-        final String uName = uuidV4();
-        unkeyed = Device(uName, keysOf(uName), pairGrants(uName));
-        live('endpoint enrolled with legacy key exchange: $uName');
-        await run.enroll(unkeyed!,
-            mintFirst: ['$uName.dev.fleet.atsc'],
-            keyExchange: EnrollmentKeyExchangeMode.legacy);
+            ' does: ${housekeeping!.name}');
+        await run.enroll(housekeeping!,
+            mintFirst: controlCenter(housekeeping!.name));
+        unreached = run.newDevice(endpointGrants);
+        live('endpoint that runs while the config Atsign\'s atServer is'
+            ' down: ${unreached!.name}');
+        await run.enroll(unreached!, mintFirst: controlCenter(unreached!.name));
       }
       e = Records(run, endpoint);
-
-      await run.asManager((m) async {
-        final put = await attempt(
-            'manager put ${e.configName}',
-            () => m.put(e.config, _configValue,
-                putRequestOptions: _remotePut
-                  ..sealToNamespace = run.pq ? e.config.namespace : null));
-        expect(put.result, isTrue);
-        final own = Records(run, ownPair);
-        final put2 = await attempt(
-            'manager put ${own.configName}',
-            () => m.put(own.config, _configValue,
-                putRequestOptions: _remotePut
-                  ..sealToNamespace = run.pq ? own.config.namespace : null));
-        expect(put2.result, isTrue);
-        for (final Device d in [housekeeping, unkeyed].nonNulls) {
-          final r = Records(run, d);
-          final put = await attempt(
-              'manager put ${r.configName}',
-              () => m.put(r.config, _configValue,
-                  putRequestOptions: _remotePut
-                    ..sealToNamespace = r.config.namespace));
-          expect(put.result, isTrue);
-        }
-        baseline['config'] = await stored(m, e.configName);
-        live('config baseline: ${baseline['config']!.clip(300)}');
-      });
+      for (final Device d in [
+        endpoint,
+        ownPair,
+        pump,
+        bigpump,
+        ...[housekeeping, unreached].nonNulls,
+      ]) {
+        await shareConfig(d, 4);
+      }
+      for (final Device d in [pump, bigpump]) {
+        final Applied a = await runApply(
+            Host(run, d, 'suffix', configAtsign: vault.atsign));
+        expect(a.code, 0);
+        expect(a.local['problems'], isEmpty);
+      }
     });
 
     test(
-        'The endpoint reads its configuration from the record its enrollment'
-        ' can only read', () async {
-      await run.asDevice(endpoint, (c, store) async {
-        final ConfigFetch f = await store.readConfig(run.settingsFor(endpoint));
-        live('endpoint readConfig: ${f.runtimeType}'
-            '${f is ConfigText ? ' ${f.text}' : f is RecordReadFailed ? ' ${f.reason}' : ''}');
-        expect(f, isA<ConfigText>());
-        expect((f as ConfigText).text, _configValue);
-        final r = await raw(c, 'endpoint', 'llookup:${e.configName}');
-        expect(r.threw, isFalse,
-            reason: 'control: the endpoint\'s own raw read');
-        final listing = scanned(await raw(c, 'endpoint', 'scan'));
-        live('endpoint scan: ${listing.length} keys');
-        expect(listing, contains(e.configName));
-      });
+        'The endpoint reads the configuration its config Atsign shares with'
+        ' it', () async {
+      final before = await vault.asManager((m) => attempt(
+          'config Atsign get ${e.statusName} before the first run',
+          () => m.get(e.status, getRequestOptions: _remoteGet)));
+      expectNotFound(before, 'a status before the first run');
+      final Map<String, dynamic> app = appMetadataOf(await vault.asManager(
+          (m) => raw(m, 'config Atsign', 'llookup:meta:${e.configName}')));
+      live('configuration appMetadata: $app');
+      if (run.pq) {
+        expect(app['providerId'], 'at/symmetric/AES/GCM');
+        expect(app['ckNs'], e.config.namespace);
+      } else {
+        expect(app['providerId'], 'legacy');
+      }
+
+      final Host h = Host(run, endpoint, 'first', configAtsign: vault.atsign);
+      final Applied a = await runApply(h);
+      expect(a.code, 0);
+      expect(runningVersion(a.local), 4);
+      expect(a.changes, [
+        ['start', sshnpdUnit]
+      ]);
+      final ServicesConfig? saved = decodeSavedConfig(
+          File('${h.state}/$appliedFile').readAsStringSync(),
+          run.settingsFor(endpoint));
+      expect(saved?.version, 4);
+      firstStatus = sharedPart(a.local);
     });
 
-    test('An endpoint cannot change or delete its own configuration', () async {
-      await run.asDevice(endpoint, (c, _) async {
-        final put = await attempt(
-            'endpoint put ${e.configName}',
-            () => c.put(e.config, '{"forged":true}',
-                putRequestOptions: _remotePut));
-        expect(put.threw || put.result == false, isTrue, reason: '$put');
-        live('REFUSED endpoint client write: $put');
-        final del = await attempt('endpoint delete ${e.configName}',
-            () => c.delete(e.config, deleteRequestOptions: _remoteDelete));
-        expectClientCallRefused(del, 'endpoint delete of its configuration');
-        expectAtServerRefused(
-            await raw(
-                c, 'endpoint', 'update:${e.configName} forged-by-endpoint'),
-            'update',
-            e.configName);
-        expectAtServerRefused(
-            await raw(c, 'endpoint', 'delete:${e.configName}'),
-            'delete',
-            e.configName);
-      });
+    test(
+        'The config Atsign can read the first status a new endpoint shares,'
+        ' without the endpoint online', () async {
+      final Map<String, Object?>? first = firstStatus;
+      if (first == null) fail('the first run did not record its status');
+      expect(AtClientImpl.liveClientsFor(run.atsign), isEmpty);
+      final String text = await readStatusAsVault(e);
+      live('config Atsign read the first status: $text');
+      expect(jsonDecode(text), first);
+    });
+
+    test('The status is shared with the config Atsign', () async {
+      final Host h = Host(run, endpoint, 'status', configAtsign: vault.atsign);
+      final Applied a = await runApply(h);
+      expect(a.code, 0);
       await run.asManager((m) async {
-        expect(await stored(m, e.configName), baseline['config']);
-        final v = await attempt('manager get ${e.configName}',
+        final meta = await raw(m, 'manager', 'llookup:meta:${e.statusName}');
+        expect(meta.threw, isFalse, reason: 'no status at ${e.statusName}');
+        final app = appMetadataOf(meta);
+        live('status appMetadata: $app');
+        expect(app['providerId'], 'at/symmetric/AES/GCM');
+        expect(app['ns'], e.status.namespace);
+      });
+      expect(jsonDecode(await readStatusAsVault(e)), sharedPart(a.local));
+      statusApplied = true;
+    });
+
+    test(
+        'An endpoint cannot change or delete the configuration its config'
+        ' Atsign shares', () async {
+      final String before =
+          await vault.asManager((m) => stored(m, e.configName));
+      await run.asDevice(endpoint, (c, store) async {
+        final deletes = await attemptConfigChanges(c, 'endpoint', e);
+        expect(deletes.copy.threw, isFalse,
+            reason: 'control: the endpoint may delete its atServer\'s copy');
+        final ConfigFetch f =
+            await store.readConfig(run.settingsFor(endpoint));
+        live('endpoint readConfig after: ${f.runtimeType}'
+            '${f is ConfigText ? ' ${f.text}' : ''}');
+        expect(f, isA<ConfigText>());
+        expect((f as ConfigText).text, _configValue);
+      });
+      await vault.asManager((m) async {
+        expect(await stored(m, e.configName), before);
+        final v = await attempt('config Atsign get ${e.configName}',
             () => m.get(e.config, getRequestOptions: _remoteGet));
         expect((v.result as AtValue).value, _configValue);
       });
     });
 
-    test('The status is written where only this endpoint can write it',
-        () async {
-      if (!run.pq) {
-        await expectApplyWritesNoStatus(endpoint);
-        await run.asManager((m) async {
-          final old = await raw(m, 'manager',
-              'llookup:services_status.${endpoint.name}.sshnp${run.atsign}');
-          expect(old.threw, isTrue, reason: 'something is at the earlier name');
-          expect('${old.error}', contains('does not exist'),
-              reason: 'the earlier name failed for another reason');
-        });
-        statusAbsent = true;
-        return;
-      }
-      final String text = _statusValue('endpoint');
-      await run.asDevice(endpoint, (_, store) async {
-        final w = await attempt('endpoint writeStatus',
-            () => store.writeStatus(run.settingsFor(endpoint), text));
-        expect(w.threw, isFalse, reason: '$w');
-      });
-      await run.asManager((m) async {
-        final meta = await raw(m, 'manager', 'llookup:meta:${e.statusName}');
-        expect(meta.threw, isFalse, reason: 'no status at ${e.statusName}');
-        final app = appMetadataOf(meta);
-        live('status appMetadata providerId: ${app['providerId']},'
-            ' ns: ${app['ns']}');
-        expect(app['providerId'], 'at/symmetric/AES/GCM');
-        expect(app['ns'], e.status.namespace);
-        final old = await raw(m, 'manager',
-            'llookup:services_status.${endpoint.name}.sshnp${run.atsign}');
-        expect(old.threw, isTrue, reason: 'something is at the earlier name');
-        expect('${old.error}', contains('does not exist'),
-            reason: 'the earlier name failed for another reason');
-        baseline['status'] = await stored(m, e.statusName);
-      });
-      statusWritten = text;
-    });
-
-    test(
-        'Control Center can read the first status a new endpoint writes,'
-        ' without the endpoint online', () async {
-      requireStatusTest();
-      expect(AtClientImpl.liveClientsFor(run.atsign), isEmpty);
-      await run.asManager((m) async {
-        final v = await attempt('manager get ${e.statusName}',
-            () => m.get(e.status, getRequestOptions: _remoteGet));
-        if (run.pq) {
-          expect(v.threw, isFalse);
-          expect((v.result as AtValue).value, statusWritten);
-        } else {
-          expect(v.threw, isTrue,
-              reason: 'a status the legacy endpoint never wrote was read: $v');
-          await expectNoStatusStored(m, e);
-        }
-        final listing = scanned(await raw(m, 'manager', 'scan'));
-        live('manager scan: ${listing.length} keys');
-        expect(listing, contains(e.configName));
-        if (run.pq) {
-          expect(listing, contains(e.statusName));
-        } else {
-          expect(listing, isNot(contains(e.statusName)));
-        }
-      });
-    });
-
-    group('a key published before the device was approved',
-        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
-      test(
-          'The key the endpoint\'s status is sealed to is the one Control Center'
-          ' published', () async {
-        final String name = uuidV4();
-        final Device d = Device(name, '${run.dir}/$name.atKeys', pairGrants(name));
-        final Records r = Records(run, d);
-        final String deviceEnid =
-            await run.enroll(d, mintFirst: controlCenter(name));
-        final List<String> keys = [
-          for (final ns in [r.status.namespace, r.config.namespace])
-            'public:__nskey.$ns${run.atsign}',
-        ];
-
-        late String approverEnid;
-        Future<List<String>> published() => run.asManager((m) async {
-              approverEnid = m.enrollmentId!;
-              final List<String> responses = [];
-              for (final key in keys) {
-                final Outcome o = await raw(m, 'manager', 'llookup:$key');
-                responses.add(o.threw ? o.errorText : '${o.result}');
-              }
-              return responses;
-            });
-
-        final List<String> before = await published();
-        for (final response in before) {
-          live('published ${response.clip(400)}');
-          expect(signersOf(response).toSet(), {approverEnid},
-              reason: 'a key was signed by ${signersOf(response)}, not by the'
-                  ' approver $approverEnid; the device is $deviceEnid:'
-                  ' ${response.clip(200)}');
-        }
-
-        await run.asManager((m) async {
-          final put = await attempt(
-              'manager put ${r.configName}',
-              () => m.put(r.config, _configValue,
-                  putRequestOptions: _remotePut
-                    ..sealToNamespace = r.config.namespace));
-          expect(put.result, isTrue);
-        });
-
-        final String settings = '${run.dir}/$name.sshnpd.yaml';
-        File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
-            '  keys: ${d.keysFile}\n  root: ${run.rootServer}\n'
-            'device:\n  name: $name\naccess:\n  managers:\n'
-            '    - "${_env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy'}"\n');
-        final String state = '${run.dir}/$name-state';
-        Directory(state).createSync(recursive: true);
-        final LoggingHandler handler = AtSignLogger.defaultLoggingHandler;
-        final LogTee tee = LogTee(handler);
-        AtSignLogger.defaultLoggingHandler = tee;
-        addTearDown(() => AtSignLogger.defaultLoggingHandler = handler);
-
-        expect(await runApply(run, d, settings, state), 0);
-        final List<String> daemon = await runDaemonStartUp(
-            run, d, _env['NOPORTS_VE_LEGACY_ATSIGN'] ?? '@jeremy');
-        expect(await runApply(run, d, settings, state), 0);
-
-        bool mints(String l) =>
-            l.contains('before minting') || l.contains('Conveyed the');
-        final List<String> daemonMints = daemon.where(mints).toList();
-        final List<String> statusMints = [
-          for (final l in daemonMints)
-            if (l.contains('.ctl.fleet.atsc') || l.contains('.dev.fleet.atsc'))
-              l,
-        ];
-        live('sshnpd mint lines: ${daemonMints.length}, naming the'
-            ' configuration or status namespace: ${statusMints.length}'
-            '${daemonMints.isEmpty ? '' : ' e.g. ${daemonMints.first}'}');
-        expect(daemonMints.where((l) => l.contains('$name.sshnp')), isNotEmpty,
-            reason: 'control: the daemon minted nothing it was allowed to');
-        expect(statusMints, isEmpty);
-        expect(
-            tee.records.where((l) => l.message.contains('was not written')),
-            isEmpty);
-
-        final List<String> after = await published();
-        expect(after, before,
-            reason: 'a program on the device changed a published key');
-        for (final response in after) {
-          expect(signersOf(response).toSet(), {approverEnid},
-              reason: 'a key was signed by ${signersOf(response)}, not by the'
-                  ' approver $approverEnid; the device is $deviceEnid');
-        }
-        await run.asManager((m) async {
-          final meta = await raw(m, 'manager', 'llookup:meta:${r.statusName}');
-          expect(meta.threw, isFalse, reason: 'no status at ${r.statusName}');
-          final app = appMetadataOf(meta);
-          expect(app['providerId'], 'at/symmetric/AES/GCM');
-          expect(app['ns'], r.status.namespace);
-          final v = await attempt('manager get ${r.statusName}',
-              () => m.get(r.status, getRequestOptions: _remoteGet));
-          expect(v.threw, isFalse);
-          expect(jsonDecode((v.result as AtValue).value as String),
-              containsPair('schema', 1));
-        });
-      });
-    });
-
-    for (final form in ['with its own per-device pair', 'wide']) {
+    for (final (String form, Device Function() sibling, Records Function() of)
+        in [
+      ('with its own device namespace', () => ownPair, () => e),
+      ('wide', () => wide, () => e),
+      ('bigpump, beside pump', () => bigpump, () => Records(run, pump)),
+      ('pump, beside bigpump', () => pump, () => Records(run, bigpump)),
+    ]) {
       group('sibling $form', () {
-        Device sibling() => form == 'wide' ? wide : ownPair;
+        late Records e;
+        setUp(() => e = of());
 
         test(
             'Another device on the same Atsign can neither read nor change'
             ' this endpoint\'s configuration', () async {
+          final String before =
+              await vault.asManager((m) => stored(m, e.configName));
           await run.asDevice(sibling(), (c, _) async {
-            await expectRefusedAll(
-                c,
-                'sibling',
-                e.config,
-                () => c.put(e.config, '{"forged":true}',
-                    putRequestOptions: _remotePut));
-            if (sibling() == ownPair) {
-              final own = Records(run, ownPair);
+            final get = await attempt('sibling get ${e.configName}',
+                () => c.get(e.config, getRequestOptions: _remoteGet));
+            expectClientCallRefused(get, 'sibling get of the configuration');
+            expectAtServerRefused(
+                await raw(
+                    c,
+                    'sibling',
+                    'lookup:${e.config.key}.${e.config.namespace}'
+                        '${vault.atsign}'),
+                'lookup',
+                e.configName);
+            final deletes = await attemptConfigChanges(c, 'sibling', e);
+            expectAtServerRefused(deletes.client, 'delete', e.configName);
+            expectAtServerRefused(deletes.atServer, 'delete', e.configName);
+            expectAtServerRefused(
+                deletes.copy, 'delete', 'cached:${e.configName}');
+            if (sibling() != wide) {
+              final own = Records(run, sibling());
               final v = await attempt(
                   'control: sibling get its own ${own.configName}',
                   () => c.get(own.config, getRequestOptions: _remoteGet));
               expect((v.result as AtValue?)?.value, _configValue);
             }
           });
-          await run.asManager((m) async {
-            expect(await stored(m, e.configName), baseline['config']);
+          await vault.asManager((m) async {
+            expect(await stored(m, e.configName), before);
+          });
+          await run.asDevice(e.d, (_, store) async {
+            final ConfigFetch f =
+                await store.readConfig(run.settingsFor(e.d));
+            expect(f, isA<ConfigText>());
+            expect((f as ConfigText).text, _configValue);
           });
         });
 
@@ -944,20 +1135,18 @@ void runSuite(Posture posture, String envAtsign) {
             'Another device on the same Atsign cannot change this endpoint\'s'
             ' status', () async {
           requireStatusTest();
+          final String before =
+              await run.asManager((m) => stored(m, e.statusName));
           await run.asDevice(sibling(), (c, store) async {
             await expectRefusedAll(
                 c,
                 'sibling',
                 e.status,
-                () => store.writeStatus(
-                    run.settingsFor(endpoint), '{"forged":true}'));
+                () => shareStatus(
+                    store, run.settingsFor(e.d), '{"other":true}'));
           });
           await run.asManager((m) async {
-            if (run.pq) {
-              expect(await stored(m, e.statusName), baseline['status']);
-            } else {
-              await expectNoStatusStored(m, e);
-            }
+            expect(await stored(m, e.statusName), before);
           });
         });
 
@@ -973,115 +1162,382 @@ void runSuite(Posture posture, String envAtsign) {
                 await raw(c, 'sibling', 'llookup:${e.statusName}'),
                 'llookup',
                 e.statusName);
-            final listing = scanned(await raw(c, 'sibling', 'scan'));
-            live(
-                'sibling scan: ${listing.length} keys, e.g. ${listing.take(4).toList()}');
+            final listing = await scanAll(c, 'sibling');
+            live('sibling scan: ${listing.length} keys,'
+                ' e.g. ${listing.take(4).toList()}');
             expect(listing, isNotEmpty, reason: 'denominator');
             expect(listing, isNot(contains(e.statusName)));
           });
         });
 
-        test('a sibling\'s listing shows neither of the endpoint\'s records',
+        test('a sibling\'s listing shows no record of the endpoint\'s but'
+            ' its public key',
             () async {
+          requireStatusTest();
           await run.asDevice(sibling(), (c, _) async {
-            final listing = scanned(await raw(c, 'sibling', 'scan'));
-            final folded = listing.map((k) => k.toLowerCase()).toList();
-            final hits =
-                folded.where((k) => k.contains(endpoint.name)).toList();
-            live(
-                'sibling scan: ${listing.length} keys; naming the endpoint: $hits');
+            final listing = await scanAll(c, 'sibling');
+            final RegExp name = RegExp('(?<![a-z0-9_-])${e.d.name}');
+            final naming = [
+              for (final k in listing)
+                if (k.toLowerCase().contains(name)) k,
+            ];
+            final hits = [
+              for (final k in naming)
+                if (!k.startsWith('public:')) k,
+            ];
+            live('sibling scan: ${listing.length} keys; naming the endpoint:'
+                ' $naming; of those not public: $hits');
             expect(listing, isNotEmpty, reason: 'denominator');
             expect(hits, isEmpty);
+          });
+          await run.asManager((m) async {
+            final hits = (await scanAll(m, 'manager'))
+                .where((k) => k.contains(e.d.name))
+                .toList();
+            live('control: the manager\'s scan names the endpoint in $hits');
+            expect(hits, contains(e.statusName));
           });
         });
       });
     }
 
-    group('an endpoint with no key at its status namespace',
+    group('where the configuration comes from',
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      Future<Applied> applyAsUnshared(String label) async {
+        final Records r = Records(run, unshared!);
+        final shared = await vault.asManager((m) => raw(
+            m, 'config Atsign', 'llookup:${r.configName}'));
+        expectNotFound(shared, 'a configuration the config Atsign shares');
+        final Applied a = await runApply(
+            Host(run, unshared!, label, configAtsign: vault.atsign));
+        expect(a.code, 0);
+        expect(a.local['running'], isNull,
+            reason: 'a configuration is running');
+        expect(a.changes, [
+          ['start', sshnpdUnit]
+        ]);
+        expect(a.out, contains('Configuration: none yet'));
+        return a;
+      }
+
+      test('A configuration another Atsign shares is not read', () async {
+        final Records hub = Records(run, unshared!, configAtsign: other.atsign);
+        await other.asManager((m) async {
+          final put = await attempt(
+              'another Atsign put ${hub.configName}',
+              () => m.put(hub.config, configText(8),
+                  putRequestOptions: _remotePut
+                    ..sealToNamespace = hub.config.namespace));
+          expect(put.result, isTrue);
+        });
+        await run.asDevice(unshared!, (c, _) async {
+          final v = await attempt('control: endpoint get ${hub.configName}',
+              () => c.get(hub.config, getRequestOptions: _remoteGet));
+          expect((v.result as AtValue?)?.value, configText(8),
+              reason: 'control: the endpoint cannot read the record');
+        });
+        await applyAsUnshared('another-sharer');
+      });
+
       test(
-          'writes no status, with legacy encryption allowed by the daemon\'s'
-          ' settings', () async {
-        final Device f = fallback!;
-        final Records l = Records(run, f);
-        final String nskey =
-            'public:__nskey.${l.status.namespace}${run.atsign}';
-        await run.asManager((m) async {
-          final before = await raw(m, 'manager', 'llookup:$nskey');
-          expect(before.threw, isTrue, reason: 'a key is published: $before');
+          'The configuration comes from the config Atsign, whatever the'
+          ' policy Atsign is', () async {
+        final Records policy =
+            Records(run, endpoint, configAtsign: other.atsign);
+        await other.asManager((m) async {
+          final put = await attempt(
+              'policy Atsign put ${policy.configName}',
+              () => m.put(policy.config, configText(7),
+                  putRequestOptions: _remotePut
+                    ..sealToNamespace = policy.config.namespace));
+          expect(put.result, isTrue);
         });
-        expect(run.settingsFor(f).allowLegacyEncryption, isTrue);
-        await run.asDevice(f, (c, store) async {
-          final prefs = c.getPreferences()!;
-          live('no-key endpoint preference: posture writesPqByDefault'
-              ' ${prefs.posture.writesPqByDefault}, disallowLegacyEncryption'
-              ' ${prefs.disallowLegacyEncryption}, allowLegacyCryptoFallback'
-              ' ${prefs.allowLegacyCryptoFallback}, seedNamespaceKeys'
-              ' ${prefs.seedNamespaceKeys}');
-          expect(CryptoRuntime.mayFallBackToLegacy(prefs), isFalse);
-          final w = await attempt('no-key endpoint writeStatus',
-              () => store.writeStatus(run.settingsFor(f), _statusValue('none')));
-          expect(
-              w.error,
-              isA<StatusNotWritten>()
-                  .having((e) => e.unreachable, 'unreachable', isFalse)
-                  .having(
-                      (e) => e.message,
-                      'message',
-                      'there is no key at ${l.status.namespace}, and Control'
-                          ' Center publishes it when it approves the device'));
-        }, seed: false);
-        await run.asManager((m) async {
-          final after = await raw(m, 'manager', 'llookup:$nskey');
-          expect(after.threw, isTrue, reason: 'a key was published: $after');
-          final status = await raw(m, 'manager', 'llookup:meta:${l.statusName}');
-          expect(status.threw, isTrue, reason: 'a status was written: $status');
-          expect('${status.error}', contains('does not exist'));
+        await run.asDevice(endpoint, (c, _) async {
+          final v = await attempt('control: endpoint get ${policy.configName}',
+              () => c.get(policy.config, getRequestOptions: _remoteGet));
+          expect((v.result as AtValue?)?.value, configText(7),
+              reason: 'control: the endpoint cannot read the record');
         });
+        final Host h = Host(run, endpoint, 'policy',
+            configAtsign: vault.atsign, policy: other.atsign);
+        expect(File(h.settings).readAsStringSync(),
+            contains('policy: "${other.atsign}"'));
+        final Applied a = await runApply(h);
+        expect(a.code, 0);
+        expect(runningVersion(a.local), 4);
       });
     });
 
-    group('atsc services apply on an endpoint with no key at its status'
-        ' namespace',
+    group('keys', skip: posture == Posture.pqActive ? null : 'pqActive only',
+        () {
+      test(
+          'The endpoint\'s status is sealed to the key its config Atsign'
+          ' published, and the next run cuts no new key', () async {
+        final Device d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        final Records r = Records(run, d);
+        final String ns = deviceNamespace(d.name);
+        final List<String> fleetKids = await vault.asManager((m) async {
+          expectNotFound(
+              await raw(m, 'config Atsign',
+                  'llookup:public:__nskey.$ns${vault.atsign}'),
+              'a key of the config Atsign for the device');
+          final fleet = await raw(m, 'config Atsign',
+              'llookup:public:__nskey.$fleetNamespace${vault.atsign}');
+          expect(fleet.threw, isFalse, reason: 'no key at $fleetNamespace');
+          return kidsOf('${fleet.result}');
+        });
+        live('the config Atsign\'s key at $fleetNamespace has kids $fleetKids');
+        expect(fleetKids, isNotEmpty);
+        Future<List<String>> contentKeys() => run.asManager((m) async => [
+              for (final String k in await scanAll(m, 'manager'))
+                if (k.contains('.__ck.$ns')) k,
+            ]..sort());
+        Future<Map<String, dynamic>> statusMeta() => run.asManager(
+            (m) async => appMetadataOf(
+                await raw(m, 'manager', 'llookup:meta:${r.statusName}')));
+
+        expect(await contentKeys(), isEmpty);
+        final Host h = Host(run, d, 'sealed', configAtsign: vault.atsign);
+        final Applied first = await runApply(h);
+        expect(first.code, 0);
+        final List<String> afterFirst = await contentKeys();
+        final Map<String, dynamic> metaFirst = await statusMeta();
+        live('content keys after the first run: $afterFirst;'
+            ' status appMetadata: $metaFirst');
+        final String kid = metaFirst['ckKid'] as String;
+        expect(afterFirst, [
+          '${vault.atsign}:$kid.__ck.$ns${run.atsign}',
+          '$kid.__ck.$ns${run.atsign}',
+        ]..sort());
+        expect(metaFirst['ckNs'], ns);
+        final Map<String, Map<String, dynamic>> conveyances =
+            await run.asManager((m) async => {
+                  for (final String k in afterFirst)
+                    k: appMetadataOf(
+                        await raw(m, 'manager', 'llookup:meta:$k')),
+                });
+        conveyances.forEach((k, app) => live('$k appMetadata: $app'));
+        final Map<String, dynamic> toVault =
+            conveyances['${vault.atsign}:$kid.__ck.$ns${run.atsign}']!;
+        final Map<String, dynamic> own =
+            conveyances['$kid.__ck.$ns${run.atsign}']!;
+        expect(toVault['ns'], fleetNamespace);
+        expect(fleetKids, contains(toVault['nskeyKid']));
+        expect(own['ns'], ns);
+        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(first.local));
+
+        final Applied second = await runApply(h);
+        expect(second.code, 0);
+        final List<String> afterSecond = await contentKeys();
+        final Map<String, dynamic> metaSecond = await statusMeta();
+        live('content keys after the second run: $afterSecond;'
+            ' status appMetadata: $metaSecond');
+        expect(afterSecond, afterFirst);
+        expect(metaSecond['ckKid'], kid);
+        final Object? read = jsonDecode(await readStatusAsVault(r));
+        expect(read, sharedPart(second.local));
+        expect(read, isNot(sharedPart(first.local)));
+      });
+
+      test('The endpoint\'s own key is still the one Control Center published',
+          () async {
+        final Device d = run.newDevice(endpointGrants);
+        final String deviceEnid =
+            await run.enroll(d, mintFirst: controlCenter(d.name));
+        final String key =
+            'public:__nskey.${deviceNamespace(d.name)}${run.atsign}';
+        late String approverEnid;
+        Future<String> published() => run.asManager((m) async {
+              approverEnid = m.enrollmentId!;
+              final Outcome o = await raw(m, 'manager', 'llookup:$key');
+              expect(o.threw, isFalse, reason: 'nothing at $key');
+              return '${o.result}';
+            });
+
+        final String before = await published();
+        expect(signersOf(before).toSet(), {approverEnid},
+            reason: 'signed by ${signersOf(before)}, not by the approver'
+                ' $approverEnid; the device is $deviceEnid');
+        await shareConfig(d, 4);
+
+        final Host h = Host(run, d, 'own-key', configAtsign: vault.atsign);
+        final LogTee tee = teeLogs();
+        expect((await runApply(h)).code, 0);
+        final List<String> daemon = await runDaemonStartUp(h);
+        expect((await runApply(h)).code, 0);
+
+        bool mints(String l) =>
+            l.contains('before minting') || l.contains('Conveyed the');
+        final List<String> daemonMints = daemon.where(mints).toList();
+        final List<String> fleetMints = [
+          for (final l in daemonMints)
+            if (l.contains(fleetNamespace)) l,
+        ];
+        live('sshnpd mint lines: ${daemonMints.length}, naming'
+            ' $fleetNamespace: ${fleetMints.length}'
+            '${daemonMints.isEmpty ? '' : ' e.g. ${daemonMints.first}'}');
+        expect(daemon, contains(contains('Starting heartbeat')),
+            reason: 'control: sshnpd started');
+        expect(fleetMints, isEmpty);
+        expect(tee.saying('was not shared'), isEmpty);
+
+        final String after = await published();
+        live('advertisement byte for byte the same: ${after == before}');
+        expect(after, before,
+            reason: 'a program on the device changed the published key');
+      });
+
+      test('atsc services and sshnpd make the endpoint\'s keys alike',
+          () async {
+        final Device d = other.newDevice(endpointGrants);
+        final String deviceEnid =
+            await other.enroll(d,
+                mintFirst: [deviceNamespace(d.name)], seed: false);
+        const String kems = 'ml-kem-1024';
+        final List<String> daemonNamespaces = daemonGrants().keys.toList();
+        Future<Map<String, String>> published() => other.asManager((m) async {
+              final Map<String, String> found = {};
+              for (final String k in await scanAll(m, 'manager')) {
+                for (final String ns in daemonNamespaces) {
+                  if (k == 'public:__nskey.$ns${other.atsign}') {
+                    final o = await raw(m, 'manager', 'llookup:$k');
+                    found[ns] = '${o.result}';
+                  }
+                }
+              }
+              return found;
+            });
+        expect(await published(), isEmpty,
+            reason: 'a program has made keys for the daemon already');
+        final String deviceKey = await other.asManager((m) async =>
+            '${(await raw(m, 'manager', 'llookup:public:__nskey.'
+                '${deviceNamespace(d.name)}${other.atsign}')).result}');
+        expect(algorithmsOf(deviceKey), _kems,
+            reason: 'control: the key the manager made uses other algorithms'
+                ' than the settings name');
+
+        final Host h =
+            Host(other, d, 'alike', configAtsign: vault.atsign, kems: kems);
+        expect(readDaemonSettings(h.settings).kems,
+            PostQuantumOptions.parseKems(kems));
+        expect((await runApply(h)).code, 0);
+        final Map<String, String> made = await published();
+        for (final MapEntry(key: ns, value: ad) in made.entries) {
+          live('atsc services published $ns: algorithms ${algorithmsOf(ad)},'
+              ' signed by ${signersOf(ad)}');
+        }
+        expect(made.keys.toSet(), daemonNamespaces.toSet());
+        for (final String ad in made.values) {
+          expect(signersOf(ad).toSet(), {deviceEnid});
+          expect(algorithmsOf(ad), PostQuantumOptions.parseKems(kems));
+        }
+
+        final List<String> daemon = await runDaemonStartUp(h);
+        final List<String> remade = [
+          for (final String l in daemon)
+            for (final String ns in daemonNamespaces)
+              if (l.contains('The roster for $ns before minting') ||
+                  l.contains('Conveyed the $ns private'))
+                l,
+        ];
+        live('sshnpd lines making a key for the daemon\'s namespaces:'
+            ' $remade');
+        expect(daemon, contains(contains('Starting heartbeat')),
+            reason: 'control: sshnpd started');
+        expect(remade, isEmpty);
+        expect(await published(), made);
+      });
+    });
+
+    group('status that cannot be shared',
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
-      test('writes no status, mints no key and does not wait for one',
-          () => expectApplyWritesNoStatus(fallback!));
+      test('The endpoint never writes its status under legacy encryption',
+          () async {
+        final Device d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        final Records r = Records(run, d, configAtsign: other.atsign);
+        final List<String> covering = [
+          deviceNamespace(d.name),
+          fleetNamespace,
+          'atsc',
+        ];
+        Future<List<String>> keysOfOther() => other.asManager((m) async => [
+              for (final String k in await scanAll(m, 'another Atsign'))
+                if (k.startsWith('public:__nskey.')) k,
+            ]..sort());
+        final List<String> before = await keysOfOther();
+        live('keys the other Atsign publishes: $before');
+        for (final String ns in covering) {
+          expect(before, isNot(contains('public:__nskey.$ns${other.atsign}')));
+        }
+        expect(before, isNotEmpty, reason: 'denominator');
+
+        final Host h = Host(run, d, 'no-key', configAtsign: other.atsign);
+        expect(readDaemonSettings(h.settings).allowLegacyEncryption, isTrue);
+        final LogTee tee = teeLogs();
+        final Stopwatch took = Stopwatch()..start();
+        final Applied a = await runApply(h);
+        took.stop();
+        live('apply took ${took.elapsedMilliseconds} ms');
+        final String said =
+            'The status was not shared in this run: Exception: ${other.atsign}'
+            ' has no published nskey for "${deviceNamespace(d.name)}"';
+        expect(a.code, 0);
+        expect(took.elapsed, lessThan(const Duration(seconds: 20)),
+            reason: 'apply waited for a key: ${took.elapsed}');
+        expect(a.local['problems'], contains(startsWith(said)));
+        expect(a.out, contains('Problem: $said'));
+        expect(tee.saying(said), isNotEmpty);
+        await run.asManager((m) async => expectNotFound(
+            await raw(m, 'manager', 'llookup:meta:${r.statusName}'),
+            'a status'));
+        expect(await keysOfOther(), before);
+      });
+
+      test(
+          'A new endpoint that does not hold its configuration\'s key starts'
+          ' nothing, and says why', () async {
+        final Device u = run.newDevice(endpointGrants);
+        live('endpoint enrolled with legacy key exchange, so its enrollment'
+            ' is given no namespace key: ${u.name}');
+        // NOTE the asks are off so no holder of the namespace's key answers
+        await run.enroll(u,
+            mintFirst: controlCenter(u.name),
+            seed: false,
+            gates: withoutAsks,
+            keyExchange: EnrollmentKeyExchangeMode.legacy);
+        final Records r = Records(run, u);
+        await shareConfig(u, 5);
+        final Host h = Host(run, u, 'unkeyed', configAtsign: vault.atsign);
+        final Applied a = await runApply(h, gates: withoutAsks);
+        expect(a.code, 0);
+        expect(a.changes, isEmpty);
+        expect(a.local['running'], isNull);
+        expect(a.local['configUnreadable'], 'missingKey');
+        final Object? shared = jsonDecode(await readStatusAsVault(r));
+        expect(shared, sharedPart(a.local));
+      });
     });
 
     group('the store as atsc services opens it',
         skip: posture == Posture.pqActive ? null : 'pqActive only', () {
-      test(
-          'an endpoint whose enrollment does not hold its configuration\'s'
-          ' key reads it as a missing key', () async {
-        final Device u = unkeyed!;
-        await run.asDevice(u, (c, store) async {
-          final ConfigFetch f = await store.readConfig(run.settingsFor(u));
-          live('unkeyed endpoint readConfig: ${f.runtimeType}'
-              '${f is RecordReadFailed ? ' missingKey ${f.missingKey}:'
-                  ' ${_one(f.reason).clip(300)}' : ''}');
-          expect(
-              f,
-              isA<RecordReadFailed>()
-                  .having((r) => r.missingKey, 'missingKey', isTrue));
-        });
-      });
-
       test('A run lets its Atsign\'s key housekeeping finish before it stops',
           () async {
         final Device h = housekeeping!;
         final DaemonSettings settings = run.settingsFor(h);
-        final LoggingHandler before = AtSignLogger.defaultLoggingHandler;
-        final LogTee tee = LogTee(before);
-        AtSignLogger.defaultLoggingHandler = tee;
-        addTearDown(() => AtSignLogger.defaultLoggingHandler = before);
+        final LogTee tee = teeLogs();
         final String stoppedLine = 'PQ startup for ${run.atsign} was stopped';
 
-        Future<StoreClosed> openReadWriteClose(
-            String arm, AtServerRecordStore store) async {
+        Future<StoreClosed> openReadWriteClose(String arm,
+            {required bool waits}) async {
+          final AtServerRecordStore store =
+              AtServerRecordStore(storagePath: run.storageOf(h));
           final int from = tee.records.length;
           final ConfigFetch f = await store.readConfig(settings);
-          final w = await attempt('$arm writeStatus',
-              () => store.writeStatus(settings, _statusValue(arm)));
+          final w = await attempt(
+              '$arm writeStatus',
+              () => shareStatus(store, settings, _statusValue(arm)));
           final List<AtClientImpl> clients =
               AtClientImpl.liveClientsFor(run.atsign);
           expect(clients, hasLength(1), reason: '$arm: the store\'s client');
@@ -1090,7 +1546,7 @@ void runSuite(Posture posture, String envAtsign) {
           unawaited(bootstrap.startupComplete.then((_) => complete = true));
           await Future<void>.microtask(() {});
           final bool pending = !complete;
-          await store.close();
+          await (waits ? store.close() : clients.single.stop());
           final bool completeOnClose = complete;
           final PqStartupReport report = await bootstrap.startupReport
               .timeout(const Duration(seconds: 90));
@@ -1117,12 +1573,10 @@ void runSuite(Posture posture, String envAtsign) {
         final List<StoreClosed> production = [];
         final List<StoreClosed> control = [];
         for (int i = 1; i <= opens; i++) {
-          production.add(await openReadWriteClose('production close $i',
-              AtServerRecordStore(storagePath: run.storageOf(h))));
-          control.add(await openReadWriteClose(
-              'control close $i, no wait',
-              AtServerRecordStore(
-                  storagePath: run.storageOf(h), startUpOf: (_) => null)));
+          production.add(
+              await openReadWriteClose('production close $i', waits: true));
+          control.add(await openReadWriteClose('control close $i, no wait',
+              waits: false));
         }
 
         for (final p in production) {
@@ -1145,50 +1599,137 @@ void runSuite(Posture posture, String envAtsign) {
       await run.asDevice(endpoint, (c, store) async {
         final w = await attempt(
             'control: endpoint writeStatus again',
-            () => store.writeStatus(
-                run.settingsFor(endpoint), _statusValue('again')));
+            () => shareStatus(
+                store, run.settingsFor(endpoint), _statusValue('again')));
+        expect(w.threw, isFalse);
         final get = await attempt('control: endpoint get its status',
             () => c.get(e.status, getRequestOptions: _remoteGet));
-        if (run.pq) {
-          expect(w.threw, isFalse);
-          expect(get.threw, isFalse);
-        } else {
-          expect(
-              w.error,
-              isA<StatusNotWritten>()
-                  .having((x) => x.unreachable, 'unreachable', isFalse));
-          expect(get.threw, isTrue,
-              reason: 'a status the legacy endpoint never wrote was read:'
-                  ' $get');
-        }
+        expect(get.threw, isFalse);
         for (final cmd in [
-          if (run.pq) 'llookup:${e.statusName}',
+          'llookup:${e.statusName}',
           'update:${e.statusName} control-by-endpoint',
-          if (!run.pq) 'llookup:${e.statusName}',
+          jsonUpdate('${e.status.key}.${e.status.namespace}${run.atsign}',
+              'control-by-endpoint',
+              sharedWith: vault.atsign),
           'delete:${e.statusName}',
         ]) {
           final o = await raw(c, 'control: endpoint', cmd);
           expect(o.threw, isFalse, reason: cmd);
         }
       });
-      await run.asManager((m) async {
+      await vault.asManager((m) async {
         final put = await attempt(
-            'control: manager put ${e.configName}',
+            'control: config Atsign put ${e.configName}',
             () => m.put(e.config, _configValue,
                 putRequestOptions: _remotePut
                   ..sealToNamespace = run.pq ? e.config.namespace : null));
         expect(put.result, isTrue);
-        final del = await attempt('control: manager delete ${e.configName}',
+        final del = await attempt(
+            'control: config Atsign delete ${e.configName}',
             () => m.delete(e.config, deleteRequestOptions: _remoteDelete));
         expect(del.threw, isFalse);
         for (final cmd in [
-          'update:${e.configName} control-by-manager',
+          'update:${e.configName} control-by-config-atsign',
           'llookup:${e.configName}',
           'delete:${e.configName}',
         ]) {
-          final o = await raw(m, 'control: manager', cmd);
+          final o = await raw(m, 'control: config Atsign', cmd);
           expect(o.threw, isFalse, reason: cmd);
         }
+      }, legacyShares: !run.pq);
+    });
+
+    group('the config Atsign cannot be reached',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      test(
+          'When the configuration cannot be read, the endpoint carries on and'
+          ' the next run tries again', () async {
+        final Device v = unreached!;
+        final Records r = Records(run, v);
+        final Host h = Host(run, v, 'unreached', configAtsign: vault.atsign);
+        final Applied first = await runApply(h);
+        expect(first.code, 0);
+        expect(runningVersion(first.local), 4);
+
+        Future<int> statusVersion() => run.asManager((m) async {
+              final meta =
+                  await raw(m, 'manager', 'llookup:meta:${r.statusName}');
+              expect(meta.threw, isFalse, reason: 'no status: $meta');
+              return _decodeData(meta)['version'] as int;
+            });
+        await run.asManager((m) async => expectNotFound(
+            await raw(m, 'manager', 'llookup:cached:${r.configName}'),
+            'a copy of the configuration on the endpoint\'s atServer'));
+        final int before = await statusVersion();
+
+        final String program = await atServerProgram(vault.atsign);
+        expect(await acceptsConnections(veRootDomain, vault.atsign), isTrue,
+            reason: 'control: the config Atsign\'s atServer is up');
+        addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
+        expect(await supervisor(['stop', program]), contains('stopped'));
+        expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse);
+
+        final LogTee tee = teeLogs();
+        final Applied a = await runApply(h, active: true);
+        final List<String> problems = tee.saying(' in this run: ');
+        live('journal: $problems');
+        final int after = await statusVersion();
+        await startAtServer(veRootDomain, program, vault.atsign);
+
+        expect(a.code, 0);
+        expect(a.changes, isEmpty);
+        expect(runningVersion(a.local), 4);
+        expect(a.local['configUnreadable'], 'other');
+        expect(problems, [
+          allOf(startsWith('The configuration could not be read in this run: '),
+              contains('Connection refused')),
+          startsWith('The status was not shared in this run: '),
+        ]);
+        expect(a.out, contains('Problem: The configuration could not be read'
+            ' in this run: '));
+        expect(a.out,
+            contains('Problem: The status was not shared in this run: '));
+        expect(after, before, reason: 'a status was shared');
+
+        final Applied next = await runApply(h, active: true);
+        expect(next.code, 0);
+        expect(next.local['problems'], isEmpty);
+        expect(next.local, isNot(contains('configUnreadable')));
+        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(next.local));
+      });
+
+      test(
+          'When the configuration cannot be read, the endpoint carries on: the'
+          ' atDirectory does not list the config Atsign', () async {
+        const String unlisted = '@not_in_this_atdirectory';
+        await expectLater(run.finder.findSecondary(unlisted),
+            throwsA(isA<SecondaryNotFoundException>()),
+            reason: 'control: the atDirectory lists it');
+        final Host h = Host(run, ownPair, 'unlisted', configAtsign: unlisted);
+        final String saved =
+            '{"atsign":"${run.atsign}","device":"${ownPair.name}",'
+            '"configAtsign":"$unlisted","config":${configText(4)}}';
+        final File applied = File('${h.state}/$appliedFile')
+          ..writeAsStringSync(saved);
+
+        final Applied kept = await runApply(h, active: true);
+        expect(kept.code, 0);
+        expect(kept.changes, isEmpty);
+        expect(runningVersion(kept.local), 4);
+        expect(kept.local['configUnreadable'], 'other');
+        expect(kept.local['problems'], [
+          allOf(startsWith('The configuration could not be read in this run: '),
+              contains('No entry in atDirectory')),
+          startsWith('The status was not shared in this run: '),
+        ]);
+        expect(applied.readAsStringSync(), saved);
+
+        applied.deleteSync();
+        final Applied none = await runApply(h);
+        expect(none.code, 0);
+        expect(none.changes, isEmpty, reason: 'sshnpd was started');
+        expect(none.local['running'], isNull);
+        expect(none.local['configUnreadable'], 'other');
       });
     });
   });
@@ -1196,6 +1737,19 @@ void runSuite(Posture posture, String envAtsign) {
 
 void main() {
   group('atsc services records on a live atServer', skip: _skip, () {
+    setUpAll(() async {
+      veRootDomain = await veRoot();
+      AtSignLogger.root_level = 'warning';
+      vault =
+          await activatedRun(Posture.pqActive, _configAtsign!, veRootDomain);
+      other = await activatedRun(Posture.pqActive, _otherAtsign!, veRootDomain);
+      await vault.asManager((m) async {
+        final r = await m.ensureReachable(fleetNamespace);
+        live('config Atsign ensureReachable($fleetNamespace):'
+            ' ${r.outcome.name}, holdsPrivate ${r.holdsPrivate}');
+        expect(r.isReachable, isTrue);
+      });
+    });
     runSuite(Posture.pqActive, 'NOPORTS_VE_PQ_ATSIGN');
     runSuite(Posture.legacy, 'NOPORTS_VE_LEGACY_ATSIGN');
   });

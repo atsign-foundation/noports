@@ -24,7 +24,7 @@ Also change the username and make sure that username running sshnpd has the
 starts the `srv` installed there too.
 Run the following command to view full usage information of sshnpd:
 ```sh
-/usr/local/bin/sshnpd
+/usr/local/bin/sshnpd --help
 ```
 
 ### Usage
@@ -95,16 +95,19 @@ journalctl -u srvd -f
 
 ## atsc services apply and the npt@ tunnels
 
-`atsc services apply` reads an endpoint's configuration from its own atServer
-and starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit. This managed mode is installed by the deb and rpm
-packages only, for now, from the unit files in `../systemd.nfpm`; `install.sh`
-does not install them.
+`atsc services apply` reads an endpoint's configuration from the record its
+config Atsign shares with it, and starts and stops `sshnpd` and the tunnels it
+lists, each as an `npt@<name>` unit, then shares a status with the config
+Atsign. This managed mode is installed by the deb and rpm packages only, for
+now, from the unit files in `../systemd.nfpm`; `install.sh` does not install
+them.
 
 Managed mode reads the endpoint's identity (its Atsign, device name and
-keys) from `/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this
-folder does not use: it takes them from its `override.conf`. Each endpoint
-must have an Atsign of its own.
+keys) and its config Atsign (`services:` `config-atsign: <config>`) from
+`/etc/noports/sshnpd.yaml`, which the `sshnpd.service` in this folder does not
+use: it takes them from its `override.conf`. Each endpoint must have an Atsign
+of its own, and the config Atsign must be another Atsign. The record names, the
+enrollment grant and the keys are in the `systemd.nfpm` README.
 
 Its tunnels allow legacy encryption unless that file says
 `allow-legacy-encryption: false` under `runtime`: `atsc services` reads

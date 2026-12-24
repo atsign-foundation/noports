@@ -6,3 +6,5 @@
   says how both records may change
 - A status says which NoPorts version is installed and when the package was
   last installed or upgraded
+- The names of the records an endpoint and its config Atsign share, and the
+  grant an endpoint needs for them
