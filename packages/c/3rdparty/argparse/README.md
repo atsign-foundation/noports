@@ -15,3 +15,5 @@ This copy differs from upstream. Among the differences:
   value"; float options are as upstream.
 - An integer option given a value that does not fit in an `int` is refused with
   "numerical result out of range".
+- A yes/no option given a value (`--name=value`, `--no-name=value`, the value
+  empty or not) is refused with "takes no value".

@@ -17,6 +17,7 @@ int manager_list_test();
 int manager_list_trailing_comma_test();
 int manager_list_filter_device_atsign_test();
 int client_key_check_params_test();
+int yes_no_options_accepted_test();
 int refusal_points_to_help_test();
 int help_prints_usage_test();
 int root_domain_accepted_test();
@@ -65,6 +66,10 @@ int main() {
   }
   if (client_key_check_params_test()) {
     printf("client_key_check_params_test failed\n");
+    ret++;
+  }
+  if (yes_no_options_accepted_test()) {
+    printf("yes_no_options_accepted_test failed\n");
     ret++;
   }
 
@@ -745,6 +750,11 @@ int refusal_points_to_help_test() {
       {"local-sshd-port must be 1-65535\n", {"-a", "@a", "-m", "@m", "--local-sshd-port", "0"}},
       {"policy-cache-size must be 0-64\n", {"-a", "@a", "-m", "@m", "--policy-cache-size", "65"}},
       {"client-key-check-secs must be 0-86400\n", {"-a", "@a", "-m", "@m", "--client-key-check-secs", "-1"}},
+      {"error: option `--hide` takes no value\n",
+       {"-a", "@a", "-m", "@m", "--hide=0", "--client-key-check-secs", "30"}},
+      {"error: option `--sshpublickey` takes no value\n", {"-a", "@a", "-m", "@m", "--sshpublickey=false"}},
+      {"error: option `--hide` takes no value\n", {"-a", "@a", "-m", "@m", "--hide=", "--policy-cache-size", "8"}},
+      {"error: option `--hide` takes no value\n", {"-a", "@a", "-m", "@m", "--no-hide=0"}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ""}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ":64"}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy:"}},
@@ -773,6 +783,33 @@ int refusal_points_to_help_test() {
       {"Invalid policy-manager atSign: \"@p@q\"\n", {"-a", "@a", "-p", "@p@q"}},
   };
   return expect_refusals(parse_args, cases, sizeof(cases) / sizeof(cases[0]));
+}
+
+int yes_no_options_accepted_test() {
+  const struct {
+    const char *flags[2];
+    bool hide, verbose, sshpublickey;
+  } cases[] = {
+      {{"--hide"}, true, false, false},
+      {{"--hide", "--no-hide"}, false, false, false},
+      {{"-hvs"}, true, true, true},
+  };
+  int ret = 0;
+
+  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    const char *argv[] = {"sshnpd", "-a", "@a", "-p", "@p", cases[c].flags[0], cases[c].flags[1]};
+    sshnpd_params params;
+    memset(&params, 0xff, sizeof(params));
+    apply_default_values_to_sshnpd_params(&params);
+    int status = parse_sshnpd_params(&params, cases[c].flags[1] != NULL ? 7 : 6, argv);
+    if (status != 0 || params.hide != cases[c].hide || params.verbose != cases[c].verbose ||
+        params.sshpublickey != cases[c].sshpublickey) {
+      printf("  %s: got status %d, hide %d, verbose %d, sshpublickey %d\n", cases[c].flags[0], status, params.hide,
+             params.verbose, params.sshpublickey);
+      ret = 1;
+    }
+  }
+  return ret;
 }
 
 int help_prints_usage_test() {
@@ -854,7 +891,9 @@ int ignored_option_prints_no_hint_test() {
 
 static int parse_without_hint(const char *const *args) {
   int count = 0;
-  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER(0, "count", &count, "a count", NULL, 0, 0), OPT_END()};
+  int bits = 0;
+  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER(0, "count", &count, "a count", NULL, 0, 0),
+                                      OPT_BIT(0, "bit", &bits, "a bit", NULL, 1, 0), OPT_END()};
   struct argparse argparse;
   argparse_init(&argparse, options, NULL, 0);
   const char *argv[] = {"srv", args[0], args[1], NULL};
@@ -871,6 +910,7 @@ int errors_without_hint_test() {
       {{"--no-such-thing"}, "error: unknown option `--no-such-thing`\n", true},
       {{"--count"}, "error: option `--count` requires a value\n", false},
       {{"--count", "abc"}, "error: option `--count` expects an integer value\n", false},
+      {{"--bit=0"}, "error: option `--bit` takes no value\n", false},
   };
   int ret = 0;
 

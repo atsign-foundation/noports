@@ -66,6 +66,7 @@ static int integer_values_refused_test() {
        {"-h", "a.b", "-p", "443", "--timeout", "2147483648"}},
       {"error: option `--timeout` numerical result out of range\n",
        {"-h", "a.b", "-p", "443", "--timeout", "-2147483649"}},
+      {"error: option `--multi` takes no value\n", {"-h", "a.b", "-p", "443", "--multi=0"}},
   };
   int ret = 0;
 
