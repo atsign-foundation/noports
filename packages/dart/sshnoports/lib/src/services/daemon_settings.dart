@@ -73,8 +73,8 @@ String _defaultKeysFile(String path, String atsign) {
   final String? home = getHomeDirectory();
   if (home == null) {
     throw SettingsException(
-        '$path names no keys file at /atsign/keys and the home directory is not'
-        ' known');
+        '$path names no keys file at ${SshnpdOption.keyfile.option.configKey}'
+        ' and the home directory is not known');
   }
   return getDefaultAtKeysFilePath(home, atsign);
 }
@@ -122,7 +122,8 @@ DaemonSettings readDaemonSettings(String path) {
     throw SettingsException('${e.message}');
   }
   if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
-    throw SettingsException('$path names no device at /device/name');
+    throw SettingsException(
+        '$path names no device at ${SshnpdOption.device.option.configKey}');
   }
   final Object? configAtsign = broker.valueOrNull(configAtsignSetting, c);
   final String atsign = canonicalAtsign(c.value(SshnpdOption.atsign))!;
