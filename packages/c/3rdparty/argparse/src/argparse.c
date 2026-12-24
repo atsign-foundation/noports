@@ -72,22 +72,25 @@ static int argparse_getvalue(struct argparse *self, const struct argparse_option
       argparse_error(self, opt, "requires a value", flags);
     }
     break;
-  case ARGPARSE_OPT_INTEGER:
+  case ARGPARSE_OPT_INTEGER: {
+    const char *value = NULL;
     errno = 0;
     if (self->optvalue) {
-      *(int *)opt->value = strtol(self->optvalue, (char **)&s, 0);
+      value = self->optvalue;
       self->optvalue = NULL;
     } else if (self->argc > 1) {
       self->argc--;
-      *(int *)opt->value = strtol(*++self->argv, (char **)&s, 0);
+      value = *++self->argv;
     } else {
       argparse_error(self, opt, "requires a value", flags);
     }
+    *(int *)opt->value = strtol(value, (char **)&s, 0);
     if (errno == ERANGE)
       argparse_error(self, opt, "numerical result out of range", flags);
-    if (s[0] != '\0') // no digits or contains invalid characters
+    if (s == value || s[0] != '\0') // no digits or contains invalid characters
       argparse_error(self, opt, "expects an integer value", flags);
     break;
+  }
   case ARGPARSE_OPT_FLOAT:
     errno = 0;
     if (self->optvalue) {
