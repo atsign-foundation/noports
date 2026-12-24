@@ -899,6 +899,7 @@ int errors_without_hint_test() {
       {{"--count", "22abc"}, "error: option `--count` expects an integer value\n", false},
       {{"--count", "2147483648"}, "error: option `--count` numerical result out of range\n", false},
       {{"--count", "-2147483649"}, "error: option `--count` numerical result out of range\n", false},
+      {{"--help=x"}, "error: option `--help` takes no value\n", false},
   };
   int ret = 0;
 
