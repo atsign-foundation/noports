@@ -333,14 +333,16 @@ void main() {
     });
 
     test('reads the config Atsign from where configAtsignSetting points', () {
-      final [_, String section, String key] = configAtsignSetting.split('/');
-      final DaemonSettings s = readDaemonSettings(write(
+      final List<String> parts = configAtsignSetting.split('/');
+      expect(parts, hasLength(3));
+      final String file = write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         'device:\n  name: endpoint_1\n',
-        services: '$section:\n  $key: "@vault"\n',
-      ));
+        services: '${parts[1]}:\n  ${parts[2]}: "@vault"\n',
+      );
 
-      expect(s.configAtsign, '@vault');
+      expect(() => readDaemonSettings(file), returnsNormally);
+      expect(readDaemonSettings(file).configAtsign, '@vault');
     });
 
     test('refuses a file that names no config Atsign', () {
