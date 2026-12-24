@@ -33,7 +33,7 @@ static int prefix_cmp(const char *str, const char *prefix) {
 
 static void argparse_error(struct argparse *self, const struct argparse_option *opt, const char *reason, int flags) {
   if (flags & OPT_LONG) {
-    fprintf(stderr, "error: option `--%s` %s\n", opt->long_name, reason);
+    fprintf(stderr, "error: option `--%s%s` %s\n", flags & OPT_UNSET ? "no-" : "", opt->long_name, reason);
   } else {
     fprintf(stderr, "error: option `-%c` %s\n", opt->short_name, reason);
   }
@@ -178,7 +178,7 @@ static int argparse_long_opt(struct argparse *self, const struct argparse_option
       if (*rest != '=')
         continue;
       if (options->type == ARGPARSE_OPT_BOOLEAN)
-        argparse_error(self, options, "takes no value", OPT_LONG);
+        argparse_error(self, options, "takes no value", opt_flags | OPT_LONG);
       self->optvalue = rest + 1;
     }
     return argparse_getvalue(self, options, opt_flags | OPT_LONG);
