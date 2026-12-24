@@ -162,5 +162,40 @@ void main() {
       doc.setOption(SshnpdOption.kems, 'ml-kem-1024,rot13');
       expect(doc.validate().map((p) => p.message).join(), contains('rot13'));
     });
+
+    test('a permit-open entry holds no spaces, as the daemon refuses', () {
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      doc.permitOpen = ['local host:22'];
+      expect(
+        doc.validate().map((p) => p.option),
+        contains(SshnpdOption.permitOpen),
+      );
+      doc.permitOpen = ['localhost:22'];
+      expect(doc.validate(), isEmpty);
+    });
+
+    test('the root server must parse and hold no spaces', () {
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      for (final good in [
+        'root.atsign.org',
+        'vip.ve.atsign.zone:64',
+        'proxy:vip.ve.atsign.zone:8443',
+      ]) {
+        doc.setOption(SshnpdOption.rootServer, good);
+        expect(doc.validate(), isEmpty, reason: good);
+      }
+      for (final bad in ['root .atsign.org', 'host:notaport', 'a:b:c']) {
+        doc.setOption(SshnpdOption.rootServer, bad);
+        expect(
+          doc.validate().map((p) => p.option),
+          contains(SshnpdOption.rootServer),
+          reason: bad,
+        );
+      }
+    });
   });
 }
