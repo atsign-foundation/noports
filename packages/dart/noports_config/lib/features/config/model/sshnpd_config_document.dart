@@ -1,3 +1,4 @@
+import 'package:at_commons/at_commons.dart' show AtRootDomain;
 import 'package:noports_config/platform/atsigns.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
@@ -256,6 +257,31 @@ class SshnpdConfigDocument {
         problems.add(ConfigProblem(SshnpdOption.kems, e.message.toString()));
       }
     }
+    final root = _string(SshnpdOption.rootServer);
+    if (root != null) {
+      // As the daemon does: no whitespace inside, and the domain must parse
+      // as host or host:port.
+      if (root.trim().contains(RegExp(r'\s'))) {
+        problems.add(
+          ConfigProblem(
+            SshnpdOption.rootServer,
+            'The root server holds a space.',
+          ),
+        );
+      } else {
+        try {
+          AtRootDomain.parse(root.trim());
+        } on Exception {
+          problems.add(
+            ConfigProblem(
+              SshnpdOption.rootServer,
+              '"$root" is not a root server: use a domain, host:port, or '
+              'proxy:host:port.',
+            ),
+          );
+        }
+      }
+    }
     return problems;
   }
 
@@ -263,6 +289,8 @@ class SshnpdConfigDocument {
 
   static bool isValidPermitOpen(String s) {
     final t = s.trim();
+    // As the daemon does: an entry holds no spaces.
+    if (t.contains(RegExp(r'\s'))) return false;
     if (t == '*:*') return true;
     // A unix socket, permitted by its exact absolute path (Linux and macOS).
     if (t.startsWith('unix:')) {
