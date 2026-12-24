@@ -335,13 +335,13 @@ void main() {
     test('reads the config Atsign from where configAtsignSetting points', () {
       final List<String> parts = configAtsignSetting.split('/');
       expect(parts, hasLength(3));
+      expect(parts.first, isEmpty);
       final String file = write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         'device:\n  name: endpoint_1\n',
         services: '${parts[1]}:\n  ${parts[2]}: "@vault"\n',
       );
 
-      expect(() => readDaemonSettings(file), returnsNormally);
       expect(readDaemonSettings(file).configAtsign, '@vault');
     });
 
