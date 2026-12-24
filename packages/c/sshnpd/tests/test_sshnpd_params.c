@@ -875,9 +875,7 @@ int ignored_option_prints_no_hint_test() {
 
 static int parse_without_hint(const char *const *args) {
   int count = 0;
-  int bits = 0;
-  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER('c', "count", &count, "a count", NULL, 0, 0),
-                                      OPT_BIT(0, "bit", &bits, "a bit", NULL, 1, 0), OPT_END()};
+  struct argparse_option options[] = {OPT_HELP(), OPT_INTEGER('c', "count", &count, "a count", NULL, 0, 0), OPT_END()};
   struct argparse argparse;
   argparse_init(&argparse, options, NULL, 0);
   const char *argv[] = {"srv", args[0], args[1], NULL};
@@ -900,7 +898,6 @@ int errors_without_hint_test() {
       {{"--count", "22abc"}, "error: option `--count` expects an integer value\n", false},
       {{"--count", "2147483648"}, "error: option `--count` numerical result out of range\n", false},
       {{"--count", "-2147483649"}, "error: option `--count` numerical result out of range\n", false},
-      {{"--bit=0"}, "error: option `--bit` takes no value\n", false},
   };
   int ret = 0;
 

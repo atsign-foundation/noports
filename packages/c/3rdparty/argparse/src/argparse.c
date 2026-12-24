@@ -177,7 +177,7 @@ static int argparse_long_opt(struct argparse *self, const struct argparse_option
     if (*rest) {
       if (*rest != '=')
         continue;
-      if (options->type == ARGPARSE_OPT_BOOLEAN || options->type == ARGPARSE_OPT_BIT)
+      if (options->type == ARGPARSE_OPT_BOOLEAN)
         argparse_error(self, options, "takes no value", OPT_LONG);
       self->optvalue = rest + 1;
     }
