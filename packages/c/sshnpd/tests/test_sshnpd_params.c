@@ -739,6 +739,8 @@ int refusal_points_to_help_test() {
       {"error: option `--sshpublickey` takes no value\n", {"-a", "@a", "-m", "@m", "--sshpublickey=false"}},
       {"error: option `--hide` takes no value\n", {"-a", "@a", "-m", "@m", "--hide=", "--policy-cache-size", "8"}},
       {"error: option `--hide` takes no value\n", {"-a", "@a", "-m", "@m", "--no-hide=0"}},
+      {"error: option `--un-hide` takes no value\n", {"-a", "@a", "-m", "@m", "--un-hide=1"}},
+      {"error: option `--help` takes no value\n", {"-a", "@a", "-m", "@m", "--help=x"}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ""}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", ":64"}},
       {"No host given in --root-domain\n", {"-a", "@a", "-m", "@m", "--root-domain", "proxy:"}},
