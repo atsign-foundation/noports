@@ -22,30 +22,20 @@ static int parse_args(const char *const *args, srv_params_t *params) {
   return parse_srv_params(params, argc, argv, NULL);
 }
 
-static void read_captured(FILE *file, char *buf, size_t len) {
-  if (file == NULL) {
-    return;
-  }
-  rewind(file);
-  buf[fread(buf, 1, len - 1, file)] = '\0';
-  fclose(file);
-}
-
 // Parses in a child, since the parser exits on a refusal; returns its status
 static int parse_capturing(const char *const *args, char *out, char *err, size_t len) {
+  FILE *files[] = {tmpfile(), tmpfile()};
+  char *captured[] = {out, err};
   out[0] = '\0';
   err[0] = '\0';
-  FILE *out_file = tmpfile();
-  FILE *err_file = tmpfile();
-  pid_t pid = -1;
-  if (out_file != NULL && err_file != NULL) {
-    fflush(stdout);
-    pid = fork();
+  if (files[0] == NULL || files[1] == NULL) {
+    return -1;
   }
+  fflush(stdout);
+  pid_t pid = fork();
   if (pid == 0) {
-    if (dup2(fileno(out_file), STDOUT_FILENO) < 0 || dup2(fileno(err_file), STDERR_FILENO) < 0) {
-      _exit(2);
-    }
+    dup2(fileno(files[0]), STDOUT_FILENO);
+    dup2(fileno(files[1]), STDERR_FILENO);
     srv_params_t params;
     int ret = parse_args(args, &params);
     fflush(stdout);
@@ -53,8 +43,11 @@ static int parse_capturing(const char *const *args, char *out, char *err, size_t
   }
   int status = 0;
   bool exited = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status);
-  read_captured(out_file, out, len);
-  read_captured(err_file, err, len);
+  for (int i = 0; i < 2; i++) {
+    rewind(files[i]);
+    captured[i][fread(captured[i], 1, len - 1, files[i])] = '\0';
+    fclose(files[i]);
+  }
   return exited ? WEXITSTATUS(status) : -1;
 }
 

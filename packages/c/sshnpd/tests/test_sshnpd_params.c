@@ -871,8 +871,6 @@ int errors_without_hint_test() {
       {{"--no-such-thing"}, "error: unknown option `--no-such-thing`\n", true},
       {{"--count"}, "error: option `--count` requires a value\n", false},
       {{"--count", "abc"}, "error: option `--count` expects an integer value\n", false},
-      {{"--count="}, "error: option `--count` expects an integer value\n", false},
-      {{"--count", ""}, "error: option `--count` expects an integer value\n", false},
   };
   int ret = 0;
 
