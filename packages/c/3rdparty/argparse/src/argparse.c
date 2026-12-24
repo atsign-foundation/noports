@@ -31,11 +31,13 @@ static int prefix_cmp(const char *str, const char *prefix) {
 }
 
 static void argparse_error(struct argparse *self, const struct argparse_option *opt, const char *reason, int flags) {
-  (void)self;
   if (flags & OPT_LONG) {
     fprintf(stderr, "error: option `--%s` %s\n", opt->long_name, reason);
   } else {
     fprintf(stderr, "error: option `-%c` %s\n", opt->short_name, reason);
+  }
+  if (self->error_hint) {
+    fprintf(stderr, "%s\n", self->error_hint);
   }
   exit(EXIT_FAILURE);
 }
@@ -245,8 +247,13 @@ int argparse_parse(struct argparse *self, int argc, const char **argv) {
 
   unknown:
     fprintf(stderr, "error: unknown option `%s`\n", self->argv[0]);
-    argparse_usage(self);
+    if (!self->error_hint) {
+      argparse_usage(self);
+    }
     if (!(self->flags & ARGPARSE_IGNORE_UNKNOWN_ARGS)) {
+      if (self->error_hint) {
+        fprintf(stderr, "%s\n", self->error_hint);
+      }
       exit(EXIT_FAILURE);
     }
   }

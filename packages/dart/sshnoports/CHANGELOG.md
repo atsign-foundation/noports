@@ -4,7 +4,7 @@
 
 ## v6.1.0
 
-* build: at_client 4.7.1, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
+* build: at_client 4.7.2, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
   0.5.0
 * feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
   keyfile pass phrase from a file or standard input (`--passcode-file`,
@@ -44,6 +44,8 @@
     removed
   * `atsc services` refuses a settings file it cannot read, or a value in it
     sshnpd would refuse, with the same message
+  * the config Atsign's atServer keeps a copy of each endpoint's latest
+    status, so it can be read while the endpoint's atServer cannot be reached
 
 ## v6.0.1
 

@@ -133,19 +133,18 @@ static int expect_log(const char *test, bool contains, const char *text) {
   return 0;
 }
 
-// Runs parse_sshnpd_params, keeping what it prints in out
-static int parse_capturing_stdout(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
-  fflush(stdout);
-  int saved = dup(STDOUT_FILENO);
+static int parse_capturing_stderr(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
+  fflush(stderr);
+  int saved = dup(STDERR_FILENO);
   FILE *capture = tmpfile();
   if (saved < 0 || capture == NULL) {
-    printf("Failed to capture stdout\n");
+    printf("Failed to capture stderr\n");
     exit(1);
   }
-  dup2(fileno(capture), STDOUT_FILENO);
+  dup2(fileno(capture), STDERR_FILENO);
   int ret = parse_sshnpd_params(params, argc, argv);
-  fflush(stdout);
-  dup2(saved, STDOUT_FILENO);
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
   close(saved);
   rewind(capture);
   size_t n = fread(out, 1, out_size - 1, capture);
@@ -161,8 +160,6 @@ static void free_parsed_params(sshnpd_params *params) {
   free(params->permitopen_str);
 }
 
-// Runs parse_sshnpd_params, keeping what it logs in log_text and what it
-// prints in out
 static int parse_capturing_log(sshnpd_params *params, int argc, const char **argv, char *out, size_t out_size) {
   FILE *log = tmpfile();
   if (log == NULL) {
@@ -171,7 +168,7 @@ static int parse_capturing_log(sshnpd_params *params, int argc, const char **arg
   }
   atlogger_set_logging_stream(log);
   atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_INFO);
-  int ret = parse_capturing_stdout(params, argc, argv, out, out_size);
+  int ret = parse_capturing_stderr(params, argc, argv, out, out_size);
   atlogger_set_logging_stream(stdout);
   atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_NONE);
   rewind(log);
@@ -358,7 +355,7 @@ static int test_permissions_follow_loopback(void) {
   sshnpd_params params;
   apply_default_values_to_sshnpd_params(&params);
   char out[8192];
-  if (parse_capturing_stdout(&params, 8, argv, out, sizeof(out)) != 0) {
+  if (parse_capturing_stderr(&params, 8, argv, out, sizeof(out)) != 0) {
     printf("%s: parse_sshnpd_params failed: %s\n", test, out);
     return 1;
   }
@@ -437,7 +434,7 @@ static int test_permissions_and_comment_together(void) {
   sshnpd_params params;
   apply_default_values_to_sshnpd_params(&params);
   char out[8192];
-  if (parse_capturing_stdout(&params, 8, argv, out, sizeof(out)) != 0) {
+  if (parse_capturing_stderr(&params, 8, argv, out, sizeof(out)) != 0) {
     printf("%s: parse_sshnpd_params failed: %s\n", test, out);
     return 1;
   }
@@ -852,7 +849,7 @@ static int test_permissions_values_joined(void) {
   apply_default_values_to_sshnpd_params(&params);
   char out[8192];
   int ret = 0;
-  if (parse_capturing_stdout(&params, 9, argv, out, sizeof(out)) != 0 || params.sshpublickey_permissions == NULL ||
+  if (parse_capturing_stderr(&params, 9, argv, out, sizeof(out)) != 0 || params.sshpublickey_permissions == NULL ||
       strcmp(params.sshpublickey_permissions, "no-pty,command=\"echo hi\",no-X11-forwarding") != 0) {
     printf("-S values were joined as [%s]\n",
            params.sshpublickey_permissions == NULL ? "(none)" : params.sshpublickey_permissions);
@@ -870,7 +867,7 @@ static int test_permissions_with_newline_refused(void) {
     sshnpd_params params;
     apply_default_values_to_sshnpd_params(&params);
     char out[8192];
-    if (parse_capturing_stdout(&params, 7, argv, out, sizeof(out)) == 0 ||
+    if (parse_capturing_stderr(&params, 7, argv, out, sizeof(out)) == 0 ||
         strstr(out, "Detected newline characters") == NULL) {
       printf("-S [%s] was not refused: [%s]\n", values[i], out);
       ret++;

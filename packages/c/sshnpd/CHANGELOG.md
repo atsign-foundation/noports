@@ -1,3 +1,10 @@
+## 1.2.4
+
+- fix: when sshnpd refuses its arguments it prints the error and
+  `Run sshnpd --help for usage.` to stderr, not the usage text; a
+  `--root-domain` with no host, a host over 253 characters or a bad port is
+  refused at startup
+
 ## 1.2.3
 
 - fix: sshnpd no longer uses a whole core, deaf to Ctrl-C, after its worker

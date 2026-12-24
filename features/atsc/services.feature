@@ -36,15 +36,21 @@ Feature: An endpoint runs the tunnels its configuration lists
     the file /var/lib/noports/installed, which only root can change.
 
   Races: only one run works at a time, so two runs can never mix their changes.
+  A read by @vault that bypasses the cache while a run is writing can leave the
+  older status as the copy on @vault's atServer until the next status reaches
+  it.
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
   sets on it, so a new configuration is picked up at the first run after that
-  copy expires.
+  copy expires. @vault's atServer keeps its copy of a status until the next
+  one reaches it, and the status says when its run happened.
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
-  name. Each run shares at most one status with the config Atsign.
+  name. Each run shares at most one status with the config Atsign, whose
+  atServer stores one copy per endpoint, replaced by each run with a write and
+  a commit that the config Atsign's syncing clients pull.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
@@ -67,9 +73,11 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery and impersonation: the status can be written only by the
   endpoint's own enrollment and by enrollments approved for every namespace
   on @endpoint_1, which already control the endpoint. Another device on the
-  same Atsign cannot write or read it, so it cannot report for this one. This
-  holds only while the endpoint's enrollment holds nothing for writing on
-  "atsc", "fleet.atsc" or "*".
+  same Atsign cannot write or read it, so it cannot report for this one. Nor
+  can it replace or remove the copy @vault's atServer keeps, because
+  @endpoint_1's atServer refuses to send its notifications of this endpoint's
+  status. This holds only while the other device's enrollment holds nothing
+  on "atsc", "fleet.atsc" or "*".
   DoS: the version is at most 64 characters. Only root can write the install
   file, and root already controls the endpoint.
 
@@ -421,6 +429,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then @endpoint_1's atServer refuses both
     And the status is unchanged
 
+  Scenario: Another device on the same Atsign cannot replace or remove the config Atsign's copy of this endpoint's status
+    Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
+    And @vault's atServer keeps a copy of the endpoint's status
+    When endpoint_2 sends @vault a notification that would replace that copy, and then one that would remove it
+    Then @endpoint_1's atServer refuses both
+    And the copy on @vault's atServer is unchanged
+
   Scenario: Another device on the same Atsign cannot read this endpoint's status
     Given a second device "endpoint_2" is enrolled on @endpoint_1 with its own device's namespaces
     And the endpoint has shared its status
@@ -433,6 +448,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs for the first time
     And the endpoint then goes offline
     Then @vault reads that status
+
+  Scenario: The config Atsign reads the last status while the endpoint's atServer cannot be reached
+    Given atsc services apply has shared a status, and @vault's atServer has received it
+    And @endpoint_1's atServer can no longer be reached
+    When @vault reads the status
+    Then it reads the last status the endpoint shared, from the copy @vault's atServer keeps
 
   Scenario: The endpoint's status is sealed to the key its config Atsign published, and the next run cuts no new key
     Given @vault has published a namespace key at "fleet.atsc" and none for this device

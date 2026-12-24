@@ -16,8 +16,8 @@
 # (another Atsign: it shares records with the endpoints, publishes no key for
 # their status, and stands for an Atsign no program has used yet), so it needs
 # a VE of its own: pkamLoad is never started. The test stops and starts
-# @denise's atServer inside the VE's container, which it is given as
-# NOPORTS_VE_CONTAINER. Exits with the test's exit code.
+# @denise's and @gareth's atServers inside the VE's container, which it is given
+# as NOPORTS_VE_CONTAINER. Exits with the test's exit code.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
