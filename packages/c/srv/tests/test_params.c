@@ -22,7 +22,6 @@ static int parse_args(const char *const *args, srv_params_t *params) {
   return parse_srv_params(params, argc, argv, NULL);
 }
 
-// Parses in a child, since the parser exits on a refusal; returns its status
 static int parse_capturing(const char *const *args, char *out, char *err, size_t len) {
   FILE *files[] = {tmpfile(), tmpfile()};
   char *captured[] = {out, err};
