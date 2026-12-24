@@ -55,10 +55,11 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 
 A status that is read may be older than the endpoint's last run, or belong to
 an endpoint that no longer runs: its `at` says when its run happened. The copy
-of an endpoint that is gone stays until a delete of the status by the endpoint
-reaches the config Atsign's atServer, or the config Atsign deletes the copy
-there, with `metadata.isCached` set to true on the key and with
-`useRemoteAtServer`.
+of an endpoint that is gone stays until the status is deleted on the endpoint's
+atServer and that delete reaches the config Atsign's. The config Atsign can
+delete the copy itself, with `metadata.isCached` set to true on the key and
+with `useRemoteAtServer`; while the endpoint's atServer still holds the status,
+the next read that is not marked cached brings the copy back.
 
 A read that bypasses the cache (`bypassCache` in at_client's
 `GetRequestOptions`), or one made when there is no copy, goes to the endpoint's

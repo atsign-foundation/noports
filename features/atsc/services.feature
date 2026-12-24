@@ -37,7 +37,8 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Races: only one run works at a time, so two runs can never mix their changes.
   A read by @vault that bypasses the cache while a run is writing can leave the
-  older status as the copy on @vault's atServer until the next run.
+  older status as the copy on @vault's atServer until the next status reaches
+  it.
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
