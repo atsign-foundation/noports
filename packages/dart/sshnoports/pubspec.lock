@@ -86,10 +86,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client
-      sha256: "64b8edc0031199989aa42d9662b0b50342e16febb7c4de50cb86fd67e45862b8"
+      sha256: "7d74de27c49d6ff054ed34bf7d2ffb30e4f20c648719b586be0530484d857427"
       url: "https://pub.dev"
     source: hosted
-    version: "4.7.0"
+    version: "4.7.2"
   at_client_cli:
     dependency: "direct main"
     description:

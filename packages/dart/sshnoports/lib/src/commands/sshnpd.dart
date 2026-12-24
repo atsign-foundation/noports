@@ -12,13 +12,18 @@ const String _description =
     ' clients without this device having any open ports.';
 
 /// sysexits' EX_CONFIG: the exit status of a daemon whose options and
-/// configuration file do not resolve, which its systemd unit does not restart
-/// at once.
+/// configuration file do not resolve, and of an `atsc services tunnel` that
+/// cannot use that file or has no tunnel to run. The systemd units do not
+/// restart either at once.
 const int configurationExitStatus = 78;
 
 /// The exit status for a daemon that refused to start with [error].
 int sshnpdExitStatus(ArgumentError error) =>
     error is SshnpdConfigurationError ? configurationExitStatus : 1;
+
+/// What is printed for a daemon that refused to start with [error].
+String sshnpdRefusal(ArgumentError error) =>
+    error.name == null && error.message != null ? '${error.message}' : '$error';
 
 /// Runs sshnpd with the command-line arguments [args].
 Future<void> main(List<String> args) async {
@@ -40,11 +45,6 @@ Future<void> main(List<String> args) async {
         postQuantum: p.postQuantum,
         atServiceFactory: ServiceFactoryWithNoOpSyncService(),
       ),
-      usageCallback: (e, s) {
-        stderr.write(formatCliHelp(
-            description: _description, optionsUsage: SshnpdOption.usage));
-        stderr.writeln('\n$e');
-      },
       helpCallback: () {
         stdout.write(formatCliHelp(
             description: _description, optionsUsage: SshnpdOption.usage));
@@ -61,6 +61,8 @@ Future<void> main(List<String> args) async {
       version: packageVersion,
     );
   } on ArgumentError catch (e) {
+    stderr.writeln(sshnpdRefusal(e));
+    stderr.writeln('Run sshnpd --help for usage.');
     exit(sshnpdExitStatus(e));
   } on AtException catch (e) {
     stderr.writeln('Error: ${e.message}');

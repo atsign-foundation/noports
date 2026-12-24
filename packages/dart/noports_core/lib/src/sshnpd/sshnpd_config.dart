@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:config/config.dart';
 import 'package:noports_core/src/common/post_quantum.dart';
+import 'package:noports_core/src/common/unix_socket.dart';
+import 'package:noports_core/src/sshnpd/sshnpd_params.dart';
 import 'package:noports_core/sshnp_foundation.dart';
 import 'package:yaml/yaml.dart';
 
@@ -31,7 +35,6 @@ enum SshnpdOption<V> implements OptionDefinition<V> {
   configFile(
     FileOption(
       argName: "config",
-      envName: "SSHNPD_CONFIG",
       helpText: "The path to a config file",
       fromDefault: _defaultConfigFilePath,
       mandatory: false,
@@ -537,32 +540,246 @@ class _ArgParserReceiver implements OptionReceiver {
   }
 }
 
-class SshnpdConfigBroker implements ConfigurationBroker {
-  ({ConfigurationSource? config})? _cached;
+/// The settings file could not be read; [message] quotes nothing from it.
+class _SettingsFileException implements Exception {
+  final String message;
+
+  _SettingsFileException(this.message);
 
   @override
+  String toString() => message;
+}
+
+/// The first quoted text in [node] that does not end on the line it starts on.
+YamlScalar? _overLineEnd(Object? node) => switch (node) {
+  YamlMap(:final nodes) =>
+    nodes.entries
+        .expand((e) => [e.key, e.value])
+        .map(_overLineEnd)
+        .nonNulls
+        .firstOrNull,
+  YamlList(:final nodes) => nodes.map(_overLineEnd).nonNulls.firstOrNull,
+  YamlScalar(
+    style: ScalarStyle.SINGLE_QUOTED || ScalarStyle.DOUBLE_QUOTED,
+    :final span,
+  )
+      when span.start.line != span.end.line =>
+    node,
+  _ => null,
+};
+
+/// What [option] allows, in words that hold no value.
+String _allowed(SshnpdOption option) => switch (option) {
+  SshnpdOption.rootServer => 'a host, host:port or proxy:host:port',
+  SshnpdOption.permitOpen =>
+    'host:port or unix:<path> entries, <path> being the exact absolute path'
+        ' of a socket',
+  SshnpdOption.kems =>
+    'one comma-separated text holding ml-kem-1024 and, optionally, x-wing'
+        ' (or xwing)',
+  _ => switch (option.option) {
+    FlagOption() => 'true or false',
+    IntOption(:final min, :final max) => 'a whole number from $min to $max',
+    EnumOption() => 'one of ${option.option.valueHelpString()}',
+    MultiOption() => 'a list of text, or comma-separated text',
+    DirOption() => 'a directory',
+    _ => 'text in quotes',
+  },
+};
+
+/// Gives options their values from sshnpd's settings file, read once.
+class SshnpdConfigBroker implements ConfigurationBroker {
+  String? _path;
+  ConfigurationSource? _source;
+  _SettingsFileException? _failure;
+
+  /// Throws an [Exception] naming the file, on every lookup, when the file
+  /// could not be read, or holds quoted text that does not end on the line it
+  /// starts on.
+  @override
   Object? valueOrNull(String key, Configuration<OptionDefinition> cfg) {
-    if (_cached == null) {
-      var file = cfg.value(SshnpdOption.configFile);
-      _cached ??= (
-        config: file.existsSync()
-            ? ConfigurationParser.fromFile(file.path)
-            : null,
-      );
-    }
-    var value = _cached?.config?.valueOrNull(key);
+    if (_path == null) _read(cfg.value(SshnpdOption.configFile));
+    if (_failure case final failure?) throw failure;
+    var value = _source?.valueOrNull(key);
     switch (key) {
       case '/access/managers':
       case '/access/permitopen':
       case '/ssh/publickey-permissions':
       case '/ssh/ephemeral-permissions':
-        if (value is YamlList) {
-          value = List.from(value);
-        }
-        if (value is List<dynamic>) {
-          value = value.cast<String>();
+        if (value is List && value.every((element) => element is String)) {
+          value = List<String>.from(value);
         }
     }
     return value;
+  }
+
+  /// sshnpd's settings from [args] and the settings file, each value checked.
+  ///
+  /// Throws a [SshnpdConfigurationError] which repeats no value read from the
+  /// file. Whether a manager or a policy Atsign is named is not checked.
+  Configuration<SshnpdOption> resolve(ParsedArgs args) {
+    final Configuration<SshnpdOption> c =
+        Configuration<SshnpdOption>.resolveNoExcept(
+          options: SshnpdOption.values,
+          parsedArgs: args,
+          configBroker: this,
+        );
+    if (_problem(c, args) case final problem?) {
+      throw SshnpdConfigurationError(problem);
+    }
+
+    // NOTE a rule whose message quotes the value, or names a flag, sets
+    // quotesValue, so that a value from the file is named by its key.
+    void check<V>(
+      SshnpdOption<V> option,
+      void Function(V value, String name) rule, {
+      bool quotesValue = false,
+    }) {
+      final V? value = c.optionalValue(option);
+      if (value == null) return;
+      final bool flag = args.wasParsed(option.option);
+      final String name = flag
+          ? '--${option.option.argName}'
+          : '$_path: ${option.option.configKey}';
+      String? refusal;
+      try {
+        rule(value, name);
+      } on AtException catch (e) {
+        refusal = '$name: ${e.message}';
+      } on ArgumentError catch (e) {
+        refusal = '${e.message}';
+      }
+      if (refusal == null) return;
+      throw SshnpdConfigurationError(
+        quotesValue && !flag ? '$name must be ${_allowed(option)}' : refusal,
+      );
+    }
+
+    check(SshnpdOption.atsign, (v, _) => v.toAtsign());
+    check(SshnpdOption.device, (v, name) {
+      if (invalidDeviceName(snakifyDeviceName(v))) {
+        throw ArgumentError('$name: $invalidDeviceNameMsg');
+      }
+    });
+    for (final SshnpdOption<List<String>> option in [
+      SshnpdOption.sshPublicKeyPermissions,
+      SshnpdOption.sshEphemeralPermissions,
+    ]) {
+      check(option, (v, name) {
+        // NOTE each entry is written into a single authorized_keys line.
+        if (v.any((e) => e.trim().contains(RegExp(r'[\r\n]')))) {
+          throw ArgumentError('$name: $invalidSshKeyPermissionsMsg');
+        }
+      });
+    }
+    check(SshnpdOption.permitOpen, (v, name) {
+      for (final String entry in v.join(',').split(',')) {
+        final String? problem = UnixSocket.ruleProblem(entry.trim());
+        if (problem != null) {
+          throw ArgumentError('Invalid --permit-open entry $problem');
+        }
+      }
+    }, quotesValue: true);
+    check(
+      SshnpdOption.rootServer,
+      (v, _) => AtRootDomain.parse(v.trim()),
+      quotesValue: true,
+    );
+    check(SshnpdOption.managers, (v, name) {
+      for (final (int i, String manager) in v.indexed) {
+        try {
+          manager.trim().toAtsign();
+        } on AtException catch (e) {
+          throw ArgumentError('$name: entry ${i + 1}: ${e.message}');
+        }
+      }
+    });
+    check(SshnpdOption.policyManager, (v, _) => v.toAtsign());
+    check(
+      SshnpdOption.kems,
+      (v, _) => PostQuantumOptions.parseKems(v),
+      quotesValue: true,
+    );
+    return c;
+  }
+
+  /// What stops [c] from resolving, or null when nothing does.
+  String? _problem(Configuration<SshnpdOption> c, ParsedArgs args) {
+    // NOTE a --config that does not resolve marks every other option errored.
+    final String? configFileError = c.error(SshnpdOption.configFile);
+    if (configFileError != null) return configFileError;
+    // NOTE no option has asked for the file when the command line gives all.
+    final File file = c.value(SshnpdOption.configFile);
+    if (_path == null) _read(file);
+    if (_failure case final failure?) return failure.message;
+    // NOTE only the default path may name no file.
+    if (args.wasParsed(SshnpdOption.configFile.option) && _source == null) {
+      return '--config: there is no file at ${file.path}';
+    }
+    final List<String> fromFile = [];
+    final List<String> others = [];
+    for (final SshnpdOption o in SshnpdOption.values) {
+      final String? error = c.error(o);
+      if (error == null) continue;
+      if (_source == null || args.wasParsed(o.option)) {
+        others.add(error);
+      } else {
+        final String key = o.option.configKey!;
+        fromFile.add(
+          _source!.valueOrNull(key) == null
+              ? '$key must be set'
+              : '$key must be ${_allowed(o)}',
+        );
+      }
+    }
+    final List<String> bad = [
+      if (fromFile.isNotEmpty) '$_path: ${fromFile.join('; ')}',
+      ...others,
+    ];
+    return bad.isEmpty ? c.errors.firstOrNull : bad.join('; ');
+  }
+
+  void _read(File file) {
+    final String path = _path = file.path;
+    try {
+      if (file.existsSync()) {
+        // NOTE a YAML warning is printed with the line it is about.
+        final ConfigurationSource source = runZoned(
+          () => ConfigurationParser.fromFile(path),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) {},
+          ),
+        );
+        _source = source;
+        if (_overLineEnd(source.valueOrNull('')) case final YamlScalar text?) {
+          _failure = _SettingsFileException(
+            '$path: text in quotes must end on the line it starts on'
+            ' (line ${text.span.start.line + 1})',
+          );
+        }
+      }
+    } on YamlException catch (e) {
+      final span = e.span!;
+      _failure = _SettingsFileException(
+        '$path is not valid YAML at line ${span.start.line + 1},'
+        ' column ${span.start.column + 1}',
+      );
+    } on FormatException catch (e) {
+      _failure = _SettingsFileException(
+        '$path is not valid at character ${e.offset! + 1}',
+      );
+    } on UnsupportedError {
+      _failure = _SettingsFileException(
+        '$path must end in .yaml, .yml or .json',
+      );
+    } on FileSystemException catch (e) {
+      _failure = _SettingsFileException(
+        '$path could not be read: ${e.osError?.message ?? e.message}',
+      );
+    } catch (e) {
+      _failure = _SettingsFileException(
+        '$path could not be read (${e.runtimeType})',
+      );
+    }
   }
 }
