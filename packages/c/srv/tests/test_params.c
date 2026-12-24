@@ -96,11 +96,11 @@ static int integer_values_accepted_test() {
   int ret = 0;
 
   for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
-    const char *args[] = {"-h", "a.b", "--port=443", "--local-port", "22", "--timeout", cases[c].timeout, NULL};
+    const char *args[] = {"-h", "a.b", "--port=443", "--local-port", "2222", "--timeout", cases[c].timeout, NULL};
     srv_params_t params;
     int status = parse_args(args, &params);
-    if (status != 0 || params.port != 443 || params.local_port != 22 || params.timeout != cases[c].expected) {
-      printf("  expected port 443, local port 22 and timeout %d, got status %d, %d, %d, %d\n", cases[c].expected,
+    if (status != 0 || params.port != 443 || params.local_port != 2222 || params.timeout != cases[c].expected) {
+      printf("  expected port 443, local port 2222 and timeout %d, got status %d, %d, %d, %d\n", cases[c].expected,
              status, params.port, params.local_port, params.timeout);
       ret = 1;
     }
