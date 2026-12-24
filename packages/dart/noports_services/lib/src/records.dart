@@ -22,6 +22,9 @@ AtKey configRecordKey({
 
 /// The status record the endpoint that is [device] on [atsign] shares with
 /// [configAtsign].
+///
+/// Its metadata, a ttr of -1 and ccd, has [configAtsign]'s atServer keep a
+/// copy of the last status that reached it, so that a status can be read there.
 AtKey statusRecordKey({
   required String device,
   required String atsign,
@@ -30,7 +33,10 @@ AtKey statusRecordKey({
   ..key = 'status'
   ..namespace = deviceNamespace(device)
   ..sharedWith = configAtsign
-  ..sharedBy = atsign;
+  ..sharedBy = atsign
+  ..metadata = (Metadata()
+    ..ttr = -1
+    ..ccd = true);
 
 /// The grant the enrollment of the endpoint [device] needs for its own
 /// records, as a map from namespace to access, for whoever approves that
