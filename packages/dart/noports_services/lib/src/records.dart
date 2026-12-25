@@ -1,6 +1,6 @@
 import 'package:at_commons/at_commons.dart';
 
-import 'checker.dart' show namePattern;
+import 'checker.dart' show nameRule;
 
 /// The namespace every endpoint's device namespace sits under.
 const String fleetNamespace = 'fleet.atsc';
@@ -32,7 +32,7 @@ AtKey statusRecordKey({
   required String atsign,
   required String configAtsign,
 }) => AtKey()
-  ..key = _statusKey
+  ..key = 'status'
   ..namespace = deviceNamespace(device)
   ..sharedWith = configAtsign
   ..sharedBy = atsign
@@ -40,16 +40,16 @@ AtKey statusRecordKey({
     ..ttr = -1
     ..ccd = true);
 
-/// The device a status record's [name] is for, in lower case, when [name] is
-/// the whole name of a status record as an atServer or at_client spells it,
+/// The device a status record's [name] is for, in lower case, or null when
+/// [name] is not the whole name of a status record with a valid device name:
 /// `@<sharedWith>:status.<device>.fleet.atsc@<sharedBy>` in any case, with or
-/// without a leading `cached:`; null for any other name.
+/// without a leading `cached:`.
 ///
-/// The name says nothing about who wrote the record.
-String? statusRecordDevice(String name) {
-  final device = _statusRecordName.firstMatch(name.toLowerCase())?[1];
-  return device != null && namePattern.hasMatch(device) ? device : null;
-}
+/// Only the record's key and device are checked, never the two Atsigns. A
+/// device name is unique only within its Atsign, so pair the device with the
+/// record's owner.
+String? statusRecordDevice(String name) =>
+    _statusRecordName.firstMatch(name.toLowerCase())?[1];
 
 /// The grant the enrollment of the endpoint [device] needs for its own
 /// records, as a map from namespace to access, for whoever approves that
@@ -70,9 +70,6 @@ const String _device = '<device>';
 const String _atsign = '<atsign>';
 const String _config = '<config>';
 
-const String _statusKey = 'status';
-
 final RegExp _statusRecordName = RegExp(
-  '^(?:cached:)?@[^@:]+:$_statusKey\\.(.*)\\.'
-  '${RegExp.escape(fleetNamespace)}@[^@:]+\$',
+  '^(?:cached:)?@[^@:]+:status\\.($nameRule)\\.fleet\\.atsc@[^@:]+\$',
 );

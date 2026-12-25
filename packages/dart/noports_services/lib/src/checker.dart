@@ -5,8 +5,10 @@ import 'package:at_commons/at_commons.dart';
 import 'limits.dart';
 import 'problem.dart';
 
-/// What a whole device or tunnel name matches.
-final RegExp namePattern = RegExp(r'^[a-z0-9_][a-z0-9_-]{1,35}$');
+/// What a device or tunnel name is, as the text of a regular expression.
+const String nameRule = r'[a-z0-9_][a-z0-9_-]{1,35}';
+
+final RegExp _namePattern = RegExp('^$nameRule\$');
 final RegExp _dnsLabel = RegExp(
   r'^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$',
 );
@@ -242,7 +244,7 @@ final class Checker {
   String? name(Object? v, String path) {
     final s = string(v, path);
     if (s == null) return null;
-    if (!namePattern.hasMatch(s)) {
+    if (!_namePattern.hasMatch(s)) {
       add(
         ConfigProblemCode.invalidName,
         path,
