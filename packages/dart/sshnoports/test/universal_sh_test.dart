@@ -90,7 +90,7 @@ void main() {
             '  *) ${record('rm refused')}exit 1 ;;\n'
             '  esac\n'
             'done\n'
-            "exec /bin/rm \"\$@\"\n",
+            'command -p rm "\$@"\n',
       );
 
   /// The commands the shims were run with, in order.
@@ -402,7 +402,7 @@ void main() {
             '  *) exit 0 ;;\n'
             '  esac\n'
             'done\n'
-            "exec '${name == 'rm' ? '/bin/rm' : which(name)}' \"\$@\"\n",
+            '${name == 'rm' ? 'command -p rm' : "exec '${which(name)}'"} "\$@"\n',
           );
         }
         final RegExp work = RegExp(r'^/tmp/sshnp-[^/ ]+$');
