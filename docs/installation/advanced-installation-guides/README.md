@@ -121,7 +121,7 @@ sudo apt install ./noports_<version>_<arch>.deb
 sudo dnf install ./noports-<version>-1.<arch>.rpm
 ```
 
-On macOS, run the `universal.sh` from the pre-release's page without `-q` and answer `n` at the Homebrew question, which installs that release from its archive.
+On macOS, run the `universal.sh` from the pre-release's page without `-q` and answer `n` at the Homebrew question, which installs that release from its archive. If Homebrew's NoPorts is installed, its programs may still come first on the `PATH`: check with `which sshnp`.
 
 ### Daemon config - /etc/noports/sshnpd.yaml
 
