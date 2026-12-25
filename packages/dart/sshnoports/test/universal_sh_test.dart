@@ -202,7 +202,7 @@ void main() {
           '  *) ${record('rm refused')}exit 1 ;;\n'
           '  esac\n'
           'done\n'
-          "exec '${which('rm')}' \"\$@\"\n",
+          "exec /bin/rm \"\$@\"\n",
     );
     shim('tar', "${record('tar')}exec '${which('tar')}' \"\$@\"\n");
     shim('uname', 'if [ "\$1" = -m ]; then echo x86_64; else echo Linux; fi\n');
@@ -379,7 +379,7 @@ void main() {
             '  *) exit 0 ;;\n'
             '  esac\n'
             'done\n'
-            "exec '${which(name)}' \"\$@\"\n",
+            "exec '${name == 'rm' ? '/bin/rm' : which(name)}' \"\$@\"\n",
           );
         }
         final RegExp work = RegExp(r'^/tmp/sshnp-[^/ ]+$');
