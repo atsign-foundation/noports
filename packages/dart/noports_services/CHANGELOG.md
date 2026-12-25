@@ -10,3 +10,4 @@
   grant an endpoint needs for them
 - `configAtsignSetting`, the pointer at which `atsc services` reads the config
   Atsign in an endpoint's settings file
+- `statusRecordDevice`, the device a status record's name is for
