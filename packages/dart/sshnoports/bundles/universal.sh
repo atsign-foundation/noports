@@ -545,6 +545,12 @@ cleanup() {
   fi
 }
 
+sudo_prefix() {
+  if check_cmd sudo; then
+    printf 'sudo '
+  fi
+}
+
 report_installed_version() {
   if [ -z "$installed_version" ] || [ "$installed_version" = "$sshnp_version" ]; then
     return 0
@@ -1357,7 +1363,7 @@ EOF
   "$rpm_manager" install -y noports
   installed_version=$(rpm -q --qf '%{VERSION}' noports 2>/dev/null) || installed_version=""
   rpm_file="noports-$sshnp_version-$(rpm -q --qf '%{RELEASE}.%{ARCH}' noports 2>/dev/null).rpm" || true
-  install_command="sudo $rpm_manager install https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$rpm_file"
+  install_command="$(sudo_prefix)$rpm_manager install https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$rpm_file"
 
   if [ -f "/etc/systemd/system/sshnpd.service" ]; then
     migrate_systemd_config_to_yaml
@@ -1417,7 +1423,7 @@ install_via_apt() {
   apt install -y noports
   installed_version=$(dpkg-query -W -f='${Version}' noports 2>/dev/null) || installed_version=""
   deb="noports_${sshnp_version}_$(dpkg-query -W -f='${Architecture}' noports 2>/dev/null).deb" || true
-  install_command="curl -fsSLO https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$deb && sudo apt install ./$deb"
+  install_command="curl -fsSLO https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$deb && $(sudo_prefix)apt install ./$deb"
 
   if [ -f "/etc/systemd/system/sshnpd.service" ]; then
     migrate_systemd_config_to_yaml

@@ -875,6 +875,20 @@ void main() {
       });
 
       test(
+          'when the repository is older and the host has no sudo, then the '
+          'command it prints has none', () async {
+        aptSupplies('0.0.1');
+        File(path.join(shims.path, 'sudo')).deleteSync();
+
+        final result = await universal(client);
+
+        final String package = 'noports_${release}_amd64.deb';
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(result.stderr, contains(' && apt install ./$package\n'));
+        expect(result.stderr, isNot(contains('sudo')));
+      });
+
+      test(
           'when the repository supplies its own release, then it prints nothing '
           'about versions', () async {
         aptSupplies(release);
