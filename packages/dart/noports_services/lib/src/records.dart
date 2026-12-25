@@ -45,9 +45,9 @@ AtKey statusRecordKey({
 /// `@<sharedWith>:status.<device>.fleet.atsc@<sharedBy>` in any case, with or
 /// without a leading `cached:`.
 ///
-/// Only the record's key and device are checked, never the two Atsigns. A
-/// device name is unique only within its Atsign, so pair the device with the
-/// record's owner.
+/// The two Atsigns are not validated, and the name says nothing about who
+/// wrote the record. A device name is unique only within its Atsign, so pair
+/// the device with the record's owner.
 String? statusRecordDevice(String name) =>
     _statusRecordName.firstMatch(name.toLowerCase())?[1];
 
