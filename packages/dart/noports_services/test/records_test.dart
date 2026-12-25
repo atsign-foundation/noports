@@ -75,4 +75,65 @@ void main() {
       ],
     );
   });
+
+  test('a status record\'s name gives its device', () {
+    expect(
+      statusRecordDevice('@vault:status.sensor-7.fleet.atsc@endpoint_1'),
+      'sensor-7',
+    );
+  });
+
+  test('a cached status record\'s name gives the same device', () {
+    expect(
+      statusRecordDevice('cached:@vault:status.sensor-7.fleet.atsc@endpoint_1'),
+      'sensor-7',
+    );
+  });
+
+  test('a status record\'s name in capitals gives the device in lower case', () {
+    expect(
+      statusRecordDevice('@Vault:STATUS.Sensor-7.FLEET.ATSC@Endpoint_1'),
+      'sensor-7',
+    );
+  });
+
+  test('the name statusRecordKey builds gives its device in lower case', () {
+    for (final device in ['p7', '_pump', 'Sensor-7', 'a' * 36]) {
+      final key = statusRecordKey(
+        device: device,
+        atsign: '@endpoint_1',
+        configAtsign: '@vault',
+      );
+
+      expect(statusRecordDevice(key.toString()), device.toLowerCase());
+    }
+  });
+
+  for (final MapEntry(key: what, value: name) in {
+    'a configuration record\'s name':
+        '@endpoint_1:config.sensor-7.fleet.atsc@vault',
+    'the name of the content key a status is sealed with':
+        '@vault:k1.__ck.sensor-7.fleet.atsc@endpoint_1',
+    'a dotted device': '@vault:status.a.b.fleet.atsc@endpoint_1',
+    'a device of one character': '@vault:status.a.fleet.atsc@endpoint_1',
+    'a device of 37 characters':
+        '@vault:status.${'a' * 37}.fleet.atsc@endpoint_1',
+    'a namespace that only ends like the fleet\'s':
+        '@vault:status.x1.myfleet.atsc@endpoint_1',
+    'a public name': 'public:status.sensor-7.fleet.atsc@endpoint_1',
+    'an empty string': '',
+    'a name with no Atsigns': 'status.sensor-7.fleet.atsc',
+  }.entries) {
+    test('$what gives no device', () {
+      expect(statusRecordDevice(name), isNull);
+    });
+  }
+
+  test('a status record\'s name with text around it gives no device', () {
+    const name = '@vault:status.sensor-7.fleet.atsc@endpoint_1';
+
+    for (final longer in ['local:$name', '$name:x', '$name@x']) {
+      expect(statusRecordDevice(longer), isNull, reason: longer);
+    }
+  });
 }
