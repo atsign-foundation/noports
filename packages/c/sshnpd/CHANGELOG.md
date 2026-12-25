@@ -4,6 +4,9 @@
   `Run sshnpd --help for usage.` to stderr, not the usage text; a
   `--root-domain` with no host, a host over 253 characters or a bad port is
   refused at startup
+- fix: sshnpd refuses an integer option with an empty value or a value over
+  2147483647, and a yes/no option given a value with `=` (`--verbose=true`); a
+  command line with one of these no longer starts
 
 ## 1.2.3
 
