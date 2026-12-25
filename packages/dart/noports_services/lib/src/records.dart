@@ -1,5 +1,7 @@
 import 'package:at_commons/at_commons.dart';
 
+import 'checker.dart' show namePattern;
+
 /// The namespace every endpoint's device namespace sits under.
 const String fleetNamespace = 'fleet.atsc';
 
@@ -30,13 +32,24 @@ AtKey statusRecordKey({
   required String atsign,
   required String configAtsign,
 }) => AtKey()
-  ..key = 'status'
+  ..key = _statusKey
   ..namespace = deviceNamespace(device)
   ..sharedWith = configAtsign
   ..sharedBy = atsign
   ..metadata = (Metadata()
     ..ttr = -1
     ..ccd = true);
+
+/// The device a status record's [name] is for, in lower case, when [name] is
+/// the whole name of a status record as an atServer or at_client spells it,
+/// `@<sharedWith>:status.<device>.fleet.atsc@<sharedBy>` in any case, with or
+/// without a leading `cached:`; null for any other name.
+///
+/// The name says nothing about who wrote the record.
+String? statusRecordDevice(String name) {
+  final device = _statusRecordName.firstMatch(name.toLowerCase())?[1];
+  return device != null && namePattern.hasMatch(device) ? device : null;
+}
 
 /// The grant the enrollment of the endpoint [device] needs for its own
 /// records, as a map from namespace to access, for whoever approves that
@@ -56,3 +69,10 @@ List<String> recordLines() => [
 const String _device = '<device>';
 const String _atsign = '<atsign>';
 const String _config = '<config>';
+
+const String _statusKey = 'status';
+
+final RegExp _statusRecordName = RegExp(
+  '^(?:cached:)?@[^@:]+:$_statusKey\\.(.*)\\.'
+  '${RegExp.escape(fleetNamespace)}@[^@:]+\$',
+);
