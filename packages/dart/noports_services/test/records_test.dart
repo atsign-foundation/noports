@@ -123,6 +123,18 @@ void main() {
     'a public name': 'public:status.sensor-7.fleet.atsc@endpoint_1',
     'an empty string': '',
     'a name with no Atsigns': 'status.sensor-7.fleet.atsc',
+    'a name shared with nobody': 'status.sensor-7.fleet.atsc@endpoint_1',
+    'a namespace with another character for its dot':
+        '@vault:status.sensor-7.fleetxatsc@endpoint_1',
+    'another character after status':
+        '@vault:statusxsensor-7.fleet.atsc@endpoint_1',
+    'another character before the namespace':
+        '@vault:status.sensor-7xfleet.atsc@endpoint_1',
+    'two Atsigns before the colon':
+        '@a@b:status.sensor-7.fleet.atsc@endpoint_1',
+    'two colons': '@a:b:status.sensor-7.fleet.atsc@endpoint_1',
+    'an empty first Atsign': '@:status.sensor-7.fleet.atsc@endpoint_1',
+    'an empty owner': '@vault:status.sensor-7.fleet.atsc@',
   }.entries) {
     test('$what gives no device', () {
       expect(statusRecordDevice(name), isNull);
