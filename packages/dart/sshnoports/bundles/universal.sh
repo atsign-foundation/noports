@@ -52,6 +52,8 @@ local_archive=""
 no_sudo=false
 quiet=false
 used_package_manager=false
+installed_version=""
+install_command=""
 
 ### Client/ Device Install Variables
 client_atsign=""
@@ -77,6 +79,10 @@ norm_version() {
   # Ensure the version is in the format "tags/vX.Y.Z" (github version tag)
   version="tags/v$(echo "$1" | sed -e 's/"//g' -e 's/^tags\///g' -e 's/^v//g')"
   echo "$version"
+}
+
+older() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
 }
 
 is_root() {
@@ -537,6 +543,30 @@ cleanup() {
     ${is_dotatsign_created:-true} || chown_dir $user_home/.atsign/
     ${is_dotatsignkeys_created:-true} || chown_dir $user_home/.atsign/keys/
   fi
+}
+
+sudo_prefix() {
+  if check_cmd sudo; then
+    printf 'sudo '
+  fi
+}
+
+report_installed_version() {
+  if [ -z "$installed_version" ] || [ "$installed_version" = "$sshnp_version" ]; then
+    return 0
+  fi
+  notice="NoPorts $installed_version is installed; this installer came with release $sshnp_version"
+  case $sshnp_version in
+  *[!0-9.]*) ;;
+  *)
+    if older "$installed_version" "$sshnp_version"; then
+      >&2 echo "$notice: https://github.com/atsign-foundation/noports/releases/tag/v$sshnp_version"
+      [ -z "$install_command" ] || >&2 echo "To install $sshnp_version: $install_command"
+      return 0
+    fi
+    ;;
+  esac
+  >&2 echo "$notice."
 }
 
 write_metadata() {
@@ -1326,10 +1356,14 @@ gpgkey=https://rpm.noports.com/noports.pub.asc
 EOF
 
   if check_cmd dnf; then
-    dnf install -y noports
+    rpm_manager=dnf
   else
-    yum install -y noports
+    rpm_manager=yum
   fi
+  "$rpm_manager" install -y noports
+  installed_version=$(rpm -q --qf '%{VERSION}' noports 2>/dev/null) || installed_version=""
+  rpm_file="noports-$sshnp_version-$(rpm -q --qf '%{RELEASE}.%{ARCH}' noports 2>/dev/null).rpm" || true
+  install_command="$(sudo_prefix)$rpm_manager install https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$rpm_file"
 
   if [ -f "/etc/systemd/system/sshnpd.service" ]; then
     migrate_systemd_config_to_yaml
@@ -1358,6 +1392,7 @@ install_via_brew() {
 
   brew install noports
   used_package_manager=true
+  installed_version=$(brew list --cask --versions noports 2>/dev/null | cut -d' ' -f2)
 }
 
 install_via_apt() {
@@ -1386,6 +1421,9 @@ install_via_apt() {
   echo "deb [signed-by=/usr/share/keyrings/noports-archive-keyring.gpg] https://apt.noports.com/ stable main" | tee /etc/apt/sources.list.d/noports.list
   apt update
   apt install -y noports
+  installed_version=$(dpkg-query -W -f='${Version}' noports 2>/dev/null) || installed_version=""
+  deb="noports_${sshnp_version}_$(dpkg-query -W -f='${Architecture}' noports 2>/dev/null).deb" || true
+  install_command="curl -fsSLO https://github.com/atsign-foundation/noports/releases/download/v$sshnp_version/$deb && $(sudo_prefix)apt install ./$deb"
 
   if [ -f "/etc/systemd/system/sshnpd.service" ]; then
     migrate_systemd_config_to_yaml
@@ -1397,7 +1435,7 @@ install_via_apt() {
 }
 
 main() {
-  trap cleanup EXIT
+  trap 'report_installed_version || true; cleanup' EXIT
   set -eu
   check_quiet "$@"
   parse_env

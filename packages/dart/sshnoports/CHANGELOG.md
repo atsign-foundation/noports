@@ -2,6 +2,12 @@
 
 <!-- pyml disable md034-->
 
+## v6.1.1
+
+* fix: `universal.sh` says when the package manager installed a version other
+  than its own release and, on apt, dnf and yum when that version is older,
+  prints the command that installs its own release
+
 ## v6.1.0
 
 * build: at_client 4.7.2, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
