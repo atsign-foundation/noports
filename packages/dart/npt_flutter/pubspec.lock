@@ -816,10 +816,10 @@ packages:
     dependency: "direct dev"
     description:
       name: mockito
-      sha256: "6f7c2be55f1f80ce6b601274c20d38fe23c40de540826a58d404278aa108e50c"
+      sha256: ed189b76368e6e7a4eab540a06451b4406fe9eade4c2bfe07c3db327eac67b3f
       url: "https://pub.dev"
     source: hosted
-    version: "5.9.0"
+    version: "5.9.1"
   mocktail:
     dependency: transitive
     description:
@@ -935,10 +935,10 @@ packages:
     dependency: "direct main"
     description:
       name: path_provider
-      sha256: a7f4874f987173da295a61c181b8ee71dab59b332a486b391babf26a1b884825
+      sha256: "0c96a414722bb63f2aa059adef62ff675bb019630b02d45813aedd09669fd413"
       url: "https://pub.dev"
     source: hosted
-    version: "2.1.6"
+    version: "2.1.7"
   path_provider_android:
     dependency: transitive
     description:

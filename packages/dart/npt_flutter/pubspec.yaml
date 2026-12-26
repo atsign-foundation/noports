@@ -59,7 +59,7 @@ dependencies:
     path: ../noports_core
   package_info_plus: ^9.0.1
   path: ^1.9.0
-  path_provider: ^2.1.4
+  path_provider: ^2.1.7
   phosphor_flutter: ^2.1.0
   pin_code_fields: ^8.0.1
   socket_connector: ^2.8.1
@@ -82,7 +82,7 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
-  mockito: ^5.5.0
+  mockito: ^5.9.1
   msix: ^3.16.8
 
 dependency_overrides:
