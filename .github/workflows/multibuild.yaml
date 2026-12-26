@@ -123,7 +123,7 @@ jobs:
         with:
           ref: multibuild-${{github.run_number}}
       - name: Setup dart
-        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
       - name: Setup .NET (Windows only)
         if: ${{ matrix.platform == 'windows' }}
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

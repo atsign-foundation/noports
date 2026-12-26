@@ -74,6 +74,9 @@ The package builds these names: `configRecordKey`, `statusRecordKey`,
 `deviceNamespace` and `fleetNamespace`, `deviceRecordsGrant` for the
 enrollment grant on the device namespace, and `recordLines` for the lines
 `atsc services records` prints.
+`statusRecordDevice` gives the device that the name of a status record is for;
+a device name is unique only within its Atsign, so pair it with the record's
+owner.
 
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's

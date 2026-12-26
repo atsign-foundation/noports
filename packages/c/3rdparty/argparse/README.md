@@ -11,3 +11,9 @@ This copy differs from upstream. Among the differences:
 
 - `struct argparse` has an `error_hint` field. When it is set, it is printed
   after a parse error that exits, and an unknown option prints no usage text.
+- An integer option given an empty value is refused with "expects an integer
+  value"; float options are as upstream.
+- An integer option given a value that does not fit in an `int` is refused with
+  "numerical result out of range".
+- A yes/no option given a value (`--name=value`, `--no-name=value`, the value
+  empty or not) is refused with "takes no value".
