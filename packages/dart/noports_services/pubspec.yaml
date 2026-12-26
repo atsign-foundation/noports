@@ -1,5 +1,5 @@
 name: noports_services
-description: The configuration and status records a NoPorts endpoint and its management service exchange, and the rules that check them.
+description: The configuration and status records a NoPorts endpoint and its management service exchange, the rules that check them, and the name of the setting that names the config Atsign.
 version: 0.1.0
 publish_to: none
 

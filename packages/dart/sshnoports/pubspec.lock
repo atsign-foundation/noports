@@ -342,10 +342,10 @@ packages:
     dependency: "direct main"
     description:
       name: dartssh2
-      sha256: "68b066d130d0dd322018f5fa69ea919927f082d7062ef613b200c5f01e0c7636"
+      sha256: ce7347d76fd7115994f3785b3b7b7c61e957641faa01a2ce066699609f2b45be
       url: "https://pub.dev"
     source: hosted
-    version: "2.22.2"
+    version: "2.22.5"
   duration:
     dependency: "direct main"
     description:

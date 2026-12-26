@@ -101,9 +101,27 @@ brew install noports
 
 When `universal.sh` doesn't find a supported package manager it will install NoPorts binaries to `/usr/bin` when run as root (with `sudo`) or `$HOME/.local/bin` when not run as root.
 
-That's done by downloading the platform/architecture appropriate archive (`.tgz` or `.zip`) from the [latest NoPorts GitHub release](https://github.com/atsign-foundation/noports/releases/latest), and then unpacking the files into their destination directory.
+That's done by downloading the platform/architecture appropriate archive (`.tgz` or `.zip`) from the [NoPorts GitHub release](https://github.com/atsign-foundation/noports/releases) that `universal.sh` came with, and then unpacking the files into their destination directory.
 
 If you'd rather not use `universal.sh` or one of the packages mentioned above then download an archive directly and unpack it to the destination of your choice.
+
+### Pre-releases
+
+The apt, rpm and Homebrew repositories carry full releases only, and `universal.sh` installs from them where it can.
+
+When the version it installed is not the release `universal.sh` came with, it says so as it exits. On apt, dnf or yum, when the repository's version is older, it also prints the command that installs its own release, if that release is numbered in digits and dots only, such as `6.1.0`.
+
+To install a pre-release on Linux, download the `.deb` or `.rpm` from its [release page](https://github.com/atsign-foundation/noports/releases) and install the file:
+
+```
+sudo apt install ./noports_<version>_<arch>.deb
+```
+
+```
+sudo dnf install ./noports-<version>-1.<arch>.rpm
+```
+
+On macOS, run the `universal.sh` from the pre-release's page without `-q` and answer `n` at the Homebrew question, which installs that release from its archive. If Homebrew's NoPorts is installed, its programs may still come first on the `PATH`: `which sshnp` or `which sshnpd` shows which copy runs.
 
 ### Daemon config - /etc/noports/sshnpd.yaml
 

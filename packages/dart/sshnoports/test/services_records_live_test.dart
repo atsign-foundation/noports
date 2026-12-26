@@ -788,6 +788,47 @@ Future<void> startAtServer(
   fail('$atsign\'s atServer did not accept connections within 60 s');
 }
 
+/// The command that has the Atsign [key] is shared with keep [value] as its
+/// copy of [key].
+String notifyUpdate(String key, String value) =>
+    'notify:update:ttr:-1:ccd:true:$key:$value';
+
+/// The command that has the Atsign [key] is shared with remove its copy of
+/// [key].
+String notifyDelete(String key) => 'notify:delete:$key';
+
+/// Waits until [m]'s atServer holds a copy of the record [name] whose stored
+/// value is [data], and expects the copy's ttr to be -1 and its ccd true.
+Future<void> awaitCopy(AtClient m, String name, String data) async {
+  final Stopwatch waited = Stopwatch()..start();
+  Outcome copy;
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    copy = await raw(m, 'config Atsign', 'llookup:all:cached:$name');
+    if (!copy.threw && _decodeData(copy)['data'] == data) {
+      live('the copy holds the value after ${waited.elapsedMilliseconds} ms');
+      final Map<String, dynamic> meta =
+          (_decodeData(copy)['metaData'] as Map).cast<String, dynamic>();
+      expect(meta['ttr'], -1);
+      expect(meta['ccd'], isTrue);
+      return;
+    }
+  } while (waited.elapsed < const Duration(seconds: 20));
+  fail('no copy of the value last written within 20 s: $copy');
+}
+
+/// Waits until [m]'s atServer holds no copy of the record [name].
+Future<void> awaitNoCopy(AtClient m, String name) async {
+  final Stopwatch waited = Stopwatch()..start();
+  Outcome copy;
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    copy = await raw(m, 'config Atsign', 'llookup:all:cached:$name');
+  } while (!copy.threw && waited.elapsed < const Duration(seconds: 20));
+  expectNotFound(copy, 'the copy of $name');
+  live('the copy is gone after ${waited.elapsedMilliseconds} ms');
+}
+
 /// Expects [who], on client [c], to be refused read, update and delete of
 /// [key], an own record of [c]'s Atsign, by the atServer and through its
 /// own client, using [write] for the client's update.
@@ -921,6 +962,15 @@ void runSuite(Posture posture, String envAtsign) {
       return '${o.result}';
     }
 
+    /// Waits until the config Atsign's atServer holds a copy of [r]'s status
+    /// as the endpoint's atServer stores it.
+    Future<void> awaitCopyOfStored(Records r) async {
+      final String original = await run.asManager((m) async => _decodeData(
+              await raw(m, 'manager', 'llookup:all:${r.statusName}'))['data']
+          as String);
+      await vault.asManager((m) => awaitCopy(m, r.statusName, original));
+    }
+
     /// Shares [version] with [d] as its configuration from the config
     /// Atsign.
     Future<void> shareConfig(Device d, int version) =>
@@ -933,10 +983,14 @@ void runSuite(Posture posture, String envAtsign) {
           expect(put.result, isTrue);
         }, legacyShares: !run.pq);
 
+    /// The status the endpoint's atServer holds, read as the config Atsign
+    /// past any copy its own atServer keeps.
     Future<String> readStatusAsVault(Records r) =>
         vault.asManager((m) async {
-          final v = await attempt('config Atsign get ${r.statusName}',
-              () => m.get(r.status, getRequestOptions: _remoteGet));
+          final v = await attempt(
+              'config Atsign get ${r.statusName}',
+              () => m.get(r.status,
+                  getRequestOptions: _remoteGet..bypassCache = true));
           expect(v.threw, isFalse, reason: 'the config Atsign cannot read it');
           return (v.result as AtValue).value as String;
         });
@@ -1148,6 +1202,50 @@ void runSuite(Posture posture, String envAtsign) {
           await run.asManager((m) async {
             expect(await stored(m, e.statusName), before);
           });
+        });
+
+        test(
+            'Another device on the same Atsign cannot replace or remove the'
+            ' config Atsign\'s copy of this endpoint\'s status', () async {
+          requireStatusTest();
+          final String byEndpoint = 'by-endpoint-beside-${sibling().name}';
+          final String siblings =
+              '${vault.atsign}:after.${sibling().name}.sshnp${run.atsign}';
+          final String real = await readStatusAsVault(e);
+
+          await run.asDevice(e.d, (c, _) async {
+            final o = await raw(c, 'control: endpoint',
+                notifyUpdate(e.statusName, byEndpoint));
+            expect(o.threw, isFalse, reason: 'control: $o');
+          });
+          final String before = await vault.asManager((m) async {
+            await awaitCopy(m, e.statusName, byEndpoint);
+            return stored(m, 'cached:${e.statusName}');
+          });
+          await run.asDevice(sibling(), (c, _) async {
+            expectAtServerRefused(
+                await raw(c, 'sibling',
+                    notifyUpdate(e.statusName, 'notified-by-sibling')),
+                'notify',
+                e.statusName);
+            expectAtServerRefused(
+                await raw(c, 'sibling', notifyDelete(e.statusName)),
+                'notify',
+                e.statusName);
+            final o = await raw(c, 'control: sibling',
+                notifyUpdate(siblings, 'notified-by-sibling'));
+            expect(o.threw, isFalse, reason: 'control: $o');
+          });
+          await vault.asManager((m) async {
+            // NOTE notifications to one Atsign arrive in the order they were
+            // sent, so the sibling's last one shows the ones before have had
+            // their effect, if any.
+            await awaitCopy(m, siblings, 'notified-by-sibling');
+            expect(await stored(m, 'cached:${e.statusName}'), before);
+          });
+          await run.asDevice(e.d,
+              (_, store) => shareStatus(store, run.settingsFor(e.d), real));
+          await awaitCopyOfStored(e);
         });
 
         test(
@@ -1611,11 +1709,26 @@ void runSuite(Posture posture, String envAtsign) {
           jsonUpdate('${e.status.key}.${e.status.namespace}${run.atsign}',
               'control-by-endpoint',
               sharedWith: vault.atsign),
-          'delete:${e.statusName}',
         ]) {
           final o = await raw(c, 'control: endpoint', cmd);
           expect(o.threw, isFalse, reason: cmd);
         }
+        await vault.asManager((m) async {
+          await awaitCopy(m, e.statusName, 'control-by-endpoint');
+          final o =
+              await raw(c, 'control: endpoint', 'delete:${e.statusName}');
+          expect(o.threw, isFalse, reason: 'delete:${e.statusName}');
+          await awaitNoCopy(m, e.statusName);
+
+          final kept = await raw(c, 'control: endpoint',
+              notifyUpdate(e.statusName, 'notified-by-endpoint'));
+          expect(kept.threw, isFalse, reason: 'control: $kept');
+          await awaitCopy(m, e.statusName, 'notified-by-endpoint');
+          final removed =
+              await raw(c, 'control: endpoint', notifyDelete(e.statusName));
+          expect(removed.threw, isFalse, reason: 'control: $removed');
+          await awaitNoCopy(m, e.statusName);
+        });
       });
       await vault.asManager((m) async {
         final put = await attempt(
@@ -1730,6 +1843,82 @@ void runSuite(Posture posture, String envAtsign) {
         expect(none.changes, isEmpty, reason: 'sshnpd was started');
         expect(none.local['running'], isNull);
         expect(none.local['configUnreadable'], 'other');
+      });
+    });
+
+    group('the endpoint\'s atServer cannot be reached',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      test(
+          'The config Atsign reads the last status while the endpoint\'s'
+          ' atServer cannot be reached', () async {
+        final Device d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        final Records r = Records(run, d);
+        final Host h = Host(run, d, 'copied', configAtsign: vault.atsign);
+
+        // NOTE the config Atsign looks nothing up before the atServer stops,
+        // so only a notification can have made a copy.
+        Future<Map<String, Object?>> applyAndAwaitCopy() async {
+          final Applied a = await runApply(h);
+          expect(a.code, 0);
+          expect(a.local['problems'], isEmpty);
+          await awaitCopyOfStored(r);
+          return sharedPart(a.local);
+        }
+
+        final Map<String, Object?> first = await applyAndAwaitCopy();
+        final Map<String, Object?> second = await applyAndAwaitCopy();
+        expect(second, isNot(first), reason: 'the two runs share one status');
+
+        final String program = await atServerProgram(run.atsign);
+        expect(await acceptsConnections(veRootDomain, run.atsign), isTrue,
+            reason: 'control: the endpoint\'s atServer is up');
+        addTearDown(() => startAtServer(veRootDomain, program, run.atsign));
+        expect(await supervisor(['stop', program]), contains('stopped'));
+        expect(await acceptsConnections(veRootDomain, run.atsign), isFalse);
+
+        await vault.asManager((m) async {
+          final listing = [
+            for (final String k in await scanAll(m, 'config Atsign'))
+              if (k.contains(d.name)) k,
+          ]..sort();
+          live('the config Atsign\'s atServer holds, for ${d.name}: $listing');
+          expect(listing, contains('cached:${r.statusName}'));
+        });
+
+        Future<Outcome> timedRead(
+                String form, AtKey key, GetRequestOptions options) =>
+            vault.asManager((m) async {
+              final Stopwatch took = Stopwatch()..start();
+              final o = await attempt(
+                  'new client of the config Atsign, $form: get $key',
+                  () => m
+                      .get(key, getRequestOptions: options)
+                      .timeout(const Duration(seconds: 10)));
+              live('$form took ${took.elapsedMilliseconds} ms');
+              return o;
+            });
+
+        for (final (String form, AtKey key) in [
+          ('key marked cached', r.status..metadata.isCached = true),
+          ('key not marked cached', r.status),
+        ]) {
+          final v = await timedRead(form, key, _remoteGet);
+          expect(v.threw, isFalse, reason: '$form: $v');
+          expect(jsonDecode((v.result as AtValue).value as String), second,
+              reason: form);
+        }
+        final past = await timedRead(
+            'control: past the copy', r.status, _remoteGet..bypassCache = true);
+        expect(past.threw, isTrue,
+            reason: 'control: the endpoint\'s atServer answered');
+        expect('${past.error}', contains('Connection failed to ${run.atsign}'));
+
+        final Records never = Records(run, run.newDevice(endpointGrants));
+        final none = await timedRead('no copy, key marked cached',
+            never.status..metadata.isCached = true, _remoteGet);
+        expect(none.error, isA<AtKeyNotFoundException>(),
+            reason: 'a status never written: $none');
       });
     });
   });

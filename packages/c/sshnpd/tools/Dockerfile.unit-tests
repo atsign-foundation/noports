@@ -8,5 +8,5 @@
 # so dependabot bumps the base image digest along with the other docker
 # images. Deliberately the same base as Dockerfile.musl: the tests should run
 # on the toolchain the release binaries ship from.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache build-base clang cmake coreutils git linux-headers make ninja python3

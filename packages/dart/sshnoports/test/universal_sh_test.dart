@@ -10,6 +10,8 @@ void main() {
   final bool isRoot =
       Process.runSync('id', ['-u']).stdout.toString().trim() == '0';
   final String script = path.join('bundles', 'universal.sh');
+  final String release = RegExp(r'^sshnp_version="(.*)"$', multiLine: true)
+      .firstMatch(File(script).readAsStringSync())![1]!;
 
   /// Whether the shell function [function] in universal.sh succeeds here.
   bool universalSays(String function) {
@@ -28,16 +30,16 @@ void main() {
   }
 
   /// Whether the shell function [function] in universal.sh succeeds here
-  /// when given [argument].
-  bool universalSaysFor(String function, String argument) {
+  /// when given [arguments].
+  bool universalSaysFor(String function, List<String> arguments) {
     final result = Process.runSync('/bin/sh', [
       '-c',
-      r'f=$(sed -n "/^$1() {/,/^}/p" "$3"); eval "$f"; '
-          r'command -v "$1" > /dev/null || exit 99; "$1" "$2"',
+      r'f=$(sed -n "/^$2() {/,/^}/p" "$1"); eval "$f"; shift; '
+          r'command -v "$1" > /dev/null || exit 99; "$@"',
       'sh',
-      function,
-      argument,
       script,
+      function,
+      ...arguments,
     ]);
     if (result.exitCode == 99) {
       throw StateError('universal.sh has no function $function');
@@ -76,6 +78,21 @@ void main() {
   /// is in to [calls].
   String record(String name) => 'echo "$name \$*" >> \'${calls.path}\'\n';
 
+  /// Shims rm to refuse a path outside [root] and the work directories.
+  /// [first] is `case` arms which take a path before that is decided.
+  void rmShim([String first = '']) => shim(
+        'rm',
+        "echo \"rm \$*\" >> '${removals.path}'\n"
+            'for a in "\$@"; do\n'
+            '  case "\$a" in\n'
+            '$first'
+            "  -* | '${root.path}'/* | /tmp/sshnp-*) ;;\n"
+            '  *) ${record('rm refused')}exit 1 ;;\n'
+            '  esac\n'
+            'done\n'
+            'command -p rm "\$@"\n',
+      );
+
   /// The commands the shims were run with, in order.
   List<String> callsMade() => calls.existsSync() ? calls.readAsLinesSync() : [];
 
@@ -88,11 +105,20 @@ void main() {
 
   /// Runs universal.sh with [args] and no input, as a user whose home is
   /// [home], with the shims and then [tools] as its whole PATH. A [sudoUser]
-  /// is the account sudo was run from.
-  Future<ProcessResult> universal(List<String> args, {String? sudoUser}) =>
+  /// is the account sudo was run from, [redirect] is applied after the input's
+  /// and [file] is run in place of universal.sh.
+  Future<ProcessResult> universal(
+    List<String> args, {
+    String? sudoUser,
+    String redirect = '',
+    String? file,
+  }) =>
       Process.run(
         '/bin/sh',
-        ['-c', 'exec /bin/sh "\$@" < /dev/null', 'sh', script, ...args],
+        [
+          ...['-c', 'exec /bin/sh "\$@" < /dev/null $redirect', 'sh'],
+          ...[file ?? script, ...args],
+        ],
         environment: {
           'HOME': home.path,
           'USER': 'tester',
@@ -101,6 +127,13 @@ void main() {
         },
         includeParentEnvironment: false,
       );
+
+  /// What universal.sh says on exit when the [installed] version is older than
+  /// its own release, before any command.
+  String olderNotice(String installed) =>
+      'NoPorts $installed is installed; this installer came with release '
+      '$release: '
+      'https://github.com/atsign-foundation/noports/releases/tag/v$release\n';
 
   /// Writes an archive called [name] whose sshnp/install.sh records its
   /// arguments and the directory above its own, with that directory's
@@ -193,17 +226,7 @@ void main() {
         Link(path.join(tools.path, name)).createSync(found);
       }
     }
-    shim(
-      'rm',
-      "echo \"rm \$*\" >> '${removals.path}'\n"
-          'for a in "\$@"; do\n'
-          '  case "\$a" in\n'
-          "  -* | '${root.path}'/* | /tmp/sshnp-*) ;;\n"
-          '  *) ${record('rm refused')}exit 1 ;;\n'
-          '  esac\n'
-          'done\n'
-          "exec '${which('rm')}' \"\$@\"\n",
-    );
+    rmShim();
     shim('tar', "${record('tar')}exec '${which('tar')}' \"\$@\"\n");
     shim('uname', 'if [ "\$1" = -m ]; then echo x86_64; else echo Linux; fi\n');
     shim(
@@ -379,7 +402,7 @@ void main() {
             '  *) exit 0 ;;\n'
             '  esac\n'
             'done\n'
-            "exec '${which(name)}' \"\$@\"\n",
+            '${name == 'rm' ? 'command -p rm' : "exec '${which(name)}'"} "\$@"\n',
           );
         }
         final RegExp work = RegExp(r'^/tmp/sshnp-[^/ ]+$');
@@ -662,6 +685,279 @@ void main() {
                 ? 'universal.sh suggests systemd here'
                 : false);
 
+    group('Given universal.sh installs a client with Homebrew', () {
+      const List<String> client = [
+        ...['-t', 'client', '-c', '@a', '-d', '@b', '-r', '@rv', '-q'],
+      ];
+
+      /// Shims a Homebrew whose repository supplies [version] of noports.
+      void brewSupplies(String version) => shim(
+            'brew',
+            '${record('brew')}'
+                'case "\$*" in\n'
+                "'list --cask --versions noports') echo 'noports $version' ;;\n"
+                'esac\n',
+          );
+
+      final String notice = olderNotice('0.0.1');
+
+      setUp(() {
+        shim(
+          'uname',
+          'if [ "\$1" = -m ]; then echo arm64; else echo Darwin; fi\n',
+        );
+        shim('at_activate', "echo 'returning 0'\n");
+      });
+
+      test(
+          'when the repository supplies an older version, then it exits 0 and '
+          'names that version, its own release and the release page on stderr, '
+          'with no command', () async {
+        brewSupplies('0.0.1');
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(callsMade(), contains('brew install noports'));
+        expect(result.stderr, contains(notice));
+        expect(result.stderr, isNot(contains('To install')));
+      });
+
+      test(
+          'when the repository supplies an older version and universal.sh stops '
+          'with an error after the install, then it says the same and exits '
+          'with that error', () async {
+        brewSupplies('0.0.1');
+        shim(
+          'at_activate',
+          '${record('at_activate')}'
+              'case "\$1" in\n'
+              "status) echo 'returning 1' ;;\n"
+              '*) exit 3 ;;\n'
+              'esac\n',
+        );
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 3, reason: '${result.stderr}');
+        expect(callsMade().last, startsWith('at_activate onboard'));
+        expect(result.stderr, contains(notice));
+      });
+
+      test(
+          'when the repository supplies an older version and stderr cannot be '
+          'written, then it still removes its work directory and exits 0',
+          () async {
+        brewSupplies('0.0.1');
+        final Directory temp = Directory(path.join(root.path, 'temp'));
+
+        final result = await universal(
+          [...client, '--temp-path', temp.path],
+          redirect: '2>&-',
+        );
+
+        expect(callsMade(), contains('brew list --cask --versions noports'));
+        expect(temp.listSync(), isEmpty);
+        expect(result.exitCode, 0);
+      });
+
+      test(
+          'when the repository supplies its own release, then it prints nothing '
+          'about versions', () async {
+        brewSupplies(release);
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(callsMade(), contains('brew list --cask --versions noports'));
+        expect(
+          result.stderr,
+          allOf(
+            isNot(contains('came with release')),
+            isNot(contains('releases/tag')),
+          ),
+        );
+      });
+
+      test(
+          'when Homebrew cannot say which version it installed, then it '
+          'prints nothing about versions', () async {
+        shim('brew', record('brew'));
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(callsMade(), contains('brew list --cask --versions noports'));
+        expect(result.stderr, isNot(contains('is installed')));
+      });
+    });
+
+    group('Given universal.sh installs a client with apt', () {
+      const List<String> client = ['-t', 'client', '-c', '@a', '-d', '@b'];
+      late File installed;
+
+      /// Sets the version the package repository supplies.
+      void aptSupplies(String version) => installed.writeAsStringSync(version);
+
+      /// What universal.sh says on exit when [version] is installed and it
+      /// points at neither a release page nor a command.
+      String versionOnly(String version, [String? own]) =>
+          'NoPorts $version is installed; this installer came with release '
+          '${own ?? release}.\n';
+
+      /// Matches output which has no release page and no command.
+      final Matcher pointsNowhere = allOf(
+        isNot(contains('releases/')),
+        isNot(contains('To install')),
+      );
+
+      setUp(() {
+        installed = File(path.join(root.path, 'installed'));
+        shim(
+          'id',
+          'if [ "\$1" = -u ]; then echo 0; else exec \'${which('id')}\' "\$@"; '
+              'fi\n',
+        );
+        shim('curl', record('curl'));
+        shim('apt', record('apt'));
+        shim(
+          'dpkg-query',
+          'case "\$*" in\n'
+              "*'{Architecture}'*) printf %s amd64 ;;\n"
+              "*) cat '${installed.path}' ;;\n"
+              'esac\n',
+        );
+        for (final String name in ['gpg', 'tee']) {
+          shim(name, 'cat > /dev/null\n');
+        }
+        shim('at_activate', "${record('at_activate')}echo 'returning 0'\n");
+        // NOTE the host's own system files stay as they are
+        for (final String name in [
+          'chmod', 'chown', 'cp', 'mkdir', 'mv', 'sed', //
+        ]) {
+          shim(
+            name,
+            'for a in "\$@"; do\n'
+            '  case "\$a" in\n'
+            '  /etc/* | /usr/* | /lib/*) ${record(name)}exit 0 ;;\n'
+            '  esac\n'
+            'done\n'
+            "exec '${which(name)}' \"\$@\"\n",
+          );
+        }
+        rmShim('  /etc/* | /usr/* | /lib/*) ${record('rm')}exit 0 ;;\n');
+        shim('systemctl', record('systemctl'));
+      });
+
+      test(
+          'when the repository is older, then it names both versions and the '
+          'release page, and prints the command which installs its own release, '
+          'having downloaded no package', () async {
+        aptSupplies('0.0.1');
+
+        final result = await universal(client);
+
+        final String reason = '${result.stdout}${result.stderr}';
+        final String package = 'noports_${release}_amd64.deb';
+        expect(result.exitCode, 0, reason: reason);
+        expect(
+          result.stderr,
+          contains('${olderNotice('0.0.1')}'
+              'To install $release: curl -fsSLO '
+              'https://github.com/atsign-foundation/noports/releases/download/'
+              'v$release/$package && sudo apt install ./$package\n'),
+          reason: reason,
+        );
+        expect(callsMade(), contains('apt install -y noports'), reason: reason);
+        expect(callsMade(), isNot(contains(contains('.deb'))), reason: reason);
+        expect(callsMade(), contains('mkdir -p /usr/share/keyrings'),
+            reason: 'the stand-in runs nothing on system paths');
+      });
+
+      test(
+          'when the repository is older and the host has no sudo, then the '
+          'command it prints has none', () async {
+        aptSupplies('0.0.1');
+        File(path.join(shims.path, 'sudo')).deleteSync();
+
+        final result = await universal(client);
+
+        final String package = 'noports_${release}_amd64.deb';
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(result.stderr, contains(' && apt install ./$package\n'));
+        expect(result.stderr, isNot(contains('sudo')));
+      });
+
+      test(
+          'when the repository supplies its own release, then it prints nothing '
+          'about versions', () async {
+        aptSupplies(release);
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(callsMade(), contains('apt install -y noports'));
+        expect(
+          result.stderr,
+          allOf(isNot(contains('came with release')), pointsNowhere),
+        );
+      });
+
+      test(
+          'when the repository is newer, then it names both versions, with no '
+          'release page and no command', () async {
+        aptSupplies('999.0.0');
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(result.stderr, contains(versionOnly('999.0.0')));
+        expect(result.stderr, pointsNowhere);
+      });
+
+      test(
+          'when its own release has a suffix, then it names both versions, with '
+          'no release page and no command', () async {
+        const String candidate = '6.2.0-rc.1';
+        final File suffixed = File(path.join(root.path, 'suffixed.sh'))
+          ..writeAsStringSync(
+            File(script).readAsStringSync().replaceFirst(
+                  'sshnp_version="$release"',
+                  'sshnp_version="$candidate"',
+                ),
+          );
+
+        // NOTE sort -V puts 6.2.0 before 6.2.0-rc.1
+        for (final String version in ['6.1.0', '6.2.0']) {
+          aptSupplies(version);
+
+          final result = await universal(client, file: suffixed.path);
+
+          final String reason = '$version: ${result.stderr}';
+          expect(result.exitCode, 0, reason: reason);
+          expect(result.stderr, contains(versionOnly(version, candidate)),
+              reason: reason);
+          expect(result.stderr, pointsNowhere, reason: reason);
+        }
+      });
+
+      test(
+          'when the package manager cannot say which version it installed, then '
+          'it carries on and prints nothing about versions', () async {
+        shim('dpkg-query', 'exit 1\n');
+
+        final result = await universal(client);
+
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(callsMade(), contains('at_activate status -a @b'));
+        expect(result.stderr, isNot(contains('is installed')));
+      });
+    },
+        skip: isDebianLike
+            ? false
+            : 'runs only on Debian-like Linux: universal.sh uses apt only '
+                'there');
+
     group('Given universal.sh installs a client from a local archive', () {
       final int uid =
           int.parse(Process.runSync('id', ['-u']).stdout.toString().trim());
@@ -792,8 +1088,25 @@ void main() {
     });
   }, skip: isRoot ? 'universal.sh installs as root' : false);
 
+  group('Given two versions that universal.sh compares', () {
+    bool older(String a, String b) => universalSaysFor('older', [a, b]);
+
+    test('when the first is the lower, then older succeeds', () {
+      expect(older('6.0.1', '6.1.0'), isTrue);
+      expect(older('6.9.0', '6.10.0'), isTrue);
+    });
+
+    test('when the first is the higher or both are the same, then older fails',
+        () {
+      expect(older('6.1.0', '6.0.1'), isFalse);
+      expect(older('6.10.0', '6.9.0'), isFalse);
+      expect(older('6.1.0', '6.1.0'), isFalse);
+    });
+  });
+
   group('Given a device name typed at the universal.sh prompt', () {
-    bool accepts(String name) => universalSaysFor('is_valid_device_name', name);
+    bool accepts(String name) =>
+        universalSaysFor('is_valid_device_name', [name]);
 
     test(
         'when it is one character, then universal.sh refuses it and says a '

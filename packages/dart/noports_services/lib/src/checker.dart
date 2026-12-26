@@ -5,7 +5,10 @@ import 'package:at_commons/at_commons.dart';
 import 'limits.dart';
 import 'problem.dart';
 
-final RegExp _namePattern = RegExp(r'^[a-z0-9_][a-z0-9_-]{1,35}$');
+/// What a device or tunnel name is, as the text of a regular expression.
+const String nameRule = r'[a-z0-9_][a-z0-9_-]{1,35}';
+
+final RegExp _namePattern = RegExp('^$nameRule\$');
 final RegExp _dnsLabel = RegExp(
   r'^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$',
 );

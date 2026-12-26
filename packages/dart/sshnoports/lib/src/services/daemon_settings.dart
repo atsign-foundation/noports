@@ -5,12 +5,11 @@ import 'package:at_client_cli/at_client_cli.dart'
 import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/utils.dart';
+import 'package:noports_services/noports_services.dart'
+    show configAtsignSetting;
 
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
-
-/// Where the settings file names the config Atsign; sshnpd never reads it.
-const String _configAtsignKey = '/services/config-atsign';
 
 /// The settings of the endpoint's own daemon that `atsc services` takes:
 /// who the endpoint is, how its Atsign opens, and which Atsign shares its
@@ -74,31 +73,31 @@ String _defaultKeysFile(String path, String atsign) {
   final String? home = getHomeDirectory();
   if (home == null) {
     throw SettingsException(
-        '$path names no keys file at /atsign/keys and the home directory is not'
-        ' known');
+        '$path names no keys file at ${SshnpdOption.keyfile.option.configKey!}'
+        ' and the home directory is not known');
   }
   return getDefaultAtKeysFilePath(home, atsign);
 }
 
 /// The config Atsign the settings file at [path] of the endpoint [atsign]
-/// names as [value] under [_configAtsignKey], in canonical form. The endpoint's
-/// own Atsign is refused: its enrollment can write records under that Atsign,
-/// so the endpoint could write its own configuration.
+/// names as [value] under [configAtsignSetting], in canonical form. The
+/// endpoint's own Atsign is refused: its enrollment can write records under
+/// that Atsign, so the endpoint could write its own configuration.
 String _configAtsign(String path, Object? value, {required String atsign}) {
   if (value == null) {
     throw SettingsException('$path: the settings file names no config Atsign'
-        ' at $_configAtsignKey');
+        ' at $configAtsignSetting');
   }
   final String? configAtsign =
       value is String ? canonicalAtsign(value) : null;
   if (configAtsign == null) {
     throw SettingsException(
-        '$path: $_configAtsignKey is not a valid Atsign'
+        '$path: $configAtsignSetting is not a valid Atsign'
         '${value is num || value is bool ? ' (quote it)' : ''}');
   }
   if (configAtsign == atsign) {
     throw SettingsException('$path: the config Atsign must be another Atsign'
-        ' than the endpoint\'s own (at $_configAtsignKey)');
+        ' than the endpoint\'s own (at $configAtsignSetting)');
   }
   return configAtsign;
 }
@@ -123,9 +122,10 @@ DaemonSettings readDaemonSettings(String path) {
     throw SettingsException('${e.message}');
   }
   if (c.valueSourceType(SshnpdOption.device) != ValueSourceType.config) {
-    throw SettingsException('$path names no device at /device/name');
+    throw SettingsException(
+        '$path names no device at ${SshnpdOption.device.option.configKey!}');
   }
-  final Object? configAtsign = broker.valueOrNull(_configAtsignKey, c);
+  final Object? configAtsign = broker.valueOrNull(configAtsignSetting, c);
   final String atsign = canonicalAtsign(c.value(SshnpdOption.atsign))!;
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
   return DaemonSettings(

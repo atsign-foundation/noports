@@ -332,6 +332,19 @@ void main() {
       expect(s.configAtsign, '@vault');
     });
 
+    test('reads the config Atsign from where configAtsignSetting points', () {
+      final List<String> parts = configAtsignSetting.split('/');
+      expect(parts, hasLength(3));
+      expect(parts.first, isEmpty);
+      final String file = write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+        services: '${parts[1]}:\n  ${parts[2]}: "@vault"\n',
+      );
+
+      expect(readDaemonSettings(file).configAtsign, '@vault');
+    });
+
     test('refuses a file that names no config Atsign', () {
       for (final String services in [
         '',
@@ -1821,6 +1834,20 @@ void main() {
         expect(options.sealToNamespace, isNull,
             reason: 'pinning a namespace refuses the config Atsign\'s key at '
                 'fleet.atsc');
+      });
+
+      test('with a ttr of -1 and ccd true', () async {
+        put(() async => true);
+
+        expect(await store().writeStatus(endpoint1, '{}'), isNull);
+
+        final AtKey key = verify(() => client.put(
+              captureAny(),
+              '{}',
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).captured.single as AtKey;
+        expect(key.metadata.ttr, -1);
+        expect(key.metadata.ccd, isTrue);
       });
 
       test('and says what failed, with the error as given', () async {
