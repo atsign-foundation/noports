@@ -121,6 +121,8 @@ sudo apt install ./noports_<version>_<arch>.deb
 sudo dnf install ./noports-<version>-1.<arch>.rpm
 ```
 
+apt may print a notice that the download "is performed unsandboxed as root". It appears when apt's own `_apt` user cannot read the directory the `.deb` is in, such as a home directory, and it is not an error.
+
 On macOS, run the `universal.sh` from the pre-release's page without `-q` and answer `n` at the Homebrew question, which installs that release from its archive. If Homebrew's NoPorts is installed, its programs may still come first on the `PATH`: `which sshnp` or `which sshnpd` shows which copy runs.
 
 ### Daemon config - /etc/noports/sshnpd.yaml
