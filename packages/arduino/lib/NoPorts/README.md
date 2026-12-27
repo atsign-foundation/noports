@@ -70,7 +70,7 @@ monitor_speed = 115200
 build_flags = -DARDUINO_LOOP_STACK_SIZE=32768
 lib_extra_dirs = ../../lib
 lib_deps =
-  atsign/at_client@^1.0.3
+  atsign/at_client@1.0.4
   NoPorts
 custom_sdkconfig =
   CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
