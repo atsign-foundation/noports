@@ -1349,14 +1349,13 @@ void main() {
     });
 
     test('A staying run sees a service change in seconds', () async {
-      endpoint.records.fetch = ConfigText(configText(version: 4, tunnels: [
+      await endpoint.stayingOn(configText(version: 4, tunnels: [
         tunnel('mqtt'),
         tunnel('database', on: false, localPort: 15432),
       ]));
-      final Map<String, Duration> acted = {};
-      endpoint.services.beforeAction = () async {
-        acted['${endpoint.services.actions.length}'] = endpoint.elapsed;
-      };
+      final List<Duration> acted = [];
+      endpoint.services.beforeAction =
+          () async => acted.add(endpoint.elapsed);
       endpoint.during({
         minute * 2: () =>
             endpoint.services.unit('npt@mqtt.service').activeState = 'inactive',
@@ -1369,21 +1368,108 @@ void main() {
 
       expect(await endpoint.apply(), isNull);
 
-      expect(endpoint.services.actions, [
-        'start sshnpd.service',
-        'start npt@mqtt.service',
-        'start npt@mqtt.service',
-        'stop npt@database.service',
-      ]);
-      expect(acted['2']! - minute * 2, lessThanOrEqualTo(watchTick));
-      expect(acted['3']! - minute * 3, lessThanOrEqualTo(watchTick));
+      expect(endpoint.services.actions,
+          ['start npt@mqtt.service', 'stop npt@database.service']);
+      expect(acted[0] - minute * 2, lessThanOrEqualTo(watchTick));
+      expect(acted[1] - minute * 3, lessThanOrEqualTo(watchTick));
       expect(endpoint.records.reads, 1, reason: 'watching services is local');
-      expect(endpoint.records.written, hasLength(2),
+      expect(endpoint.records.written, hasLength(1),
           reason: 'only the restart changed the status');
       expect(endpoint.tunnelStatus('mqtt'),
           {'name': 'mqtt', 'state': 'failing', 'restarts': 1});
       expect(writesOf(restartsFile), 2);
       expect(writesOf(statusFile), 3, reason: 'with the heartbeat');
+    });
+
+    /// When a run that stays on version 4 starts "mqtt", which goes down
+    /// again a second after each start.
+    Future<List<Duration>> startsOfDyingTunnel(
+        [Map<Duration, void Function()> happenings = const {}]) async {
+      final List<Duration> starts = [];
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.beforeAction =
+          () async => starts.add(endpoint.elapsed);
+      endpoint.during(happenings);
+      final void Function() happen = endpoint.clock.onSleep!;
+      endpoint.clock.onSleep = () {
+        happen();
+        endpoint.services.unit('npt@mqtt.service').activeState = 'failed';
+      };
+      expect(await endpoint.apply(), isNull);
+      return starts;
+    }
+
+    test(
+        'A service that goes down again is started once for each heartbeat',
+        () async {
+      final List<Duration> starts = await startsOfDyingTunnel();
+
+      expect(starts, hasLength(2));
+      expect(starts.first, Duration.zero);
+      expect(starts.last - heartbeatPeriod, lessThanOrEqualTo(settleTime));
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      expect(endpoint.records.written, hasLength(1));
+    });
+
+    test('A service that goes down again is started when a configuration is read',
+        () async {
+      final List<Duration> starts = await startsOfDyingTunnel({
+        minute * 2: endpoint.records.configWritten,
+      });
+
+      expect(starts, hasLength(3));
+      expect(starts[1] - minute * 2, lessThanOrEqualTo(watchTick));
+    });
+
+    test('A start that is refused is not tried again until the heartbeat',
+        () async {
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.failing.add('npt@mqtt.service');
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions, [
+        'start sshnpd.service',
+        'start npt@mqtt.service',
+        'start npt@mqtt.service',
+      ]);
+      const String says =
+          'npt@mqtt.service: npt@mqtt.service failed to start';
+      expect(endpoint.status['problems'], [says]);
+      expect(journal.messages, [says]);
+      expect(writesOf(statusFile), 2);
+    });
+
+    test('A restart that is refused leaves the service failing', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', localPort: 12000)]),
+      );
+      endpoint.services.failing.add('npt@mqtt.service');
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['restart npt@mqtt.service', 'restart npt@mqtt.service']);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      expect(endpoint.records.written, hasLength(1));
+    });
+
+    test('With no configuration, a daemon that goes down again is started once'
+        ' for each heartbeat', () async {
+      endpoint.clock.onSleep = () =>
+          endpoint.services.unit(sshnpdUnit).activeState = 'failed';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['start sshnpd.service', 'start sshnpd.service']);
+      expect(journal.messages, hasLength(2));
     });
 
     test(
@@ -1511,7 +1597,7 @@ void main() {
     test(
         'A staying run that loses its atServer goes on watching its services',
         () async {
-      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.stayingOn(version4());
       endpoint.during({
         minute: () {
           endpoint.records
@@ -1524,7 +1610,7 @@ void main() {
             endpoint.services.unit('npt@mqtt.service').activeState = 'inactive',
         minute * 7: () {
           expect(endpoint.services.actions.last, 'start npt@mqtt.service');
-          expect(endpoint.services.actions, hasLength(3));
+          expect(endpoint.services.actions, hasLength(1));
           expect(endpoint.records.reads, 2);
           endpoint.records
             ..fetch = ConfigText(configText(version: 5))

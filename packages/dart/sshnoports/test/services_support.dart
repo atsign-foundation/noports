@@ -257,6 +257,21 @@ class FakeRecordStore implements RecordStore {
   /// Called as a heartbeat is sent, when set.
   void Function()? onHeartbeat;
 
+  /// Forgets every read, write and heartbeat so far.
+  void forget() {
+    reads = 0;
+    for (final List<Object?> list in [
+      readFrom,
+      written,
+      sharedWith,
+      heartbeats,
+      heartbeatsTo,
+      calls,
+    ]) {
+      list.clear();
+    }
+  }
+
   /// Why each heartbeat is not sent, when set.
   String? heartbeatFails;
 
@@ -654,9 +669,9 @@ class Endpoint {
     return error;
   }
 
-  /// The time by [clock] since the endpoint was made.
+  /// The time by [clock] since the endpoint was made, or since [stayingOn].
   Duration get elapsed => clock.now().difference(_madeAt);
-  final DateTime _madeAt = FakeClock().now();
+  DateTime _madeAt = FakeClock().now();
 
   /// Does each of [happenings] in the first sleep of a run that starts when
   /// [elapsed] has reached its key.
@@ -676,6 +691,17 @@ class Endpoint {
     records.fetch = ConfigText(text);
     if (await apply() case final String error) throw StateError(error);
     events.clear();
+  }
+
+  /// Makes the endpoint run [text] from its atServer, then sets its runs to
+  /// stay and forgets what that took and the time it took.
+  Future<void> stayingOn(String text) async {
+    settings = () => endpoint1;
+    await running(text);
+    settings = () => staying1;
+    records.forget();
+    clock.sleeps.clear();
+    _madeAt = clock.now();
   }
 
   /// The status the last run saved, as JSON.

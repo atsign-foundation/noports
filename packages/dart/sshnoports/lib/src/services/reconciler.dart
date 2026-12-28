@@ -211,8 +211,9 @@ final class Reconciler {
   /// it is due. With [read] it reads the configuration record first; without,
   /// what the last read left stands, and the local files are written only when
   /// they change. With [beat] it tries again to share a status that was not
-  /// accepted, and sends the heartbeat. With neither, a status in which only
-  /// restart totals have risen is not due.
+  /// accepted, and sends the heartbeat. With neither, a unit [run] has started
+  /// since it last did one of the two is not started again, and a status in
+  /// which only restart totals have risen is not due.
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
@@ -220,9 +221,10 @@ final class Reconciler {
       run.reading = await _during(_Step.read, () => _read(run.settings));
       run.readAt = _clock.now();
     }
+    if (read || beat) run.started.clear();
     final ServicesStatus status = await _during(
       _Step.units,
-      () => _converge(run.settings, run.reading, keepSeen: !read),
+      () => _converge(run, keepSeen: !read),
     );
     if (beat) run.notAccepted = null;
     final String? accepted = await _share(
@@ -372,23 +374,20 @@ final class Reconciler {
     }
   }
 
-  /// Starts and stops units to match what [reading] left in force, and answers
-  /// the status they then have. With [keepSeen] it leaves [restartsFile] as it
-  /// is when nothing in it has changed.
-  Future<ServicesStatus> _converge(
-    DaemonSettings settings,
-    _Reading reading, {
-    required bool keepSeen,
-  }) async {
+  /// Starts and stops units to match what the last read of [run] left in force,
+  /// and answers the status they then have. With [keepSeen] it leaves
+  /// [restartsFile] as it is when nothing in it has changed.
+  Future<ServicesStatus> _converge(_Run run, {required bool keepSeen}) async {
+    final _Reading reading = run.reading;
     final DateTime? installedAt = _installedAt();
     final ServicesConfig? config = reading.inForce;
     final RunningConfig? running;
     if (config == null) {
       await _stopTunnels();
-      if (reading.noRecord) await _startDaemon(settings);
+      if (reading.noRecord) await _startDaemon(run);
       running = null;
     } else {
-      running = await _convergeTo(config, settings, keepSeen: keepSeen);
+      running = await _convergeTo(run, config, keepSeen: keepSeen);
     }
     return ServicesStatus(
       at: _clock.now(),
@@ -402,23 +401,17 @@ final class Reconciler {
   }
 
   Future<RunningConfig> _convergeTo(
-    ServicesConfig config,
-    DaemonSettings settings, {
+    _Run run,
+    ServicesConfig config, {
     required bool keepSeen,
   }) async {
     final Set<String> failed = {};
     bool startedAny = false;
 
     Future<bool> act(String unit, Future<void> Function(String) action) async {
-      try {
-        await action(unit);
-        startedAny = true;
-        return true;
-      } on UnitActionException catch (e) {
-        _warn('$unit: $e');
-        failed.add(unit);
-        return false;
-      }
+      final bool started = await _start(run, unit, action);
+      started ? startedAny = true : failed.add(unit);
+      return started;
     }
 
     Future<void> stop(String unit, UnitState state) async {
@@ -434,7 +427,7 @@ final class Reconciler {
 
     final Map<String, List<String>> wanted = {
       for (final TunnelConfig t in config.tunnels)
-        if (t.on) t.name: nptArgs(t, settings),
+        if (t.on) t.name: nptArgs(t, run.settings),
     };
     final Set<String> names = {
       ...await _knownTunnels(),
@@ -513,14 +506,34 @@ final class Reconciler {
     );
   }
 
-  Future<void> _startDaemon(DaemonSettings settings) async {
+  Future<void> _startDaemon(_Run run) async {
     if ((await _show(sshnpdUnit)).isUp) return;
-    _logger.warning('No configuration is in force for ${settings.device}, so'
-        ' apply starts sshnpd');
+    if (!run.started.containsKey(sshnpdUnit)) {
+      _logger.warning('No configuration is in force for'
+          ' ${run.settings.device}, so apply starts sshnpd');
+    }
+    await _start(run, sshnpdUnit, _services.start);
+  }
+
+  /// Does [action], a start or a restart, to [unit], unless [run] has already
+  /// tried one that still stands in [_Run.started]; answers whether it did it.
+  Future<bool> _start(
+    _Run run,
+    String unit,
+    Future<void> Function(String) action,
+  ) async {
+    if (run.started.containsKey(unit)) {
+      if (run.started[unit] case final String refused) _warn(refused);
+      return false;
+    }
     try {
-      await _services.start(sshnpdUnit);
+      await action(unit);
+      run.started[unit] = null;
+      return true;
     } on UnitActionException catch (e) {
-      _warn('$sshnpdUnit: $e');
+      final String refused = run.started[unit] = '$unit: $e';
+      _warn(refused);
+      return false;
     }
   }
 
@@ -632,6 +645,10 @@ final class _Run {
   /// The status that was not accepted when it was last shared, or null when
   /// the last one was.
   String? notAccepted;
+
+  /// The units started or restarted since the last read or heartbeat, each
+  /// with why that was refused, or null when it was not.
+  final Map<String, String?> started = {};
 
   /// Whether the configuration record was written since the last read began.
   bool configWritten = false;
