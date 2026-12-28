@@ -492,17 +492,17 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then the status says that service is "<state>"
 
     Examples:
-      | what happened                                                                                       | state   |
-      | the service is switched on, is up at the end of the run and has not restarted in the last 10 minutes | running |
-      | the service is switched on and is not up at the end of the run                                      | failing |
-      | starting, stopping or restarting the service is refused or fails                                    | failing |
-      | the service has restarted in the last 10 minutes                                                    | failing |
-      | the service is switched off, has not failed to stop and has not restarted in the last 10 minutes    | off     |
+      | what happened                                                                                           | state   |
+      | the service is switched on, is active at the end of the run and has not restarted in the last 10 minutes | running |
+      | the service is switched on and is not active at the end of the run                                       | failing |
+      | the service is switched on and has restarted in the last 10 minutes                                      | failing |
+      | starting, stopping or restarting the service is refused or fails                                         | failing |
+      | the service is switched off and has not failed to stop                                                   | off     |
 
   Scenario: A service the run started is looked at again
     Given atsc services apply has started or restarted a service that has not restarted in the last 10 minutes
     When 5 seconds have passed
-    Then the status says that service is "running" if systemd shows it up and its restart count has not risen, and "failing" if not
+    Then the status says that service is "running" if systemd shows it active and its restart count has not risen, and "failing" if not
     And no status says a service is starting
 
   Scenario: A restart shows for ten minutes
@@ -514,8 +514,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: With no restarts file every total starts at 0
     Given the endpoint keeps no restarts file
     When atsc services apply runs
-    Then each service's total of restarts counts from 0
-    And a service systemd has not restarted is not reported as recently restarted
+    Then every total of restarts starts at 0 and no restart is recent, whatever systemd has already counted
 
   Scenario: A tunnel that keeps stopping and restarting is reported as failing
     Given the tunnel "mqtt" stops straight after every start, and is started again each time

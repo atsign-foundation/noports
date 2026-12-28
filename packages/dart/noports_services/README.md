@@ -246,10 +246,10 @@ off, or stop `atsc services apply` from running, for example by disabling
 | `restarts` | integer, 0 to 2147483647: how many restarts of the service have been seen in total |
 | `tunnels` | up to 64; names listed once each |
 
-A `state` is `failing` when the service is configured on and was not up when
-the run looked, when starting, stopping or restarting it was refused or failed
-in that run, or when it restarted in the last 10 minutes; otherwise it is `off`
-when configured off, and `running` when not.
+A `state` is `failing` when starting, stopping or restarting the service was
+refused or failed in that run. Otherwise it is `off` when the service is
+configured off; `failing` when it is wanted on and not running as the run
+looks, or restarted in the last 10 minutes; and `running` when not.
 
 `packageVersion` and `packageInstalledAt` are what the endpoint says about
 itself, in the record it writes with its own keys; they are not attested by
