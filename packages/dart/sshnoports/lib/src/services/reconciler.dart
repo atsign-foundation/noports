@@ -79,11 +79,11 @@ final class Reconciler {
 
   /// Runs once: takes the lock, reads the configuration from the record the
   /// config Atsign shares, saves it when it is new and valid, starts and stops
-  /// units to match the configuration in force, and shares the status with the
+  /// units to match the configuration in force, shares the status with the
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
-  /// old. With settings it cannot use it does none of these. Closes the record
-  /// store before it lets the next run start. Answers why it could not run, or
-  /// null when it ran.
+  /// old, and then sends it the heartbeat. With settings it cannot use it does
+  /// none of these. Closes the record store before it lets the next run start.
+  /// Answers why it could not run, or null when it ran.
   Future<String?> apply() async {
     if (!await _takeLock()) {
       return 'another atsc services apply run has held the lock for'
@@ -183,7 +183,8 @@ final class Reconciler {
             installedAt,
           );
 
-    await _share(settings, status.encode());
+    final String? accepted = await _share(settings, status.encode());
+    await _sendHeartbeat(settings, accepted);
     await _state.write(
       statusFile,
       jsonEncode({
@@ -199,22 +200,37 @@ final class Reconciler {
   }
 
   /// Shares [text] as the status when it is due, and keeps it in
-  /// [acceptedFile] once it is accepted.
-  Future<void> _share(DaemonSettings settings, String text) async {
+  /// [acceptedFile] once it is accepted. Answers the text of the accepted
+  /// status the endpoint then keeps, or null when it keeps none.
+  Future<String?> _share(DaemonSettings settings, String text) async {
     final AcceptedStatus? accepted = await _accepted(settings);
-    if (accepted != null && !_isDue(text, accepted)) return;
+    if (accepted != null && !_isDue(text, accepted)) return accepted.status;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
     final String? notShared = await _records.writeStatus(settings, text);
     if (notShared != null) {
       _warn('The status was not shared in this run: $notShared');
-      return;
+      return null;
     }
     await _state.write(
       acceptedFile,
       encodeAcceptedStatus(text, settings, acceptedAt: _clock.now()),
     );
+    return text;
+  }
+
+  /// Sends the config Atsign the heartbeat, with the hash of [accepted], the
+  /// accepted status the endpoint keeps.
+  Future<void> _sendHeartbeat(DaemonSettings settings, String? accepted) async {
+    final String? notSent = await _records.sendHeartbeat(
+      settings,
+      accepted == null ? null : statusHash(accepted),
+    );
+    if (notSent != null) {
+      _warn('The heartbeat was not sent to ${settings.configAtsign} in this'
+          ' run: $notSent');
+    }
   }
 
   /// Whether [text] differs from [accepted] in more than its time, or

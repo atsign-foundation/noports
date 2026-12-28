@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_lookup/at_lookup.dart' show AtLookUpException;
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
+import 'package:noports_services/noports_services.dart' show statusHash;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
@@ -1136,8 +1137,8 @@ void main() {
     }
 
     test(
-        'A client that does not open fails the read and the status with one '
-        'error, and the next run opens another', () async {
+        'A client that does not open fails the read, the status and the '
+        'heartbeat with one error, and the next run opens another', () async {
       int opens = 0;
       void newRun({required bool fails}) =>
           endpoint.store = AtServerRecordStore(
@@ -1155,6 +1156,8 @@ void main() {
         'The configuration could not be read in this run: Exception: '
             '@endpoint_1 is offline',
         'The status was not shared in this run: Exception: '
+            '@endpoint_1 is offline',
+        'The heartbeat was not sent to @vault in this run: Exception: '
             '@endpoint_1 is offline',
       ]);
       expect(opens, 1);
@@ -1342,28 +1345,30 @@ void main() {
         ),
       );
 
-      // NOTE the atServer is asked three times: open, read and write.
+      // NOTE the atServer is asked four times: open, read, write and
+      // heartbeat.
       final Duration lockAndAtServerWaits =
-          defaultLockWait + defaultRecordTimeout * 3 + defaultStartUpWait;
+          defaultLockWait + defaultRecordTimeout * 4 + defaultStartUpWait;
 
       expect(timeout, greaterThan(lockAndAtServerWaits));
     });
 
     test(
-        'A run whose every wait runs out ends in three minutes, whenever its '
-        'client opens', () async {
+        'A run whose every wait runs out ends in three and a half minutes, '
+        'whenever its client opens', () async {
       const Duration bound = Duration(seconds: 30);
       for (final (int? opensDuringWait, int waits, List<String> stops) in [
-        (1, 4, ['stop']),
-        (2, 4, ['stop']),
-        (null, 2, <String>[]),
+        (1, 5, ['stop']),
+        (2, 5, ['stop']),
+        (null, 3, <String>[]),
       ]) {
         atServer.events.clear();
         final Completer<AtClient> open = Completer<AtClient>();
         atServer
           ..getHangs = true
           ..putHangs = true
-          ..pqBootstrap = FakeStartUp.never();
+          ..pqBootstrap = FakeStartUp.never()
+          ..notificationService.sendHangs = true;
         int opened = 0;
         endpoint.store = AtServerRecordStore(
           storagePath: '/unused',
@@ -1390,7 +1395,7 @@ void main() {
         expect(atServer.events, stops);
         expect(waited, List.filled(waits, bound));
         expect(waited.fold(defaultLockWait, (a, b) => a + b),
-            lessThanOrEqualTo(const Duration(minutes: 3)));
+            lessThanOrEqualTo(const Duration(minutes: 3, seconds: 30)));
       }
     });
 
@@ -2082,6 +2087,180 @@ void main() {
         'tunnel database  asked on   state running  restarts 0',
         '',
       ]);
+    });
+  });
+
+  group('The heartbeat', () {
+    /// The hash of the accepted status [e] keeps.
+    String keptHash(Endpoint e) => statusHash(
+          decodeAcceptedStatus(e.state.files[acceptedFile], endpoint1)!.status,
+        );
+
+    test('Each run sends one heartbeat', () async {
+      for (final (String how, ConfigFetch fetch) in [
+        ('with a configuration in force', ConfigText(version4())),
+        ('with none', const NoConfigRecord()),
+        (
+          'with one turned down',
+          ConfigText(configText(version: 1, extra: {'priority': 'high'})),
+        ),
+        ('with one that cannot be read', const RecordReadFailed('offline')),
+      ]) {
+        final Endpoint e = Endpoint()..records.fetch = fetch;
+
+        await e.apply();
+        e.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+        await e.apply();
+
+        expect(e.records.calls, ['write', 'heartbeat', 'heartbeat'],
+            reason: how);
+        final String hash = statusHash(e.records.written.single);
+        expect(e.records.heartbeats, [hash, hash], reason: how);
+        expect(keptHash(e), hash, reason: how);
+        expect(e.records.heartbeatsTo, ['@vault', '@vault'], reason: how);
+
+        e.services.unit(sshnpdUnit).restarts = 1;
+        e.clock.time = DateTime.utc(2026, 12, 9, 16, 30);
+        await e.apply();
+
+        expect(e.records.calls.skip(3), ['write', 'heartbeat'], reason: how);
+        expect(e.records.heartbeats.last, statusHash(e.records.written.last),
+            reason: how);
+        expect(e.records.heartbeats, hasLength(3), reason: how);
+      }
+    });
+
+    test(
+        'The heartbeat is an unencrypted notification to the config Atsign '
+        'that says which status the endpoint keeps', () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+
+      await endpoint.apply();
+
+      expect(atServer.notificationService.sent, [
+        (
+          to: '@vault'.toAtsign(),
+          idAndNamespace: 'heartbeat.endpoint_1.fleet.atsc',
+          body: statusHash(atServer.stored[_statusKey]!),
+          shouldEncrypt: false,
+          ephemeral: true,
+          expiration: const Duration(minutes: 2),
+          cacheAtRecipient: false,
+          recipientCacheExpiration: null,
+          cryptoProviderId: null,
+          sealToNamespace: null,
+        ),
+      ]);
+      expect(atServer.putAsked, [_statusKey],
+          reason: 'the heartbeat is stored as no record');
+    });
+
+    test(
+        'After a status write that was not accepted, the heartbeat has no '
+        'value', () async {
+      for (final (String how, void Function(FakeRecordStore) arrange) in [
+        ('is refused', (records) => records.failWrite = true),
+        ('gets no answer', (records) => records.loseAnswer = true),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.running(version4());
+        e.services.unit('npt@mqtt.service').restarts = 1;
+        arrange(e.records);
+
+        await e.apply();
+
+        expect(e.records.heartbeats, [isNotNull, isNull], reason: how);
+        expect(e.state.files, isNot(contains(acceptedFile)), reason: how);
+      }
+    });
+
+    test('A heartbeat that cannot be sent does not fail the run', () async {
+      for (final (
+            String how,
+            void Function(FakeNotifications) arrange,
+            String error
+          ) in [
+        (
+          'is refused',
+          (notifications) => notifications.sendFails = refusedByAtServer(),
+          'Exception: not authorised for this key',
+        ),
+        (
+          'gets no answer',
+          (notifications) => notifications.sendHangs = true,
+          'TimeoutException: no answer came within 30 seconds',
+        ),
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint();
+        final StoredRecordsClient server = StoredRecordsClient()
+          ..stored[_configKey] = configText(version: 1, sshnpd: false);
+        arrange(server.notificationService);
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+
+        final int exitCode = await withRecordTimeoutsElapsed(
+          () => runServices(
+            ['apply'],
+            disk.host(
+              records: (_) => AtServerRecordStore(
+                storagePath: '/unused',
+                opener: (settings) async => server,
+              ),
+            ),
+          ),
+        );
+
+        expect(exitCode, 0, reason: how);
+        final String says =
+            'The heartbeat was not sent to @vault in this run: $error';
+        expect(journal.messages, [says], reason: how);
+        expect(jsonDecode(disk.keptFiles[statusFile]!)['problems'], [says],
+            reason: how);
+        expect(server.notificationService.sent, hasLength(1),
+            reason: 'nothing sends it again: $how');
+        expect(server.stored.keys, contains(_statusKey), reason: how);
+        expect(disk.keptFiles, contains(acceptedFile), reason: how);
+      }
+    });
+
+    test('An endpoint that cannot read its configuration is still alive',
+        () async {
+      await endpoint.running(version4());
+      endpoint.records.fetch = const RecordReadFailed('offline');
+
+      await endpoint.apply();
+
+      expect(endpoint.records.heartbeats, hasLength(2));
+      expect(endpoint.records.heartbeats.last,
+          statusHash(endpoint.records.written.last));
+    });
+
+    test(
+        'An endpoint whose config Atsign has published no key for its status '
+        'still sends a heartbeat', () async {
+      useAtServer();
+      atServer
+        ..stored[_configKey] = version4()
+        ..putFails =
+            NamespaceKeyUnavailableException('@vault', 'endpoint_1.fleet.atsc');
+
+      await endpoint.apply();
+
+      expect(atServer.stored.keys, [_configKey]);
+      expect(atServer.notificationService.sent.map((s) => s.body), ['']);
+    });
+
+    test('A run that does not run sends no heartbeat', () async {
+      endpoint.settings =
+          () => throw const SettingsException('no config Atsign');
+      expect(await endpoint.apply(), isNotNull);
+
+      endpoint.settings = () => endpoint1;
+      endpoint.state.held = true;
+      expect(await endpoint.apply(), contains('lock'));
+
+      expect(endpoint.records.calls, isEmpty);
     });
   });
 
