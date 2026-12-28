@@ -1478,6 +1478,29 @@ void main() {
       expect(journal.messages, hasLength(2));
     });
 
+    test(
+        'A tunnel whose failed state could not be cleared is stopped again when '
+        'it is started', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      final List<Duration> stops = [];
+      endpoint.services.beforeAction =
+          () async => stops.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () =>
+            endpoint.services.unit('npt@mqtt.service').activeState = 'active',
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['stop npt@mqtt.service', 'stop npt@mqtt.service']);
+      expect(stops.last - minute, lessThanOrEqualTo(watchTick));
+    });
+
     test('A restart that is refused leaves the service failing', () async {
       await endpoint.stayingOn(version4());
       endpoint.records.fetch = ConfigText(
