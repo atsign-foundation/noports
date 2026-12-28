@@ -124,6 +124,16 @@ final class Reconciler {
   }
 
   Future<void> _run(DaemonSettings settings) async {
+    final _Reading reading = await _read(settings);
+    final ServicesStatus status = await _converge(settings, reading);
+    final String? accepted = await _share(settings, status.encode());
+    await _sendHeartbeat(settings, accepted);
+    await _state.write(statusFile, _localStatus(status));
+  }
+
+  /// Reads the configuration record, and saves the configuration it holds when
+  /// that is new and valid.
+  Future<_Reading> _read(DaemonSettings settings) async {
     final String? savedText = await _state.read(appliedFile);
     final ServicesConfig? saved = decodeSavedConfig(savedText, settings);
     if (savedText != null && saved == null) {
@@ -132,72 +142,44 @@ final class Reconciler {
           ' and config Atsign; it is removed, and its tunnels stop unless this'
           ' run reads a configuration that lists them');
     }
-
-    final ConfigFetch fetch = await _records.readConfig(settings);
-    ServicesConfig? inForce = saved;
-    TurnedDown? turnedDown;
-    ConfigUnreadable? configUnreadable;
-    switch (fetch) {
+    switch (await _records.readConfig(settings)) {
       case ConfigText(:final text):
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
-            inForce = value;
             if (value != saved) {
               await _state.write(
                   appliedFile, encodeSavedConfig(value, settings));
             }
+            return _Reading(inForce: value);
           case Refused(:final problems, :final version):
-            turnedDown = TurnedDown(
-              version: version,
-              reason: problems.join('; '),
+            return _Reading(
+              inForce: saved,
+              turnedDown: TurnedDown(
+                version: version,
+                reason: problems.join('; '),
+              ),
             );
         }
       case NoConfigRecord():
-        break;
+        return _Reading(inForce: saved, noRecord: true);
       case RecordReadFailed(:final reason, :final missingKey):
         _warn('The configuration could not be read in this run: $reason');
-        configUnreadable =
-            missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other;
+        return _Reading(
+          inForce: saved,
+          unreadable:
+              missingKey ? ConfigUnreadable.missingKey : ConfigUnreadable.other,
+        );
     }
+  }
 
-    if (inForce == null) {
-      await _stopTunnels();
-      if (fetch is NoConfigRecord) await _startDaemon(settings);
-    }
-
-    final DateTime? installedAt = _installedAt();
-    final ServicesStatus status = inForce == null
-        ? ServicesStatus(
-            at: _clock.now(),
-            readsSchemas: _readsSchemas,
-            packageVersion: _packageVersion,
-            packageInstalledAt: installedAt,
-            turnedDown: turnedDown,
-            configUnreadable: configUnreadable,
-          )
-        : await _converge(
-            settings,
-            inForce,
-            turnedDown,
-            configUnreadable,
-            installedAt,
-          );
-
-    final String? accepted = await _share(settings, status.encode());
-    await _sendHeartbeat(settings, accepted);
-    await _state.write(
-      statusFile,
-      jsonEncode({
+  /// The text [statusFile] keeps of [status], with the run's problems.
+  String _localStatus(ServicesStatus status) => jsonEncode({
         ...status.toJson(),
         'problems': [
           for (final String p in _problems.take(maxProblems))
-            p.length > maxProblemLength
-                ? p.substring(0, maxProblemLength)
-                : p,
+            p.length > maxProblemLength ? p.substring(0, maxProblemLength) : p,
         ],
-      }),
-    );
-  }
+      });
 
   /// Shares [text] as the status when it is due, and keeps it in
   /// [acceptedFile] once it is accepted. Answers the text of the accepted
@@ -252,12 +234,36 @@ final class Reconciler {
     }
   }
 
+  /// Starts and stops units to match what [reading] left in force, and answers
+  /// the status they then have.
   Future<ServicesStatus> _converge(
     DaemonSettings settings,
+    _Reading reading,
+  ) async {
+    final DateTime? installedAt = _installedAt();
+    final ServicesConfig? config = reading.inForce;
+    final RunningConfig? running;
+    if (config == null) {
+      await _stopTunnels();
+      if (reading.noRecord) await _startDaemon(settings);
+      running = null;
+    } else {
+      running = await _convergeTo(config, settings);
+    }
+    return ServicesStatus(
+      at: _clock.now(),
+      readsSchemas: _readsSchemas,
+      packageVersion: _packageVersion,
+      packageInstalledAt: installedAt,
+      running: running,
+      turnedDown: reading.turnedDown,
+      configUnreadable: reading.unreadable,
+    );
+  }
+
+  Future<RunningConfig> _convergeTo(
     ServicesConfig config,
-    TurnedDown? turnedDown,
-    ConfigUnreadable? configUnreadable,
-    DateTime? installedAt,
+    DaemonSettings settings,
   ) async {
     final Set<String> failed = {};
     bool startedAny = false;
@@ -355,18 +361,10 @@ final class Reconciler {
     }
     await _state.write(restartsFile, jsonEncode(nextSeen));
 
-    return ServicesStatus(
-      at: _clock.now(),
-      readsSchemas: _readsSchemas,
-      packageVersion: _packageVersion,
-      packageInstalledAt: installedAt,
-      running: RunningConfig(
-        version: config.version,
-        sshnpd: ServiceStatus(state: daemonState, restarts: daemonRestarts),
-        tunnels: tunnels,
-      ),
-      turnedDown: turnedDown,
-      configUnreadable: configUnreadable,
+    return RunningConfig(
+      version: config.version,
+      sshnpd: ServiceStatus(state: daemonState, restarts: daemonRestarts),
+      tunnels: tunnels,
     );
   }
 
@@ -459,6 +457,29 @@ final class Reconciler {
     }
     return null;
   }
+}
+
+/// What a read of the configuration record leaves.
+final class _Reading {
+  /// The configuration to run, or null when none is in force.
+  final ServicesConfig? inForce;
+
+  /// The configuration that was turned down, or null when none was.
+  final TurnedDown? turnedDown;
+
+  /// Why the record could not be read, or null when it was read or there is
+  /// none.
+  final ConfigUnreadable? unreadable;
+
+  /// Whether the config Atsign has shared no configuration.
+  final bool noRecord;
+
+  const _Reading({
+    this.inForce,
+    this.turnedDown,
+    this.unreadable,
+    this.noRecord = false,
+  });
 }
 
 /// One unit's entry in [restartsFile].
