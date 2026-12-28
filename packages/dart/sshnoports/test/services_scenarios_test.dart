@@ -240,7 +240,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, ['restart npt@database.service']);
-      expect(endpoint.tunnelStatus('database')['state'], 'starting');
+      expect(endpoint.tunnelStatus('database')['state'], 'running');
       expect(
         tunnelNptArgs(
           appliedText: endpoint.state.files[appliedFile],
@@ -1068,7 +1068,7 @@ void main() {
         expect(atServer.putAsked, [_statusKey]);
         expect(remoteStatus(), {
           'schema': 1,
-          'at': '2026-12-09T12:00:00.000Z',
+          'at': '2026-12-09T12:00:05.000Z',
           'readsSchemas': [1],
           'packageVersion': testPackageVersion,
           'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1452,7 +1452,7 @@ void main() {
       expect(
           endpoint.services.unit('npt@database.service').activeState, 'active');
       expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
-      expect(endpoint.tunnelStatus('database')['state'], 'starting');
+      expect(endpoint.tunnelStatus('database')['state'], 'running');
     });
 
     test('atsc services apply does not run as root', () async {
@@ -1713,33 +1713,111 @@ void main() {
           reason: 'with the key algorithms the settings file names');
     });
 
-    test('Each service is in one of four states', () async {
+    test('A service the run started is looked at again', () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.clock.sleeps, [const Duration(seconds: 5)]);
+      expect(endpoint.daemonStatus['state'], 'running');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+      expect(endpoint.records.written.single, isNot(contains('starting')));
+
+      for (final (String how, void Function(FakeUnit) happens) in [
+        ('is down', (unit) => unit.activeState = 'failed'),
+        (
+          'has restarted',
+          (unit) => unit
+            ..activeState = 'activating'
+            ..restarts = 1
+        ),
+      ]) {
+        final Endpoint other = Endpoint();
+        other.records.fetch = ConfigText(version4());
+        other.clock.onSleep =
+            () => happens(other.services.unit('npt@mqtt.service'));
+
+        await other.apply();
+
+        expect(other.tunnelStatus('mqtt')['state'], 'failing', reason: how);
+        expect(other.daemonStatus['state'], 'running', reason: how);
+      }
+    });
+
+    test('A restart shows for ten minutes', () async {
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 2});
+      final DateTime seen = endpoint.clock.now();
+
+      endpoint.clock.time =
+          seen.add(const Duration(minutes: 9, seconds: 59));
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 2});
+
+      endpoint.clock.time = seen.add(const Duration(minutes: 10));
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'running', 'restarts': 2});
+
+      endpoint.services.unit('npt@mqtt.service').restarts = 5;
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 5});
+    });
+
+    test('With no restarts file every total starts at 0', () async {
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service').restarts = 0;
+      endpoint.state.files.remove(restartsFile);
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'running', 'restarts': 0});
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'running', 'restarts': 0});
+    });
+
+    test('Each service is in one of three states', () async {
       final Endpoint running = Endpoint();
       await running.running(version4());
       await running.apply();
       expect(running.tunnelStatus('mqtt')['state'], 'running',
-          reason: 'up and has not restarted since the last run');
+          reason: 'up and has not restarted lately');
 
-      final Endpoint starting = Endpoint();
-      starting.records.fetch = ConfigText(version4());
-      await starting.apply();
-      expect(starting.tunnelStatus('mqtt')['state'], 'starting',
-          reason: 'this run has just started it');
+      final Endpoint down = Endpoint();
+      await down.running(configText(
+        version: 4,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      ));
+      down.services.unit('npt@database.service').activeState = 'inactive';
+      down.clock.onSleep = () =>
+          down.services.unit('npt@mqtt.service').activeState = 'inactive';
+      await down.apply();
+      expect(down.services.actions, ['start npt@database.service']);
+      expect(down.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'switched on and not up at the end of the run');
 
-      final Endpoint failing = Endpoint();
-      await failing.running(version4());
-      failing.services.unit('npt@mqtt.service').restarts++;
-      await failing.apply();
-      expect(failing.tunnelStatus('mqtt')['state'], 'failing',
-          reason: 'restarted since the last run');
+      final Endpoint refused = Endpoint();
+      refused.services.failing.add('npt@mqtt.service');
+      refused.records.fetch = ConfigText(version4());
+      await refused.apply();
+      expect(refused.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'its start was refused');
 
-      final Endpoint retried = Endpoint();
-      await retried.running(version4());
-      retried.services.unit('npt@mqtt.service').activeState = 'failed';
-      await retried.apply();
-      expect(retried.services.actions, ['start npt@mqtt.service']);
-      expect(retried.tunnelStatus('mqtt')['state'], 'failing',
-          reason: 'had failed when this run started it');
+      final Endpoint restarted = Endpoint();
+      await restarted.running(version4());
+      restarted.services.unit('npt@mqtt.service').restarts++;
+      await restarted.apply();
+      expect(restarted.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'restarted lately');
 
       final Endpoint off = Endpoint();
       off.records.fetch = ConfigText(
@@ -1925,7 +2003,7 @@ void main() {
 
       expect(shown.split('\n'), [
         'Configuration: version 5',
-        'Last run: 2026-12-09T12:00:00.000Z',
+        'Last run: 2026-12-09T12:00:05.000Z',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, '
             'installed 2026-12-09T11:30:00.000Z',

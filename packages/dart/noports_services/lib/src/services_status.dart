@@ -83,7 +83,7 @@ final class ServiceStatus {
   /// How the service is doing.
   final ServiceState state;
 
-  /// How many times it has restarted since the last run.
+  /// How many restarts have been seen in total.
   final int restarts;
 
   /// Creates a service status.
@@ -101,7 +101,7 @@ final class TunnelStatus {
   /// How the tunnel is doing.
   final ServiceState state;
 
-  /// How many times it has restarted since the last run.
+  /// How many restarts have been seen in total.
   final int restarts;
 
   /// Creates a tunnel status.
@@ -217,8 +217,6 @@ final class ServicesStatus {
     if (configUnreadable != null) 'configUnreadable': configUnreadable!.name,
   };
 }
-
-const int _maxRestarts = 2147483647;
 
 ServicesStatus? _readStatus(Checker c, Object? tree) {
   final root = c.object(tree, '');
@@ -361,7 +359,7 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
+    (v, p) => c.integer(v, p, min: 0, max: maxRestarts),
   );
   if (c.problems.length != start) return null;
   return ServiceStatus(state: state!, restarts: restarts!);
@@ -410,7 +408,7 @@ TunnelStatus? _readTunnel(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
+    (v, p) => c.integer(v, p, min: 0, max: maxRestarts),
   );
   if (c.problems.length != start) return null;
   return TunnelStatus(

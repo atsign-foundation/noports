@@ -33,6 +33,9 @@ final class ServicesHost {
   /// The endpoint's systemd units.
   final ServiceManager services;
 
+  /// The time, and the waits of a run.
+  final Clock clock;
+
   /// The record store whose client keeps its files in the given directory.
   final RecordStore Function(String storagePath) records;
 
@@ -59,6 +62,7 @@ final class ServicesHost {
     this.settingsPath = defaultDaemonSettingsPath,
     this.stateDir = defaultStateDir,
     this.services = const SystemctlServiceManager(),
+    this.clock = const SystemClock(),
     this.records = _atServerRecords,
     this.npt = _npt,
     this.root = runningAsRoot,
@@ -195,7 +199,7 @@ final class _Apply extends _ServicesCommand {
         services: host.services,
         records: records,
         state: FileStateDir(host.stateDir),
-        clock: const SystemClock(),
+        clock: host.clock,
         settings: () => readDaemonSettings(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:at_utils/at_logger.dart';
 import 'package:noports_services/noports_services.dart';
@@ -11,11 +12,6 @@ import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
 
-enum _Action { started, retried, restarted, failed }
-
-_Action _startFrom(UnitState state) =>
-    state.activeState == 'failed' ? _Action.retried : _Action.started;
-
 /// The most problems the local status keeps; the journal has every one.
 const int maxProblems = 20;
 
@@ -26,6 +22,13 @@ final List<int> _readsSchemas = supportedSchemas.toList()..sort();
 
 /// How long a run waits for another run to finish before it gives up.
 const Duration defaultLockWait = Duration(seconds: 60);
+
+/// How long a run that started or restarted a unit waits before it takes the
+/// states its status reports.
+const Duration settleTime = Duration(seconds: 5);
+
+/// How long after a restart is seen a service is still reported failing.
+const Duration failingWindow = Duration(minutes: 10);
 
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
 /// and reports what they are doing.
@@ -198,31 +201,28 @@ final class Reconciler {
     ConfigUnreadable? configUnreadable,
     DateTime? installedAt,
   ) async {
-    final Map<String, _Action> actions = {};
+    final Set<String> failed = {};
+    bool startedAny = false;
 
-    Future<bool> act(
-      String unit,
-      Future<void> Function(String) action, [
-      _Action? done,
-    ]) async {
+    Future<bool> act(String unit, Future<void> Function(String) action) async {
       try {
         await action(unit);
-        if (done != null) actions[unit] = done;
+        startedAny = true;
         return true;
       } on UnitActionException catch (e) {
         _warn('$unit: $e');
-        actions[unit] = _Action.failed;
+        failed.add(unit);
         return false;
       }
     }
 
     Future<void> stop(String unit, UnitState state) async {
-      if (!await _stopUnit(unit, state)) actions[unit] = _Action.failed;
+      if (!await _stopUnit(unit, state)) failed.add(unit);
     }
 
     final UnitState daemon = await _show(sshnpdUnit);
     if (config.sshnpd && !daemon.isUp) {
-      await act(sshnpdUnit, _services.start, _startFrom(daemon));
+      await act(sshnpdUnit, _services.start);
     } else if (!config.sshnpd) {
       await stop(sshnpdUnit, daemon);
     }
@@ -247,35 +247,38 @@ final class Reconciler {
       }
       final bool same = await _startedWith(name) == jsonEncode(args);
       final bool done = !up
-          ? await act(unit, _services.start, _startFrom(state))
-          : same || await act(unit, _services.restart, _Action.restarted);
+          ? await act(unit, _services.start)
+          : same || await act(unit, _services.restart);
       if (done && !same) {
         await _state.write(startedFile(name), jsonEncode(args));
       }
     }
 
-    final Map<String, int> seen = await _readSeen();
+    if (startedAny) await _clock.sleep(settleTime);
+
+    final Map<String, _Restarts> seen = await _readSeen();
     final Map<String, Map<String, Object?>> nextSeen = {};
 
     Future<(ServiceState, int)> report(String unit, bool on) async {
       final UnitState state = await _show(unit);
-      final int baseline = seen[unit] ?? 0;
-      final int rise = state.restarts >= baseline
-          ? state.restarts - baseline
-          : state.restarts;
-      nextSeen[unit] = {'restarts': state.restarts};
-      final _Action? action = actions[unit];
+      final DateTime now = _clock.now();
+      _Restarts restarts = seen[unit] ?? const _Restarts();
+      // NOTE a unit that could not be read has no count to measure a rise from.
+      if (state.activeState != 'unknown') {
+        restarts = restarts.seeing(state.restarts, now);
+      }
+      nextSeen[unit] = restarts.toJson();
       final ServiceState reported;
-      if (rise > 0 || action == _Action.failed || action == _Action.retried) {
+      if (failed.contains(unit) ||
+          (on && !state.isUp) ||
+          restarts.roseWithin(failingWindow, now)) {
         reported = ServiceState.failing;
-      } else if (action == _Action.started || action == _Action.restarted) {
-        reported = ServiceState.starting;
       } else if (!on) {
         reported = ServiceState.off;
       } else {
         reported = ServiceState.running;
       }
-      return (reported, rise);
+      return (reported, restarts.total);
     }
 
     final (daemonState, daemonRestarts) =
@@ -378,7 +381,7 @@ final class Reconciler {
     }
   }
 
-  Future<Map<String, int>> _readSeen() async {
+  Future<Map<String, _Restarts>> _readSeen() async {
     final String? text = await _state.read(restartsFile);
     if (text == null) return {};
     try {
@@ -386,8 +389,7 @@ final class Reconciler {
       if (tree is Map<String, Object?>) {
         return {
           for (final MapEntry(:key, :value) in tree.entries)
-            if (value case {'restarts': final int restarts})
-              key: restarts,
+            if (_Restarts.fromJson(value) case final restarts?) key: restarts,
         };
       }
     } on FormatException {
@@ -395,6 +397,60 @@ final class Reconciler {
     }
     return {};
   }
+}
+
+/// One unit's entry in [restartsFile].
+final class _Restarts {
+  /// systemd's restart count as last seen.
+  final int count;
+
+  /// The restarts seen in total.
+  final int total;
+
+  /// When the count was last seen to rise, or null when it never was.
+  final DateTime? roseAt;
+
+  const _Restarts({this.count = 0, this.total = 0, this.roseAt});
+
+  /// The entry [value] holds, or null when it holds no count.
+  static _Restarts? fromJson(Object? value) {
+    if (value
+        case final Map<String, Object?> entry && {'restarts': final int count}) {
+      final Object? total = entry['total'];
+      final Object? roseAt = entry['lastRestartAt'];
+      return _Restarts(
+        count: count,
+        total: total is int ? total : 0,
+        roseAt: roseAt is String ? DateTime.tryParse(roseAt) : null,
+      );
+    }
+    return null;
+  }
+
+  /// The entry once systemd's count is [seen] at [now]; a count lower than
+  /// the last one has started again from zero.
+  _Restarts seeing(int seen, DateTime now) {
+    final int rise = seen >= count ? seen - count : seen;
+    return _Restarts(
+      count: seen,
+      total: min(total + rise, maxRestarts),
+      roseAt: rise > 0 ? now.toUtc() : roseAt,
+    );
+  }
+
+  /// Whether the count last rose less than [window] from [now], before or
+  /// after it.
+  bool roseWithin(Duration window, DateTime now) => switch (roseAt) {
+        final DateTime at => now.difference(at).abs() < window,
+        null => false,
+      };
+
+  /// The entry as [restartsFile] keeps it.
+  Map<String, Object?> toJson() => {
+        'restarts': count,
+        'total': total,
+        if (roseAt case final DateTime at) 'lastRestartAt': at.toIso8601String(),
+      };
 }
 
 final RegExp _startedName = RegExp(r'^npt@(.+)\.args$');

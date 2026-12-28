@@ -352,11 +352,19 @@ class FakeStateDir implements StateDir {
 class FakeClock implements Clock {
   DateTime time = DateTime.utc(2026, 12, 9, 12);
 
+  /// Every sleep asked for, in order.
+  final List<Duration> sleeps = [];
+
+  /// Called during each sleep, when set.
+  void Function()? onSleep;
+
   @override
   DateTime now() => time;
 
   @override
   Future<void> sleep(Duration duration) {
+    sleeps.add(duration);
+    onSleep?.call();
     time = time.add(duration);
     return Future<void>.delayed(Duration.zero);
   }
@@ -549,6 +557,7 @@ class DiskEndpoint {
       ServicesHost(
         settingsPath: settings,
         stateDir: state,
+        clock: FakeClock(),
         services: SystemctlServiceManager(run: (exe, args) async {
           systemctl.add(args);
           return ProcessResult(

@@ -8,7 +8,8 @@ const String defaultStateDir = '/var/lib/noports/services';
 /// The saved configuration in force, and where it came from.
 const String appliedFile = 'applied.json';
 
-/// Each unit's systemd restart count at the last run.
+/// Each unit's systemd restart count at the last run, its restarts in total and
+/// when the count last rose.
 const String restartsFile = 'restarts.json';
 
 /// The status of the last run.
