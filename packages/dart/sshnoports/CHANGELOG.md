@@ -4,6 +4,7 @@
 
 ## v6.1.1
 
+* build: at_commons 5.28.0
 * fix: `universal.sh` says when the package manager installed a version other
   than its own release and, on apt, dnf and yum when that version is older,
   prints the command that installs its own release
