@@ -16,8 +16,10 @@ Feature: An endpoint runs the tunnels its configuration lists
   configuration and of the services, and acts on each within seconds; a service
   that goes down again after the run started it waits for the run's next
   heartbeat, or its next read of the configuration. It ends 10 minutes after its
-  start, or when the settings file changes, and the timer starts the next. A run
-  keeps in memory nothing that the next one needs.
+  start, or when the settings file changes, and the timer starts the next. After
+  a change of the settings file that can be up to about 6 minutes later, and
+  sudo systemctl start atsc-apply.service starts one now. A run keeps in memory
+  nothing that the next one needs.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -622,7 +624,8 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying
     When someone changes what the settings file holds
     Then before it next looks at the services or reads the configuration, the run says in the journal that the settings file has changed, and exits 0
-    And the timer starts the next run, which uses the new settings
+    And the timer starts the next run when it is next due, up to about 6 minutes later, and that run uses the new settings
+    And sudo systemctl start atsc-apply.service starts one without waiting
 
   # Status
 

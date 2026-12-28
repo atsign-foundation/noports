@@ -426,7 +426,9 @@ process, and two connections to its atServer, for 10 minutes at a time.
 
 `stay` is `true`, or `false`, the default; with any other value a command cannot
 use the settings file. A run that stays ends within seconds of a change to the
-file, and says so in the journal; the next run uses the new settings.
+file, and says so in the journal; the next run uses the new settings. The timer
+starts that run when it is next due, which can be up to about 6 minutes later;
+`sudo systemctl start atsc-apply.service` starts one now.
 
 A run that never opened its connection to its atServer, or cannot watch the
 configuration, does not stay: the journal says so, and the timer starts the next
