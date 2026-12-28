@@ -115,6 +115,16 @@ bool _stay(String path, Object? value) => switch (value) {
       _ => throw SettingsException('$path: $staySetting must be true or false'),
     };
 
+/// The bytes of the settings file at [path], one for each character, to tell
+/// whether it has changed; null when it cannot be read.
+String? readSettingsBytes(String path) {
+  try {
+    return String.fromCharCodes(File(path).readAsBytesSync());
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it,
 /// and the config Atsign and whether a run stays, which sshnpd does not read.
 ///

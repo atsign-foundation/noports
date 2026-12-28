@@ -64,6 +64,7 @@ final class Reconciler {
   final StateDir _state;
   final Clock _clock;
   final DaemonSettings Function() _settings;
+  final String? Function() _settingsBytes;
   final String _packageVersion;
   final DateTime? Function() _installedAt;
   final Future<void> Function() _stopAsked;
@@ -75,7 +76,8 @@ final class Reconciler {
   List<String> _found = [];
 
   /// Creates a reconciler. [settings] reads the daemon's settings file and
-  /// throws [SettingsException] when it cannot. A run waits at most
+  /// throws [SettingsException] when it cannot, and [settingsBytes] gives what
+  /// the file holds, to tell when it has changed. A run waits at most
   /// [lockWait] for another run to finish, checking every [lockPoll]. Each
   /// status reports [packageVersion], and the time [installedAt] gives, or
   /// null when it gives none. A run that stays ends early once the future
@@ -86,6 +88,7 @@ final class Reconciler {
     required StateDir state,
     required Clock clock,
     required DaemonSettings Function() settings,
+    required String? Function() settingsBytes,
     required String packageVersion,
     required DateTime? Function() installedAt,
     required Future<void> Function() stopAsked,
@@ -96,6 +99,7 @@ final class Reconciler {
         _state = state,
         _clock = clock,
         _settings = settings,
+        _settingsBytes = settingsBytes,
         _packageVersion = packageVersion,
         _installedAt = installedAt,
         _stopAsked = stopAsked,
@@ -108,9 +112,9 @@ final class Reconciler {
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
   /// old, and then sends it the heartbeat. When the settings say that a run
   /// stays, it then watches until [stayTime] after its start, or until it is
-  /// asked to stop, which it does after the pass in hand; it does not stay when
-  /// it cannot watch the configuration record. With settings it
-  /// cannot use it does none of these. Closes the record store before it lets
+  /// asked to stop, which it does after the pass in hand, or until the settings
+  /// file changes; it does not stay when it cannot watch the configuration
+  /// record. With settings it cannot use it does none of these. Closes the record store before it lets
   /// the next run start. Answers why it could not run, or null when it ran.
   /// Throws [FileSystemException] when it cannot write its files, unless it was
   /// asked to stop.
@@ -122,6 +126,8 @@ final class Reconciler {
           ' it ends; nothing was changed';
     }
     try {
+      // NOTE taken before the settings, so that a change between the two is seen.
+      final String? settingsBytes = _settingsBytes();
       final DaemonSettings settings;
       try {
         settings = _settings();
@@ -129,7 +135,7 @@ final class Reconciler {
         return '${e.message}; nothing was started or stopped';
       }
       _problems.clear();
-      final _Run run = _Run(settings, startedAt: startedAt);
+      final _Run run = _Run(settings, settingsBytes, startedAt: startedAt);
       try {
         await _run(run);
       } on FileSystemException {
@@ -195,19 +201,26 @@ final class Reconciler {
 
   /// Reads the configuration record again when it is written and at each
   /// heartbeat, looks at the units in between, and acts on what it finds,
-  /// until [run] is over.
+  /// until [run] is over or the settings file has changed.
   Future<void> _watch(_Run run) async {
     while (!_isOver(run)) {
       // NOTE one pass at a time, and a read takes a heartbeat that is due with
       // it: a record written over and over must not keep that from its turn.
       final bool beat = _hasPassed(heartbeatPeriod, run.beatAt);
-      if ((beat || run.readAsked) && _hasPassed(configReadGap, run.readAt)) {
-        await _pass(run, read: true, beat: beat);
-      } else if (_hasPassed(watchTick, run.passedAt)) {
-        await _pass(run);
-      } else {
+      final bool read =
+          (beat || run.readAsked) && _hasPassed(configReadGap, run.readAt);
+      if (!read && !_hasPassed(watchTick, run.passedAt)) {
         await _clock.sleep(_watchPoll);
+        continue;
       }
+      // NOTE before the pass: a tunnel started since the change has arguments
+      // from the new settings, which this run would take for wrong.
+      if (_settingsBytes() != run.settingsBytes) {
+        _logger.warning('The settings file has changed, so this run ends and'
+            ' the next one uses it');
+        return;
+      }
+      await _pass(run, read: read, beat: read && beat);
     }
   }
 
@@ -684,6 +697,9 @@ enum _Step { read, units, share, heartbeat }
 final class _Run {
   final DaemonSettings settings;
 
+  /// What the settings file held when [settings] were read from it.
+  final String? settingsBytes;
+
   /// When the run started.
   final Duration startedAt;
 
@@ -720,7 +736,7 @@ final class _Run {
   /// Whether the run was asked to stop.
   bool stopAsked = false;
 
-  _Run(this.settings, {required this.startedAt});
+  _Run(this.settings, this.settingsBytes, {required this.startedAt});
 }
 
 /// What a read of the configuration record leaves.

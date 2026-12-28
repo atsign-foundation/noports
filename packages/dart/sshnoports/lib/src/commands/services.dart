@@ -218,6 +218,7 @@ final class _Apply extends _ServicesCommand {
         state: FileStateDir(host.stateDir),
         clock: host.clock,
         settings: () => readDaemonSettings(host.settingsPath),
+        settingsBytes: () => readSettingsBytes(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
         stopAsked: host.stopAsked,

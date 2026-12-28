@@ -1564,6 +1564,7 @@ void main() {
         state: endpoint.state,
         clock: endpoint.clock,
         settings: () => staying1,
+        settingsBytes: () => '',
         packageVersion: testPackageVersion,
         installedAt: () => testInstalledAt,
         stopAsked: neverAsked,
@@ -2163,24 +2164,86 @@ void main() {
           reason: 'its time is later than now, whatever was shared before it');
     });
 
-    test('Settings are read when a run starts', () async {
-      endpoint.records.fetch = ConfigText(version4());
-      int reads = 0;
-      bool stay = true;
-      endpoint.settings = () {
-        reads++;
-        return stay ? staying1 : endpoint1;
-      };
-      endpoint.during({minute: () => stay = false});
+    test('A staying run ends when the settings file changes', () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      for (final (String how, void Function() change) in [
+        ('is edited', () => disk.writeSettings('p', stay: true)),
+        ('is removed', () => File(disk.settings).deleteSync()),
+      ]) {
+        journal.messages.clear();
+        final FakeClock clock = FakeClock();
+        clock.onSleep = () {
+          if (clock.elapsed == minute) change();
+        };
+
+        expect(await runServices(['apply'], disk.host(clock: clock)), 0,
+            reason: how);
+
+        expect(clock.elapsed - minute, lessThanOrEqualTo(watchTick),
+            reason: how);
+        expect(
+            journal.messages,
+            [
+              'The settings file has changed, so this run ends and the next'
+                  ' one uses it',
+            ],
+            reason: how);
+      }
+    });
+
+    test('A settings file written again with the same text ends no run',
+        () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final FakeClock clock = FakeClock();
+      clock.onSleep = () => disk.writeSettings(null, stay: true);
+
+      expect(await runServices(['apply'], disk.host(clock: clock)), 0);
+
+      expect(clock.elapsed, stayTime);
+    });
+
+    test('A tunnel started again with new settings is left as it is', () async {
+      await endpoint.stayingOn(version4());
+      const DaemonSettings changed = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        configAtsign: '@vault',
+        keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+        passPhrase: null,
+        rootServer: 'root.atsign.org',
+        allowLegacyEncryption: true,
+        kems: ['x-wing'],
+        stay: true,
+      );
+      endpoint.during({
+        minute: () {
+          endpoint
+            ..settings = (() => changed)
+            ..settingsBytes = 'changed';
+          endpoint.state.files[startedFile('mqtt')] = jsonEncode(tunnelNptArgs(
+            appliedText: endpoint.state.files[appliedFile],
+            settings: changed,
+            name: 'mqtt',
+          ));
+        },
+      });
 
       expect(await endpoint.apply(), isNull);
-      expect(reads, 1);
-      expect(endpoint.elapsed, stayTime);
-
+      expect(endpoint.elapsed - minute, lessThanOrEqualTo(watchTick));
       expect(await endpoint.apply(), isNull);
-      expect(reads, 2);
-      expect(endpoint.elapsed, stayTime);
-      expect(endpoint.records.watches, 1);
+
+      expect(endpoint.elapsed, greaterThan(stayTime));
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.records.written, isEmpty);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
     });
   });
 
@@ -2468,6 +2531,7 @@ void main() {
         state: endpoint.state,
         clock: endpoint.clock,
         settings: () => endpoint1,
+        settingsBytes: () => '',
         packageVersion: testPackageVersion,
         installedAt: () => testInstalledAt,
         stopAsked: neverAsked,

@@ -386,6 +386,7 @@ void main() {
           state: endpoint.state,
           clock: endpoint.clock,
           settings: () => endpoint1,
+          settingsBytes: () => '',
           packageVersion: testPackageVersion,
           installedAt: () {
             reads++;

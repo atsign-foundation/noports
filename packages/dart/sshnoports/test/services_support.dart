@@ -670,6 +670,9 @@ class Endpoint {
   final FakeClock clock = FakeClock();
   DaemonSettings Function() settings = () => endpoint1;
 
+  /// What the settings file holds.
+  String settingsBytes = '';
+
   /// When the package was installed, as the next run finds it.
   DateTime? installedAt = testInstalledAt;
 
@@ -684,6 +687,7 @@ class Endpoint {
         state: state,
         clock: clock,
         settings: settings,
+        settingsBytes: () => settingsBytes,
         packageVersion: testPackageVersion,
         installedAt: () => installedAt,
         stopAsked: () {
