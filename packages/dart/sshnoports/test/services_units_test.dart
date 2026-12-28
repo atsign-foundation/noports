@@ -261,6 +261,14 @@ void main() {
           sameStatusButForTime(other.encode(), status().encode()),
           isFalse,
         );
+        expect(
+          sameStatusButForRestarts(status().encode(), other.encode()),
+          what.endsWith(' restarts'),
+        );
+        expect(
+          sameStatusButForRestarts(other.encode(), status().encode()),
+          what.endsWith(' restarts'),
+        );
       });
     }
 
@@ -275,6 +283,8 @@ void main() {
       for (final String other in ['not json', '[]', 'null', '"a"']) {
         expect(sameStatusButForTime(other, other), isFalse, reason: other);
         expect(sameStatusButForTime('{}', other), isFalse, reason: other);
+        expect(sameStatusButForRestarts(other, other), isFalse, reason: other);
+        expect(sameStatusButForRestarts('{}', other), isFalse, reason: other);
       }
     });
   });

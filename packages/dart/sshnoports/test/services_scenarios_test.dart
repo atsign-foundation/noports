@@ -1386,6 +1386,46 @@ void main() {
       expect(writesOf(statusFile), 3, reason: 'with the heartbeat');
     });
 
+    test(
+        'A service that keeps restarting has a staying run write its status '
+        'only with the heartbeat', () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records.fetch = ConfigText(configText(version: 1));
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.clock.onSleep = () {
+        if (endpoint.elapsed >= minute) {
+          endpoint.services.unit(sshnpdUnit).restarts++;
+        }
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes, hasLength(3));
+      expect(writes.first, Duration.zero);
+      expect(writes[1] - minute, lessThanOrEqualTo(watchTick),
+          reason: 'it turns failing');
+      expect(writes.last, heartbeatPeriod);
+      final int shared = ((jsonDecode(endpoint.records.written.last)
+          as Map)['running'] as Map)['sshnpd']['restarts'] as int;
+      expect(shared, greaterThan(200));
+      expect(endpoint.daemonStatus['restarts'], greaterThan(shared),
+          reason: 'the endpoint itself shows the latest total');
+    });
+
+    test('A run that does not stay shares a status with new restarts at once',
+        () async {
+      endpoint.settings = () => endpoint1;
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(3));
+    });
+
     test('A staying run that finds nothing changed writes nothing', () async {
       endpoint.records.fetch = ConfigText(version4());
 
@@ -1449,16 +1489,19 @@ void main() {
       final List<Duration> writes = [];
       endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
       endpoint.during({
+        minute: () => endpoint.services.unit(sshnpdUnit).restarts = 1,
         minute * 2: () {
-          endpoint.services.unit(sshnpdUnit).restarts = 1;
+          endpoint.services.unit(sshnpdUnit).restarts = 2;
           endpoint.records.failWrite = false;
         },
       });
 
       expect(await endpoint.apply(), isNull);
 
-      expect(writes, hasLength(2));
-      expect(writes[1] - minute * 2, lessThanOrEqualTo(watchTick));
+      expect(writes, hasLength(3));
+      expect(writes[1] - minute, lessThanOrEqualTo(watchTick));
+      expect(writes[2], heartbeatPeriod,
+          reason: 'more restarts alone wait for the heartbeat');
       expect(endpoint.status['problems'], isEmpty,
           reason: 'a status that was shared leaves no problem');
       expect(endpoint.records.heartbeats.last,

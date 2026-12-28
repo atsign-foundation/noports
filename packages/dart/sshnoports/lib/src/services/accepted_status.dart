@@ -47,6 +47,27 @@ bool sameStatusButForTime(String a, String b) {
   return _sameJson({...first}..remove('at'), {...second}..remove('at'));
 }
 
+/// Whether the statuses [a] and [b] say the same apart from their time `at` and
+/// how many restarts have been seen; false when either is not a JSON object.
+bool sameStatusButForRestarts(String a, String b) {
+  final Object? first = _decode(a);
+  final Object? second = _decode(b);
+  if (first is! Map || second is! Map) return false;
+  return _sameJson(
+    _withoutRestarts({...first}..remove('at')),
+    _withoutRestarts({...second}..remove('at')),
+  );
+}
+
+Object? _withoutRestarts(Object? json) => switch (json) {
+      final Map map => {
+          for (final MapEntry(:key, :value) in map.entries)
+            if (key != 'restarts') key: _withoutRestarts(value),
+        },
+      final List list => [for (final Object? e in list) _withoutRestarts(e)],
+      _ => json,
+    };
+
 Object? _decode(String text) {
   try {
     return jsonDecode(text);

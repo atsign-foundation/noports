@@ -211,7 +211,8 @@ final class Reconciler {
   /// it is due. With [read] it reads the configuration record first; without,
   /// what the last read left stands, and the local files are written only when
   /// they change. With [beat] it tries again to share a status that was not
-  /// accepted, and sends the heartbeat.
+  /// accepted, and sends the heartbeat. With neither, a status in which only
+  /// restart totals have risen is not due.
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
@@ -224,7 +225,11 @@ final class Reconciler {
       () => _converge(run.settings, run.reading, keepSeen: !read),
     );
     if (beat) run.notAccepted = null;
-    final String? accepted = await _share(run, status.encode());
+    final String? accepted = await _share(
+      run,
+      status.encode(),
+      same: read || beat ? sameStatusButForTime : sameStatusButForRestarts,
+    );
     if (beat) {
       run.beatAt = _clock.now();
       await _during(
@@ -292,17 +297,21 @@ final class Reconciler {
         ],
       });
 
-  /// Shares [text] as the status when it is due and is not, but for its time,
-  /// the status [run] last failed to share, and keeps it in [acceptedFile] once
-  /// it is accepted. Answers the text of the accepted status the endpoint then
+  /// Shares [text] as the status when it is due and is not the [same] as the
+  /// status [run] last failed to share, and keeps it in [acceptedFile] once it
+  /// is accepted. Answers the text of the accepted status the endpoint then
   /// keeps, or null when it keeps none.
-  Future<String?> _share(_Run run, String text) async {
+  Future<String?> _share(
+    _Run run,
+    String text, {
+    required bool Function(String a, String b) same,
+  }) async {
     final AcceptedStatus? accepted = await _accepted(run.settings);
-    if (accepted != null && !_isDue(text, accepted)) return accepted.status;
-    final String? notAccepted = run.notAccepted;
-    if (notAccepted != null && sameStatusButForTime(notAccepted, text)) {
-      return null;
+    if (accepted != null && !_isDue(text, accepted, same: same)) {
+      return accepted.status;
     }
+    final String? notAccepted = run.notAccepted;
+    if (notAccepted != null && same(notAccepted, text)) return null;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
@@ -340,13 +349,17 @@ final class Reconciler {
     }
   }
 
-  /// Whether [text] differs from [accepted] in more than its time, or
-  /// [accepted] is [statusRefresh] old or is from later than now.
-  bool _isDue(String text, AcceptedStatus accepted) {
+  /// Whether [text] is not the [same] as [accepted], or [accepted] is
+  /// [statusRefresh] old or is from later than now.
+  bool _isDue(
+    String text,
+    AcceptedStatus accepted, {
+    required bool Function(String a, String b) same,
+  }) {
     final Duration age = _clock.now().difference(accepted.acceptedAt);
     return age.isNegative ||
         age >= statusRefresh ||
-        !sameStatusButForTime(accepted.status, text);
+        !same(accepted.status, text);
   }
 
   /// The accepted status [acceptedFile] holds for this endpoint, or null when
