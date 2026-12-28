@@ -74,6 +74,19 @@ const DaemonSettings pumpElsewhere = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
+/// The text of the package's file [name].
+String _bundled(String name) =>
+    File(path.join(packageScripts, name)).readAsStringSync();
+
+/// The limit the package's unit sets on a run.
+Duration _runLimit() => Duration(
+      seconds: int.parse(
+        RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
+            .firstMatch(_bundled('atsc-apply.service'))!
+            .group(1)!,
+      ),
+    );
+
 void main() {
   late Endpoint endpoint;
   late StoredRecordsClient atServer;
@@ -1589,6 +1602,30 @@ void main() {
       expect(endpoint.clock.sleeps, hasLength(sleepsBefore));
     });
 
+    test('systemd ends a run that has not ended after fifteen minutes', () {
+      expect(_runLimit(), const Duration(minutes: 15));
+      // NOTE a last pass that begins as the stay ends waits for two answers of
+      // the atServer at most, and the close then waits for the client.
+      expect(
+        _runLimit(),
+        greaterThan(stayTime +
+            settleTime +
+            defaultRecordTimeout * 2 +
+            defaultStartUpWait),
+      );
+    });
+
+    test('The next run follows a staying run at once', () {
+      final int minutes = int.parse(
+        RegExp(r'^OnUnitActiveSec=(\d+)min$', multiLine: true)
+            .firstMatch(_bundled('atsc-apply.timer'))!
+            .group(1)!,
+      );
+
+      expect(Duration(minutes: minutes), lessThan(stayTime),
+          reason: 'the timer is due again before a staying run ends');
+    });
+
     test('A run started while another stays gives up after a minute', () async {
       endpoint.state.held = true;
 
@@ -1766,23 +1803,12 @@ void main() {
     test(
         'systemd does not stop a run while it waits for the lock or the '
         'atServer', () {
-      final String unit = File(
-        path.join('bundles', 'shell', 'systemd.nfpm', 'atsc-apply.service'),
-      ).readAsStringSync();
-      final Duration timeout = Duration(
-        seconds: int.parse(
-          RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
-              .firstMatch(unit)!
-              .group(1)!,
-        ),
-      );
-
       // NOTE the atServer is asked four times: open, read, write and
       // heartbeat.
       final Duration lockAndAtServerWaits =
           defaultLockWait + defaultRecordTimeout * 4 + defaultStartUpWait;
 
-      expect(timeout, greaterThan(lockAndAtServerWaits));
+      expect(_runLimit(), greaterThan(lockAndAtServerWaits));
     });
 
     test(
