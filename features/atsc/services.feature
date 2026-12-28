@@ -13,9 +13,11 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   A run ends as soon as it has done that, unless the settings file says
   services: stay: true. A run that stays then watches for a change of the
-  configuration and of the services, and acts on each within seconds. It ends
-  10 minutes after its start, and the timer starts the next. A run keeps in
-  memory nothing that the next one needs.
+  configuration and of the services, and acts on each within seconds; a service
+  that goes down again after the run started it waits for the run's next
+  heartbeat, or its next read of the configuration. It ends 10 minutes after its
+  start, and the timer starts the next. A run keeps in memory nothing that the
+  next one needs.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -59,7 +61,11 @@ Feature: An endpoint runs the tunnels its configuration lists
   A run that stays holds the lock until it ends, and does one thing at a time:
   a notification, a look at the services and a request to stop that come
   together never overlap, and a notification that comes while the
-  configuration is being read has it read once more.
+  configuration is being read has it read once more. systemd's stop also ends
+  the systemctl calls a run has in hand, so a run tells nobody what it saw of
+  the services once it is asked to stop. @endpoint_1's atServer can send the
+  notification of a new configuration before it replaces its own copy of the
+  old one, so a read that a notification prompts goes to @vault's atServer.
   A read by @vault that bypasses the cache while a run is writing can leave the
   older status as the copy on @vault's atServer until the next status reaches
   it, which is after the status next changes, or when the accepted one is four
@@ -81,9 +87,11 @@ Feature: An endpoint runs the tunnels its configuration lists
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
   name. Each run that does not stay shares at most one status with the config
   Atsign, and none when only its time would differ from the accepted one it
-  keeps, until that one is four hours old. One that stays shares each status
-  that differs from the last, so a service that keeps restarting has it share
-  one at each look that finds another restart, at most one every 5 seconds.
+  keeps, until that one is four hours old. One that stays shares a status in
+  which more has changed as soon as it finds it, but one in which only totals of
+  restarts have risen no sooner than its next heartbeat. So a service that keeps
+  restarting has it share one status as the service turns failing, and then at
+  most one every 5 minutes.
   The config Atsign's atServer stores one copy per endpoint, replaced by each
   status shared with a write and a commit that the config Atsign's syncing
   clients pull.
@@ -501,10 +509,17 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then it watches until 10 minutes after its start
     And it closes its connection to @endpoint_1's atServer and exits 0
 
+  Scenario: A run whose connection never opened does not stay
+    Given the settings file says services: stay: true
+    And the run cannot open its connection to @endpoint_1's atServer, or cannot watch the configuration
+    When it has started and stopped services as the last configuration it kept asks
+    Then the journal says why it does not stay, and it exits 0
+    And the timer starts the next run when it would after a run that does not stay
+
   Scenario: A configuration change applies in seconds while a run stays
     Given a run is staying
     When @vault writes the configuration it shares with @endpoint_1
-    Then the run reads the configuration and applies it as a new run would
+    Then the run reads the configuration from @vault's atServer, not a copy, and applies it as a new run would
 
   @forgery @impersonation
   Scenario: Only the configuration record's own notification makes a staying run read it
@@ -522,7 +537,20 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying
     When a service stops, restarts or is started by hand
     Then within 5 seconds the run starts or stops it as the configuration asks
-    And it writes the status if that changed
+    And it writes the status if more than the time and the totals of restarts has changed
+
+  Scenario: A service that keeps restarting has a staying run write its status only with the heartbeat
+    Given a run is staying, and systemd restarts a service over and over
+    When the run looks at the services
+    Then it writes the status once as the service turns failing
+    And while only the totals of restarts rise, it writes the status no sooner than its next heartbeat
+    And atsc services status shows the latest totals
+
+  Scenario: A service that goes down again is started once for each heartbeat
+    Given a run is staying and has started a service
+    When it finds the service down again
+    Then the status says the service is failing
+    And the run starts it again with its next heartbeat, or as it next reads the configuration, and not sooner
 
   Scenario: A staying run that finds nothing changed writes nothing
     Given a run is staying
@@ -547,7 +575,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying
     When it can no longer reach @endpoint_1's atServer
     Then it goes on starting and stopping services as the last configuration it read asks
-    And it reads the configuration again when a notification next comes, or the next run does
+    And it reads the configuration again when a notification next comes, or at the next heartbeat when the last read failed, or the next run does
+
+  Scenario: A read that failed is tried again with the next heartbeat
+    Given a run is staying and its last read of the configuration failed
+    When its next heartbeat is due
+    Then it reads the configuration from @vault's atServer first, and applies it
+    And after a read that did not fail, a heartbeat reads nothing
 
   Scenario: Stopping a staying run is clean
     Given a run is staying
@@ -555,10 +589,12 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then it closes its connection to @endpoint_1's atServer and exits 0 within seconds
     And the services it manages keep running
 
-  Scenario: A run asked to stop while it first applies finishes that first
+  Scenario: A pass during which a stop is asked reports nothing
     Given the settings file says services: stay: true
-    When systemd stops a run that is still applying the configuration for the first time
-    Then the run applies it, writes its status if due and sends its heartbeat, and exits 0 without watching
+    When systemd stops the run while it is reading the configuration or looking at the services
+    Then it finishes starting and stopping services, writes no status, sends no heartbeat and exits 0
+    And atsc services status still shows what the run last found before that
+    And the next run finds what that one left undone, and does it
 
   Scenario: systemd ends a run that has not ended after fifteen minutes
     Given a run has not ended 15 minutes after its start

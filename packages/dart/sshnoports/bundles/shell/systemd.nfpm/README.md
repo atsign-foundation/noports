@@ -153,8 +153,9 @@ Atsign share a configuration for it with `sshnpd` off, or stop
 `atsc services apply` from running with
 `sudo systemctl disable --now atsc-apply.timer` and, if a run is staying,
 `sudo systemctl stop atsc-apply.service`. A `systemctl stop sshnpd` by hand
-lasts only until the next run while the timer is enabled, or a few seconds
-while a run [stays](#a-run-that-stays).
+lasts only until the next run while the timer is enabled, or, while a run
+[stays](#a-run-that-stays), a few seconds, or until its next heartbeat when that
+run started `sshnpd` itself.
 `sshnpd.service` stays enabled, so it also starts at boot until you run
 `sudo systemctl disable sshnpd`.
 
@@ -402,12 +403,17 @@ A run that stays does what any run does, and then goes on until 10 minutes
 after its start:
 
 - it reads the configuration again, at most every 5 seconds, when its atServer
-  says that the config Atsign wrote the record, and applies what it reads;
+  says that the config Atsign wrote the record, and applies what it reads. Such
+  a read goes to the config Atsign's atServer, whatever the record's `ttr`;
 - it looks at the daemon and the tunnels every 5 seconds, and starts or stops
-  each as the configuration asks;
-- it shares its status whenever that has changed. A write that was not accepted
-  is tried again with the next heartbeat, or as soon as the status changes;
-- it sends a heartbeat every 5 minutes.
+  each as the configuration asks. One that goes down again after the run started
+  it is `failing`, and is started again only with the next heartbeat, or when
+  the configuration is next read;
+- it shares its status whenever that has changed, but one in which only totals
+  of restarts have risen waits for the next heartbeat. A write that was not
+  accepted is tried again with the next heartbeat, or as soon as more changes;
+- it sends a heartbeat every 5 minutes, and first tries again a read of the
+  configuration that failed.
 
 Then it exits 0 and the timer starts the next run within seconds. So while the
 timer is enabled a run is nearly always there, and the endpoint keeps one more
@@ -417,15 +423,18 @@ process, and one more connection to its atServer, for 10 minutes at a time.
 use the settings file. A run reads the settings when it starts, so a change to
 them takes effect at the next run.
 
-When its atServer cannot be reached the run goes on watching the services. It
-reads the configuration again when it is next told of a write, or else the next
-run does.
+A run that never opened its connection to its atServer, or cannot watch the
+configuration, does not stay: the journal says so, and the timer starts the next
+run 5 to 6 minutes after that one started. When the connection is lost later,
+the run goes on watching the services. It reads the configuration again when it
+is next told of a write, or at the next heartbeat when the last read failed, or
+else the next run does.
 
 Stopping the unit, with `sudo systemctl stop atsc-apply.service`, is clean: the
-run finishes what it is doing and ends, usually within seconds, `sshnpd` and the
-tunnels keep running, and the timer starts the next run when that is due. An
-upgrade of the package does not end a run that stays; the first run after it
-uses the new version.
+run finishes what it is doing to the services and ends, usually within seconds,
+without sharing a status. `sshnpd` and the tunnels keep running, and the timer
+starts the next run when that is due. An upgrade of the package does not end a
+run that stays; the first run after it uses the new version.
 
 Only one run works at a time. While one stays,
 `sudo systemctl start atsc-apply.service` starts no other and waits for it to
@@ -457,9 +466,9 @@ else, says why on standard error, which is the journal for the units.
 ### What it does not do
 
 - A tunnel stopped or started by hand, or a state file edited by hand, is
-  put back at the next run, the tunnel within seconds while a run stays. A
-  drop-in added to an `npt@` unit by hand, with `systemctl edit` for example, is
-  not undone.
+  put back at the next run; while a run stays, the tunnel is put back
+  [sooner](#a-run-that-stays). A drop-in added to an `npt@` unit by hand, with
+  `systemctl edit` for example, is not undone.
 - Nothing runs by itself until the timer is enabled: the install does not
   enable it, the operator does, with the command above.
 - A new keys passphrase in `sshnpd`'s configuration takes effect when a

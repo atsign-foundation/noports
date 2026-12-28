@@ -266,8 +266,9 @@ saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
 no configuration record for the device (a record that is turned down is one). To
 keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
 off, or stop `atsc services apply` from running, for example by disabling
-`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run, or
-a few seconds while a run stays.
+`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run, or,
+while a run stays, a few seconds, or until its next heartbeat when that run
+started `sshnpd` itself.
 
 | Field | Rule |
 |---|---|
