@@ -2330,6 +2330,44 @@ void runSuite(Posture posture, String envAtsign) {
       });
 
       test(
+          'A fresh read of the configuration is not answered from the copy the'
+          ' endpoint\'s atServer keeps, and any other read is', () async {
+        final Device d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        await vault.asManager((m) => putKeptConfig(m, Records(run, d), 4));
+        final DaemonSettings settings = run.settingsFor(d);
+
+        await run.asDevice(d, (_, store) async {
+          Future<ConfigFetch> read({required bool fresh}) async {
+            final ConfigFetch f =
+                await store.readConfig(settings, fresh: fresh);
+            live('read, fresh $fresh: ${switch (f) {
+              ConfigText(:final text) => text,
+              RecordReadFailed(:final reason) => _one(reason),
+              NoConfigRecord() => 'no record',
+            }}');
+            return f;
+          }
+
+          final Matcher version4 =
+              isA<ConfigText>().having((f) => f.text, 'text', configText(4));
+          expect(await read(fresh: true), version4);
+
+          final String program = await atServerProgram(vault.atsign);
+          addTearDown(() => startAtServer(veRootDomain, program, vault.atsign));
+          expect(await supervisor(['stop', program]), contains('stopped'));
+          expect(await acceptsConnections(veRootDomain, vault.atsign), isFalse);
+          expect(await read(fresh: false), version4);
+          expect(await read(fresh: true), isA<RecordReadFailed>());
+
+          await startAtServer(veRootDomain, program, vault.atsign);
+          expect(await read(fresh: true), version4,
+              reason: 'control: only the config Atsign\'s atServer was'
+                  ' missing');
+        });
+      });
+
+      test(
           'When the configuration cannot be read, the endpoint carries on: the'
           ' atDirectory does not list the config Atsign', () async {
         const String unlisted = '@not_in_this_atdirectory';
