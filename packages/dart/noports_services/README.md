@@ -81,6 +81,9 @@ enrollment grant on the device namespace, and `recordLines` for the lines
 `statusRecordDevice` gives the device that the name of a status record is for;
 a device name is unique only within its Atsign, so pair it with the record's
 owner.
+For the heartbeat notification, which is not a record, `heartbeatName` gives
+its name, `heartbeatDevice` the device a name is for, and `statusHash` the hash
+of a status's text.
 
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
