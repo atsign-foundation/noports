@@ -1448,6 +1448,35 @@ void main() {
       expect(writesOf(statusFile), 2);
     });
 
+    test('A stop that is refused is not tried again until the heartbeat',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, sshnpd: false, tunnels: [
+          tunnel('mqtt', on: false),
+        ]),
+      );
+      endpoint.services.failingStop.add(sshnpdUnit);
+      endpoint.services.unit('npt@mqtt.service').activeState = 'failed';
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      endpoint.services.stopLeavesFailed = true;
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions, [
+        'stop sshnpd.service',
+        'stop npt@mqtt.service',
+        'stop sshnpd.service',
+        'stop npt@mqtt.service',
+      ]);
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'off');
+      expect(endpoint.status['problems'], hasLength(2));
+      expect(journal.messages, hasLength(2));
+    });
+
     test('A restart that is refused leaves the service failing', () async {
       await endpoint.stayingOn(version4());
       endpoint.records.fetch = ConfigText(

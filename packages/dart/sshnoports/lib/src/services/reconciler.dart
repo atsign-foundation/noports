@@ -212,7 +212,7 @@ final class Reconciler {
   /// it is due. With [read] it reads the configuration record first, from the
   /// config Atsign's atServer when [run] was told that it was written; without,
   /// what the last read left stands, and a unit [run] has started since that
-  /// read is not started again. With [beat], which is for a pass with [read],
+  /// read, or could not stop, is not started or stopped again. With [beat], which is for a pass with [read],
   /// it tries again to share a status that was not accepted, sends the heartbeat
   /// and writes the local status; without, a status in which only restart totals
   /// have risen is not due, and the local status is written only when more than
@@ -231,7 +231,10 @@ final class Reconciler {
       );
       run.readAt = _clock.elapsed;
     }
-    if (read) run.started.clear();
+    if (read) {
+      run.started.clear();
+      run.notStopped.clear();
+    }
     final ServicesStatus status = await _during(
       _Step.units,
       () => _converge(run),
@@ -426,7 +429,7 @@ final class Reconciler {
 
     Future<void> stop(String unit, UnitState state) async {
       stoppedAny |= state.isUp || state.hasFailed;
-      if (!await _stopUnit(unit, state)) failed.add(unit);
+      if (!await _stopUnit(run, unit, state)) failed.add(unit);
     }
 
     final Set<String> names = {
@@ -539,7 +542,7 @@ final class Reconciler {
     });
     for (final String name in names) {
       await _state.delete(startedFile(name));
-      await _stopUnit(tunnelUnit(name), states[tunnelUnit(name)]!);
+      await _stopUnit(run, tunnelUnit(name), states[tunnelUnit(name)]!);
     }
     if (startsDaemon && !states[sshnpdUnit]!.isUp) await _startDaemon(run);
   }
@@ -577,25 +580,31 @@ final class Reconciler {
   Future<Set<String>> _knownTunnels() async =>
       {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
 
-  /// Stops [unit] and clears its failed state; false when it is up or failed
-  /// and could not be stopped.
-  Future<bool> _stopUnit(String unit, UnitState state) async {
+  /// Stops [unit] and clears its failed state, unless [run] has already failed
+  /// to in a way that still stands in [_Run.notStopped]; false when it is up or
+  /// failed and could not be stopped.
+  Future<bool> _stopUnit(_Run run, String unit, UnitState state) async {
     final bool failed = state.hasFailed;
     if (!state.isUp && !failed) return true;
+    if (run.notStopped[unit] case (:final problem, :final stopped)) {
+      _warn(problem);
+      return stopped;
+    }
+    bool stopped = false;
     try {
       await _services.stop(unit);
-    } on UnitActionException catch (e) {
-      final String still = failed ? 'is still failed' : 'is still running';
-      _warn('$unit is asked off but $still, because it could'
-          ' not be stopped: $e');
-      return false;
-    }
-    try {
+      stopped = true;
       await _services.resetFailed(unit);
     } on UnitActionException catch (e) {
-      _warn('$unit: $e');
+      final String still = failed ? 'is still failed' : 'is still running';
+      final String problem = stopped
+          ? '$unit: $e'
+          : '$unit is asked off but $still, because it could'
+              ' not be stopped: $e';
+      run.notStopped[unit] = (problem: problem, stopped: stopped);
+      _warn(problem);
     }
-    return true;
+    return stopped;
   }
 
   Future<String?> _startedWith(String name) async {
@@ -683,6 +692,10 @@ final class _Run {
   /// The status that was not accepted when it was last shared, or null when
   /// the last one was.
   String? notAccepted;
+
+  /// The units that could not be stopped or cleared since the last read, each
+  /// with what was wrong and whether it is stopped all the same.
+  final Map<String, ({String problem, bool stopped})> notStopped = {};
 
   /// The units started or restarted since the last read, each with why that
   /// was refused, or null when it was not.

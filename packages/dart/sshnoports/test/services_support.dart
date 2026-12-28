@@ -73,6 +73,10 @@ class FakeServiceManager implements ServiceManager {
   /// Units whose failed state may not be cleared.
   final Set<String> refusedReset = {};
 
+  /// Whether a unit that has failed stays so when it is stopped, as systemd
+  /// has it, until its failed state is cleared.
+  bool stopLeavesFailed = false;
+
   /// Units systemd cannot report on.
   final Set<String> unreadable = {};
 
@@ -102,7 +106,11 @@ class FakeServiceManager implements ServiceManager {
     if ((verb == 'stop' ? failingStop : failing).contains(name)) {
       throw UnitActionException('$name failed to $verb');
     }
-    unit(name).activeState = verb == 'stop' ? 'inactive' : 'active';
+    final FakeUnit acted = unit(name);
+    if (verb == 'stop' && acted.activeState == 'failed' && stopLeavesFailed) {
+      return;
+    }
+    acted.activeState = verb == 'stop' ? 'inactive' : 'active';
   }
 
   @override
