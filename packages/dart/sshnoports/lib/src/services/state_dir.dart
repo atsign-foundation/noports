@@ -15,6 +15,9 @@ const String restartsFile = 'restarts.json';
 /// The status of the last run.
 const String statusFile = 'status.json';
 
+/// The last status the atServer accepted, and who it was accepted for.
+const String acceptedFile = 'accepted.json';
+
 /// The file a run locks while it works.
 const String lockFile = 'apply.lock';
 

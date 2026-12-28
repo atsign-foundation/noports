@@ -12,6 +12,7 @@ import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
+import 'package:sshnoports/src/services/accepted_status.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
@@ -103,6 +104,159 @@ void main() {
         '--kems=ml-kem-1024',
         '--allow-legacy-encryption',
       ]);
+    });
+  });
+
+  group('the accepted status', () {
+    const String text = '{"at":"2026-12-09T12:00:00.000Z","name":"é\\n"}';
+
+    test('is kept byte for byte for the endpoint it was accepted for', () {
+      expect(
+        decodeAcceptedStatus(
+            encodeAcceptedStatus(text, endpoint1), endpoint1),
+        text,
+      );
+    });
+
+    for (final (String what, String? Function(Map<String, Object?>) saved) in [
+      ('there is no file', (kept) => null),
+      ('the file is not JSON', (kept) => 'not json'),
+      ('the file is not an object', (kept) => '[]'),
+      ('the file holds no status', (kept) => jsonEncode(kept..remove('status'))),
+      (
+        'the file holds a status that is not text',
+        (kept) => jsonEncode(kept..['status'] = {'at': 'now'}),
+      ),
+      for (final (String field, String other) in [
+        ('atsign', '@endpoint_2'),
+        ('device', 'endpoint_2'),
+        ('configAtsign', '@vault2'),
+      ]) ...[
+        (
+          'the file is for another $field',
+          (kept) => jsonEncode(kept..[field] = other),
+        ),
+        ('the file gives no $field', (kept) => jsonEncode(kept..remove(field))),
+      ],
+    ]) {
+      test('is none when $what', () {
+        final Map<String, Object?> kept =
+            jsonDecode(encodeAcceptedStatus(text, endpoint1))
+                as Map<String, Object?>;
+
+        expect(decodeAcceptedStatus(saved(kept), endpoint1), isNull);
+      });
+    }
+
+    ServicesStatus status({
+      DateTime? at,
+      List<int> readsSchemas = const [1],
+      String packageVersion = testPackageVersion,
+      DateTime? installedAt,
+      int? version = 4,
+      ServiceState daemon = ServiceState.running,
+      int daemonRestarts = 0,
+      List<TunnelStatus> tunnels = const [
+        TunnelStatus(name: 'mqtt', state: ServiceState.running, restarts: 0),
+      ],
+      TurnedDown? turnedDown,
+      ConfigUnreadable? configUnreadable,
+    }) =>
+        ServicesStatus(
+          at: at ?? DateTime.utc(2026, 12, 9, 12),
+          readsSchemas: readsSchemas,
+          packageVersion: packageVersion,
+          packageInstalledAt: installedAt,
+          running: version == null
+              ? null
+              : RunningConfig(
+                  version: version,
+                  sshnpd:
+                      ServiceStatus(state: daemon, restarts: daemonRestarts),
+                  tunnels: tunnels,
+                ),
+          turnedDown: turnedDown,
+          configUnreadable: configUnreadable,
+        );
+
+    TunnelStatus mqtt({
+      ServiceState state = ServiceState.running,
+      int restarts = 0,
+    }) =>
+        TunnelStatus(name: 'mqtt', state: state, restarts: restarts);
+
+    test('says the same as a status that differs only in its time', () {
+      expect(
+        sameStatusButForTime(
+          status().encode(),
+          status(at: DateTime.utc(2027)).encode(),
+        ),
+        isTrue,
+      );
+    });
+
+    test('says the same whatever order the keys are in', () {
+      expect(
+        sameStatusButForTime(
+          '{"at":1,"a":{"b":[1,{"c":2,"d":3}],"e":null}}',
+          '{"a":{"e":null,"b":[1,{"d":3,"c":2}]},"at":2}',
+        ),
+        isTrue,
+      );
+    });
+
+    for (final (String what, ServicesStatus other) in [
+      ('the schemas read', status(readsSchemas: [1, 2])),
+      ('the package version', status(packageVersion: '9.8.8')),
+      ('the install time', status(installedAt: testInstalledAt)),
+      ('the configuration version', status(version: 5)),
+      ('the configuration in force', status(version: null)),
+      ('the daemon state', status(daemon: ServiceState.failing)),
+      ('the daemon restarts', status(daemonRestarts: 1)),
+      ('a tunnel state', status(tunnels: [mqtt(state: ServiceState.off)])),
+      ('a tunnel restarts', status(tunnels: [mqtt(restarts: 1)])),
+      ('a tunnel removed', status(tunnels: [])),
+      (
+        'a tunnel added',
+        status(tunnels: [
+          mqtt(),
+          const TunnelStatus(
+              name: 'database', state: ServiceState.running, restarts: 0),
+        ]),
+      ),
+      (
+        'a configuration turned down',
+        status(turnedDown: TurnedDown(version: 5, reason: 'no')),
+      ),
+      (
+        'the configuration unreadable',
+        status(configUnreadable: ConfigUnreadable.other),
+      ),
+    ]) {
+      test('differs from a status that changes $what', () {
+        expect(
+          sameStatusButForTime(status().encode(), other.encode()),
+          isFalse,
+        );
+        expect(
+          sameStatusButForTime(other.encode(), status().encode()),
+          isFalse,
+        );
+      });
+    }
+
+    test('differs when an `at` below the top level does', () {
+      expect(
+        sameStatusButForTime('{"a":{"at":1}}', '{"a":{"at":2}}'),
+        isFalse,
+      );
+    });
+
+    test('differs from text that is not a JSON object', () {
+      for (final String other in ['not json', '[]', 'null', '"a"']) {
+        expect(sameStatusButForTime(other, other), isFalse, reason: other);
+        expect(sameStatusButForTime('{}', other), isFalse, reason: other);
+      }
     });
   });
 
