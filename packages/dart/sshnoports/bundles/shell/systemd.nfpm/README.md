@@ -206,14 +206,13 @@ An enrollment without `<device>.fleet.atsc` cannot open the configuration or
 share its status.
 
 A run shares its status only when something other than its time, `at`, differs
-from the last status the endpoint's atServer accepted, which the endpoint keeps
-in `/var/lib/noports/services/accepted.json`; a run that keeps none shares it.
-So the time in the shared status is that of the run that shared it, not of the
-last run, and a status record that is deleted is not shared again until the
-status changes. A status write that gets no answer counts as not accepted even
-when the atServer stored it: if the status then returns to the last accepted
-one, the config Atsign goes on reading the unanswered one until the status
-next changes.
+from the accepted status the endpoint keeps in
+`/var/lib/noports/services/accepted.json`, or when it keeps none. So the time in
+the shared status is that of the run that shared it, not of the last run, and a
+status record that is deleted is not shared again until the status changes. A
+status write that is refused, fails, gets no answer or is interrupted leaves the
+endpoint with no accepted status, so the next run shares the status even if it
+has returned to an earlier one.
 
 When the configuration cannot be read, for any reason, `atsc services apply`
 keeps the last configuration running and still shares a status that has

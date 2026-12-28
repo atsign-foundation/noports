@@ -4,9 +4,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   daemon (sshnpd) should run, and which tunnels (npt) it should keep open.
   The command `atsc services apply` reads that configuration and starts or
   stops services until the endpoint matches it. Then it writes a status
-  saying what is running, unless nothing but its time has changed since the
-  last one written. It runs by itself every 5 minutes and shortly after the
-  endpoint boots, and anyone can run it by hand.
+  saying what is running, unless only its time differs from the accepted
+  status the endpoint keeps. It runs by itself every 5 minutes and shortly
+  after the endpoint boots, and anyone can run it by hand.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -27,9 +27,9 @@ Feature: An endpoint runs the tunnels its configuration lists
     of the last one it ran, for when it cannot be read.
   - The status is a record the endpoint shares with its config Atsign:
     @vault:status.endpoint_1.fleet.atsc@endpoint_1, in the same namespace.
-    No other device's enrollment on @endpoint_1 can read or write it. The
-    endpoint keeps a copy of the last status @endpoint_1's atServer accepted,
-    to tell whether the next one has changed.
+    No other device's enrollment on @endpoint_1 can read or write it. Once
+    @endpoint_1's atServer accepts a status, the endpoint keeps a copy of it
+    until it next writes one, to tell whether a later status has changed.
   - Keys: Control Center publishes @endpoint_1's namespace key at
     endpoint_1.fleet.atsc before it approves the device, and @vault seals
     the configuration to it. @vault publishes one namespace key at
@@ -49,16 +49,15 @@ Feature: An endpoint runs the tunnels its configuration lists
   copy expires. @vault's atServer keeps its copy of a status until the next
   one reaches it. A status's time says when the run that wrote it happened,
   not when the endpoint last ran: an old time does not say the endpoint has
-  stopped, and a recent one does not say it is still running.
-  Staleness: a status write that gets no answer may still have been stored.
-  The endpoint counts it as not accepted, so if a later status differs only in
-  its time from the last accepted one, it writes nothing, and @vault goes on
-  reading the unanswered one until the status next changes.
+  stopped, and a recent one does not say it is still running. A status write
+  that is refused, fails, gets no answer or is interrupted leaves the endpoint
+  with no accepted status, so its next run writes the status even if it has
+  returned to an earlier one.
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
   name. Each run shares at most one status with the config Atsign, and none
-  when only its time would differ from the last accepted one. The config
+  when only its time would differ from the accepted one it keeps. The config
   Atsign's atServer stores one copy per endpoint, replaced by each status
   shared with a write and a commit that the config Atsign's syncing clients
   pull.
@@ -368,18 +367,18 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then everything version 4 lists is still running
     And atsc services status and the journal say the configuration could not be read in this run, with the error as it was given
-    And it still tries to share a status saying the configuration could not be read, and not why, unless the last one accepted already says so
+    And it still tries to share a status saying the configuration could not be read, and not why, unless the accepted status it keeps already says so
     And it exits 0
 
   Scenario: When the status cannot be shared, the run says so and the next run tries again
     Given the endpoint is running version 4 of its configuration
-    And its status has changed since the last one accepted
+    And its status differs from the accepted status it keeps
     And sharing the status with @vault fails, or gets no answer within 30 seconds, for any reason
     When atsc services apply runs
     Then everything version 4 lists is still running
     And atsc services status and the journal say the status was not shared in this run, with the error as it was given
     And it exits 0
-    And the next run shares its status, even if nothing else has changed
+    And the endpoint keeps no accepted status, and the next run shares its status even if nothing else changed
 
   # Runs
 
@@ -436,16 +435,16 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then the status is stored as @vault:status.endpoint_1.fleet.atsc@endpoint_1
 
   Scenario: A run that finds nothing changed shares no status
-    Given a run's status differs only in its time from the last status @endpoint_1's atServer accepted
+    Given a run's status differs only in its time from the accepted status the endpoint keeps
     When the run ends
     Then it writes no status to the atServer
     And atsc services status shows this run's time
 
   Scenario: A status that has changed is shared once
-    Given something other than the time of a run's status differs from the last status @endpoint_1's atServer accepted
+    Given something other than the time of a run's status differs from the accepted status the endpoint keeps
     When the run ends
     Then it writes the status once
-    And that status replaces the last accepted one only after the atServer accepts it
+    And the endpoint keeps it as the accepted status only once the atServer accepts it
 
   Scenario: The first run after an install or an upgrade shares the status
     Given the endpoint keeps no accepted status: NoPorts is newly installed, or was upgraded from a version that kept none

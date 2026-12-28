@@ -56,8 +56,8 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
 
 A status that is read may be older than the endpoint's last run, or belong to
 an endpoint that no longer runs: its `at` says when the run that wrote it
-happened. `atsc services` writes a status only when something other than `at`
-differs from the last one the atServer accepted, so an old `at` does not say
+happened. `atsc services` writes a status when something other than `at` has
+changed, or when its last write was not accepted, so an old `at` does not say
 that the endpoint has stopped, nor a recent one that it still runs. The copy
 of an endpoint that is gone stays until the status is deleted on the endpoint's
 atServer and that delete reaches the config Atsign's. The config Atsign can
