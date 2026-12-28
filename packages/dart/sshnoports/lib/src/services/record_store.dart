@@ -57,9 +57,10 @@ abstract interface class RecordStore {
 
   /// Sends the config Atsign the heartbeat of the endpoint [settings]
   /// describe, an unencrypted, ephemeral notification whose value is
-  /// [statusHash], with no value when that is null. Answers why it was not
-  /// sent, or null when the endpoint's atServer took it.
-  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusHash);
+  /// [statusId], with no value when that is null; it sends nothing when that is
+  /// no status id. Answers why it was not sent, or null when the endpoint's
+  /// atServer took it.
+  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusId);
 
   /// Calls [onChange] each time the config Atsign's atServer says that the
   /// configuration record of the endpoint [settings] describe was written,
@@ -225,14 +226,18 @@ final class AtServerRecordStore implements RecordStore {
   @override
   Future<String?> sendHeartbeat(
     DaemonSettings settings,
-    String? statusHash,
+    String? statusId,
   ) async {
+    // NOTE both atServers can read the value: nothing but an id goes into it.
+    if (statusId != null && !isStatusId(statusId)) {
+      return 'the status has no well-formed id';
+    }
     try {
       final AtClient client = await _open(settings);
       await _bounded(client.notificationService.send(
         to: settings.configAtsign.toAtsign(),
         idAndNamespace: heartbeatName(settings.device),
-        body: statusHash ?? '',
+        body: statusId ?? '',
         shouldEncrypt: false,
         ephemeral: true,
         expiration: const Duration(minutes: 2),

@@ -14,6 +14,7 @@ import 'record_store.dart';
 import 'saved_config.dart';
 import 'service_manager.dart';
 import 'state_dir.dart';
+import 'status_id.dart';
 
 /// The most problems the local status keeps; the journal has every one.
 const int maxProblems = 20;
@@ -68,6 +69,7 @@ final class Reconciler {
   final String _packageVersion;
   final DateTime? Function() _installedAt;
   final Future<void> Function() _stopAsked;
+  final String Function() _newStatusId;
   final Duration _lockWait;
   final Duration _lockPoll;
   final AtSignLogger _logger = AtSignLogger('atsc services');
@@ -80,7 +82,8 @@ final class Reconciler {
   /// the file holds, to tell when it has changed. A run waits at most
   /// [lockWait] for another run to finish, checking every [lockPoll]. Each
   /// status reports [packageVersion], and the time [installedAt] gives, or
-  /// null when it gives none. A run that stays ends early once the future
+  /// null when it gives none. Each status it shares has a new id, which
+  /// [newStatusId] gives. A run that stays ends early once the future
   /// [stopAsked] gives completes; no other run calls it.
   Reconciler({
     required ServiceManager services,
@@ -92,6 +95,7 @@ final class Reconciler {
     required String packageVersion,
     required DateTime? Function() installedAt,
     required Future<void> Function() stopAsked,
+    String Function() newStatusId = randomStatusId,
     Duration lockWait = defaultLockWait,
     Duration lockPoll = const Duration(milliseconds: 250),
   })  : _services = services,
@@ -102,6 +106,7 @@ final class Reconciler {
         _settingsBytes = settingsBytes,
         _packageVersion = packageVersion,
         _installedAt = installedAt,
+        _newStatusId = newStatusId,
         _stopAsked = stopAsked,
         _lockWait = lockWait,
         _lockPoll = lockPoll;
@@ -114,10 +119,10 @@ final class Reconciler {
   /// stays, it then watches until [stayTime] after its start, or until it is
   /// asked to stop, which it does after the pass in hand, or until the settings
   /// file changes; it does not stay when it cannot watch the configuration
-  /// record. With settings it cannot use it does none of these. Closes the record store before it lets
-  /// the next run start. Answers why it could not run, or null when it ran.
-  /// Throws [FileSystemException] when it cannot write its files, unless it was
-  /// asked to stop.
+  /// record. With settings it cannot use it does none of these. Closes the
+  /// record store before it lets the next run start. Answers why it could not
+  /// run, or null when it ran. Throws [FileSystemException] when it cannot
+  /// write its files, unless it was asked to stop.
   Future<String?> apply() async {
     final Duration startedAt = _clock.elapsed;
     if (!await _takeLock()) {
@@ -235,12 +240,12 @@ final class Reconciler {
   /// it is due. With [read] it reads the configuration record first, from the
   /// config Atsign's atServer when [run] was told that it was written; without,
   /// what the last read left stands, and a unit [run] has started since that
-  /// read, or could not stop, is not started or stopped again. With [beat], which is for a pass with [read],
-  /// it tries again to share a status that was not accepted, sends the heartbeat
-  /// and writes the local status; without, a status in which only restart totals
-  /// have risen is not due, and the local status is written only when more than
-  /// its time has changed. A pass in which a stop is
-  /// asked for shares and sends nothing more, and leaves [statusFile],
+  /// read, or could not stop, is not started or stopped again. With [beat],
+  /// which is for a pass with [read], it tries again to share a status that was
+  /// not accepted, sends the heartbeat and writes the local status; without, a
+  /// status in which only restart totals have risen is not due, and the local
+  /// status is written only when more than its time has changed. A pass in which
+  /// a stop is asked for shares and sends nothing more, and leaves [statusFile],
   /// [restartsFile], [acceptedFile] and each [startedFile] for the next run to
   /// bring up to date.
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
@@ -263,9 +268,9 @@ final class Reconciler {
       () => _converge(run),
     );
     if (beat) run.notAccepted = null;
-    final String? accepted = await _share(
+    final String? acceptedId = await _share(
       run,
-      status.encode(),
+      status,
       same: beat ? sameStatusButForTime : sameStatusButForRestarts,
     );
     if (run.stopAsked) return;
@@ -273,7 +278,7 @@ final class Reconciler {
       run.beatAt = _clock.elapsed;
       await _during(
         _Step.heartbeat,
-        () => _sendHeartbeat(run.settings, accepted),
+        () => _sendHeartbeat(run.settings, acceptedId),
       );
       if (run.stopAsked) return;
     }
@@ -337,38 +342,41 @@ final class Reconciler {
         ],
       });
 
-  /// Shares [text] as the status when it is due and is not the [same] as the
-  /// status [run] last failed to share, and keeps it in [acceptedFile] once it
-  /// is accepted. Answers the text of the accepted status the endpoint then
+  /// Shares [status], under a new id, when it is due and is not the [same] as
+  /// the status [run] last failed to share, and keeps it in [acceptedFile] once
+  /// it is accepted. Answers the id of the accepted status the endpoint then
   /// keeps, or null when it keeps none.
   Future<String?> _share(
     _Run run,
-    String text, {
+    ServicesStatus status, {
     required bool Function(String a, String b) same,
   }) async {
     final AcceptedStatus? accepted = await _accepted(run.settings);
-    if (accepted != null && !_isDue(text, accepted, same: same)) {
-      return accepted.status;
+    final String unnamed = status.encode();
+    if (accepted != null && !_isDue(unnamed, accepted, same: same)) {
+      return accepted.id;
     }
     final String? notAccepted = run.notAccepted;
-    if (notAccepted != null && same(notAccepted, text)) return null;
+    if (notAccepted != null && same(notAccepted, unnamed)) return null;
     // NOTE systemd's stop ends the systemctl calls in hand too, so what a pass
     // saw of the units is told to nobody once a stop is asked for.
     if (run.stopAsked) return null;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
+    final String id = _newStatusId();
+    final String text = status.withId(id).encode();
     final bool shared = await _during(
       _Step.share,
       () => _writeStatus(run.settings, text),
     );
-    run.notAccepted = shared ? null : text;
+    run.notAccepted = shared ? null : unnamed;
     if (!shared || run.stopAsked) return null;
     await _state.write(
       acceptedFile,
       encodeAcceptedStatus(text, run.settings, acceptedAt: _clock.now()),
     );
-    return text;
+    return id;
   }
 
   /// Writes [text] as the status record; answers whether it was accepted.
@@ -379,13 +387,10 @@ final class Reconciler {
     return false;
   }
 
-  /// Sends the config Atsign the heartbeat, with the hash of [accepted], the
+  /// Sends the config Atsign the heartbeat, with [statusId], the id of the
   /// accepted status the endpoint keeps.
-  Future<void> _sendHeartbeat(DaemonSettings settings, String? accepted) async {
-    final String? notSent = await _records.sendHeartbeat(
-      settings,
-      accepted == null ? null : statusHash(accepted),
-    );
+  Future<void> _sendHeartbeat(DaemonSettings settings, String? statusId) async {
+    final String? notSent = await _records.sendHeartbeat(settings, statusId);
     if (notSent != null) {
       _warn(
         'The heartbeat was not sent to ${settings.configAtsign} in this run:'

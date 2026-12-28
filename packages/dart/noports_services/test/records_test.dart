@@ -217,21 +217,4 @@ void main() {
       expect(heartbeatDevice(longer), isNull, reason: longer);
     }
   });
-
-  // NOTE the literals are a contract between endpoints and config Atsigns.
-  test('a status hash is the lower-case hex SHA-256 of the text\'s UTF-8 '
-      'bytes', () {
-    expect(
-      statusHash(''),
-      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-    );
-    expect(
-      statusHash('abc'),
-      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-    );
-    expect(
-      statusHash('\u00e9'),
-      '4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c',
-    );
-  });
 }

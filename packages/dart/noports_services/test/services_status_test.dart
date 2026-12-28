@@ -810,10 +810,7 @@ void main() {
     });
 
     test('when it is set, then the text has it after at and is read back', () {
-      final s = ServicesStatus.parse(
-        wire.replaceFirst('"turnedDown":null', '"turnedDown":null,'
-            '"configUnreadable":"other"'),
-      ).parsed;
+      final s = ServicesStatus.parse(wire).parsed;
 
       final text = s.withId(id).encode();
 

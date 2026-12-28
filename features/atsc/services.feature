@@ -46,10 +46,11 @@ Feature: An endpoint runs the tunnels its configuration lists
     @vault:heartbeat.endpoint_1.fleet.atsc@endpoint_1, which expires after 2
     minutes and is marked ephemeral where @endpoint_1's atServer supports
     that; an atServer that supports it holds it in memory until it expires and
-    never writes it to its store. Its value is a hash
-    of the accepted status the endpoint keeps, so that @vault can tell it is
-    holding another and read the status again. @vault knows which endpoint
-    sent it from the notification's sender and the device in its name.
+    never writes it to its store. Its value is the id of the accepted status the
+    endpoint keeps, 32 random hex digits made new each time a status is written,
+    the four-hourly one included. @vault compares it with the id in the status
+    it holds, and reads the status again when they differ. @vault knows which
+    endpoint sent it from the notification's sender and the device in its name.
   - Keys: Control Center publishes @endpoint_1's namespace key at
     endpoint_1.fleet.atsc before it approves the device, and @vault seals
     the configuration to it. @vault publishes one namespace key at
@@ -141,7 +142,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   Heartbeat (what it says): that atsc services apply has just run and reached
   @endpoint_1's atServer. It says nothing about whether any service is working.
   Heartbeat (who can read it): it is unencrypted, so @endpoint_1's atServer and
-  @vault's can read its value and the endpoint's device name.
+  @vault's can read its value and the endpoint's device name. The value is a
+  random id that says nothing about what the status holds.
   Forgery and impersonation (heartbeat): it carries no signature; @vault goes by
   its sender. @endpoint_1's atServer sends a notification only as @endpoint_1,
   and one of this name only for an enrollment that may write under
@@ -638,12 +640,12 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: An unchanged status is shared again after four hours
     Given the endpoint keeps an accepted status that the atServer accepted 4 hours ago or more
     When atsc services apply runs and nothing but the time has changed
-    Then it shares its status
+    Then it shares its status, with a new id
 
   Scenario: A status that has changed is shared once
     Given something other than the time of a run's status differs from the accepted status the endpoint keeps
     When the run ends
-    Then it writes the status once
+    Then it writes the status once, with a new random id
     And the endpoint keeps it as the accepted status only once the atServer accepts it
 
   Scenario: The first run after an install or an upgrade shares the status
@@ -808,7 +810,8 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then it sends a notification to @vault only, named heartbeat.endpoint_1.fleet.atsc
     And the notification is unencrypted, expires after 2 minutes and is marked ephemeral where @endpoint_1's atServer supports that
-    And its value is the lower-case hex SHA-256 of the exact text of the accepted status the endpoint keeps, or it has no value when the endpoint keeps none
+    And its value is the id in the accepted status the endpoint keeps, or it has no value when the endpoint keeps none
+    And nothing but a well-formed id or no value is ever sent
 
   Scenario: After a status write that was not accepted, the heartbeat has no value
     Given a run's status write is refused or gets no answer

@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:noports_services/noports_services.dart' show isStatusId;
+
 import 'daemon_settings.dart';
 
-/// A status the atServer accepted, and when it did.
-typedef AcceptedStatus = ({String status, DateTime acceptedAt});
+/// A status the atServer accepted, the id it holds, and when it was accepted.
+typedef AcceptedStatus = ({String status, String id, DateTime acceptedAt});
 
 /// The text saved in the state directory once the atServer has accepted the
 /// status [status] of the endpoint [settings] describe at [acceptedAt]; it
@@ -22,7 +24,8 @@ String encodeAcceptedStatus(
     });
 
 /// What [text] holds, as [encodeAcceptedStatus] wrote it for the Atsign, device
-/// and config Atsign [settings] name; null when it is not such text.
+/// and config Atsign [settings] name; null when it is not such text, or its
+/// status has no id.
 AcceptedStatus? decodeAcceptedStatus(String? text, DaemonSettings settings) {
   final Object? tree = text == null ? null : _decode(text);
   if (tree is! Map ||
@@ -35,29 +38,42 @@ AcceptedStatus? decodeAcceptedStatus(String? text, DaemonSettings settings) {
   final Object? time = tree['acceptedAt'];
   final DateTime? acceptedAt = time is String ? DateTime.tryParse(time) : null;
   if (status is! String || acceptedAt == null) return null;
-  return (status: status, acceptedAt: acceptedAt);
+  return switch (_decode(status)) {
+    {'id': final String id} when isStatusId(id) => (
+        status: status,
+        id: id,
+        acceptedAt: acceptedAt,
+      ),
+    _ => null,
+  };
 }
 
-/// Whether the statuses [a] and [b] say the same apart from their time `at`;
-/// false when either is not a JSON object.
+/// Whether the statuses [a] and [b] say the same apart from their time `at` and
+/// their `id`; false when either is not a JSON object.
 bool sameStatusButForTime(String a, String b) {
   final Object? first = _decode(a);
   final Object? second = _decode(b);
   if (first is! Map || second is! Map) return false;
-  return _sameJson({...first}..remove('at'), {...second}..remove('at'));
+  return _sameJson(_unnamed(first), _unnamed(second));
 }
 
-/// Whether the statuses [a] and [b] say the same apart from their time `at` and
-/// how many restarts have been seen; false when either is not a JSON object.
+/// Whether the statuses [a] and [b] say the same apart from their time `at`,
+/// their `id` and how many restarts have been seen; false when either is not a
+/// JSON object.
 bool sameStatusButForRestarts(String a, String b) {
   final Object? first = _decode(a);
   final Object? second = _decode(b);
   if (first is! Map || second is! Map) return false;
   return _sameJson(
-    _withoutRestarts({...first}..remove('at')),
-    _withoutRestarts({...second}..remove('at')),
+    _withoutRestarts(_unnamed(first)),
+    _withoutRestarts(_unnamed(second)),
   );
 }
+
+/// The [status] without what differs each time it is written.
+Map<Object?, Object?> _unnamed(Map<Object?, Object?> status) => {...status}
+  ..remove('at')
+  ..remove('id');
 
 Object? _withoutRestarts(Object? json) => switch (json) {
       final Map map => {

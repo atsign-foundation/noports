@@ -1,7 +1,7 @@
 /// The configuration and status records a NoPorts endpoint and its
 /// management service exchange, their names, the rules that check them, the
-/// name of the endpoint's heartbeat and the status hash it carries, and where
-/// the endpoint's settings file names its config Atsign and says whether a run
+/// name of the endpoint's heartbeat and the status id it carries, and where the
+/// endpoint's settings file names its config Atsign and says whether a run
 /// stays.
 library;
 

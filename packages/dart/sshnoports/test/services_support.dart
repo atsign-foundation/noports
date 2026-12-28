@@ -151,6 +151,13 @@ class FakeServiceManager implements ServiceManager {
   }
 }
 
+/// The id in the status [text].
+String idOf(String text) => (jsonDecode(text) as Map)['id'] as String;
+
+/// Matches a well-formed status id.
+final Matcher aStatusId =
+    predicate((id) => id is String && isStatusId(id), 'a status id');
+
 /// What `systemctl` prints for `show` with [args], every unit being
 /// [activeState] and never restarted.
 String shownUnits(List<String> args, {String activeState = 'inactive'}) => [
@@ -280,7 +287,7 @@ class FakeRecordStore implements RecordStore {
     return loseAnswer ? 'no answer came' : null;
   }
 
-  /// The status hash of each heartbeat asked for, in order.
+  /// The status id of each heartbeat asked for, in order.
   final List<String?> heartbeats = [];
 
   /// The config Atsign each heartbeat was for, in order.
@@ -315,12 +322,12 @@ class FakeRecordStore implements RecordStore {
   @override
   Future<String?> sendHeartbeat(
     DaemonSettings settings,
-    String? statusHash,
+    String? statusId,
   ) async {
     calls.add('heartbeat');
     onHeartbeat?.call();
     await beforeHeartbeatAnswers?.call();
-    heartbeats.add(statusHash);
+    heartbeats.add(statusId);
     heartbeatsTo.add(settings.configAtsign);
     return heartbeatFails;
   }

@@ -225,9 +225,10 @@ config Atsign a heartbeat, a notification named
 status, and a run that [stays](#a-run-that-stays) sends another every 5 minutes.
 It is not a record: it is unencrypted, expires after two minutes, and is
 ephemeral where the atServers support that, so that they store it nowhere.
-Its value is the lower-case hex SHA-256 of the accepted status the endpoint
-keeps, and it has no value when the endpoint keeps none. It says that the
-endpoint is alive, and which status it keeps; only the status says what is
+Its value is the `id` of the accepted status the endpoint keeps, and it has no
+value when the endpoint keeps none. The `id` is random, says nothing of what the
+status holds, and is new each time a status is shared. The heartbeat says that
+the endpoint is alive, and which status it keeps; only the status says what is
 running.
 
 When the configuration cannot be read, for any reason, `atsc services apply`

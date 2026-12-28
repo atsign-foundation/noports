@@ -8,7 +8,6 @@ import 'dart:io';
 import 'package:at_client/at_client.dart' hide StringBuffer;
 import 'package:at_lookup/at_lookup.dart' show AtLookUpException;
 import 'package:noports_core/utils.dart' show PostQuantumOptions;
-import 'package:noports_services/noports_services.dart' show statusHash;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
@@ -441,6 +440,7 @@ void main() {
       expect(jsonDecode(endpoint.records.written.single), {
         'schema': 1,
         'at': '2026-12-09T12:00:00.000Z',
+        'id': aStatusId,
         'readsSchemas': [1],
         'packageVersion': testPackageVersion,
         'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1084,6 +1084,7 @@ void main() {
         expect(remoteStatus(), {
           'schema': 1,
           'at': '2026-12-09T12:00:05.000Z',
+          'id': aStatusId,
           'readsSchemas': [1],
           'packageVersion': testPackageVersion,
           'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1661,7 +1662,7 @@ void main() {
       expect(endpoint.status['problems'], isEmpty,
           reason: 'a status that was shared leaves no problem');
       expect(endpoint.records.heartbeats.last,
-          statusHash(endpoint.records.written.single));
+          idOf(endpoint.records.written.single));
     });
 
     test(
@@ -1726,7 +1727,7 @@ void main() {
       expect(remoteStatus()['configUnreadable'], isNull);
       expect((remoteStatus()['running'] as Map)['version'], 5);
       expect(atServer.notificationService.sent.last.body,
-          statusHash(atServer.stored[_statusKey]!));
+          idOf(atServer.stored[_statusKey]!));
     });
 
     test('A staying run reads the configuration with every heartbeat',
@@ -2645,6 +2646,7 @@ void main() {
         decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
         (
           status: endpoint.records.written.last,
+          id: idOf(endpoint.records.written.last),
           acceptedAt: DateTime.utc(2026, 12, 9, 16, 0, 5),
         ),
       );
@@ -2701,6 +2703,7 @@ void main() {
       expect(jsonDecode(endpoint.records.written.last), {
         'schema': 1,
         'at': '2026-12-09T12:05:00.000Z',
+        'id': aStatusId,
         'readsSchemas': [1],
         'packageVersion': testPackageVersion,
         'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -3130,10 +3133,31 @@ void main() {
   });
 
   group('The heartbeat', () {
-    /// The hash of the accepted status [e] keeps.
-    String keptHash(Endpoint e) => statusHash(
-          decodeAcceptedStatus(e.state.files[acceptedFile], endpoint1)!.status,
-        );
+    /// The id of the accepted status [e] keeps.
+    String keptId(Endpoint e) =>
+        decodeAcceptedStatus(e.state.files[acceptedFile], endpoint1)!.id;
+
+    test('Each status written has an id of its own, and the heartbeat the id of'
+        ' the one kept', () async {
+      await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+      await endpoint.apply();
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 16, 5);
+      await endpoint.apply();
+      endpoint.records.failWrite = true;
+      endpoint.services.unit(sshnpdUnit).restarts = 1;
+      await endpoint.apply();
+      await endpoint.apply();
+
+      final List<String> ids = endpoint.records.written.map(idOf).toList();
+      expect(ids, hasLength(greaterThanOrEqualTo(2)));
+      expect(ids, everyElement(aStatusId));
+      expect(ids.toSet(), hasLength(ids.length));
+      expect(endpoint.records.heartbeats,
+          [ids[0], ids[0], ids[1], null, null]);
+      expect(endpoint.status, isNot(contains('id')),
+          reason: 'the local status is that of the last look, not of a write');
+    });
 
     test('Each run sends one heartbeat', () async {
       for (final (String how, ConfigFetch fetch) in [
@@ -3153,9 +3177,9 @@ void main() {
 
         expect(e.records.calls, ['write', 'heartbeat', 'heartbeat'],
             reason: how);
-        final String hash = statusHash(e.records.written.single);
-        expect(e.records.heartbeats, [hash, hash], reason: how);
-        expect(keptHash(e), hash, reason: how);
+        final String id = idOf(e.records.written.single);
+        expect(e.records.heartbeats, [id, id], reason: how);
+        expect(keptId(e), id, reason: how);
         expect(e.records.heartbeatsTo, ['@vault', '@vault'], reason: how);
 
         e.services.unit(sshnpdUnit).restarts = 1;
@@ -3163,7 +3187,7 @@ void main() {
         await e.apply();
 
         expect(e.records.calls.skip(3), ['write', 'heartbeat'], reason: how);
-        expect(e.records.heartbeats.last, statusHash(e.records.written.last),
+        expect(e.records.heartbeats.last, idOf(e.records.written.last),
             reason: how);
         expect(e.records.heartbeats, hasLength(3), reason: how);
       }
@@ -3181,7 +3205,7 @@ void main() {
         (
           to: '@vault'.toAtsign(),
           idAndNamespace: 'heartbeat.endpoint_1.fleet.atsc',
-          body: statusHash(atServer.stored[_statusKey]!),
+          body: idOf(atServer.stored[_statusKey]!),
           shouldEncrypt: false,
           ephemeral: true,
           expiration: const Duration(minutes: 2),
@@ -3272,7 +3296,7 @@ void main() {
 
       expect(endpoint.records.heartbeats, hasLength(2));
       expect(endpoint.records.heartbeats.last,
-          statusHash(endpoint.records.written.last));
+          idOf(endpoint.records.written.last));
     });
 
     test(

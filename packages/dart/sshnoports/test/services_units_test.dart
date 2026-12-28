@@ -24,6 +24,7 @@ import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/saved_config.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
+import 'package:sshnoports/src/services/status_id.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
 import 'package:test/test.dart';
@@ -111,18 +112,27 @@ void main() {
     });
   });
 
+  test('a random status id is well formed, and another each time', () {
+    final List<String> ids = [for (int i = 0; i < 1000; i++) randomStatusId()];
+
+    expect(ids, everyElement(aStatusId));
+    expect(ids.toSet(), hasLength(ids.length));
+  });
+
   group('the accepted status', () {
-    const String text = '{"at":"2026-12-09T12:00:00.000Z","name":"é\\n"}';
+    const String id = '0123456789abcdef0123456789abcdef';
+    const String text =
+        '{"at":"2026-12-09T12:00:00.000Z","id":"$id","name":"é\\n"}';
 
     final DateTime acceptedAt = DateTime.utc(2026, 12, 9, 12, 0, 5);
 
-    test('is kept byte for byte, with its time, for its endpoint', () {
+    test('is kept byte for byte, with its id and time, for its endpoint', () {
       expect(
         decodeAcceptedStatus(
           encodeAcceptedStatus(text, endpoint1, acceptedAt: acceptedAt),
           endpoint1,
         ),
-        (status: text, acceptedAt: acceptedAt),
+        (status: text, id: id, acceptedAt: acceptedAt),
       );
     });
 
@@ -134,6 +144,18 @@ void main() {
       (
         'the file holds a status that is not text',
         (kept) => jsonEncode(kept..['status'] = {'at': 'now'}),
+      ),
+      (
+        'the file holds a status that is not JSON',
+        (kept) => jsonEncode(kept..['status'] = 'not json'),
+      ),
+      (
+        'the file holds a status with no id',
+        (kept) => jsonEncode(kept..['status'] = '{"at":"now"}'),
+      ),
+      (
+        'the file holds a status whose id is badly formed',
+        (kept) => jsonEncode(kept..['status'] = '{"id":"${id}0"}'),
       ),
       (
         'the file holds no time',
@@ -205,14 +227,17 @@ void main() {
     }) =>
         TunnelStatus(name: 'mqtt', state: state, restarts: restarts);
 
-    test('says the same as a status that differs only in its time', () {
-      expect(
-        sameStatusButForTime(
-          status().encode(),
-          status(at: DateTime.utc(2027)).encode(),
-        ),
-        isTrue,
-      );
+    test('says the same as a status that differs only in its time and id', () {
+      for (final same in [sameStatusButForTime, sameStatusButForRestarts]) {
+        for (final ServicesStatus other in [
+          status(at: DateTime.utc(2027)),
+          status().withId(id),
+          status(at: DateTime.utc(2027)).withId(id.split('').reversed.join()),
+        ]) {
+          expect(same(status().encode(), other.encode()), isTrue);
+          expect(same(other.encode(), status().withId(id).encode()), isTrue);
+        }
+      }
     });
 
     test('says the same whatever order the keys are in', () {
@@ -274,6 +299,10 @@ void main() {
     }
 
     test('differs when an `at` below the top level does', () {
+      expect(
+        sameStatusButForTime('{"a":{"id":1}}', '{"a":{"id":2}}'),
+        isFalse,
+      );
       expect(
         sameStatusButForTime('{"a":{"at":1}}', '{"a":{"at":2}}'),
         isFalse,
@@ -830,6 +859,7 @@ void main() {
           decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
           (
             status: endpoint.records.written.last,
+            id: idOf(endpoint.records.written.last),
             acceptedAt: shared ? now : now.subtract(age),
           ),
         );
@@ -2551,12 +2581,12 @@ void main() {
 
       test(
           'to the config Atsign, unencrypted, ephemeral, expiring in two '
-          'minutes, with the status hash as its value', () async {
-        final String hash = statusHash('{}');
+          'minutes, with the status id as its value', () async {
+        final String id = randomStatusId();
 
-        expect(await store().sendHeartbeat(endpoint1, hash), isNull);
+        expect(await store().sendHeartbeat(endpoint1, id), isNull);
 
-        expect(notifications.sent, [heartbeat(hash)]);
+        expect(notifications.sent, [heartbeat(id)]);
         verifyNever(() => client.put(
               any(),
               any(),
@@ -2564,10 +2594,26 @@ void main() {
             ));
       });
 
-      test('with no value when there is no status hash', () async {
+      test('with no value when there is no status id', () async {
         expect(await store().sendHeartbeat(endpoint1, null), isNull);
 
         expect(notifications.sent, [heartbeat('')]);
+      });
+
+      test('never with a value that is no status id', () async {
+        for (final String bad in [
+          '',
+          '{"schema":1}',
+          randomStatusId().substring(1),
+          '${randomStatusId()}0',
+          '${randomStatusId()}\n',
+          'A' * 32,
+        ]) {
+          expect(await store().sendHeartbeat(endpoint1, bad),
+              'the status has no well-formed id',
+              reason: bad);
+        }
+        expect(notifications.sent, isEmpty);
       });
 
       test('and answers why when the send fails', () async {

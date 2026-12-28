@@ -23,7 +23,7 @@ import 'package:noports_services/noports_services.dart'
         fleetNamespace,
         heartbeatDevice,
         heartbeatName,
-        statusHash,
+        isStatusId,
         statusRecordKey;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
@@ -556,6 +556,15 @@ String _statusValue(String who) => jsonEncode({
       'at': DateTime.now().toUtc().toIso8601String(),
     });
 
+/// The status record's [text] as a run's local status gives it, without the id
+/// that text must hold.
+Map<String, Object?> readPart(String text) {
+  final Map<String, Object?> status =
+      (jsonDecode(text) as Map).cast<String, Object?>();
+  expect(isStatusId('${status.remove('id')}'), isTrue, reason: text);
+  return status;
+}
+
 /// The status a run shared, as the run's local status gives it.
 Map<String, Object?> sharedPart(Map<String, Object?> local) =>
     Map.of(local)..remove('problems');
@@ -767,8 +776,8 @@ final class ObservedStore implements RecordStore {
       _store.writeStatus(settings, text);
 
   @override
-  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusHash) =>
-      _store.sendHeartbeat(settings, statusHash);
+  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusId) =>
+      _store.sendHeartbeat(settings, statusId);
 
   @override
   Future<void> close() => _store.close();
@@ -1285,7 +1294,7 @@ void runSuite(Posture posture, String envAtsign) {
       expect(AtClientImpl.liveClientsFor(run.atsign), isEmpty);
       final String text = await readStatusAsVault(e);
       live('config Atsign read the first status: $text');
-      expect(jsonDecode(text), first);
+      expect(readPart(text), first);
     });
 
     test('The status is shared with the config Atsign', () async {
@@ -1300,7 +1309,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(app['providerId'], 'at/symmetric/AES/GCM');
         expect(app['ns'], e.status.namespace);
       });
-      expect(jsonDecode(await readStatusAsVault(e)), sharedPart(a.local));
+      expect(readPart(await readStatusAsVault(e)), sharedPart(a.local));
       statusApplied = true;
     });
 
@@ -1618,7 +1627,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(toVault['ns'], fleetNamespace);
         expect(fleetKids, contains(toVault['nskeyKid']));
         expect(own['ns'], ns);
-        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(first.local));
+        expect(readPart(await readStatusAsVault(r)), sharedPart(first.local));
 
         // NOTE an unchanged run shares no status while a recent one is kept.
         File('${h.state}/$acceptedFile').deleteSync();
@@ -1630,7 +1639,7 @@ void runSuite(Posture posture, String envAtsign) {
             ' status appMetadata: $metaSecond');
         expect(afterSecond, afterFirst);
         expect(metaSecond['ckKid'], kid);
-        final Object? read = jsonDecode(await readStatusAsVault(r));
+        final Map<String, Object?> read = readPart(await readStatusAsVault(r));
         expect(read, sharedPart(second.local));
         expect(read, isNot(sharedPart(first.local)));
       });
@@ -1810,7 +1819,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(a.changes, isEmpty);
         expect(a.local['running'], isNull);
         expect(a.local['configUnreadable'], 'missingKey');
-        final Object? shared = jsonDecode(await readStatusAsVault(r));
+        final Map<String, Object?> shared = readPart(await readStatusAsVault(r));
         expect(shared, sharedPart(a.local));
       });
     });
@@ -1906,7 +1915,7 @@ void runSuite(Posture posture, String envAtsign) {
 
       test(
           'The heartbeat reaches the config Atsign unencrypted, from the'
-          ' endpoint, with the hash of the status it then reads', () async {
+          ' endpoint, with the id of the status it then reads', () async {
         final Host h = Host(run, d, 'heartbeat', configAtsign: vault.atsign);
         await vault.asManager((m) async {
           final List<AtNotification> beats =
@@ -1925,14 +1934,14 @@ void runSuite(Posture posture, String envAtsign) {
           expect(beat.isEncrypted, isFalse);
           final AtValue status = await m.get(r.status,
               getRequestOptions: _remoteGet..bypassCache = true);
-          expect(jsonDecode(status.value as String), sharedPart(a.local));
-          expect(beat.value, statusHash(status.value as String));
+          expect(readPart(status.value as String), sharedPart(a.local));
+          expect(beat.value, (jsonDecode(status.value as String) as Map)['id']);
         });
       });
 
       test(
           'A second run that finds nothing changed writes no status, and sends'
-          ' a heartbeat with the same hash', () async {
+          ' a heartbeat with the same id', () async {
         final Host h = Host(run, d, 'unchanged', configAtsign: vault.atsign);
         await vault.asManager((m) async {
           final List<AtNotification> beats =
@@ -1950,7 +1959,7 @@ void runSuite(Posture posture, String envAtsign) {
               const Duration(seconds: 20));
           expect(beats, hasLength(2));
           expect(beats.last.id, isNot(beats.first.id));
-          expect(beats.first.value, statusHash(h.accepted!.status));
+          expect(beats.first.value, h.accepted!.id);
           expect(beats.last.value, beats.first.value);
         });
       });
@@ -2043,7 +2052,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(sameStatusButForTime(jsonEncode(first.local),
             jsonEncode(second.local)), isTrue);
         expect(
-            jsonDecode(await readStatusAsVault(r)), sharedPart(second.local));
+            readPart(await readStatusAsVault(r)), sharedPart(second.local));
       });
 
       test(
@@ -2082,7 +2091,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(second.local['problems'], isEmpty);
         expect(after, contains(await sealedTo()));
         expect(
-            jsonDecode(await readStatusAsVault(r)), sharedPart(second.local));
+            readPart(await readStatusAsVault(r)), sharedPart(second.local));
       });
     });
 
@@ -2133,7 +2142,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(ended.changes, isEmpty);
         expect(runningVersion(ended.local), 1 + writes);
         expect(ended.local['problems'], isEmpty);
-        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(ended.local));
+        expect(readPart(await readStatusAsVault(r)), sharedPart(ended.local));
       });
 
       test(
@@ -2308,7 +2317,7 @@ void runSuite(Posture posture, String envAtsign) {
         expect(next.code, 0);
         expect(next.local['problems'], isEmpty);
         expect(next.local, isNot(contains('configUnreadable')));
-        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(next.local));
+        expect(readPart(await readStatusAsVault(r)), sharedPart(next.local));
       });
 
       test(
@@ -2408,7 +2417,7 @@ void runSuite(Posture posture, String envAtsign) {
         ]) {
           final v = await timedRead(form, key, _remoteGet);
           expect(v.threw, isFalse, reason: '$form: $v');
-          expect(jsonDecode((v.result as AtValue).value as String), second,
+          expect(readPart((v.result as AtValue).value as String), second,
               reason: form);
         }
         final past = await timedRead(

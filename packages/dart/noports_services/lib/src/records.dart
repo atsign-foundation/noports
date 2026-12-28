@@ -1,7 +1,4 @@
-import 'dart:convert';
-
 import 'package:at_commons/at_commons.dart';
-import 'package:crypto/crypto.dart';
 
 import 'checker.dart' show nameRule;
 
@@ -67,11 +64,6 @@ String heartbeatName(String device) => 'heartbeat.${deviceNamespace(device)}';
 /// the device with the notification's sender.
 String? heartbeatDevice(String name) =>
     _heartbeatName.firstMatch(name.toLowerCase())?[1];
-
-/// The lower-case hex SHA-256 of the UTF-8 bytes of [statusText], which a
-/// heartbeat carries to say which status its endpoint keeps.
-String statusHash(String statusText) =>
-    sha256.convert(utf8.encode(statusText)).toString();
 
 /// The grant the enrollment of the endpoint [device] needs for its own
 /// records, as a map from namespace to access, for whoever approves that

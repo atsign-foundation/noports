@@ -60,10 +60,11 @@ an endpoint that no longer runs: its `at` says when it was made.
 `atsc services` writes a status when something other than `at` has
 changed, when its last write was not accepted, or when the accepted one is four
 hours old. A run that stays holds back one in which only totals of restarts have
-risen until its next heartbeat. So an `at` some hours old does not say that the endpoint has stopped,
-nor a recent one that it still runs; the heartbeat, below, says that. The copy
-of an endpoint that is gone stays until the status is deleted on the endpoint's
-atServer and that delete reaches the config Atsign's. The config Atsign can
+risen until its next heartbeat. So an `at` some hours old does not say that the
+endpoint has stopped, nor a recent one that it still runs; the heartbeat, below,
+says that. The copy of an endpoint that is gone stays until the status is
+deleted on the endpoint's atServer and that delete reaches the config Atsign's.
+The config Atsign can
 delete the copy itself, with `metadata.isCached` set to true on the key and
 with `useRemoteAtServer`; while the endpoint's atServer still holds the status,
 the next read that is not marked cached brings the copy back.
@@ -84,8 +85,8 @@ enrollment grant on the device namespace, and `recordLines` for the lines
 a device name is unique only within its Atsign, so pair it with the record's
 owner.
 For the heartbeat notification, which is not a record, `heartbeatName` gives
-its name, `heartbeatDevice` the device a name is for, and `statusHash` the hash
-of a status's text.
+its name and `heartbeatDevice` the device a name is for; `isStatusId` says
+whether a text is a well-formed status id, which is its value.
 
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
@@ -125,11 +126,12 @@ endpoint's configuration.
 Once a run of `atsc services apply` has applied the configuration and written its
 own files it sends the config Atsign a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, and a run that stays sends
-another every five minutes. It is not a record: it is unencrypted, expires after two minutes, and is ephemeral where the
-atServers support that, so that they store it nowhere. Its value is the
-lower-case hex SHA-256 of the UTF-8 text of the status the endpoint's atServer
-last accepted, as `statusHash` computes it. It has no value when the endpoint
-keeps none, such as after a status write that was not accepted.
+another every five minutes. It is not a record: it is unencrypted, expires after
+two minutes, and is ephemeral where the atServers support that, so that they
+store it nowhere. Its value is the `id` of the status the endpoint's atServer
+last accepted, which is random and says nothing of what the status holds. It has
+no value when the endpoint keeps no accepted status, such as after a status
+write that was not accepted.
 
 A receiver:
 
@@ -141,8 +143,8 @@ A receiver:
 - expects one about every five minutes, whether or not the endpoint's runs stay,
   and takes several missed ones, not one, to mean that the endpoint is no longer
   heard from;
-- compares the value with `statusHash` of the status text it holds for that
-  endpoint, and reads the status record again when they differ;
+- compares the value with the `id` of the status it holds for that endpoint, and
+  reads the status record again when they differ;
 - takes one with no value to say that the endpoint keeps no accepted status. It
   matches no status, and is no reason to read the record again: an endpoint
   whose status is never accepted sends every heartbeat so.
