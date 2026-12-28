@@ -2,6 +2,15 @@
 
 <!-- pyml disable md034-->
 
+## v6.2.0
+
+* BREAKING: an atsc service's state is `running`, `failing` or `off`, no longer
+  `starting`, and `restarts` is a running total
+* feat: `atsc services apply` writes its status only when it changes or is 4
+  hours old, and sends a heartbeat notification after each read
+* feat: `stay: true` under `services:` keeps an `atsc services apply` run
+  watching for 10 minutes, so a configuration change is applied in seconds
+
 ## v6.1.1
 
 * build: at_commons 5.28.0
