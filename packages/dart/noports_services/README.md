@@ -1,8 +1,9 @@
 # noports_services
 
 The two JSON records that a NoPorts endpoint and its management service
-exchange, and the one set of rules that checks them. It also exports the name
-of the setting in which an endpoint's settings file names its config Atsign.
+exchange, and the one set of rules that checks them. It also exports the names
+of the settings in which an endpoint's settings file names its config Atsign and
+says whether a run of `atsc services apply` stays.
 It is pure Dart: no file, network or Atsign client access.
 
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
@@ -55,8 +56,8 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
   service's read of the status from that copy.
 
 A status that is read may be older than the endpoint's last run, or belong to
-an endpoint that no longer runs: its `at` says when the run that wrote it
-happened. `atsc services` writes a status when something other than `at` has
+an endpoint that no longer runs: its `at` says when it was made.
+`atsc services` writes a status when something other than `at` has
 changed, when its last write was not accepted, or when the accepted one is four
 hours old, so an `at` some hours old does not say that the endpoint has stopped,
 nor a recent one that it still runs; the heartbeat, below, says that. The copy
@@ -88,8 +89,10 @@ of a status's text.
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
 `/etc/noports/sshnpd.yaml`: the key `config-atsign` under `services:`.
+`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`
+or `false`, the default.
 
-What `atsc services` does with the setting, and everything the endpoint's
+What `atsc services` does with the settings, and everything the endpoint's
 enrollment must and must not hold, are in the
 [systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
 
@@ -118,8 +121,10 @@ endpoint's configuration.
 
 ## The heartbeat
 
-`atsc services apply` ends each run by sending the config Atsign a notification
-named `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`. It is not a record:
+Once a run of `atsc services apply` has applied the configuration it sends the
+config Atsign a notification named
+`@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, and a run that stays sends
+another every five minutes. It is not a record:
 it is unencrypted, expires after two minutes, and is ephemeral where the
 atServers support that, so that they store it nowhere. Its value is the
 lower-case hex SHA-256 of the UTF-8 text of the status the endpoint's atServer
@@ -261,12 +266,13 @@ saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
 no configuration record for the device (a record that is turned down is one). To
 keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
 off, or stop `atsc services apply` from running, for example by disabling
-`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run.
+`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run, or
+a few seconds while a run stays.
 
 | Field | Rule |
 |---|---|
 | `schema` | integer; `1` is the only one read |
-| `at` | a UTC time such as `2026-12-09T12:00:00Z`: when the run that made the status ended |
+| `at` | a UTC time such as `2026-12-09T12:00:00Z`: when the run made the status |
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |

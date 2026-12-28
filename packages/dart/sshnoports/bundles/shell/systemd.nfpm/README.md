@@ -151,8 +151,10 @@ configuration is in force that has `sshnpd` off.
 To keep `sshnpd` stopped on an endpoint with no configuration, have the config
 Atsign share a configuration for it with `sshnpd` off, or stop
 `atsc services apply` from running with
-`sudo systemctl disable --now atsc-apply.timer`. A `systemctl stop sshnpd` by
-hand lasts only until the next run while the timer is enabled.
+`sudo systemctl disable --now atsc-apply.timer` and, if a run is staying,
+`sudo systemctl stop atsc-apply.service`. A `systemctl stop sshnpd` by hand
+lasts only until the next run while the timer is enabled, or a few seconds
+while a run [stays](#a-run-that-stays).
 `sshnpd.service` stays enabled, so it also starts at boot until you run
 `sudo systemctl disable sshnpd`.
 
@@ -218,8 +220,9 @@ the next run shares the status even if it has returned to an earlier one.
 
 Every run then sends the config Atsign a heartbeat, a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, whether or not it shared a
-status. It is not a record: it is unencrypted, expires after two minutes, and
-is ephemeral where the atServers support that, so that they store it nowhere.
+status, and a run that [stays](#a-run-that-stays) sends another every 5 minutes.
+It is not a record: it is unencrypted, expires after two minutes, and is
+ephemeral where the atServers support that, so that they store it nowhere.
 Its value is the lower-case hex SHA-256 of the accepted status the endpoint
 keeps, and it has no value when the endpoint keeps none. It says that the
 endpoint is alive, and which status it keeps; only the status says what is
@@ -228,8 +231,9 @@ running.
 When the configuration cannot be read, for any reason, `atsc services apply`
 keeps the last configuration running and still shares its status when it is to
 be shared, as above. When the status cannot be shared or the heartbeat cannot
-be sent, it carries on too. Each way it exits 0, and the next run tries again;
-a heartbeat that was not sent is not sent again. The journal and
+be sent, it carries on too. Each way it exits 0, and the next run tries again,
+or a run that [stays](#a-run-that-stays) does; a heartbeat that was not sent is
+not sent again. The journal and
 `atsc services status` say so, with the error as it was given:
 
 ```text
@@ -335,6 +339,9 @@ To run it once now, as the user sshnpd runs as:
 sudo systemctl start atsc-apply.service
 ```
 
+That waits until the run has ended. systemd ends a run that has not ended 15
+minutes after its start, and the timer starts the next.
+
 To see the configuration in force, the configuration schemas this version
 reads, the NoPorts version and when it was installed, and what each service
 was doing at the last run, with no network, as any user:
@@ -342,6 +349,9 @@ was doing at the last run, with no network, as any user:
 ```sh
 atsc services status
 ```
+
+While a run stays, that is what it last found, and the time shown moves on when
+something changes and with each heartbeat.
 
 Run by a user other than sshnpd's, it shows the status alone, without what
 the configuration asks of each service. A user who cannot read the settings
@@ -376,6 +386,53 @@ journalctl -u npt@<name> -f
 journalctl -u atsc-apply
 ```
 
+### A run that stays
+
+By default a change of the configuration is applied, and a service that stopped
+is started again, at the next run. To have both happen within seconds, let each
+run stay, with `stay` in `/etc/noports/sshnpd.yaml`:
+
+```yaml
+services:
+  config-atsign: <config>
+  stay: true
+```
+
+A run that stays does what any run does, and then goes on until 10 minutes
+after its start:
+
+- it reads the configuration again, at most every 5 seconds, when its atServer
+  says that the config Atsign wrote the record, and applies what it reads;
+- it looks at the daemon and the tunnels every 5 seconds, and starts or stops
+  each as the configuration asks;
+- it shares its status whenever that has changed. A write that was not accepted
+  is tried again with the next heartbeat, or as soon as the status changes;
+- it sends a heartbeat every 5 minutes.
+
+Then it exits 0 and the timer starts the next run within seconds. So while the
+timer is enabled a run is nearly always there, and the endpoint keeps one more
+process, and one more connection to its atServer, for 10 minutes at a time.
+
+`stay` is `true`, or `false`, the default; with any other value a command cannot
+use the settings file. A run reads the settings when it starts, so a change to
+them takes effect at the next run.
+
+When its atServer cannot be reached the run goes on watching the services. It
+reads the configuration again when it is next told of a write, or else the next
+run does.
+
+Stopping the unit, with `sudo systemctl stop atsc-apply.service`, is clean: the
+run finishes what it is doing and ends, usually within seconds, `sshnpd` and the
+tunnels keep running, and the timer starts the next run when that is due. An
+upgrade of the package does not end a run that stays; the first run after it
+uses the new version.
+
+Only one run works at a time. While one stays,
+`sudo systemctl start atsc-apply.service` starts no other and waits for it to
+end, and `atsc services apply` run by hand gives up after 60 seconds, saying
+that another run holds the lock. To have a run start afresh, stop the unit and
+start it again.
+
 ### Exit statuses and what stops a tunnel
 
 A command that cannot use the settings file, for its `config-atsign` or anything
@@ -400,8 +457,9 @@ else, says why on standard error, which is the journal for the units.
 ### What it does not do
 
 - A tunnel stopped or started by hand, or a state file edited by hand, is
-  put back at the next run. A drop-in added to an `npt@` unit by hand, with
-  `systemctl edit` for example, is not undone.
+  put back at the next run, the tunnel within seconds while a run stays. A
+  drop-in added to an `npt@` unit by hand, with `systemctl edit` for example, is
+  not undone.
 - Nothing runs by itself until the timer is enabled: the install does not
   enable it, the operator does, with the command above.
 - A new keys passphrase in `sshnpd`'s configuration takes effect when a

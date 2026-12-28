@@ -122,7 +122,7 @@ final class ServicesStatus {
   /// The schema this status is written in.
   final int schema;
 
-  /// When the run ended, in UTC.
+  /// When the run made the status, in UTC.
   final DateTime at;
 
   /// The configuration schemas the endpoint reads, lowest first.
