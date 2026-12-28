@@ -237,9 +237,6 @@ final class Reconciler {
       () => _converge(run, keepSeen: !read),
     );
     if (beat) run.notAccepted = null;
-    // NOTE systemd's stop ends the systemctl calls in hand too, so what a pass
-    // saw of the units is told to nobody once a stop is asked for.
-    if (run.stopAsked) return;
     final String? accepted = await _share(
       run,
       status.encode(),
@@ -329,6 +326,8 @@ final class Reconciler {
     }
     final String? notAccepted = run.notAccepted;
     if (notAccepted != null && same(notAccepted, text)) return null;
+    // NOTE systemd's stop ends the systemctl calls in hand too, so what a pass
+    // saw of the units is told to nobody once a stop is asked for.
     if (run.stopAsked) return null;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
