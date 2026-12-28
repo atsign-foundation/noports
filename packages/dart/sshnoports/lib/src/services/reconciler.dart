@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
 import 'dart:math';
@@ -65,6 +66,7 @@ final class Reconciler {
   final DaemonSettings Function() _settings;
   final String _packageVersion;
   final DateTime? Function() _installedAt;
+  final Future<void> Function() _stopAsked;
   final Duration _lockWait;
   final Duration _lockPoll;
   final AtSignLogger _logger = AtSignLogger('atsc services');
@@ -76,7 +78,8 @@ final class Reconciler {
   /// throws [SettingsException] when it cannot. A run waits at most
   /// [lockWait] for another run to finish, checking every [lockPoll]. Each
   /// status reports [packageVersion], and the time [installedAt] gives, or
-  /// null when it gives none.
+  /// null when it gives none. A run that stays ends early once the future
+  /// [stopAsked] gives completes; no other run calls it.
   Reconciler({
     required ServiceManager services,
     required RecordStore records,
@@ -85,6 +88,7 @@ final class Reconciler {
     required DaemonSettings Function() settings,
     required String packageVersion,
     required DateTime? Function() installedAt,
+    required Future<void> Function() stopAsked,
     Duration lockWait = defaultLockWait,
     Duration lockPoll = const Duration(milliseconds: 250),
   })  : _services = services,
@@ -94,6 +98,7 @@ final class Reconciler {
         _settings = settings,
         _packageVersion = packageVersion,
         _installedAt = installedAt,
+        _stopAsked = stopAsked,
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
@@ -102,7 +107,8 @@ final class Reconciler {
   /// units to match the configuration in force, shares the status with the
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
   /// old, and then sends it the heartbeat. When the settings say that a run
-  /// stays, it then watches until [stayTime] after its start. With settings it
+  /// stays, it then watches until [stayTime] after its start, or until it is
+  /// asked to stop, which it does after the pass in hand. With settings it
   /// cannot use it does none of these. Closes the record store before it lets
   /// the next run start. Answers why it could not run, or null when it ran.
   Future<String?> apply() async {
@@ -121,6 +127,9 @@ final class Reconciler {
       }
       _problems.clear();
       final _Run run = _Run(settings, startedAt: startedAt);
+      if (settings.stay) {
+        unawaited(_stopAsked().then((_) => run.stopAsked = true));
+      }
       await _pass(run, read: true, beat: true);
       if (settings.stay) await _watch(run);
       return null;
@@ -178,7 +187,8 @@ final class Reconciler {
     }
   }
 
-  bool _isOver(_Run run) => _hasPassed(stayTime, run.startedAt);
+  bool _isOver(_Run run) =>
+      run.stopAsked || _hasPassed(stayTime, run.startedAt);
 
   /// Whether [period] has passed since [time], or [time] is later than now,
   /// as after the clock is set back.
@@ -612,6 +622,9 @@ final class _Run {
 
   /// Whether the configuration record was written since the last read began.
   bool configWritten = false;
+
+  /// Whether the run was asked to stop.
+  bool stopAsked = false;
 
   _Run(this.settings, {required this.startedAt});
 }

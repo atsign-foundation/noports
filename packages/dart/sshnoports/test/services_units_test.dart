@@ -380,6 +380,7 @@ void main() {
             reads++;
             return testInstalledAt;
           },
+          stopAsked: neverAsked,
         );
 
         await reconciler.apply();
@@ -3544,6 +3545,7 @@ void main() {
           root: () => false,
           packageVersion: testPackageVersion,
           installedAt: () => null,
+          stopAsked: neverAsked,
           out: out,
           err: err,
         );
@@ -4024,6 +4026,29 @@ void main() {
       isFalse,
     );
   }, testOn: '!windows');
+
+  test('a run is asked to stop by SIGTERM and by SIGINT', () async {
+    for (final ProcessSignal signal in [
+      ProcessSignal.sigterm,
+      ProcessSignal.sigint,
+    ]) {
+      final Process process = await Process.start(
+        Platform.resolvedExecutable,
+        ['run', path.join('test', 'services_stop_asked.dart')],
+      );
+      final Stream<String> lines = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .asBroadcastStream();
+      final Future<String> last = lines.last;
+      await lines.firstWhere((line) => line == 'waiting');
+
+      process.kill(signal);
+
+      expect(await last, 'stopping', reason: '$signal');
+      expect(await process.exitCode, 0, reason: '$signal');
+    }
+  });
 
   group('atsc services, on disk', () {
     test('npt is given a passphrase only when the settings file sets one',

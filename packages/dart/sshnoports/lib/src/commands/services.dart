@@ -57,6 +57,9 @@ final class ServicesHost {
   /// When the NoPorts package was last installed, or null when not known.
   final DateTime? Function() installedAt;
 
+  /// Gives a future that completes when the process is asked to stop.
+  final Future<void> Function() stopAsked;
+
   /// Creates a host.
   ServicesHost({
     this.settingsPath = defaultDaemonSettingsPath,
@@ -68,11 +71,22 @@ final class ServicesHost {
     this.root = runningAsRoot,
     this.packageVersion = binaries.packageVersion,
     this.installedAt = readInstallTime,
+    this.stopAsked = askedToStop,
     StringSink? out,
     StringSink? err,
   })  : out = out ?? stdout,
         err = err ?? stderr;
 }
+
+/// Completes at the first SIGTERM or SIGINT the process gets from this call on.
+/// That one does not end the process; the same signal sent again does.
+Future<void> askedToStop() => Future.any([
+      for (final ProcessSignal signal in [
+        ProcessSignal.sigterm,
+        ProcessSignal.sigint,
+      ])
+        signal.watch().first,
+    ]);
 
 RecordStore _atServerRecords(String storagePath) =>
     AtServerRecordStore(storagePath: storagePath);
@@ -204,6 +218,7 @@ final class _Apply extends _ServicesCommand {
         settings: () => readDaemonSettings(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
+        stopAsked: host.stopAsked,
       ).apply();
       if (error != null) {
         host.err.writeln(error);

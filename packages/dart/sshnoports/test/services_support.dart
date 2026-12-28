@@ -624,7 +624,19 @@ class Endpoint {
         settings: settings,
         packageVersion: testPackageVersion,
         installedAt: () => installedAt,
+        stopAsked: () {
+          stopsWatched++;
+          return _stop.future;
+        },
       );
+
+  final Completer<void> _stop = Completer<void>();
+
+  /// How many runs asked to be told when to stop.
+  int stopsWatched = 0;
+
+  /// Asks the run to stop, as SIGTERM does.
+  void askToStop() => _stop.complete();
 
   /// Runs `atsc services apply` once, and throws unless every status it wrote
   /// passes the record's own checks.
@@ -758,12 +770,13 @@ class DiskEndpoint {
 
   /// The host for one run of `atsc services`; [root] says whether it runs as
   /// root, or null when it cannot tell, [records] makes the store the run
-  /// reads and writes with, instead of this endpoint's fake, and [clock] is
-  /// the run's clock.
+  /// reads and writes with, instead of this endpoint's fake, [clock] is the
+  /// run's clock, and [stopAsked] says when it is asked to stop.
   ServicesHost host({
     bool? Function() root = notRoot,
     RecordStore Function(String storagePath)? records,
     FakeClock? clock,
+    Future<void> Function() stopAsked = neverAsked,
   }) =>
       ServicesHost(
         settingsPath: settings,
@@ -785,6 +798,7 @@ class DiskEndpoint {
         npt: (args) async => nptRuns.add(args),
         root: root,
         installedAt: () => readInstallTime(installNote),
+        stopAsked: stopAsked,
         out: out,
         err: err,
       );
@@ -792,6 +806,9 @@ class DiskEndpoint {
 
 /// A root check that says the process is not root.
 bool? notRoot() => false;
+
+/// Never completes, as when nobody asks a run to stop.
+Future<void> neverAsked() => Completer<void>().future;
 
 /// The package formats that run the maintainer scripts.
 enum PackageFormat { deb, rpm }

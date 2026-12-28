@@ -1207,6 +1207,7 @@ void main() {
 
       expect(await endpoint.apply(), isNull);
 
+      expect(endpoint.stopsWatched, 0, reason: 'a signal ends it at once');
       expect(endpoint.clock.sleeps, [settleTime]);
       expect(atServer.asked, [_configKey]);
       expect(atServer.putAsked, [_statusKey]);
@@ -1502,6 +1503,74 @@ void main() {
       expect(endpoint.services.actions, hasLength(3));
       expect(endpoint.status['problems'],
           ['The configuration is not watched in this run: offline']);
+    });
+
+    test('Stopping a staying run is clean', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      late Duration askedAt;
+      late int actions;
+      endpoint.during({
+        minute * 3: () {
+          askedAt = endpoint.elapsed;
+          actions = endpoint.services.actions.length;
+          // NOTE due at once, were the run not asked to stop.
+          endpoint.records.configWritten();
+          endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+          endpoint.askToStop();
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed - askedAt, lessThanOrEqualTo(second));
+      expect(endpoint.records.closes, 1);
+      expect(endpoint.state.held, isFalse);
+      expect(endpoint.records.reads, 1);
+      expect(endpoint.services.actions, hasLength(actions));
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+    });
+
+    test('A run asked to stop while it first applies finishes that first',
+        () async {
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.beforeAction = () async {
+        endpoint.services.beforeAction = null;
+        endpoint.askToStop();
+        await pumpEventQueue();
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['start sshnpd.service', 'start npt@mqtt.service']);
+      expect(endpoint.records.calls, ['write', 'heartbeat']);
+      expect(endpoint.events.last, 'write status.json');
+      expect(endpoint.elapsed, settleTime);
+      expect(endpoint.records.watches, 0);
+      expect(endpoint.records.closes, 1);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('A staying run that is asked to stop exits 0', () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final Completer<void> stop = Completer<void>();
+      final FakeClock clock = FakeClock();
+      clock.onSleep = () {
+        if (clock.sleeps.length == 30) stop.complete();
+      };
+
+      final int exitCode = await runServices(
+        ['apply'],
+        disk.host(clock: clock, stopAsked: () => stop.future),
+      );
+
+      expect(exitCode, 0, reason: '${disk.err}');
+      expect(clock.sleeps, hasLength(30));
+      expect('${disk.err}', isEmpty);
+      expect(disk.changes.where((call) => call.first == 'stop'), isEmpty);
     });
 
     test('A run whose clock is set back does not stay longer for it', () async {
@@ -1850,6 +1919,7 @@ void main() {
         settings: () => endpoint1,
         packageVersion: testPackageVersion,
         installedAt: () => testInstalledAt,
+        stopAsked: neverAsked,
       );
 
       final String? error = await reconciler.apply();
