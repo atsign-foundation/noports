@@ -793,8 +793,12 @@ final class Stay {
   Stay._(this.store, this._ended, this._stopAsked);
 
   /// Starts a run on [h], whose settings say that a run stays, and answers it
-  /// once it watches the configuration record. The test's end stops it.
+  /// once it watches the configuration record and has written the local status
+  /// of its first look. The test's end stops it.
   static Future<Stay> start(Host h) async {
+    final File local = File('${h.state}/$statusFile');
+    String? kept() => local.existsSync() ? local.readAsStringSync() : null;
+    final String? before = kept();
     final Completer<ObservedStore> made = Completer<ObservedStore>();
     final Completer<void> stopAsked = Completer<void>();
     final Future<Applied> ended = runApply(
@@ -813,6 +817,11 @@ final class Stay {
         Stay._(await Future.any([made.future, early]), ended, stopAsked);
     addTearDown(stay.stop);
     expect(await Future.any([stay.store.watching.future, early]), isNull);
+    await Future.any([
+      waitUntil('the first look is over', () => kept() != before,
+          const Duration(minutes: 1)),
+      early,
+    ]);
     return stay;
   }
 
