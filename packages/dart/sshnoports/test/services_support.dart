@@ -76,7 +76,7 @@ class FakeServiceManager implements ServiceManager {
   /// Units systemd cannot report on.
   final Set<String> unreadable = {};
 
-  /// Called before each unit is shown, when set.
+  /// Called before each look at the units, when set.
   void Function()? onShow;
 
   /// Awaited before each start, stop or restart, when set.
@@ -131,15 +131,24 @@ class FakeServiceManager implements ServiceManager {
       ];
 
   @override
-  Future<UnitState> show(String name) async {
+  Future<Map<String, UnitState>> show(Set<String> names) async {
     onShow?.call();
-    if (unreadable.contains(name)) {
-      throw UnitActionException('systemctl show $name: no answer');
-    }
-    final FakeUnit u = units[name] ?? FakeUnit();
-    return UnitState(activeState: u.activeState, restarts: u.restarts);
+    return {
+      for (final String name in names.difference(unreadable))
+        name: UnitState(
+          activeState: units[name]?.activeState ?? 'inactive',
+          restarts: units[name]?.restarts ?? 0,
+        ),
+    };
   }
 }
+
+/// What `systemctl` prints for `show` with [args], every unit being
+/// [activeState] and never restarted.
+String shownUnits(List<String> args, {String activeState = 'inactive'}) => [
+      for (final String unit in args.skip(2))
+        'Names=$unit\nActiveState=$activeState\nNRestarts=0\n',
+    ].join('\n');
 
 /// What at_client's `get` and `put` throw when the lookup under them throws
 /// [lookup]: the exception its code stands for, with [lookup] as its original
@@ -840,8 +849,7 @@ class DiskEndpoint {
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=${active ? 'active' : 'inactive'}\n'
-                    'NRestarts=0\n'
+                ? shownUnits(args, activeState: active ? 'active' : 'inactive')
                 : '',
             '',
           );

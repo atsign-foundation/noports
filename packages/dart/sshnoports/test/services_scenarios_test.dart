@@ -1517,6 +1517,41 @@ void main() {
       expect(endpoint.records.written, hasLength(3));
     });
 
+    test('A look at the services starts two processes, however many there are',
+        () async {
+      endpoint.records.fetch = ConfigText(configText(version: 1, tunnels: [
+        for (int i = 0; i < 64; i++) tunnel('t$i', localPort: 20000 + i),
+      ]));
+      final List<String> calls = [];
+      final Reconciler reconciler = Reconciler(
+        services: SystemctlServiceManager(run: (exe, args) async {
+          calls.add(args.first);
+          final String out = args.first == 'show'
+              ? shownUnits(args, activeState: 'active')
+              : '';
+          return ProcessResult(0, 0, out, '');
+        }),
+        records: endpoint.records,
+        state: endpoint.state,
+        clock: endpoint.clock,
+        settings: () => staying1,
+        packageVersion: testPackageVersion,
+        installedAt: () => testInstalledAt,
+        stopAsked: neverAsked,
+      );
+      late List<String> inAMinute;
+      endpoint.during({
+        minute: calls.clear,
+        minute * 2: () => inAMinute = [...calls],
+      });
+
+      expect(await reconciler.apply(), isNull);
+
+      expect(inAMinute, [
+        for (int look = 0; look < 12; look++) ...['list-units', 'show'],
+      ]);
+    });
+
     test('A staying run that finds nothing changed writes nothing', () async {
       endpoint.records.fetch = ConfigText(version4());
 
@@ -1876,23 +1911,23 @@ void main() {
         final Endpoint e = Endpoint();
         await e.stayingOn(version4());
         final Map<String, String> before = {};
-        int shows = 0;
+        int looks = 0;
         e.during({
           minute * 2: () {
             before.addAll(e.state.files);
             due(e);
             e.services.onShow = () {
-              if (++shows < 2) return;
+              looks++;
               e.services.unreadable.addAll([sshnpdUnit, 'npt@mqtt.service']);
               e.services.failing.addAll([sshnpdUnit, 'npt@mqtt.service']);
-              if (shows == 2) e.askToStop();
+              e.askToStop();
             };
           },
         });
 
         expect(await e.apply(), isNull, reason: how);
 
-        expect(shows, greaterThan(2), reason: how);
+        expect(looks, 1, reason: how);
         expect(e.elapsed, lessThan(minute * 2 + second * 6), reason: how);
         expect(e.records.calls, ['heartbeat'], reason: how);
         expect(e.state.files, before, reason: how);
@@ -2357,7 +2392,7 @@ void main() {
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=inactive\nNRestarts=0\n'
+                ? shownUnits(args)
                 : args.first == 'list-units'
                     ? 'npt@mqtt.service loaded inactive dead NoPorts tunnel'
                         ' mqtt\n'
@@ -2378,27 +2413,18 @@ void main() {
 
       expect(error, isNull);
       expect(calls.map((c) => c.$1).toSet(), {'systemctl'});
-      expect(
-        {
-          for (final c in calls)
-            if (c.$2.first != 'list-units') c.$2.last
-        },
-        {'sshnpd.service', 'npt@mqtt.service'},
-      );
-      expect(
-        [
-          for (final c in calls)
-            if (c.$2.first != 'show' && c.$2.first != 'list-units') c.$2
-        ],
-        [
-          ['start', 'sshnpd.service'],
-          ['start', 'npt@mqtt.service'],
-        ],
-      );
-      expect(calls.first.$2, [
+      const List<String> look = [
         'show',
-        '--property=ActiveState,NRestarts',
+        '--property=Names,ActiveState,NRestarts',
         'sshnpd.service',
+        'npt@mqtt.service',
+      ];
+      expect(calls.map((c) => c.$2), [
+        ['list-units', '--all', '--plain', '--no-legend', 'npt@*.service'],
+        look,
+        ['start', 'sshnpd.service'],
+        ['start', 'npt@mqtt.service'],
+        look,
       ]);
 
       for (final String dir in ['systemd.nfpm']) {

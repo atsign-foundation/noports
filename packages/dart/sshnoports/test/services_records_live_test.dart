@@ -37,6 +37,8 @@ import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
 import 'package:test/test.dart';
 
+import 'services_support.dart' show shownUnits;
+
 /// Runs only against a virtual environment named by `NOPORTS_VE_ROOT`, which
 /// `tests/tools/ve/run_services_records_live.sh` starts and names, with the
 /// config Atsign, another Atsign and the VE's container it also names.
@@ -700,7 +702,7 @@ Future<Applied> runApply(Host h,
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=${active ? 'active' : 'inactive'}\nNRestarts=0\n'
+                ? shownUnits(args, activeState: active ? 'active' : 'inactive')
                 : '',
             '');
       }),

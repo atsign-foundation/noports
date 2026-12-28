@@ -1842,19 +1842,50 @@ void main() {
           m.stop('sshnpd.service'), throwsA(isA<UnitActionException>()));
     });
 
-    test('reads the state and restart count of a unit', () async {
-      final UnitState state = await manager(
-        stdout: 'ActiveState=activating\nNRestarts=7\n',
-      ).show('npt@mqtt.service');
+    test('reads the state and restart count of several units at once',
+        () async {
+      final Map<String, UnitState> states = await manager(
+        stdout: 'NRestarts=7\nNames=npt@mqtt.service\nActiveState=activating\n'
+            '\n'
+            'NRestarts=0\nNames=np.service sshnpd.service\nActiveState=active\n'
+            '\n'
+            'Names=npt@odd.service\n',
+      ).show({
+        'npt@mqtt.service',
+        'sshnpd.service',
+        'npt@odd.service',
+        'npt@missing.service',
+      });
 
       expect(calls.single, [
         'systemctl',
         'show',
-        '--property=ActiveState,NRestarts',
+        '--property=Names,ActiveState,NRestarts',
         'npt@mqtt.service',
+        'sshnpd.service',
+        'npt@odd.service',
+        'npt@missing.service',
       ]);
-      expect(state.activeState, 'activating');
-      expect(state.restarts, 7);
+      expect(
+        {
+          for (final MapEntry(:key, :value) in states.entries)
+            key: (value.activeState, value.restarts),
+        },
+        {
+          'npt@mqtt.service': ('activating', 7),
+          'sshnpd.service': ('active', 0),
+          'npt@odd.service': ('unknown', 0),
+        },
+      );
+    });
+
+    test('a look that fails names no unit, however many it was for', () async {
+      await expectLater(
+        manager(exitCode: 1, stderr: 'Failed to connect to bus')
+            .show({'npt@mqtt.service', 'sshnpd.service'}),
+        throwsA(isA<UnitActionException>().having((e) => e.message, 'message',
+            'systemctl show exited 1: Failed to connect to bus')),
+      );
     });
 
     test('clearing the failed state of a unit no longer loaded is done',
@@ -3136,7 +3167,7 @@ void main() {
         endpoint.services.unreadable.add('npt@echo.service');
         await endpoint.apply();
         expect(endpoint.services.actions, isEmpty);
-        expect(endpoint.status['problems'].toString(), contains('no answer'));
+        expect(endpoint.status['problems'].toString(), contains('said nothing of it'));
         endpoint.services.unreadable.clear();
 
         await endpoint.apply();
@@ -3265,7 +3296,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
-      expect(endpoint.status['problems'].toString(), contains('no answer'));
+      expect(endpoint.status['problems'].toString(), contains('said nothing of it'));
     });
 
     test('the daemon switched off and already stopped is left stopped',
@@ -3560,7 +3591,7 @@ void main() {
             return ProcessResult(
               0,
               0,
-              args.first == 'show' ? 'ActiveState=inactive\nNRestarts=0\n' : '',
+              args.first == 'show' ? shownUnits(args) : '',
               '',
             );
           }),

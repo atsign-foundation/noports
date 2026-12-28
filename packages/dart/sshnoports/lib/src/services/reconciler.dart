@@ -397,8 +397,7 @@ final class Reconciler {
     final ServicesConfig? config = reading.inForce;
     final RunningConfig? running;
     if (config == null) {
-      await _stopTunnels();
-      if (reading.noRecord) await _startDaemon(run);
+      await _withoutConfig(run);
       running = null;
     } else {
       running = await _convergeTo(run, config);
@@ -417,6 +416,7 @@ final class Reconciler {
   Future<RunningConfig> _convergeTo(_Run run, ServicesConfig config) async {
     final Set<String> failed = {};
     bool startedAny = false;
+    bool stoppedAny = false;
 
     Future<bool> act(String unit, Future<void> Function(String) action) async {
       final bool started = await _start(run, unit, action);
@@ -425,10 +425,18 @@ final class Reconciler {
     }
 
     Future<void> stop(String unit, UnitState state) async {
+      stoppedAny |= state.isUp || state.hasFailed;
       if (!await _stopUnit(unit, state)) failed.add(unit);
     }
 
-    final UnitState daemon = await _show(sshnpdUnit);
+    final Set<String> names = {
+      ...await _knownTunnels(),
+      for (final TunnelConfig t in config.tunnels) t.name,
+    };
+    Map<String, UnitState> states =
+        await _look({sshnpdUnit, ...names.map(tunnelUnit)});
+
+    final UnitState daemon = states[sshnpdUnit]!;
     if (config.sshnpd && !daemon.isUp) {
       await act(sshnpdUnit, _services.start);
     } else if (!config.sshnpd) {
@@ -439,14 +447,10 @@ final class Reconciler {
       for (final TunnelConfig t in config.tunnels)
         if (t.on) t.name: nptArgs(t, run.settings),
     };
-    final Set<String> names = {
-      ...await _knownTunnels(),
-      for (final TunnelConfig t in config.tunnels) t.name,
-    };
     for (final String name in names) {
       final String unit = tunnelUnit(name);
       final List<String>? args = wanted[name];
-      final UnitState state = await _show(unit);
+      final UnitState state = states[unit]!;
       final bool up = state.isUp;
       if (args == null) {
         await _state.delete(startedFile(name));
@@ -466,13 +470,19 @@ final class Reconciler {
     }
 
     if (startedAny && !run.stopAsked) await _clock.sleep(settleTime);
+    if (startedAny || stoppedAny) {
+      states = await _look({
+        sshnpdUnit,
+        for (final TunnelConfig t in config.tunnels) tunnelUnit(t.name),
+      });
+    }
 
     final String? seenText = await _state.read(restartsFile);
     final Map<String, _Restarts>? seen = _decodeSeen(seenText);
     final Map<String, Map<String, Object?>> nextSeen = {};
 
-    Future<(ServiceState, int)> report(String unit, bool on) async {
-      final UnitState state = await _show(unit);
+    (ServiceState, int) report(String unit, bool on) {
+      final UnitState state = states[unit]!;
       final DateTime now = _clock.now();
       final _Restarts last = seen == null
           ? _Restarts(count: state.restarts)
@@ -496,11 +506,11 @@ final class Reconciler {
     }
 
     final (daemonState, daemonRestarts) =
-        await report(sshnpdUnit, config.sshnpd);
+        report(sshnpdUnit, config.sshnpd);
     final List<TunnelStatus> tunnels = [];
     for (final TunnelConfig tunnel in config.tunnels) {
       final (state, restarts) =
-          await report(tunnelUnit(tunnel.name), tunnel.on);
+          report(tunnelUnit(tunnel.name), tunnel.on);
       tunnels.add(TunnelStatus(
         name: tunnel.name,
         state: state,
@@ -519,8 +529,23 @@ final class Reconciler {
     );
   }
 
+  /// Stops every tunnel, and starts the daemon when the config Atsign has
+  /// shared no configuration.
+  Future<void> _withoutConfig(_Run run) async {
+    final Set<String> names = await _knownTunnels();
+    final bool startsDaemon = run.reading.noRecord;
+    final Map<String, UnitState> states = await _look({
+      ...names.map(tunnelUnit),
+      if (startsDaemon) sshnpdUnit,
+    });
+    for (final String name in names) {
+      await _state.delete(startedFile(name));
+      await _stopUnit(tunnelUnit(name), states[tunnelUnit(name)]!);
+    }
+    if (startsDaemon && !states[sshnpdUnit]!.isUp) await _startDaemon(run);
+  }
+
   Future<void> _startDaemon(_Run run) async {
-    if ((await _show(sshnpdUnit)).isUp) return;
     if (!run.started.containsKey(sshnpdUnit)) {
       _logger.warning('No configuration is in force for'
           ' ${run.settings.device}, so apply starts sshnpd');
@@ -550,21 +575,13 @@ final class Reconciler {
     }
   }
 
-  Future<void> _stopTunnels() async {
-    for (final String name in await _knownTunnels()) {
-      final String unit = tunnelUnit(name);
-      await _state.delete(startedFile(name));
-      await _stopUnit(unit, await _show(unit));
-    }
-  }
-
   Future<Set<String>> _knownTunnels() async =>
       {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
 
   /// Stops [unit] and clears its failed state; false when it is up or failed
   /// and could not be stopped.
   Future<bool> _stopUnit(String unit, UnitState state) async {
-    final bool failed = state.activeState == 'failed';
+    final bool failed = state.hasFailed;
     if (!state.isUp && !failed) return true;
     try {
       await _services.stop(unit);
@@ -601,13 +618,21 @@ final class Reconciler {
           if (_startedName.firstMatch(file) case final m?) m.group(1)!,
       ];
 
-  Future<UnitState> _show(String unit) async {
+  /// What systemd shows of each of [units]; one it does not show is unknown.
+  Future<Map<String, UnitState>> _look(Set<String> units) async {
+    if (units.isEmpty) return const {};
+    const UnitState unknown = UnitState(activeState: 'unknown', restarts: 0);
+    final Map<String, UnitState> shown;
     try {
-      return await _services.show(unit);
+      shown = await _services.show(units);
     } on UnitActionException catch (e) {
-      _warn('$unit: $e');
-      return const UnitState(activeState: 'unknown', restarts: 0);
+      _warn('The services could not be looked at: $e');
+      return {for (final String unit in units) unit: unknown};
     }
+    for (final String unit in units.difference(shown.keys.toSet())) {
+      _warn('$unit: systemctl show said nothing of it');
+    }
+    return {for (final String unit in units) unit: shown[unit] ?? unknown};
   }
 
   /// The entries of [restartsFile] by unit, from its [text], or null when
