@@ -15,8 +15,8 @@ const String restartsFile = 'restarts.json';
 /// The status of the last run.
 const String statusFile = 'status.json';
 
-/// The status the atServer accepted at the last write, and who it was accepted
-/// for; there is none after a write that was not accepted.
+/// The status the atServer accepted at the last write, who it was accepted for
+/// and when; there is none after a write that was not accepted.
 const String acceptedFile = 'accepted.json';
 
 /// The file a run locks while it works.

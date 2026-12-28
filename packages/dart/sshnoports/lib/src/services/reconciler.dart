@@ -33,6 +33,10 @@ const Duration settleTime = Duration(seconds: 5);
 /// failing.
 const Duration failingWindow = Duration(minutes: 10);
 
+/// How old the accepted status is when a run shares its status though nothing
+/// but the time has changed.
+const Duration statusRefresh = Duration(hours: 4);
+
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
 /// and reports what they are doing.
 final class Reconciler {
@@ -76,10 +80,10 @@ final class Reconciler {
   /// Runs once: takes the lock, reads the configuration from the record the
   /// config Atsign shares, saves it when it is new and valid, starts and stops
   /// units to match the configuration in force, and shares the status with the
-  /// config Atsign when it has changed. With settings it cannot use it does
-  /// none of these. Closes
-  /// the record store before it lets the next run start. Answers why it could
-  /// not run, or null when it ran.
+  /// config Atsign when it has changed or the accepted one is [statusRefresh]
+  /// old. With settings it cannot use it does none of these. Closes the record
+  /// store before it lets the next run start. Answers why it could not run, or
+  /// null when it ran.
   Future<String?> apply() async {
     if (!await _takeLock()) {
       return 'another atsc services apply run has held the lock for'
@@ -194,11 +198,11 @@ final class Reconciler {
     );
   }
 
-  /// Shares [text] as the status unless it differs only in its time from the
-  /// accepted one [acceptedFile] holds, and keeps it there once it is accepted.
+  /// Shares [text] as the status when it is due, and keeps it in
+  /// [acceptedFile] once it is accepted.
   Future<void> _share(DaemonSettings settings, String text) async {
-    final String? accepted = await _accepted(settings);
-    if (accepted != null && sameStatusButForTime(accepted, text)) return;
+    final AcceptedStatus? accepted = await _accepted(settings);
+    if (accepted != null && !_isDue(text, accepted)) return;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
@@ -207,12 +211,24 @@ final class Reconciler {
       _warn('The status was not shared in this run: $notShared');
       return;
     }
-    await _state.write(acceptedFile, encodeAcceptedStatus(text, settings));
+    await _state.write(
+      acceptedFile,
+      encodeAcceptedStatus(text, settings, acceptedAt: _clock.now()),
+    );
+  }
+
+  /// Whether [text] differs from [accepted] in more than its time, or
+  /// [accepted] is [statusRefresh] old or is from later than now.
+  bool _isDue(String text, AcceptedStatus accepted) {
+    final Duration age = _clock.now().difference(accepted.acceptedAt);
+    return age.isNegative ||
+        age >= statusRefresh ||
+        !sameStatusButForTime(accepted.status, text);
   }
 
   /// The accepted status [acceptedFile] holds for this endpoint, or null when
   /// it gives none.
-  Future<String?> _accepted(DaemonSettings settings) async {
+  Future<AcceptedStatus?> _accepted(DaemonSettings settings) async {
     try {
       return decodeAcceptedStatus(await _state.read(acceptedFile), settings);
     } on FileSystemException {

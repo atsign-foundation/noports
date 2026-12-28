@@ -1587,8 +1587,28 @@ void main() {
       expect(endpoint.status['at'], '2026-12-09T12:05:00.000Z');
     });
 
+    test('An unchanged status is shared again after four hours', () async {
+      await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 16, 0, 5);
+
+      await endpoint.apply();
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(jsonDecode(endpoint.records.written.last)['at'],
+          '2026-12-09T16:00:05.000Z');
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        (
+          status: endpoint.records.written.last,
+          acceptedAt: DateTime.utc(2026, 12, 9, 16, 0, 5),
+        ),
+      );
+    });
+
     test('A status that has changed is shared once', () async {
       await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 13);
       endpoint.services.unit('npt@mqtt.service').restarts = 2;
 
       await endpoint.apply();
@@ -1601,7 +1621,8 @@ void main() {
         {'name': 'mqtt', 'state': 'failing', 'restarts': 2},
       );
       expect(
-        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
         endpoint.records.written.last,
       );
     });

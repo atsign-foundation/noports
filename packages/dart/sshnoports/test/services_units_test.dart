@@ -110,11 +110,15 @@ void main() {
   group('the accepted status', () {
     const String text = '{"at":"2026-12-09T12:00:00.000Z","name":"é\\n"}';
 
-    test('is kept byte for byte for the endpoint it was accepted for', () {
+    final DateTime acceptedAt = DateTime.utc(2026, 12, 9, 12, 0, 5);
+
+    test('is kept byte for byte, with its time, for its endpoint', () {
       expect(
         decodeAcceptedStatus(
-            encodeAcceptedStatus(text, endpoint1), endpoint1),
-        text,
+          encodeAcceptedStatus(text, endpoint1, acceptedAt: acceptedAt),
+          endpoint1,
+        ),
+        (status: text, acceptedAt: acceptedAt),
       );
     });
 
@@ -126,6 +130,18 @@ void main() {
       (
         'the file holds a status that is not text',
         (kept) => jsonEncode(kept..['status'] = {'at': 'now'}),
+      ),
+      (
+        'the file holds no time',
+        (kept) => jsonEncode(kept..remove('acceptedAt')),
+      ),
+      (
+        'the file holds a time that cannot be read',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 'yesterday'),
+      ),
+      (
+        'the file holds a time that is not text',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 1),
       ),
       for (final (String field, String other) in [
         ('atsign', '@endpoint_2'),
@@ -141,8 +157,8 @@ void main() {
     ]) {
       test('is none when $what', () {
         final Map<String, Object?> kept =
-            jsonDecode(encodeAcceptedStatus(text, endpoint1))
-                as Map<String, Object?>;
+            jsonDecode(encodeAcceptedStatus(text, endpoint1,
+                acceptedAt: acceptedAt)) as Map<String, Object?>;
 
         expect(decodeAcceptedStatus(saved(kept), endpoint1), isNull);
       });
@@ -631,7 +647,8 @@ void main() {
 
       expect(keptAtWrite, [false]);
       expect(
-        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
         endpoint.records.written.single,
       );
     });
@@ -653,7 +670,8 @@ void main() {
 
       expect(endpoint.records.written, hasLength(2));
       expect(
-        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
         endpoint.records.written.last,
       );
     });
@@ -684,7 +702,8 @@ void main() {
         isTrue,
       );
       expect(
-        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
         endpoint.records.written.last,
       );
     });
@@ -715,10 +734,62 @@ void main() {
       expect(endpoint.records.written, hasLength(2));
     });
 
+    for (final (String moment, Duration age, bool shared) in [
+      ('just under four hours ago', const Duration(seconds: 14399), false),
+      ('four hours ago', const Duration(hours: 4), true),
+      ('after the time the clock gives', const Duration(seconds: -1), true),
+    ]) {
+      test(
+          'given a status accepted $moment, then an unchanged run '
+          '${shared ? 'shares it again' : 'shares nothing'}', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final String accepted = endpoint.state.files[acceptedFile]!;
+        endpoint.clock.time =
+            decodeAcceptedStatus(accepted, endpoint1)!.acceptedAt.add(age);
+        final DateTime now = endpoint.clock.now();
+
+        await endpoint.apply();
+
+        expect(endpoint.records.written, hasLength(shared ? 2 : 1));
+        expect(
+          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+          (
+            status: endpoint.records.written.last,
+            acceptedAt: shared ? now : now.subtract(age),
+          ),
+        );
+      });
+    }
+
+    test(
+        'a refresh the atServer does not take leaves none accepted, and the '
+        'next run shares it', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.clock.time = endpoint.clock.time.add(statusRefresh);
+      endpoint.records.failWrite = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records.failWrite = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(endpoint.state.files, contains(acceptedFile));
+    });
+
     for (final (String what, String Function(Map<String, Object?>) text) in [
       ('is not JSON', (kept) => 'not json'),
       ('is not an object', (kept) => '[]'),
       ('holds no status', (kept) => jsonEncode(kept..remove('status'))),
+      ('holds no time', (kept) => jsonEncode(kept..remove('acceptedAt'))),
+      (
+        'holds a time that cannot be read',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 'yesterday'),
+      ),
       (
         'holds a status that is not JSON',
         (kept) => jsonEncode(kept..['status'] = 'not json'),
@@ -743,7 +814,8 @@ void main() {
 
         expect(endpoint.records.written, hasLength(2));
         expect(
-          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+              ?.status,
           endpoint.records.written.last,
         );
       });
@@ -762,7 +834,7 @@ void main() {
 
       expect(disk.records.written, hasLength(1));
       expect(
-        decodeAcceptedStatus(accepted.readAsStringSync(), endpoint1),
+        decodeAcceptedStatus(accepted.readAsStringSync(), endpoint1)?.status,
         disk.records.written.single,
       );
       expect(accepted.statSync().mode & 0x1ff, 0x180);

@@ -2,19 +2,28 @@ import 'dart:convert';
 
 import 'daemon_settings.dart';
 
-/// The text saved in the state directory once the status [status] of the
-/// endpoint [settings] describe has been accepted; it holds [status] unchanged.
-String encodeAcceptedStatus(String status, DaemonSettings settings) =>
+/// A status the atServer accepted, and when it did.
+typedef AcceptedStatus = ({String status, DateTime acceptedAt});
+
+/// The text saved in the state directory once the atServer has accepted the
+/// status [status] of the endpoint [settings] describe at [acceptedAt]; it
+/// holds [status] unchanged.
+String encodeAcceptedStatus(
+  String status,
+  DaemonSettings settings, {
+  required DateTime acceptedAt,
+}) =>
     jsonEncode({
       'atsign': settings.atsign,
       'device': settings.device,
       'configAtsign': settings.configAtsign,
+      'acceptedAt': acceptedAt.toUtc().toIso8601String(),
       'status': status,
     });
 
-/// The status [text] holds, as [encodeAcceptedStatus] wrote it for the Atsign,
-/// device and config Atsign [settings] name; null when it is not such text.
-String? decodeAcceptedStatus(String? text, DaemonSettings settings) {
+/// What [text] holds, as [encodeAcceptedStatus] wrote it for the Atsign, device
+/// and config Atsign [settings] name; null when it is not such text.
+AcceptedStatus? decodeAcceptedStatus(String? text, DaemonSettings settings) {
   final Object? tree = text == null ? null : _decode(text);
   if (tree is! Map ||
       tree['atsign'] != settings.atsign ||
@@ -23,7 +32,10 @@ String? decodeAcceptedStatus(String? text, DaemonSettings settings) {
     return null;
   }
   final Object? status = tree['status'];
-  return status is String ? status : null;
+  final Object? time = tree['acceptedAt'];
+  final DateTime? acceptedAt = time is String ? DateTime.tryParse(time) : null;
+  if (status is! String || acceptedAt == null) return null;
+  return (status: status, acceptedAt: acceptedAt);
 }
 
 /// Whether the statuses [a] and [b] say the same apart from their time `at`;
