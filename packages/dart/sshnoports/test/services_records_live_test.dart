@@ -8,6 +8,8 @@ import 'dart:math';
 
 import 'package:at_client/src/client/pq_client_bootstrap.dart'
     show PqStartupGates;
+import 'package:at_client/src/service/notification_service_impl.dart'
+    show NotificationServiceImpl;
 import 'package:at_client_cli/at_client_cli.dart' hide StringBuffer;
 import 'package:at_utils/at_logger.dart';
 import 'package:logging/logging.dart' show LogRecord;
@@ -19,10 +21,16 @@ import 'package:noports_services/noports_services.dart'
         deviceNamespace,
         deviceRecordsGrant,
         fleetNamespace,
+        heartbeatDevice,
+        heartbeatName,
+        statusHash,
         statusRecordKey;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart';
+import 'package:sshnoports/src/services/accepted_status.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
+import 'package:sshnoports/src/services/reconciler.dart'
+    show configReadGap, statusRefresh;
 import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/saved_config.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
@@ -595,9 +603,12 @@ final class Host {
   final String dir;
 
   /// Writes the settings file naming [configAtsign], and [policy] and [kems]
-  /// when given.
+  /// when given; with [stay] it says that a run stays.
   Host(this.run, this.d, String label,
-      {required String configAtsign, String? policy, String? kems})
+      {required String configAtsign,
+      String? policy,
+      String? kems,
+      bool stay = false})
       : dir = '${run.dir}/hosts/$label-${d.name}' {
     Directory(state).createSync(recursive: true);
     File(settings).writeAsStringSync('atsign:\n  atsign: "${run.atsign}"\n'
@@ -606,11 +617,42 @@ final class Host {
         'access:\n  managers:\n    - "$_managerName"\n'
         '${policy == null ? '' : '  policy: "$policy"\n'}'
         '${kems == null ? '' : 'runtime:\n  kems: $kems\n'}'
-        'services:\n  config-atsign: "$configAtsign"\n');
+        'services:\n  config-atsign: "$configAtsign"\n'
+        '${stay ? '  stay: true\n' : ''}');
   }
 
   String get settings => '$dir/sshnpd.yaml';
   String get state => '$dir/state';
+
+  /// The version of the configuration the host has applied, or null when it
+  /// keeps none.
+  int? get appliedVersion {
+    final File applied = File('$state/$appliedFile');
+    if (!applied.existsSync()) return null;
+    return decodeSavedConfig(
+            applied.readAsStringSync(), readDaemonSettings(settings))
+        ?.version;
+  }
+
+  /// The version of the configuration the host's local status says is
+  /// running, or null when it says none is.
+  int? get reportedVersion => runningVersion(
+      (jsonDecode(File('$state/$statusFile').readAsStringSync()) as Map)
+          .cast<String, Object?>());
+
+  /// The accepted status the host keeps, or null when it keeps none.
+  AcceptedStatus? get accepted {
+    final File file = File('$state/$acceptedFile');
+    if (!file.existsSync()) return null;
+    return decodeAcceptedStatus(
+        file.readAsStringSync(), readDaemonSettings(settings));
+  }
+
+  /// Makes the accepted status the host keeps [age] old.
+  void ageAccepted(Duration age) => File('$state/$acceptedFile')
+      .writeAsStringSync(encodeAcceptedStatus(
+          accepted!.status, readDaemonSettings(settings),
+          acceptedAt: DateTime.now().subtract(age)));
 }
 
 /// What one run of `atsc services apply` gave: its exit code, its output,
@@ -627,9 +669,14 @@ typedef Applied = ({
 /// Runs `atsc services apply` once on [h], on the real record store, with
 /// systemd replaced by a stub that reports every unit active when [active]
 /// and inactive otherwise. [gates] sets the post-quantum start-up steps of
-/// the client the store opens, when given.
+/// the client the store opens, when given; [wrap] stands between the run and
+/// its store, and [stopAsked] gives the future that asks a run that stays to
+/// stop.
 Future<Applied> runApply(Host h,
-    {bool active = false, PqStartupGates? gates}) async {
+    {bool active = false,
+    PqStartupGates? gates,
+    RecordStore Function(RecordStore store)? wrap,
+    Future<void> Function() stopAsked = askedToStop}) async {
   final StringBuffer out = StringBuffer();
   final StringBuffer err = StringBuffer();
   final List<List<String>> calls = [];
@@ -638,12 +685,15 @@ Future<Applied> runApply(Host h,
     ServicesHost(
       settingsPath: h.settings,
       stateDir: h.state,
-      records: (String path) => AtServerRecordStore(
-        storagePath: path,
-        opener: gates == null
-            ? null
-            : (_) => h.run.openDevice(h.d, gates: gates, storagePath: path),
-      ),
+      records: (String path) {
+        final RecordStore store = AtServerRecordStore(
+          storagePath: path,
+          opener: gates == null
+              ? null
+              : (_) => h.run.openDevice(h.d, gates: gates, storagePath: path),
+        );
+        return wrap == null ? store : wrap(store);
+      },
       services: SystemctlServiceManager(run: (exe, args) async {
         calls.add(args);
         return ProcessResult(
@@ -657,6 +707,7 @@ Future<Applied> runApply(Host h,
       npt: (args) async {},
       root: () => false,
       installedAt: () => null,
+      stopAsked: stopAsked,
       out: out,
       err: err,
     ),
@@ -678,6 +729,120 @@ Future<Applied> runApply(Host h,
     changes: changes,
     local: local,
   );
+}
+
+/// A [RecordStore] that passes each call to another, and keeps what a run
+/// asked of it.
+final class ObservedStore implements RecordStore {
+  final RecordStore _store;
+
+  /// Whether each read of the configuration record asked for a fresh one, in
+  /// the order they were asked for.
+  final List<bool> reads = [];
+
+  /// What [watchConfig] answered.
+  final Completer<String?> watching = Completer<String?>();
+
+  ObservedStore(this._store);
+
+  @override
+  Future<ConfigFetch> readConfig(DaemonSettings settings,
+      {bool fresh = false}) {
+    reads.add(fresh);
+    return _store.readConfig(settings, fresh: fresh);
+  }
+
+  @override
+  Future<String?> watchConfig(
+      DaemonSettings settings, void Function() onChange) async {
+    final String? notWatched = await _store.watchConfig(settings, onChange);
+    watching.complete(notWatched);
+    return notWatched;
+  }
+
+  @override
+  Future<String?> writeStatus(DaemonSettings settings, String text) =>
+      _store.writeStatus(settings, text);
+
+  @override
+  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusHash) =>
+      _store.sendHeartbeat(settings, statusHash);
+
+  @override
+  Future<void> close() => _store.close();
+}
+
+/// A run of `atsc services apply` that stays, in this process, with every
+/// unit active.
+final class Stay {
+  final ObservedStore store;
+  final Future<Applied> _ended;
+  final Completer<void> _stopAsked;
+
+  Stay._(this.store, this._ended, this._stopAsked);
+
+  /// Starts a run on [h], whose settings say that a run stays, and answers it
+  /// once it watches the configuration record. The test's end stops it.
+  static Future<Stay> start(Host h) async {
+    final Completer<ObservedStore> made = Completer<ObservedStore>();
+    final Completer<void> stopAsked = Completer<void>();
+    final Future<Applied> ended = runApply(
+      h,
+      active: true,
+      wrap: (RecordStore s) {
+        final ObservedStore store = ObservedStore(s);
+        made.complete(store);
+        return store;
+      },
+      stopAsked: () => stopAsked.future,
+    );
+    final Future<Never> early = ended
+        .then((a) => throw StateError('the run ended before it stayed: $a'));
+    final Stay stay =
+        Stay._(await Future.any([made.future, early]), ended, stopAsked);
+    addTearDown(stay.stop);
+    expect(await Future.any([stay.store.watching.future, early]), isNull);
+    return stay;
+  }
+
+  /// Asks the run to stop as systemd's stop does, and answers what it gave.
+  Future<Applied> stop() {
+    if (!_stopAsked.isCompleted) _stopAsked.complete();
+    return _ended;
+  }
+}
+
+/// Waits until [done] answers true, at most [within], and answers how long
+/// that took.
+Future<Duration> waitUntil(
+    String what, bool Function() done, Duration within) async {
+  final Stopwatch waited = Stopwatch()..start();
+  while (!done()) {
+    if (waited.elapsed > within) fail('not within $within: $what');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  return waited.elapsed;
+}
+
+/// The notifications [c] receives whose key holds [text], undecrypted, from
+/// when its monitor is listening until the test ends.
+Future<List<AtNotification>> received(AtClient c, String text) async {
+  final List<AtNotification> all = [];
+  final StreamSubscription<AtNotification> sub = c.notificationService
+      .subscribe(regex: RegExp.escape(text), shouldDecrypt: false)
+      .listen((AtNotification n) {
+    live('${c.getCurrentAtSign()} received ${n.key} from ${n.from}: id ${n.id},'
+        ' operation ${n.operation}, encrypted ${n.isEncrypted}, value'
+        ' ${'${n.value}'.clip(80)}');
+    all.add(n);
+  });
+  addTearDown(sub.cancel);
+  final monitor = (c.notificationService as NotificationServiceImpl).monitor;
+  await waitUntil(
+      'the monitor is listening',
+      () => monitor.currentState == NotificationListenerState.listening,
+      const Duration(seconds: 20));
+  return all;
 }
 
 /// The version of the configuration the local status says is running, or
@@ -994,6 +1159,34 @@ void runSuite(Posture posture, String envAtsign) {
           expect(v.threw, isFalse, reason: 'the config Atsign cannot read it');
           return (v.result as AtValue).value as String;
         });
+
+    /// How often [r]'s status was written, and when it last was, by the
+    /// endpoint's atServer.
+    Future<({int version, String updatedAt})> statusWritten(Records r) =>
+        run.asManager((m) async {
+          final meta = await raw(m, 'manager', 'llookup:meta:${r.statusName}');
+          expect(meta.threw, isFalse, reason: 'no status: $meta');
+          final Map<String, dynamic> data = _decodeData(meta);
+          return (
+            version: data['version'] as int,
+            updatedAt: data['updatedAt'] as String,
+          );
+        });
+
+    /// Shares [version] on [m], a client of the config Atsign, as [r]'s
+    /// configuration, with the metadata that has the endpoint's atServer keep
+    /// a copy of it.
+    Future<void> putKeptConfig(AtClient m, Records r, int version) async {
+      final AtKey key = r.config;
+      key.metadata
+        ..ttr = -1
+        ..ccd = true;
+      expect(
+          await m.put(key, configText(version),
+              putRequestOptions: _remotePut
+                ..sealToNamespace = r.config.namespace),
+          isTrue);
+    }
 
     void requireStatusTest() {
       if (!statusApplied) {
@@ -1693,6 +1886,315 @@ void runSuite(Posture posture, String envAtsign) {
       });
     });
 
+    group('the heartbeat, and a status that has not changed',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      late Device d;
+      late Records r;
+
+      /// The key of the heartbeat [d] sends [to].
+      String heartbeatKey(String to) =>
+          '$to:${heartbeatName(d.name)}${run.atsign}';
+
+      setUpAll(() async {
+        d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        await shareConfig(d, 4);
+        r = Records(run, d);
+      });
+
+      test(
+          'The heartbeat reaches the config Atsign unencrypted, from the'
+          ' endpoint, with the hash of the status it then reads', () async {
+        final Host h = Host(run, d, 'heartbeat', configAtsign: vault.atsign);
+        await vault.asManager((m) async {
+          final List<AtNotification> beats =
+              await received(m, heartbeatName(d.name));
+          final Applied a = await runApply(h, active: true);
+          expect(a.code, 0);
+          expect(a.local['problems'], isEmpty);
+          await waitUntil('the heartbeat', () => beats.isNotEmpty,
+              const Duration(seconds: 20));
+
+          final AtNotification beat = beats.single;
+          expect(beat.key, heartbeatKey(vault.atsign));
+          expect(heartbeatDevice(beat.key), d.name);
+          expect(beat.from, run.atsign);
+          expect(beat.to, vault.atsign);
+          expect(beat.isEncrypted, isFalse);
+          final AtValue status = await m.get(r.status,
+              getRequestOptions: _remoteGet..bypassCache = true);
+          expect(jsonDecode(status.value as String), sharedPart(a.local));
+          expect(beat.value, statusHash(status.value as String));
+        });
+      });
+
+      test(
+          'A second run that finds nothing changed writes no status, and sends'
+          ' a heartbeat with the same hash', () async {
+        final Host h = Host(run, d, 'unchanged', configAtsign: vault.atsign);
+        await vault.asManager((m) async {
+          final List<AtNotification> beats =
+              await received(m, heartbeatName(d.name));
+          final Applied first = await runApply(h, active: true);
+          final written = await statusWritten(r);
+          final Applied second = await runApply(h, active: true);
+          expect(second.code, 0);
+          expect(second.local['problems'], isEmpty);
+          expect(second.local['at'], isNot(first.local['at']),
+              reason: 'control: the second run made a status of its own');
+          expect(await statusWritten(r), written);
+
+          await waitUntil('both heartbeats', () => beats.length > 1,
+              const Duration(seconds: 20));
+          expect(beats, hasLength(2));
+          expect(beats.last.id, isNot(beats.first.id));
+          expect(beats.first.value, statusHash(h.accepted!.status));
+          expect(beats.last.value, beats.first.value);
+        });
+      });
+
+      test('A run that has no accepted status sends a heartbeat with no value',
+          () async {
+        final Host h = Host(run, d, 'no-value', configAtsign: other.atsign);
+        await other.asManager((m) async {
+          final List<AtNotification> beats =
+              await received(m, heartbeatName(d.name));
+          final Applied a = await runApply(h, active: true);
+          expect(a.code, 0);
+          expect(a.local['problems'], [
+            startsWith('The status was not shared in this run: '),
+          ]);
+          expect(h.accepted, isNull);
+          await waitUntil('the heartbeat', () => beats.isNotEmpty,
+              const Duration(seconds: 20));
+          expect(beats.single.key, heartbeatKey(other.atsign));
+          expect(beats.single.from, run.atsign);
+          expect(beats.single.value, anyOf(isNull, isEmpty));
+        });
+      });
+
+      test(
+          'atServers that list notify.eph hold no heartbeat after a restart,'
+          ' and hold the same notification sent without eph', () async {
+        final Host h = Host(run, d, 'not-stored', configAtsign: vault.atsign);
+        late final String beat;
+        late final String stored;
+        await vault.asManager((m) async {
+          final List<AtNotification> got =
+              await received(m, heartbeatName(d.name));
+          expect((await runApply(h, active: true)).code, 0);
+          await waitUntil('the heartbeat', () => got.isNotEmpty,
+              const Duration(seconds: 20));
+          beat = got.single.id;
+          stored = await run.asDevice(
+              d,
+              (c, _) => c.notificationService.send(
+                    to: vault.atsign.toAtsign(),
+                    idAndNamespace: heartbeatName(d.name),
+                    body: 'not-ephemeral',
+                    shouldEncrypt: false,
+                    expiration: const Duration(minutes: 2),
+                  ));
+          await waitUntil('the control notification', () => got.length > 1,
+              const Duration(seconds: 20));
+          expect(got.last.id, stored);
+        });
+
+        for (final Run holder in [run, vault]) {
+          Future<AtNotification> fetch(String id) =>
+              holder.asManager((m) async {
+                final o = await attempt('${holder.atsign} fetch $id',
+                    () async => m.notificationService.fetch(id));
+                return o.result as AtNotification;
+              });
+          await holder.asManager((m) async {
+            final info = await raw(m, holder.atsign, 'info');
+            expect('${info.result}', contains('"name":"notify.eph"'));
+          });
+          // NOTE an atServer holds an ephemeral notification in memory until
+          // it expires, so only a restart shows that it was not stored.
+          expect((await fetch(beat)).value, isNotNull,
+              reason: 'control: the atServer had the heartbeat');
+          final String program = await atServerProgram(holder.atsign);
+          addTearDown(
+              () => startAtServer(veRootDomain, program, holder.atsign));
+          expect(await supervisor(['stop', program]), contains('stopped'));
+          await startAtServer(veRootDomain, program, holder.atsign);
+          expect((await fetch(stored)).value, 'not-ephemeral');
+          expect((await fetch(beat)).status, 'NotificationStatus.expired');
+        }
+      });
+
+      test('An accepted status older than four hours is written again',
+          () async {
+        final Host h = Host(run, d, 'aged', configAtsign: vault.atsign);
+        final Applied first = await runApply(h, active: true);
+        final written = await statusWritten(r);
+        h.ageAccepted(statusRefresh + const Duration(hours: 1));
+        final Applied second = await runApply(h, active: true);
+        expect(second.code, 0);
+        expect(second.local['problems'], isEmpty);
+        final again = await statusWritten(r);
+        live('status written $written, then $again');
+        expect(again.version, written.version + 1);
+        expect(again.updatedAt, isNot(written.updatedAt));
+        expect(sameStatusButForTime(jsonEncode(first.local),
+            jsonEncode(second.local)), isTrue);
+        expect(
+            jsonDecode(await readStatusAsVault(r)), sharedPart(second.local));
+      });
+
+      test(
+          'Once the config Atsign has replaced its key, a status written again'
+          ' is sealed to the new one, and the config Atsign reads it',
+          () async {
+        final Host h = Host(run, d, 'new-key', configAtsign: vault.atsign);
+        Future<Object?> sealedTo() => run.asManager((m) async {
+              final Object? kid = appMetadataOf(await raw(
+                  m, 'manager', 'llookup:meta:${r.statusName}'))['ckKid'];
+              return appMetadataOf(await raw(
+                  m,
+                  'manager',
+                  'llookup:meta:${vault.atsign}:$kid.__ck'
+                      '.${deviceNamespace(d.name)}${run.atsign}'))['nskeyKid'];
+            });
+        Future<List<String>> kids(AtClient m) async =>
+            kidsOf('${(await raw(m, 'config Atsign', 'llookup:public:__nskey'
+                '.$fleetNamespace${vault.atsign}')).result}');
+        expect((await runApply(h, active: true)).code, 0);
+        final Object? first = await sealedTo();
+        late final List<String> before;
+        late final List<String> after;
+        await vault.asManager((m) async {
+          before = await kids(m);
+          await NskeyRotation.forClient(m).rotateNamespaceKey(fleetNamespace);
+          after = await kids(m);
+        });
+        live('the config Atsign\'s key at $fleetNamespace had kids $before,'
+            ' and has $after; the status was sealed to $first');
+        expect(before, contains(first));
+        expect(after.toSet().intersection(before.toSet()), isEmpty);
+
+        h.ageAccepted(statusRefresh + const Duration(hours: 1));
+        final Applied second = await runApply(h, active: true);
+        expect(second.local['problems'], isEmpty);
+        expect(after, contains(await sealedTo()));
+        expect(
+            jsonDecode(await readStatusAsVault(r)), sharedPart(second.local));
+      });
+    });
+
+    group('a run that stays',
+        skip: posture == Posture.pqActive ? null : 'pqActive only', () {
+      late Device d;
+      late Records r;
+
+      setUpAll(() async {
+        d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        r = Records(run, d);
+        await vault.asManager((m) => putKeptConfig(m, r, 1));
+      });
+
+      test(
+          'A configuration the config Atsign writes while a run stays is'
+          ' applied in seconds', () async {
+        const int writes = 5;
+        final Host h =
+            Host(run, d, 'stay', configAtsign: vault.atsign, stay: true);
+        final Stay stay = await Stay.start(h);
+        expect(h.appliedVersion, 1);
+        final List<int> tookMs = [];
+        await vault.asManager((m) async {
+          for (int version = 2; version < 2 + writes; version++) {
+            // NOTE a write sooner than the gap after the last read waits for
+            // the rest of it, which would be measured too. The part of a second
+            // differs so that not every write meets the run just as it wakes.
+            await Future<void>.delayed(
+                configReadGap + Duration(milliseconds: 170 * version));
+            final Stopwatch took = Stopwatch()..start();
+            await putKeptConfig(m, r, version);
+            final int putMs = took.elapsedMilliseconds;
+            await waitUntil('version $version is applied',
+                () => h.appliedVersion == version, const Duration(seconds: 10));
+            tookMs.add(took.elapsedMilliseconds);
+            live('version $version: put took $putMs ms, applied'
+                ' ${tookMs.last} ms after the put began');
+          }
+        });
+        live('put to applied, in ms: $tookMs');
+        expect(stay.store.reads, [false, for (final _ in tookMs) true]);
+        await waitUntil('the last version is reported',
+            () => h.reportedVersion == 1 + writes, const Duration(seconds: 30));
+        final Applied ended = await stay.stop();
+        expect(ended.code, 0);
+        expect(ended.changes, isEmpty);
+        expect(runningVersion(ended.local), 1 + writes);
+        expect(ended.local['problems'], isEmpty);
+        expect(jsonDecode(await readStatusAsVault(r)), sharedPart(ended.local));
+      });
+
+      test(
+          'Neither another Atsign\'s record of the same name nor another'
+          ' record of the config Atsign\'s makes a staying run read', () async {
+        final Host h =
+            Host(run, d, 'strays', configAtsign: vault.atsign, stay: true);
+        final Stay stay = await Stay.start(h);
+        final List<AtNotification> got = await received(
+            AtClientImpl.liveClientsFor(run.atsign).single,
+            deviceNamespace(d.name));
+        // NOTE a read asked for sooner than this after the last one waits, and
+        // could not be told from the one the control asks for.
+        await Future<void>.delayed(configReadGap);
+        final Records hub = Records(run, d, configAtsign: other.atsign);
+        final AtKey note = r.config..key = 'note';
+        await other.asManager((m) => putKeptConfig(m, hub, 9));
+        await vault.asManager((m) async {
+          expect(
+              await m.put(note, 'a note',
+                  putRequestOptions: _remotePut
+                    ..sealToNamespace = note.namespace),
+              isTrue);
+          await waitUntil(
+              'the run\'s client has received both',
+              () => {for (final n in got) n.key}
+                  .containsAll([hub.configName, '$note']),
+              const Duration(seconds: 20));
+          await Future<void>.delayed(const Duration(seconds: 3));
+          expect(stay.store.reads, [false]);
+
+          final int next = h.appliedVersion! + 1;
+          await putKeptConfig(m, r, next);
+          await waitUntil('control: the configuration record\'s own does',
+              () => h.appliedVersion == next, const Duration(seconds: 10));
+          expect(stay.store.reads, [false, true]);
+        });
+        expect((await stay.stop()).code, 0);
+      });
+
+      test(
+          'A staying run asked to stop ends within seconds, and the next opens'
+          ' the same storage', () async {
+        final Host h =
+            Host(run, d, 'stopped', configAtsign: vault.atsign, stay: true);
+        final Stay stay = await Stay.start(h);
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        final Stopwatch took = Stopwatch()..start();
+        final Applied ended = await stay.stop();
+        live('the run ended ${took.elapsedMilliseconds} ms after it was asked'
+            ' to stop');
+        expect(ended.code, 0);
+        expect(took.elapsed, lessThan(const Duration(seconds: 10)));
+        expect(AtClientImpl.liveClientsFor(run.atsign), isEmpty);
+
+        final Stay next = await Stay.start(h);
+        final Applied after = await next.stop();
+        expect(after.code, 0);
+        expect(after.local['problems'], isEmpty);
+        expect(runningVersion(after.local), runningVersion(ended.local));
+      });
+    });
+
     test('controls: the enrollments allowed each refused operation succeed',
         () async {
       requireStatusTest();
@@ -1766,16 +2268,10 @@ void runSuite(Posture posture, String envAtsign) {
         expect(first.code, 0);
         expect(runningVersion(first.local), 4);
 
-        Future<int> statusVersion() => run.asManager((m) async {
-              final meta =
-                  await raw(m, 'manager', 'llookup:meta:${r.statusName}');
-              expect(meta.threw, isFalse, reason: 'no status: $meta');
-              return _decodeData(meta)['version'] as int;
-            });
         await run.asManager((m) async => expectNotFound(
             await raw(m, 'manager', 'llookup:cached:${r.configName}'),
             'a copy of the configuration on the endpoint\'s atServer'));
-        final int before = await statusVersion();
+        final written = await statusWritten(r);
 
         final String program = await atServerProgram(vault.atsign);
         expect(await acceptsConnections(veRootDomain, vault.atsign), isTrue,
@@ -1788,7 +2284,7 @@ void runSuite(Posture posture, String envAtsign) {
         final Applied a = await runApply(h, active: true);
         final List<String> problems = tee.saying(' in this run: ');
         live('journal: $problems');
-        final int after = await statusVersion();
+        final after = await statusWritten(r);
         await startAtServer(veRootDomain, program, vault.atsign);
 
         expect(a.code, 0);
@@ -1804,7 +2300,7 @@ void runSuite(Posture posture, String envAtsign) {
             ' in this run: '));
         expect(a.out,
             contains('Problem: The status was not shared in this run: '));
-        expect(after, before, reason: 'a status was shared');
+        expect(after, written, reason: 'a status was shared');
 
         final Applied next = await runApply(h, active: true);
         expect(next.code, 0);
@@ -1924,6 +2420,46 @@ void runSuite(Posture posture, String envAtsign) {
             never.status..metadata.isCached = true, _remoteGet);
         expect(none.error, isA<AtKeyNotFoundException>(),
             reason: 'a status never written: $none');
+      });
+
+      test(
+          'A run that cannot reach the endpoint\'s atServer does not stay, and'
+          ' the next one works', () async {
+        final Device d = run.newDevice(endpointGrants);
+        await run.enroll(d, mintFirst: controlCenter(d.name));
+        await vault.asManager((m) => putKeptConfig(m, Records(run, d), 4));
+        final Host h =
+            Host(run, d, 'cut-off', configAtsign: vault.atsign, stay: true);
+        expect((await (await Stay.start(h)).stop()).code, 0);
+
+        final String program = await atServerProgram(run.atsign);
+        addTearDown(() => startAtServer(veRootDomain, program, run.atsign));
+        expect(await supervisor(['stop', program]), contains('stopped'));
+        expect(await acceptsConnections(veRootDomain, run.atsign), isFalse);
+
+        final LogTee tee = teeLogs();
+        final Stopwatch took = Stopwatch()..start();
+        final Applied a = await runApply(h,
+            active: true, stopAsked: () => Completer<void>().future);
+        live('the run ended by itself after ${took.elapsedMilliseconds} ms');
+        expect(a.code, 0);
+        expect(took.elapsed, lessThan(const Duration(minutes: 1)));
+        expect(tee.saying('The run does not stay, because the configuration'
+            ' cannot be watched: '), hasLength(1));
+        expect(runningVersion(a.local), 4);
+        expect(a.local['configUnreadable'], 'other');
+        expect(a.local['problems'], [
+          startsWith('The configuration could not be read in this run: '),
+          startsWith('The status was not shared in this run: '),
+          startsWith('The heartbeat was not sent to ${vault.atsign} in this'
+              ' run: '),
+        ]);
+
+        await startAtServer(veRootDomain, program, run.atsign);
+        final Applied next = await (await Stay.start(h)).stop();
+        expect(next.code, 0);
+        expect(next.local['problems'], isEmpty);
+        expect(next.local, isNot(contains('configUnreadable')));
       });
     });
   });
