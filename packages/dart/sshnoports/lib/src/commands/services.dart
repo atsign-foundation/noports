@@ -180,8 +180,8 @@ final class _Apply extends _ServicesCommand {
   @override
   final String description = 'Starts and stops the daemon and the tunnels to'
       " match the configuration the endpoint's config Atsign shares with it,"
-      ' and shares the status with the config Atsign. Run it as the user'
-      ' sshnpd runs as.';
+      ' and shares the status with the config Atsign when it has changed. Run'
+      ' it as the user sshnpd runs as.';
 
   @override
   Future<int> run() async {

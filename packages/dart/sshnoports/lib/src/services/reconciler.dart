@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:math';
 
 import 'package:at_utils/at_logger.dart';
 import 'package:noports_services/noports_services.dart';
 
+import 'accepted_status.dart';
 import 'clock.dart';
 import 'daemon_settings.dart';
 import 'npt_args.dart';
@@ -74,7 +76,8 @@ final class Reconciler {
   /// Runs once: takes the lock, reads the configuration from the record the
   /// config Atsign shares, saves it when it is new and valid, starts and stops
   /// units to match the configuration in force, and shares the status with the
-  /// config Atsign. With settings it cannot use it does none of these. Closes
+  /// config Atsign when it has changed. With settings it cannot use it does
+  /// none of these. Closes
   /// the record store before it lets the next run start. Answers why it could
   /// not run, or null when it ran.
   Future<String?> apply() async {
@@ -176,11 +179,7 @@ final class Reconciler {
             installedAt,
           );
 
-    final String? notShared =
-        await _records.writeStatus(settings, status.encode());
-    if (notShared != null) {
-      _warn('The status was not shared in this run: $notShared');
-    }
+    await _share(settings, status.encode());
     await _state.write(
       statusFile,
       jsonEncode({
@@ -193,6 +192,29 @@ final class Reconciler {
         ],
       }),
     );
+  }
+
+  /// Shares [text] as the status unless it differs only in its time from the
+  /// last one the atServer accepted, and keeps it once it is accepted.
+  Future<void> _share(DaemonSettings settings, String text) async {
+    final String? accepted = await _accepted(settings);
+    if (accepted != null && sameStatusButForTime(accepted, text)) return;
+    final String? notShared = await _records.writeStatus(settings, text);
+    if (notShared != null) {
+      _warn('The status was not shared in this run: $notShared');
+      return;
+    }
+    await _state.write(acceptedFile, encodeAcceptedStatus(text, settings));
+  }
+
+  /// The last status the atServer accepted from this endpoint, or null when
+  /// [acceptedFile] gives none.
+  Future<String?> _accepted(DaemonSettings settings) async {
+    try {
+      return decodeAcceptedStatus(await _state.read(acceptedFile), settings);
+    } on FileSystemException {
+      return null;
+    }
   }
 
   Future<ServicesStatus> _converge(

@@ -11,6 +11,7 @@ import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
+import 'package:sshnoports/src/services/accepted_status.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
@@ -1110,6 +1111,8 @@ void main() {
           'When the status cannot be shared, the run says so and the next run '
           'tries again: the share $how', () async {
         atServer.stored[_configKey] = version4();
+        endpoint.installedAt = DateTime.utc(2026, 12, 10);
+        final String accepted = endpoint.state.files[acceptedFile]!;
         arrange();
 
         final String? notRun =
@@ -1120,6 +1123,7 @@ void main() {
         expect(endpoint.status, isNot(contains('configUnreadable')));
         expect(atServer.putAsked, [_statusKey]);
         expect(atServer.stored, isNot(contains(_statusKey)));
+        expect(endpoint.state.files[acceptedFile], accepted);
 
         atServer
           ..putFails = null
@@ -1127,6 +1131,7 @@ void main() {
         await endpoint.apply();
 
         expect((remoteStatus()['running'] as Map)['version'], 4);
+        expect(remoteStatus()['packageInstalledAt'], '2026-12-10T00:00:00.000Z');
         expect(endpoint.status['problems'], isEmpty);
       });
     }
@@ -1158,11 +1163,12 @@ void main() {
       expect(endpoint.status['configUnreadable'], 'other');
 
       newRun(fails: false);
-      atServer.stored[_configKey] = version4();
+      atServer.stored[_configKey] =
+          configText(version: 5, tunnels: [tunnel('mqtt')]);
       await endpoint.apply();
 
       expect(opens, 2);
-      expect((remoteStatus()['running'] as Map)['version'], 4);
+      expect((remoteStatus()['running'] as Map)['version'], 5);
       expect(endpoint.status['problems'], isEmpty);
     });
 
@@ -1570,7 +1576,55 @@ void main() {
   });
 
   group('Status', () {
-    test('Every run reports what the endpoint is running', () async {
+    test('A run that finds nothing changed shares no status', () async {
+      await endpoint.running(version4());
+      final String accepted = endpoint.state.files[acceptedFile]!;
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(1));
+      expect(endpoint.state.files[acceptedFile], accepted);
+      expect(endpoint.status['at'], '2026-12-09T12:05:00.000Z');
+    });
+
+    test('A status that has changed is shared once', () async {
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(
+        (jsonDecode(endpoint.records.written.last)['running']['tunnels'] as List)
+            .single,
+        {'name': 'mqtt', 'state': 'failing', 'restarts': 2},
+      );
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        endpoint.records.written.last,
+      );
+    });
+
+    test(
+        'The first run after an install or an upgrade shares the status',
+        () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(1));
+
+      // NOTE an endpoint upgraded from a NoPorts that kept no accepted status
+      // has every other state file and not that one.
+      endpoint.state.files.remove(acceptedFile);
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+    });
+
+    test('The status reports what the endpoint is running', () async {
       endpoint.records.fetch = ConfigText(version4());
       await endpoint.apply();
       endpoint.services.unit('npt@mqtt.service')
@@ -1843,7 +1897,7 @@ void main() {
       });
     });
 
-    test('Every run reports which NoPorts version is installed', () async {
+    test('The status reports which NoPorts version is installed', () async {
       endpoint.records.fetch = ConfigText(version4());
 
       await endpoint.apply();

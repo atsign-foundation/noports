@@ -618,6 +618,101 @@ void main() {
       expect(endpoint.state.files[statusFile], isNotNull);
     });
 
+    test(
+        'keeps the exact text of a status as accepted, only once the atServer '
+        'has accepted it', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      final List<bool> keptAtWrite = [];
+      endpoint.records.onWrite =
+          () => keptAtWrite.add(endpoint.state.files.containsKey(acceptedFile));
+
+      await endpoint.apply();
+
+      expect(keptAtWrite, [false]);
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        endpoint.records.written.single,
+      );
+    });
+
+    test(
+        'a status the atServer does not take leaves the accepted one byte for '
+        'byte, and the next run shares it', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final String accepted = endpoint.state.files[acceptedFile]!;
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.records.failWrite = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files[acceptedFile], accepted);
+      expect(endpoint.events, isNot(contains('write accepted.json')));
+
+      endpoint.records.failWrite = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        endpoint.records.written.last,
+      );
+    });
+
+    for (final (String what, String Function(Map<String, Object?>) text) in [
+      ('is not JSON', (kept) => 'not json'),
+      ('is not an object', (kept) => '[]'),
+      ('holds no status', (kept) => jsonEncode(kept..remove('status'))),
+      (
+        'holds a status that is not JSON',
+        (kept) => jsonEncode(kept..['status'] = 'not json'),
+      ),
+      ('is for another Atsign', (kept) => jsonEncode(kept..['atsign'] = '@e2')),
+      ('is for another device', (kept) => jsonEncode(kept..['device'] = 'e2')),
+      (
+        'is for another config Atsign',
+        (kept) => jsonEncode(kept..['configAtsign'] = '@vault2'),
+      ),
+    ]) {
+      test(
+          'given an accepted file that $what, then an unchanged run shares its '
+          'status and replaces the file', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final String accepted = endpoint.state.files[acceptedFile]!;
+        endpoint.state.files[acceptedFile] =
+            text(jsonDecode(accepted) as Map<String, Object?>);
+
+        await endpoint.apply();
+
+        expect(endpoint.records.written, hasLength(2));
+        expect(
+          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+          endpoint.records.written.last,
+        );
+      });
+    }
+
+    test(
+        'an accepted file that is not text counts as none, and the run '
+        'replaces it', () async {
+      final DiskEndpoint disk = DiskEndpoint();
+      disk.records.fetch = ConfigText(version4());
+      final File accepted = File(path.join(disk.state, acceptedFile))
+        ..writeAsBytesSync([0xff]);
+
+      expect(await runServices(['apply'], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.records.written, hasLength(1));
+      expect(
+        decodeAcceptedStatus(accepted.readAsStringSync(), endpoint1),
+        disk.records.written.single,
+      );
+      expect(accepted.statSync().mode & 0x1ff, 0x180);
+    }, testOn: '!windows');
+
     test('a settings file it cannot read stops the run, changing nothing',
         () async {
       final Endpoint endpoint = Endpoint()
@@ -1400,12 +1495,14 @@ void main() {
       addTearDown(state.unlock);
       await state.write(statusFile, '{}');
       await state.write(appliedFile, '{}');
+      await state.write(acceptedFile, '{}');
       await state.write(startedFile('mqtt'), '[]');
 
       for (final (String name, int mode) in [
         (statusFile, 0x1a4),
         (lockFile, 0x180),
         (appliedFile, 0x180),
+        (acceptedFile, 0x180),
         (startedFile('mqtt'), 0x180),
       ]) {
         expect(
@@ -3020,10 +3117,13 @@ void main() {
       expect(code, 0, reason: '$err');
       expect(calls, contains(equals(['start', 'npt@mqtt.service'])));
       final String state = path.join(scratch.path, 'state');
-      expect(
-        FileStat.statSync(path.join(state, appliedFile)).mode & 0x1ff,
-        0x180,
-      );
+      for (final String name in [appliedFile, acceptedFile]) {
+        expect(
+          FileStat.statSync(path.join(state, name)).mode & 0x1ff,
+          0x180,
+          reason: name,
+        );
+      }
       expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
       expect('$out', startsWith('Configuration: version 3\nLast run: '));
 
@@ -3041,6 +3141,7 @@ void main() {
       final String state = path.join(scratch.path, 'state');
       final List<String> hidden = [
         appliedFile,
+        acceptedFile,
         lockFile,
         restartsFile,
         'npt@mqtt.args',

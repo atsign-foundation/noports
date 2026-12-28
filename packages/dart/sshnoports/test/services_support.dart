@@ -204,6 +204,9 @@ class FakeRecordStore implements RecordStore {
   /// Whether writing the status fails.
   bool failWrite = false;
 
+  /// Called as a status is written, when set.
+  void Function()? onWrite;
+
   /// Thrown by the next read of the configuration record, when set.
   Object? failWith;
 
@@ -217,6 +220,7 @@ class FakeRecordStore implements RecordStore {
 
   @override
   Future<String?> writeStatus(DaemonSettings settings, String text) async {
+    onWrite?.call();
     if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
