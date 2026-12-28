@@ -483,27 +483,45 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: Every run reports what the endpoint is running
     When atsc services apply runs and can reach @endpoint_1's atServer and @vault's
     Then the status on the atServer says when the run happened and which version of the configuration is running
-    And for the daemon and for each tunnel it gives the state and how many times it restarted since the last run
+    And for the daemon and for each tunnel it gives the state and how many restarts have been seen in total
     And it lists the configuration schemas this NoPorts build reads
 
-  Scenario Outline: Each service is in one of four states
+  Scenario Outline: Each service is in one of three states
     Given <what happened>
     When atsc services apply runs
     Then the status says that service is "<state>"
 
     Examples:
-      | what happened                                              | state    |
-      | the service is up and has not restarted since the last run | running  |
-      | this run has just started the service                      | starting |
-      | the service has restarted since the last run               | failing  |
-      | the service had failed when this run started it            | failing  |
-      | the configuration has the service switched off             | off      |
+      | what happened                                                                                       | state   |
+      | the service is switched on, is up at the end of the run and has not restarted in the last 10 minutes | running |
+      | the service is switched on and is not up at the end of the run                                      | failing |
+      | starting, stopping or restarting the service is refused or fails                                    | failing |
+      | the service has restarted in the last 10 minutes                                                    | failing |
+      | the service is switched off, has not failed to stop and has not restarted in the last 10 minutes    | off     |
+
+  Scenario: A service the run started is looked at again
+    Given atsc services apply has started or restarted a service that has not restarted in the last 10 minutes
+    When 5 seconds have passed
+    Then the status says that service is "running" if systemd shows it up and its restart count has not risen, and "failing" if not
+    And no status says a service is starting
+
+  Scenario: A restart shows for ten minutes
+    Given the tunnel "mqtt" is up and systemd's restart count for it has risen
+    When atsc services apply runs
+    Then the status says "mqtt" is failing, and its total of restarts is higher by the rise
+    And a run 10 minutes or more later, with no restart in between, says "mqtt" is running, with the same total
+
+  Scenario: With no restarts file every total starts at 0
+    Given the endpoint keeps no restarts file
+    When atsc services apply runs
+    Then each service's total of restarts counts from 0
+    And a service systemd has not restarted is not reported as recently restarted
 
   Scenario: A tunnel that keeps stopping and restarting is reported as failing
     Given the tunnel "mqtt" stops straight after every start, and is started again each time
     When atsc services apply runs twice, 5 minutes apart
     Then the second status says "mqtt" is failing
-    And it says how many times "mqtt" restarted
+    And it says how many restarts of "mqtt" have been seen
 
   Scenario: Every run reports which NoPorts version is installed
     When atsc services apply runs and can reach @endpoint_1's atServer and @vault's

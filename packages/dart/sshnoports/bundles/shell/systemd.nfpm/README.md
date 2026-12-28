@@ -326,9 +326,12 @@ file also sees one line, on standard error, saying that it could not be read.
 The NoPorts version and install time it shows are those recorded at the last
 `atsc services apply` run, not what is installed at this moment.
 
-The status gives each service's state and how many times it restarted
-since the previous run. Why a service stopped is in its journal, which
-root or a member of the systemd-journal group can read:
+The status gives each service's state and how many times it has been seen
+to restart in total. A service is `failing` when it is asked on and was not up
+when the run looked, when starting, stopping or restarting it failed in that
+run, or when it restarted in the last 10 minutes. A run that starts or restarts
+a service waits 5 seconds before it looks. Why a service stopped is in its
+journal, which root or a member of the systemd-journal group can read:
 `sudo journalctl -u npt@<name>` for a tunnel, `sudo journalctl -u sshnpd`
 for the daemon.
 

@@ -242,9 +242,14 @@ off, or stop `atsc services apply` from running, for example by disabling
 | `running` | null, or `version`, `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
-| `state` | `running`, `starting`, `failing` or `off` |
-| `restarts` | integer, 0 to 2147483647 |
+| `state` | `running`, `failing` or `off` |
+| `restarts` | integer, 0 to 2147483647: how many restarts of the service have been seen in total |
 | `tunnels` | up to 64; names listed once each |
+
+A `state` is `failing` when the service is configured on and was not up when
+the run looked, when starting, stopping or restarting it was refused or failed
+in that run, or when it restarted in the last 10 minutes; otherwise it is `off`
+when configured off, and `running` when not.
 
 `packageVersion` and `packageInstalledAt` are what the endpoint says about
 itself, in the record it writes with its own keys; they are not attested by
