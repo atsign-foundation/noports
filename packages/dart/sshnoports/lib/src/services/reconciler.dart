@@ -175,7 +175,7 @@ final class Reconciler {
     if (_isOver(run)) return;
     final String? notWatched = await _records.watchConfig(
       run.settings,
-      () => run.configWritten = true,
+      () => run.readAsked = true,
     );
     if (notWatched != null) {
       _logger.warning('The run does not stay, because the configuration cannot'
@@ -183,12 +183,14 @@ final class Reconciler {
       return;
     }
     while (!_isOver(run)) {
-      // NOTE one pass at a time, and the heartbeat before the record: a record
-      // written over and over must not keep the heartbeat from its turn.
-      if (_hasPassed(heartbeatPeriod, run.beatAt)) {
-        await _pass(run, beat: true);
-      } else if (run.configWritten && _hasPassed(configReadGap, run.readAt!)) {
-        await _pass(run, read: true);
+      // NOTE one pass at a time, and the heartbeat first: a record written over
+      // and over must not keep the heartbeat from its turn.
+      final bool beat = _hasPassed(heartbeatPeriod, run.beatAt);
+      if (beat && run.reading.unreadable != null) run.readAsked = true;
+      final bool read =
+          run.readAsked && _hasPassed(configReadGap, run.readAt!);
+      if (read || beat) {
+        await _pass(run, read: read, beat: beat);
       } else if (_hasPassed(watchTick, run.passedAt)) {
         await _pass(run);
       } else {
@@ -218,7 +220,7 @@ final class Reconciler {
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
-      run.configWritten = false;
+      run.readAsked = false;
       final bool fresh = run.readAt != null;
       run.reading = await _during(
         _Step.read,
@@ -656,8 +658,10 @@ final class _Run {
   /// with why that was refused, or null when it was not.
   final Map<String, String?> started = {};
 
-  /// Whether the configuration record was written since the last read began.
-  bool configWritten = false;
+  /// Whether the configuration record is to be read again: it was written
+  /// since the last read began, or a heartbeat came due after a read that
+  /// failed.
+  bool readAsked = false;
 
   /// Whether the run was asked to stop.
   bool stopAsked = false;

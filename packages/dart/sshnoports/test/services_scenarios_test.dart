@@ -1614,7 +1614,7 @@ void main() {
         minute * 7: () {
           expect(endpoint.services.actions.last, 'start npt@mqtt.service');
           expect(endpoint.services.actions, hasLength(1));
-          expect(endpoint.records.reads, 2);
+          expect(endpoint.records.reads, 3, reason: 'one with the heartbeat');
           endpoint.records
             ..fetch = ConfigText(configText(version: 5))
             ..failWrite = false
@@ -1626,9 +1626,88 @@ void main() {
       expect(await endpoint.apply(), isNull);
 
       expect(endpoint.elapsed, stayTime);
-      expect(endpoint.records.reads, 3);
+      expect(endpoint.records.reads, 4);
       expect(endpoint.inForce, 5);
       expect(endpoint.status['configUnreadable'], isNull);
+    });
+
+    test('A read that failed is tried again with the next heartbeat', () async {
+      await endpoint.stayingOn(version4());
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      endpoint.during({
+        minute: () {
+          atServer.getFails = Exception('connection closed');
+          atServer.notificationService.arrives(_configKey);
+        },
+        minute * 2: () {
+          expect(atServer.asked, hasLength(2));
+          expect(remoteStatus()['configUnreadable'], 'other');
+          atServer
+            ..getFails = null
+            ..stored[_configKey] = configText(version: 5);
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(atServer.asked, hasLength(3));
+      expect(atServer.bypassed, [false, true, true]);
+      expect(atServer.notificationService.sent, hasLength(2),
+          reason: 'the read shares the heartbeat\'s turn');
+      expect(endpoint.inForce, 5);
+      expect(remoteStatus()['configUnreadable'], isNull);
+      expect((remoteStatus()['running'] as Map)['version'], 5);
+      expect(atServer.notificationService.sent.last.body,
+          statusHash(atServer.stored[_statusKey]!));
+    });
+
+    test('Only a read that failed is tried again with the heartbeat',
+        () async {
+      for (final (String how, ConfigFetch fetch, int reads) in [
+        ('it was read', ConfigText(version4()), 1),
+        ('there is none', const NoConfigRecord(), 1),
+        (
+          'it was turned down',
+          ConfigText(configText(version: 1, extra: {'priority': 'high'})),
+          1,
+        ),
+        ('it could not be read', const RecordReadFailed('offline'), 2),
+        (
+          'its key is missing',
+          const RecordReadFailed('no key', missingKey: true),
+          2,
+        ),
+      ]) {
+        final Endpoint e = Endpoint()
+          ..settings = (() => staying1)
+          ..records.fetch = fetch;
+
+        expect(await e.apply(), isNull);
+
+        expect(e.records.reads, reads, reason: how);
+      }
+    });
+
+    test('A retry that comes due just after a read keeps the gap', () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records.fetch = ConfigText(configText(version: 1));
+      final List<Duration> reads = [];
+      endpoint.records.onRead = () => reads.add(endpoint.elapsed);
+      endpoint.during({
+        heartbeatPeriod - second * 3: () => endpoint.records
+          ..fetch = const RecordReadFailed('offline')
+          ..configWritten(),
+        heartbeatPeriod: () =>
+            endpoint.records.fetch = ConfigText(configText(version: 2)),
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads, hasLength(3));
+      expect(reads[1], heartbeatPeriod - second * 2);
+      expect(reads[2] - reads[1], configReadGap);
+      expect(endpoint.inForce, 2);
     });
 
     test('A run that cannot watch its configuration does not stay', () async {
@@ -1785,13 +1864,13 @@ void main() {
 
     test('systemd ends a run that has not ended after fifteen minutes', () {
       expect(_runLimit(), const Duration(minutes: 15));
-      // NOTE a last pass that begins as the stay ends waits for two answers of
-      // the atServer at most, and the close then waits for the client.
+      // NOTE a last pass that begins as the stay ends waits for three answers
+      // of the atServer at most, and the close then waits for the client.
       expect(
         _runLimit(),
         greaterThan(stayTime +
             settleTime +
-            defaultRecordTimeout * 2 +
+            defaultRecordTimeout * 3 +
             defaultStartUpWait),
       );
     });
