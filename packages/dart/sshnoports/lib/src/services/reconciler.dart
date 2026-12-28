@@ -108,7 +108,8 @@ final class Reconciler {
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
   /// old, and then sends it the heartbeat. When the settings say that a run
   /// stays, it then watches until [stayTime] after its start, or until it is
-  /// asked to stop, which it does after the pass in hand. With settings it
+  /// asked to stop, which it does after the pass in hand; it does not stay when
+  /// it cannot watch the configuration record. With settings it
   /// cannot use it does none of these. Closes the record store before it lets
   /// the next run start. Answers why it could not run, or null when it ran.
   Future<String?> apply() async {
@@ -168,10 +169,19 @@ final class Reconciler {
   }
 
   /// Watches for changes to the configuration record and the units, and acts
-  /// on them, until [run] is over.
+  /// on them, until [run] is over, or not at all when the record cannot be
+  /// watched.
   Future<void> _watch(_Run run) async {
     if (_isOver(run)) return;
-    await _during(_Step.watch, () => _watchConfig(run));
+    final String? notWatched = await _records.watchConfig(
+      run.settings,
+      () => run.configWritten = true,
+    );
+    if (notWatched != null) {
+      _logger.warning('The run does not stay, because the configuration cannot'
+          ' be watched: $notWatched');
+      return;
+    }
     while (!_isOver(run)) {
       // NOTE one pass at a time, and the heartbeat before the record: a record
       // written over and over must not keep the heartbeat from its turn.
@@ -195,16 +205,6 @@ final class Reconciler {
   bool _hasPassed(Duration period, DateTime time) {
     final Duration age = _clock.now().difference(time);
     return age.isNegative || age >= period;
-  }
-
-  Future<void> _watchConfig(_Run run) async {
-    final String? notWatched = await _records.watchConfig(
-      run.settings,
-      () => run.configWritten = true,
-    );
-    if (notWatched != null) {
-      _warn('The configuration is not watched in this run: $notWatched');
-    }
   }
 
   /// Brings the units to the configuration in force and shares the status when
@@ -592,7 +592,7 @@ final class Reconciler {
 
 /// The parts of a run that meet problems, in the order the local status lists
 /// them.
-enum _Step { read, units, share, heartbeat, watch }
+enum _Step { read, units, share, heartbeat }
 
 /// What a run remembers from one pass to the next.
 final class _Run {

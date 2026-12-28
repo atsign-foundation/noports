@@ -1499,23 +1499,72 @@ void main() {
       expect(endpoint.status['configUnreadable'], isNull);
     });
 
-    test('A run that cannot watch its configuration still watches its services',
-        () async {
+    test('A run that cannot watch its configuration does not stay', () async {
       endpoint.records
         ..fetch = ConfigText(version4())
-        ..watchFails = 'offline';
-      endpoint.during({
-        minute: () =>
-            endpoint.services.unit('npt@mqtt.service').activeState = 'inactive',
-      });
+        ..watchFails = 'it has stopped';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
 
       expect(await endpoint.apply(), isNull);
 
-      expect(endpoint.elapsed, stayTime);
-      expect(endpoint.services.actions.last, 'start npt@mqtt.service');
-      expect(endpoint.services.actions, hasLength(3));
-      expect(endpoint.status['problems'],
-          ['The configuration is not watched in this run: offline']);
+      expect(endpoint.clock.sleeps, [settleTime]);
+      expect(endpoint.records.calls, ['write', 'heartbeat']);
+      expect(endpoint.records.closes, 1);
+      expect(endpoint.state.held, isFalse);
+      expect(journal.messages, [
+        'The run does not stay, because the configuration cannot be watched:'
+            ' it has stopped',
+      ]);
+    });
+
+    test('A run whose connection never opened does not stay', () async {
+      for (final (String how, Future<AtClient> Function() open, String why)
+          in [
+        (
+          'fails',
+          () async => throw Exception('offline'),
+          'Exception: offline',
+        ),
+        (
+          'gets no answer',
+          () => Completer<AtClient>().future,
+          'TimeoutException: no answer came within 30 seconds',
+        ),
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint()
+          ..writeSettings(null, stay: true);
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+        final FakeClock clock = FakeClock();
+
+        final int exitCode = await withRecordTimeoutsElapsed(
+          () => runServices(
+            ['apply'],
+            disk.host(
+              clock: clock,
+              records: (_) => AtServerRecordStore(
+                storagePath: '/unused',
+                opener: (settings) => open(),
+              ),
+            ),
+          ),
+        );
+
+        expect(exitCode, 0, reason: how);
+        expect(clock.sleeps, isEmpty, reason: how);
+        expect(
+            journal.messages,
+            [
+              'The configuration could not be read in this run: $why',
+              'The status was not shared in this run: $why',
+              'The heartbeat was not sent to @vault in this run: $why',
+              'The run does not stay, because the configuration cannot be'
+                  ' watched: $why',
+            ],
+            reason: how);
+        expect(await FileStateDir(disk.state).tryLock(), isTrue, reason: how);
+      }
     });
 
     test('Stopping a staying run is clean', () async {
