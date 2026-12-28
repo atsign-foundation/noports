@@ -89,8 +89,9 @@ journalctl -u srvd -f
 `atsc services apply` reads this endpoint's configuration from the record its
 config Atsign shares with it, `@<atsign>:config.<device>.fleet.atsc@<config>`,
 and starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then shares a status with the config Atsign. This managed
-mode is installed by the deb and rpm packages only, for now.
+`npt@<name>` unit, then shares a status with the config Atsign when the status
+has changed. This managed mode is installed by the deb and rpm packages only,
+for now.
 
 An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
 again. The upgrade restarts running tunnels, and each then stops and stays
@@ -204,11 +205,21 @@ A managed endpoint must not be enrolled with `--key-exchange legacy` or
 An enrollment without `<device>.fleet.atsc` cannot open the configuration or
 share its status.
 
+A run shares its status only when something other than its time, `at`, differs
+from the last status the endpoint's atServer accepted, which the endpoint keeps
+in `/var/lib/noports/services/accepted.json`; a run that keeps none shares it.
+So the time in the shared status is that of the run that shared it, not of the
+last run, and a status record that is deleted is not shared again until the
+status changes. A status write that gets no answer counts as not accepted even
+when the atServer stored it: if the status then returns to the last accepted
+one, the config Atsign goes on reading the unanswered one until the status
+next changes.
+
 When the configuration cannot be read, for any reason, `atsc services apply`
-keeps the last configuration running and still tries to share its status. When
-the status cannot be shared, it carries on too. Either way it exits 0, and the
-next run tries again. The journal and `atsc services status` say so, with the
-error as it was given:
+keeps the last configuration running and still shares a status that has
+changed. When the status cannot be shared, it carries on too. Either way it
+exits 0, and the next run tries again. The journal and `atsc services status`
+say so, with the error as it was given:
 
 ```text
 The configuration could not be read in this run: <error>

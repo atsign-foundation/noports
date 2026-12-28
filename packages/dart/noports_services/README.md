@@ -55,7 +55,10 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
   service's read of the status from that copy.
 
 A status that is read may be older than the endpoint's last run, or belong to
-an endpoint that no longer runs: its `at` says when its run happened. The copy
+an endpoint that no longer runs: its `at` says when the run that wrote it
+happened. `atsc services` writes a status only when something other than `at`
+differs from the last one the atServer accepted, so an old `at` does not say
+that the endpoint has stopped, nor a recent one that it still runs. The copy
 of an endpoint that is gone stays until the status is deleted on the endpoint's
 atServer and that delete reaches the config Atsign's. The config Atsign can
 delete the copy itself, with `metadata.isCached` set to true on the key and
@@ -235,7 +238,7 @@ off, or stop `atsc services apply` from running, for example by disabling
 | Field | Rule |
 |---|---|
 | `schema` | integer; `1` is the only one read |
-| `at` | a UTC time such as `2026-12-09T12:00:00Z` |
+| `at` | a UTC time such as `2026-12-09T12:00:00Z`: when the run that made the status ended |
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
