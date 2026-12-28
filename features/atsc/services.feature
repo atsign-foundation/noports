@@ -596,7 +596,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     And the services it manages keep running
 
   Scenario: A pass during which a stop is asked reports nothing
-    Given the settings file says services: stay: true
+    Given atsc services apply is running, whether it is to stay or not
     When systemd stops the run while it is reading the configuration or looking at the services
     Then it finishes starting and stopping services, writes no status, sends no heartbeat and exits 0
     And it exits 0 too when the stop ends the write of one of its files

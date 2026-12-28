@@ -437,8 +437,9 @@ is next told of a write, and with its next heartbeat.
 Stopping the unit, with `sudo systemctl stop atsc-apply.service`, is clean: the
 run finishes what it is doing to the services and ends, usually within seconds,
 without sharing a status. `sshnpd` and the tunnels keep running, and the timer
-starts the next run when that is due. An upgrade of the package stops a run that
-stays in the same way; the first run after it uses the new version.
+starts the next run when that is due. A run that does not stay is stopped in the
+same way. An upgrade of the package stops whichever run is going, and the first
+run after it uses the new version.
 
 Only one run works at a time. While one stays,
 `sudo systemctl start atsc-apply.service` starts no other and waits for it to

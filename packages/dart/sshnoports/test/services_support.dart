@@ -697,16 +697,10 @@ class Endpoint {
         settingsBytes: () => settingsBytes,
         packageVersion: testPackageVersion,
         installedAt: () => installedAt,
-        stopAsked: () {
-          stopsWatched++;
-          return _stop.future;
-        },
+        stopAsked: () => (_stop = Completer<void>()).future,
       );
 
-  final Completer<void> _stop = Completer<void>();
-
-  /// How many runs asked to be told when to stop.
-  int stopsWatched = 0;
+  Completer<void> _stop = Completer<void>();
 
   /// Asks the run to stop, as SIGTERM does.
   void askToStop() => _stop.complete();

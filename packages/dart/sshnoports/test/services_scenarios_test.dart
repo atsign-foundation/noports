@@ -1221,7 +1221,6 @@ void main() {
 
       expect(await endpoint.apply(), isNull);
 
-      expect(endpoint.stopsWatched, 0, reason: 'a signal ends it at once');
       expect(endpoint.clock.sleeps, [settleTime]);
       expect(atServer.asked, [_configKey]);
       expect(atServer.putAsked, [_statusKey]);
@@ -1936,23 +1935,27 @@ void main() {
     });
 
     test('A pass during which a stop is asked reports nothing', () async {
-      endpoint.records.fetch = ConfigText(version4());
-      endpoint.services.beforeAction = () async {
-        endpoint.services.beforeAction = null;
-        endpoint.askToStop();
-        await pumpEventQueue();
-      };
+      for (final DaemonSettings settings in [endpoint1, staying1]) {
+        final String how = 'stay: ${settings.stay}';
+        final Endpoint e = Endpoint()..settings = () => settings;
+        e.records.fetch = ConfigText(version4());
+        e.services.beforeAction = () async {
+          e.services.beforeAction = null;
+          e.askToStop();
+          await pumpEventQueue();
+        };
 
-      expect(await endpoint.apply(), isNull);
+        expect(await e.apply(), isNull, reason: how);
 
-      expect(endpoint.services.actions,
-          ['start sshnpd.service', 'start npt@mqtt.service'],
-          reason: 'it finishes what it is doing to the services');
-      expect(endpoint.records.calls, isEmpty);
-      expect(endpoint.state.files.keys, [appliedFile]);
-      expect(endpoint.clock.sleeps, isEmpty);
-      expect(endpoint.records.closes, 1);
-      expect(endpoint.state.held, isFalse);
+        expect(e.services.actions,
+            ['start sshnpd.service', 'start npt@mqtt.service'],
+            reason: 'it finishes what it is doing to the services, $how');
+        expect(e.records.calls, isEmpty, reason: how);
+        expect(e.state.files.keys, [appliedFile], reason: how);
+        expect(e.clock.sleeps, isEmpty, reason: how);
+        expect(e.records.closes, 1, reason: how);
+        expect(e.state.held, isFalse, reason: how);
+      }
     });
 
     test(

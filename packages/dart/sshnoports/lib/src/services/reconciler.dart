@@ -83,8 +83,8 @@ final class Reconciler {
   /// [lockWait] for another run to finish, checking every [lockPoll]. Each
   /// status reports [packageVersion], and the time [installedAt] gives, or
   /// null when it gives none. Each status it shares has a new id, which
-  /// [newStatusId] gives. A run that stays ends early once the future
-  /// [stopAsked] gives completes; no other run calls it.
+  /// [newStatusId] gives. A run is asked to stop once the future [stopAsked]
+  /// gives completes.
   Reconciler({
     required ServiceManager services,
     required RecordStore records,
@@ -116,13 +116,14 @@ final class Reconciler {
   /// units to match the configuration in force, shares the status with the
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
   /// old, and then sends it the heartbeat. When the settings say that a run
-  /// stays, it then watches until [stayTime] after its start, or until it is
-  /// asked to stop, which it does after the pass in hand, or until the settings
-  /// file changes; it does not stay when it cannot watch the configuration
-  /// record. With settings it cannot use it does none of these. Closes the
-  /// record store before it lets the next run start. Answers why it could not
-  /// run, or null when it ran. Throws [FileSystemException] when it cannot
-  /// write its files, unless it was asked to stop.
+  /// stays, it then watches until [stayTime] after its start, or until the
+  /// settings file changes; it does not stay when it cannot watch the
+  /// configuration record. A run asked to stop, whether it stays or not,
+  /// finishes starting and stopping services in the pass in hand and ends. With
+  /// settings it cannot use it does none of these. Closes the record store
+  /// before it lets the next run start. Answers why it could not run, or null
+  /// when it ran. Throws [FileSystemException] when it cannot write its files,
+  /// unless it was asked to stop.
   Future<String?> apply() async {
     final Duration startedAt = _clock.elapsed;
     if (!await _takeLock()) {
@@ -159,10 +160,9 @@ final class Reconciler {
   }
 
   Future<void> _run(_Run run) async {
-    final bool stay = run.settings.stay;
-    if (stay) unawaited(_stopAsked().then((_) => run.stopAsked = true));
+    unawaited(_stopAsked().then((_) => run.stopAsked = true));
     // NOTE watched before the first read, so that a write after it is seen.
-    final bool stays = stay && await _watchConfig(run);
+    final bool stays = run.settings.stay && await _watchConfig(run);
     await _pass(run, read: true, beat: true);
     if (stays) await _watch(run);
   }
