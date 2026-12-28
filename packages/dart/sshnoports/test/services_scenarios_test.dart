@@ -2154,13 +2154,17 @@ void main() {
       final List<Duration> writes = [];
       endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
       endpoint.during({
-        minute: () => endpoint.services.unit('npt@mqtt.service').restarts = 1,
+        // NOTE a restart would not do: the clock also says whether it is recent.
+        minute: () => endpoint.records
+          ..fetch = ConfigText(configText(version: 5))
+          ..configWritten(),
         minute * 2: () => endpoint.clock.time =
             endpoint.clock.time.subtract(const Duration(days: 1)),
       });
 
       expect(await endpoint.apply(), isNull);
 
+      expect(writes, hasLength(2));
       expect(writes[1] - minute * 2, lessThanOrEqualTo(watchTick),
           reason: 'its time is later than now, whatever was shared before it');
     });

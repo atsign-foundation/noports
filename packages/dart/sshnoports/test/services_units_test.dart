@@ -601,6 +601,24 @@ void main() {
       expect(kept, endsWith('Z'));
     });
 
+    test('a unit new to the restarts file that cannot be read has no count yet',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(configText(version: 3));
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'active'
+        ..restarts = 7;
+      endpoint.services.unreadable.add('npt@mqtt.service');
+      await endpoint.apply();
+      endpoint.services.unreadable.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 0);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+    });
+
     test('a unit systemd cannot report on adds nothing to its total', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
