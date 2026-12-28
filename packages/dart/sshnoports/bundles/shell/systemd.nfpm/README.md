@@ -219,7 +219,8 @@ or the accepted one is four hours old. A status write that is refused, fails,
 gets no answer or is interrupted leaves the endpoint with no accepted status, so
 the next run shares the status even if it has returned to an earlier one.
 
-Every run then sends the config Atsign a heartbeat, a notification named
+A run that can write its files in `/var/lib/noports/services` then sends the
+config Atsign a heartbeat, a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, whether or not it shared a
 status, and a run that [stays](#a-run-that-stays) sends another every 5 minutes.
 It is not a record: it is unencrypted, expires after two minutes, and is
@@ -234,8 +235,8 @@ keeps the last configuration running and still shares its status when it is to
 be shared, as above. When the status cannot be shared or the heartbeat cannot
 be sent, it carries on too. Each way it exits 0, and the next run tries again,
 or a run that [stays](#a-run-that-stays) does; a heartbeat that was not sent is
-not sent again. The journal and
-`atsc services status` say so, with the error as it was given:
+not sent again. The journal and `atsc services status` say so, with the error
+as it was given:
 
 ```text
 The configuration could not be read in this run: <error>
@@ -407,34 +408,35 @@ after its start:
   a read goes to the config Atsign's atServer, whatever the record's `ttr`;
 - it looks at the daemon and the tunnels every 5 seconds, and starts or stops
   each as the configuration asks. One that goes down again after the run started
-  it is `failing`, and is started again only with the next heartbeat, or when
-  the configuration is next read;
+  it is `failing`, and is started again only when the configuration is next
+  read. A start or stop that failed is tried again only then too. A look starts
+  two `systemctl` processes, however many tunnels there are, and a third when
+  the run has started or stopped something;
 - it shares its status whenever that has changed, but one in which only totals
   of restarts have risen waits for the next heartbeat. A write that was not
   accepted is tried again with the next heartbeat, or as soon as more changes;
-- it sends a heartbeat every 5 minutes, and first tries again a read of the
-  configuration that failed.
+- it sends a heartbeat every 5 minutes, and first reads the configuration
+  again, as a new run would.
 
 Then it exits 0 and the timer starts the next run within seconds. So while the
 timer is enabled a run is nearly always there, and the endpoint keeps one more
 process, and two connections to its atServer, for 10 minutes at a time.
 
 `stay` is `true`, or `false`, the default; with any other value a command cannot
-use the settings file. A run reads the settings when it starts, so a change to
-them takes effect at the next run.
+use the settings file. A run that stays ends within seconds of a change to the
+file, and says so in the journal; the next run uses the new settings.
 
 A run that never opened its connection to its atServer, or cannot watch the
 configuration, does not stay: the journal says so, and the timer starts the next
 run 5 to 6 minutes after that one started. When the connection is lost later,
 the run goes on watching the services. It reads the configuration again when it
-is next told of a write, or at the next heartbeat when the last read failed, or
-else the next run does.
+is next told of a write, and with its next heartbeat.
 
 Stopping the unit, with `sudo systemctl stop atsc-apply.service`, is clean: the
 run finishes what it is doing to the services and ends, usually within seconds,
 without sharing a status. `sshnpd` and the tunnels keep running, and the timer
-starts the next run when that is due. An upgrade of the package does not end a
-run that stays; the first run after it uses the new version.
+starts the next run when that is due. An upgrade of the package stops a run that
+stays in the same way; the first run after it uses the new version.
 
 Only one run works at a time. While one stays,
 `sudo systemctl start atsc-apply.service` starts no other and waits for it to
@@ -451,7 +453,9 @@ else, says why on standard error, which is the journal for the units.
   a configuration that was turned down included. It exits 1 when it could not
   run, such as when another run holds the lock or it cannot use the settings
   file; in both of those it starts and stops nothing, reads no record and shares
-  no status, and a tunnel that is already running is left running.
+  no status, and a tunnel that is already running is left running. It also exits
+  1 when it cannot write its files in `/var/lib/noports/services`, and then
+  shares no status and sends no heartbeat.
 - `atsc services tunnel` exits 78 when it cannot use the settings file, or the
   saved configuration gives it no tunnel to run: none is saved, it is not valid,
   another device's or from another config Atsign, or it does not list the tunnel

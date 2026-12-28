@@ -147,8 +147,8 @@ final class AtServerRecordStore implements RecordStore {
 
   /// Creates a store whose client keeps its local files under
   /// [storagePath], waiting at most [defaultRecordTimeout] for each record
-  /// and for the heartbeat, and [defaultStartUpWait] for the client's start-up when it closes. Only a
-  /// test gives [opener].
+  /// and for the heartbeat, and [defaultStartUpWait] for the client's start-up
+  /// when it closes. Only a test gives [opener].
   AtServerRecordStore({required String storagePath, ClientOpener? opener})
       : _opener = opener ?? clientOpener(storagePath);
 
@@ -270,9 +270,10 @@ final class AtServerRecordStore implements RecordStore {
     }
   }
 
-  /// Stops watching the configuration record, then stops the client once its start-up completes or the wait for that runs
-  /// out. A client still opening when the last wait for it ran out is left to
-  /// the exit that ends every `atsc services apply`.
+  /// Stops watching the configuration record, then stops the client once its
+  /// start-up completes or the wait for that runs out. A client still opening
+  /// when the last wait for it ran out is left to the exit that ends every
+  /// `atsc services apply`.
   @override
   Future<void> close() async {
     await _watching?.cancel();

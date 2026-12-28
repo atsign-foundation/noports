@@ -16,8 +16,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   configuration and of the services, and acts on each within seconds; a service
   that goes down again after the run started it waits for the run's next
   heartbeat, or its next read of the configuration. It ends 10 minutes after its
-  start, and the timer starts the next. A run keeps in memory nothing that the
-  next one needs.
+  start, or when the settings file changes, and the timer starts the next. A run
+  keeps in memory nothing that the next one needs.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -67,6 +67,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   the services once it is asked to stop. @endpoint_1's atServer can send the
   notification of a new configuration before it replaces its own copy of the
   old one, so a read that a notification prompts goes to @vault's atServer.
+  A tunnel that starts after the settings file has changed uses the new
+  settings, so a run that stays ends when it finds the file changed, rather than
+  restart the tunnel for not matching the old ones.
   A read by @vault that bypasses the cache while a run is writing can leave the
   older status as the copy on @vault's atServer until the next status reaches
   it, which is after the status next changes, or when the accepted one is four
@@ -110,7 +113,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   cannot read this endpoint's configuration; this holds only while its
   enrollment holds nothing on "atsc", "fleet.atsc" or "*".
 
-  Races (version and install time): a run that overlaps an upgrade can report
+  Races (version and install time): an upgrade ends a run of the old version
+  before it notes the install time. A run that overlaps an upgrade can report
   the new value of one beside the old value of the other; the first run after
   the upgrade has finished reports both right.
   Replay (version and install time): only @endpoint_1's atServer or @vault's
@@ -137,34 +141,31 @@ Feature: An endpoint runs the tunnels its configuration lists
   Heartbeat (what it says): that atsc services apply has just run and reached
   @endpoint_1's atServer. It says nothing about whether any service is working.
   Heartbeat (who can read it): it is unencrypted, so @endpoint_1's atServer and
-  @vault's can read its hash and the endpoint's device name. A status takes few
-  shapes, so a hash of one could be matched against guesses, though the hashed
-  text holds the status's time, which a guess must also match.
+  @vault's can read its value and the endpoint's device name.
   Forgery and impersonation (heartbeat): it carries no signature; @vault goes by
   its sender. @endpoint_1's atServer sends a notification only as @endpoint_1,
   and one of this name only for an enrollment that may write under
-  endpoint_1.fleet.atsc, as the writers of the status may. Only @endpoint_1's
-  atServer or @vault's could alter or replay one, which would at worst make
-  @vault read the status again, or, for as long as one is replayed, take a
-  stopped endpoint for alive.
-  DoS (heartbeat): each run sends one, and one that stays another every 5
-  minutes, waiting at most 30 seconds for @endpoint_1's atServer to take it,
-  and nothing sends it again. Nothing @vault or any other Atsign does makes the
-  endpoint send more.
+  endpoint_1.fleet.atsc, as the writers of the status may.
+  DoS (heartbeat): a run sends one, and one that stays another every 5 minutes.
+  It waits at most 30 seconds for its connection to open and 30 more for
+  @endpoint_1's atServer to take the heartbeat, and nothing sends it again.
+  Nothing @vault or any other Atsign does makes the endpoint send more.
 
   Forgery and replay (notifications to a run that stays): a notification is
   only a prompt to read the configuration record again. The run never opens
-  its value, so a forged or replayed one changes nothing.
+  its value and never acts on what it holds.
   Impersonation (notifications): the run goes by the notification's sender and
   its whole name, which only @vault's enrollments that may write the record,
   @vault's atServer and @endpoint_1's can give it, and all it can have the run
   do is read.
   DoS (notifications): however many come, the run reads the record at most
-  once every 5 seconds and still sends its heartbeat on time. One that is not
-  the record's own is dropped without a line in the journal.
+  once every 5 seconds and still sends its heartbeat on time. atsc services
+  logs nothing for one that is not the record's own.
   DoS (a run that stays): it holds two connections to @endpoint_1's atServer
   and one more process on the endpoint, for 10 minutes at a time.
-  Looking at the services uses no network. A run that does not end is ended by
+  Looking at the services, every 5 seconds, uses no network and starts two
+  systemctl processes, however many tunnels there are, and a third when the run
+  has started or stopped something. A run that does not end is ended by
   systemd 15 minutes after its start.
 
   Forgery and impersonation (record names): atsc services records prints
@@ -507,7 +508,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   Scenario: A run that stays ends by itself after ten minutes
     Given the settings file says services: stay: true
     When atsc services apply has applied the configuration, written its status if due and sent its heartbeat
-    Then it watches until 10 minutes after its start
+    Then it watches until 10 minutes after its start, whatever the endpoint's clock is set to meanwhile
     And it closes its connection to @endpoint_1's atServer and exits 0
 
   Scenario: A run whose connection never opened does not stay
@@ -521,6 +522,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying
     When @vault writes the configuration it shares with @endpoint_1
     Then the run reads the configuration from @vault's atServer, not a copy, and applies it as a new run would
+    And it does so for a write that comes at any time after the run's first read began
 
   @forgery @impersonation
   Scenario: Only the configuration record's own notification makes a staying run read it
@@ -544,7 +546,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying, and systemd restarts a service over and over
     When the run looks at the services
     Then it writes the status once as the service turns failing
-    And while only the totals of restarts rise, it writes the status no sooner than its next heartbeat
+    And while only the totals of restarts rise, it writes the status no sooner than its next heartbeat, however often it reads the configuration
     And atsc services status shows the latest totals
 
   Scenario: A service that goes down again is started once for each heartbeat
@@ -552,6 +554,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     When it finds the service down again
     Then the status says the service is failing
     And the run starts it again with its next heartbeat, or as it next reads the configuration, and not sooner
+    And a start, a restart or a stop that is refused is tried again no sooner than that either
 
   Scenario: A staying run that finds nothing changed writes nothing
     Given a run is staying
@@ -576,13 +579,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given a run is staying
     When it can no longer reach @endpoint_1's atServer
     Then it goes on starting and stopping services as the last configuration it read asks
-    And it reads the configuration again when a notification next comes, or at the next heartbeat when the last read failed, or the next run does
+    And it reads the configuration again when a notification next comes, and with its next heartbeat
 
-  Scenario: A read that failed is tried again with the next heartbeat
-    Given a run is staying and its last read of the configuration failed
+  Scenario: A staying run reads the configuration with every heartbeat
+    Given a run is staying
     When its next heartbeat is due
-    Then it reads the configuration from @vault's atServer first, and applies it
-    And after a read that did not fail, a heartbeat reads nothing
+    Then it first reads the configuration, whatever its last read found, and applies it as a new run would
+    And as in a new run, @endpoint_1's atServer may answer from its copy
 
   Scenario: Stopping a staying run is clean
     Given a run is staying
@@ -594,6 +597,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given the settings file says services: stay: true
     When systemd stops the run while it is reading the configuration or looking at the services
     Then it finishes starting and stopping services, writes no status, sends no heartbeat and exits 0
+    And it exits 0 too when the stop ends the write of one of its files
     And atsc services status still shows what the run last found before that
     And the next run finds what that one left undone, and does it
 
@@ -612,11 +616,11 @@ Feature: An endpoint runs the tunnels its configuration lists
     Then after 60 seconds it says that another run holds the lock, that a run that stays holds it until it ends, and that nothing was changed
     And it exits 1
 
-  Scenario: Settings are read when a run starts
+  Scenario: A staying run ends when the settings file changes
     Given a run is staying
-    When someone changes the settings file
-    Then the run goes on with the settings it started with
-    And the next run uses the new ones
+    When someone changes what the settings file holds
+    Then before it next looks at the services or reads the configuration, the run says in the journal that the settings file has changed, and exits 0
+    And the timer starts the next run, which uses the new settings
 
   # Status
 
@@ -643,7 +647,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     And the endpoint keeps it as the accepted status only once the atServer accepts it
 
   Scenario: The first run after an install or an upgrade shares the status
-    Given the endpoint keeps no accepted status: NoPorts is newly installed, or was upgraded from a version that kept none
+    Given NoPorts was installed or upgraded, and the endpoint keeps no accepted status
     When atsc services apply runs
     Then it writes the status to the atServer
 
@@ -740,6 +744,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given the endpoint keeps no restarts file
     When atsc services apply runs
     Then every total of restarts starts at 0 and no restart is recent, whatever systemd has already counted
+    And the same holds for a service systemd could not report on in that run, when it next does
 
   Scenario: A tunnel that keeps stopping and restarting is reported as failing
     Given the tunnel "mqtt" stops straight after every start, and is started again each time
@@ -794,7 +799,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   # The heartbeat
 
   Scenario: Each run sends one heartbeat
-    Given atsc services apply can use the settings file, has taken the lock and does not stay
+    Given atsc services apply can use the settings file, has taken the lock, can write its files and does not stay
     When the run ends, having reached @endpoint_1's atServer
     Then it has sent one heartbeat, after any status write, whether or not it wrote a status
     And it does so whether a configuration is in force, none is, one was turned down or it could not be read
@@ -833,6 +838,17 @@ Feature: An endpoint runs the tunnels its configuration lists
     Given atsc services apply cannot use the settings file, or cannot take the lock
     When it is started
     Then it sends no heartbeat
+
+  Scenario: A run that cannot write its files fails, and sends no heartbeat
+    Given atsc services apply cannot write its files in /var/lib/noports/services
+    When it runs, whether it is to stay or not
+    Then it says which file it could not write, and exits 1
+    And it shares no status and sends no heartbeat
+
+  Scenario: Each heartbeat a staying run cannot send is logged
+    Given a run is staying and its last heartbeat could not be sent
+    When its next heartbeat cannot be sent either, for the same reason
+    Then the journal warns of it again
 
   # Record names
 

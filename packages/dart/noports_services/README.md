@@ -59,7 +59,8 @@ A status that is read may be older than the endpoint's last run, or belong to
 an endpoint that no longer runs: its `at` says when it was made.
 `atsc services` writes a status when something other than `at` has
 changed, when its last write was not accepted, or when the accepted one is four
-hours old, so an `at` some hours old does not say that the endpoint has stopped,
+hours old. A run that stays holds back one in which only totals of restarts have
+risen until its next heartbeat. So an `at` some hours old does not say that the endpoint has stopped,
 nor a recent one that it still runs; the heartbeat, below, says that. The copy
 of an endpoint that is gone stays until the status is deleted on the endpoint's
 atServer and that delete reaches the config Atsign's. The config Atsign can
@@ -121,11 +122,10 @@ endpoint's configuration.
 
 ## The heartbeat
 
-Once a run of `atsc services apply` has applied the configuration it sends the
-config Atsign a notification named
+Once a run of `atsc services apply` has applied the configuration and written its
+own files it sends the config Atsign a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, and a run that stays sends
-another every five minutes. It is not a record:
-it is unencrypted, expires after two minutes, and is ephemeral where the
+another every five minutes. It is not a record: it is unencrypted, expires after two minutes, and is ephemeral where the
 atServers support that, so that they store it nowhere. Its value is the
 lower-case hex SHA-256 of the UTF-8 text of the status the endpoint's atServer
 last accepted, as `statusHash` computes it. It has no value when the endpoint
@@ -138,8 +138,14 @@ A receiver:
   signature;
 - takes it to say that the endpoint is alive, not that its services work, which
   the status says;
+- expects one about every five minutes, whether or not the endpoint's runs stay,
+  and takes several missed ones, not one, to mean that the endpoint is no longer
+  heard from;
 - compares the value with `statusHash` of the status text it holds for that
-  endpoint, and reads the status record again when they differ.
+  endpoint, and reads the status record again when they differ;
+- takes one with no value to say that the endpoint keeps no accepted status. It
+  matches no status, and is no reason to read the record again: an endpoint
+  whose status is never accepted sends every heartbeat so.
 
 The heartbeat and the config Atsign's copy of the status travel separately, so
 a read of the copy may still give the older status; a read that bypasses the
@@ -281,7 +287,7 @@ started `sshnpd` itself.
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
 | `state` | `running`, `failing` or `off` |
-| `restarts` | integer, 0 to 2147483647: how many restarts of the service have been seen in total |
+| `restarts` | integer, 0 to 2147483647: how many restarts of the service have been seen in total. It starts again from 0 when a tunnel is taken out of the configuration and put back, or the endpoint's own file of restarts is lost |
 | `tunnels` | up to 64; names listed once each |
 
 A `state` is `failing` when starting, stopping or restarting the service was
