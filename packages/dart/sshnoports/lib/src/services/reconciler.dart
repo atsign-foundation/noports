@@ -216,7 +216,10 @@ final class Reconciler {
   /// change. With [beat] it tries again to share a status that was not
   /// accepted, and sends the heartbeat. With neither, a unit [run] has started
   /// since it last did one of the two is not started again, and a status in
-  /// which only restart totals have risen is not due.
+  /// which only restart totals have risen is not due. A pass in which a stop is
+  /// asked for shares and sends nothing more, and leaves [statusFile],
+  /// [restartsFile], [acceptedFile] and each [startedFile] for the next run to
+  /// bring up to date.
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
@@ -234,17 +237,22 @@ final class Reconciler {
       () => _converge(run, keepSeen: !read),
     );
     if (beat) run.notAccepted = null;
+    // NOTE systemd's stop ends the systemctl calls in hand too, so what a pass
+    // saw of the units is told to nobody once a stop is asked for.
+    if (run.stopAsked) return;
     final String? accepted = await _share(
       run,
       status.encode(),
       same: read || beat ? sameStatusButForTime : sameStatusButForRestarts,
     );
+    if (run.stopAsked) return;
     if (beat) {
       run.beatAt = _clock.now();
       await _during(
         _Step.heartbeat,
         () => _sendHeartbeat(run.settings, accepted),
       );
+      if (run.stopAsked) return;
     }
     final String local = _localStatus(status);
     if (read || beat || !sameStatusButForTime(run.localStatus, local)) {
@@ -321,6 +329,7 @@ final class Reconciler {
     }
     final String? notAccepted = run.notAccepted;
     if (notAccepted != null && same(notAccepted, text)) return null;
+    if (run.stopAsked) return null;
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
@@ -329,7 +338,7 @@ final class Reconciler {
       () => _writeStatus(run.settings, text),
     );
     run.notAccepted = shared ? null : text;
-    if (!shared) return null;
+    if (!shared || run.stopAsked) return null;
     await _state.write(
       acceptedFile,
       encodeAcceptedStatus(text, run.settings, acceptedAt: _clock.now()),
@@ -454,12 +463,15 @@ final class Reconciler {
       final bool done = !up
           ? await act(unit, _services.start)
           : same || await act(unit, _services.restart);
-      if (done && !same) {
+      // NOTE a start does nothing to a tunnel that is up but could not be seen,
+      // so none is recorded once a stop is asked for. A tunnel that does start
+      // records its own.
+      if (done && !same && !run.stopAsked) {
         await _state.write(startedFile(name), jsonEncode(args));
       }
     }
 
-    if (startedAny) await _clock.sleep(settleTime);
+    if (startedAny && !run.stopAsked) await _clock.sleep(settleTime);
 
     final String? seenText = await _state.read(restartsFile);
     final Map<String, _Restarts>? seen = _decodeSeen(seenText);
@@ -502,7 +514,7 @@ final class Reconciler {
       ));
     }
     final String nextText = jsonEncode(nextSeen);
-    if (!keepSeen || nextText != seenText) {
+    if (!run.stopAsked && (!keepSeen || nextText != seenText)) {
       await _state.write(restartsFile, nextText);
     }
 

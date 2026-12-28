@@ -76,6 +76,9 @@ class FakeServiceManager implements ServiceManager {
   /// Units systemd cannot report on.
   final Set<String> unreadable = {};
 
+  /// Called before each unit is shown, when set.
+  void Function()? onShow;
+
   /// Awaited before each start, stop or restart, when set.
   Future<void> Function()? beforeAction;
 
@@ -129,6 +132,7 @@ class FakeServiceManager implements ServiceManager {
 
   @override
   Future<UnitState> show(String name) async {
+    onShow?.call();
     if (unreadable.contains(name)) {
       throw UnitActionException('systemctl show $name: no answer');
     }
@@ -220,6 +224,9 @@ class FakeRecordStore implements RecordStore {
   /// Whether a status is stored and the write then answers that no answer came.
   bool loseAnswer = false;
 
+  /// Awaited before a status write or a heartbeat answers, when set.
+  Future<void> Function()? beforeWriteAnswers, beforeHeartbeatAnswers;
+
   /// Called as a status is written, when set.
   void Function()? onWrite;
 
@@ -245,6 +252,7 @@ class FakeRecordStore implements RecordStore {
   Future<String?> writeStatus(DaemonSettings settings, String text) async {
     calls.add('write');
     onWrite?.call();
+    await beforeWriteAnswers?.call();
     if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
@@ -289,6 +297,7 @@ class FakeRecordStore implements RecordStore {
   ) async {
     calls.add('heartbeat');
     onHeartbeat?.call();
+    await beforeHeartbeatAnswers?.call();
     heartbeats.add(statusHash);
     heartbeatsTo.add(settings.configAtsign);
     return heartbeatFails;

@@ -1803,8 +1803,7 @@ void main() {
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
     });
 
-    test('A run asked to stop while it first applies finishes that first',
-        () async {
+    test('A pass during which a stop is asked reports nothing', () async {
       endpoint.records.fetch = ConfigText(version4());
       endpoint.services.beforeAction = () async {
         endpoint.services.beforeAction = null;
@@ -1815,13 +1814,131 @@ void main() {
       expect(await endpoint.apply(), isNull);
 
       expect(endpoint.services.actions,
-          ['start sshnpd.service', 'start npt@mqtt.service']);
-      expect(endpoint.records.calls, ['write', 'heartbeat']);
-      expect(endpoint.events.last, 'write status.json');
-      expect(endpoint.elapsed, settleTime);
+          ['start sshnpd.service', 'start npt@mqtt.service'],
+          reason: 'it finishes what it is doing to the services');
+      expect(endpoint.records.calls, isEmpty);
+      expect(endpoint.state.files.keys, [appliedFile]);
+      expect(endpoint.clock.sleeps, isEmpty);
       expect(endpoint.records.watches, 0);
       expect(endpoint.records.closes, 1);
       expect(endpoint.state.held, isFalse);
+    });
+
+    test(
+        'A stop that also ends the systemctl calls in hand reports no service '
+        'failing, and the next run finds all as it was', () async {
+      for (final (String how, void Function(Endpoint) due) in [
+        ('a look', (e) {}),
+        ('a read', (e) => e.records.configWritten()),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.stayingOn(version4());
+        final Map<String, String> before = {};
+        int shows = 0;
+        e.during({
+          minute * 2: () {
+            before.addAll(e.state.files);
+            due(e);
+            e.services.onShow = () {
+              if (++shows < 2) return;
+              e.services.unreadable.addAll([sshnpdUnit, 'npt@mqtt.service']);
+              e.services.failing.addAll([sshnpdUnit, 'npt@mqtt.service']);
+              if (shows == 2) e.askToStop();
+            };
+          },
+        });
+
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(shows, greaterThan(2), reason: how);
+        expect(e.elapsed, lessThan(minute * 2 + second * 6), reason: how);
+        expect(e.records.calls, ['heartbeat'], reason: how);
+        expect(e.state.files, before, reason: how);
+        expect(e.state.held, isFalse, reason: how);
+
+        e.services
+          ..onShow = null
+          ..unreadable.clear()
+          ..failing.clear();
+        e.settings = () => endpoint1;
+        e.events.clear();
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(e.services.actions, isEmpty, reason: how);
+        expect(e.records.calls, ['heartbeat', 'heartbeat'], reason: how);
+        expect(e.tunnelStatus('mqtt')['state'], 'running', reason: how);
+      }
+    });
+
+    test(
+        'A tunnel that a stop kept from being restarted is restarted by the '
+        'next run', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.during({
+        minute: () {
+          endpoint.records
+            ..fetch = ConfigText(configText(
+              version: 5,
+              tunnels: [tunnel('mqtt', localPort: 12000)],
+            ))
+            ..onRead = () {
+              // NOTE systemctl show is ended by the stop, and the start after
+              // it finds the tunnel up.
+              endpoint.services.unreadable.add('npt@mqtt.service');
+              endpoint.askToStop();
+            }
+            ..configWritten();
+        },
+      });
+      expect(await endpoint.apply(), isNull);
+      expect(endpoint.services.actions, ['start npt@mqtt.service']);
+
+      endpoint.services.unreadable.clear();
+      endpoint.records.onRead = null;
+      endpoint.settings = () => endpoint1;
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions.last, 'restart npt@mqtt.service');
+      expect(endpoint.inForce, 5);
+    });
+
+    test('A stop asked while the status is written sends no heartbeat',
+        () async {
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..beforeWriteAnswers = () {
+          endpoint.askToStop();
+          return pumpEventQueue();
+        };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.calls, ['write']);
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+      expect(endpoint.state.files, isNot(contains(statusFile)));
+
+      endpoint.records.beforeWriteAnswers = null;
+      endpoint.settings = () => endpoint1;
+      await endpoint.apply();
+
+      expect(endpoint.records.calls, ['write', 'write', 'heartbeat'],
+          reason: 'the next run shares it again');
+    });
+
+    test('A stop asked while the heartbeat is sent keeps the last local status',
+        () async {
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..beforeHeartbeatAnswers = () {
+          endpoint.askToStop();
+          return pumpEventQueue();
+        };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.calls, ['write', 'heartbeat']);
+      expect(endpoint.state.files, contains(acceptedFile));
+      expect(endpoint.state.files, isNot(contains(statusFile)));
     });
 
     test('A staying run that is asked to stop exits 0', () async {
