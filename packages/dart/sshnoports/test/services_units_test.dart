@@ -513,6 +513,30 @@ void main() {
       expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
     });
 
+    test('a unit first seen after a look that could not read it counts from '
+        'there', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit(sshnpdUnit)
+        ..activeState = 'active'
+        ..restarts = 7;
+      endpoint.services.unreadable.add(sshnpdUnit);
+      await endpoint.apply();
+      expect(endpoint.daemonStatus['restarts'], 0);
+      expect(jsonDecode(endpoint.state.files[restartsFile]!)[sshnpdUnit],
+          {'restarts': null, 'total': 0});
+      endpoint.services.unreadable.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'running', 'restarts': 0});
+
+      endpoint.services.unit(sshnpdUnit).restarts = 8;
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'failing', 'restarts': 1});
+    });
+
     test('a unit systemd cannot report on adds nothing to its total', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());

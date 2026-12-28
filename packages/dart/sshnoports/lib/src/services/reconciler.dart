@@ -484,13 +484,12 @@ final class Reconciler {
     (ServiceState, int) report(String unit, bool on) {
       final UnitState state = states[unit]!;
       final DateTime now = _clock.now();
-      final _Restarts last = seen == null
-          ? _Restarts(count: state.restarts)
-          : seen[unit] ?? const _Restarts();
+      final bool unread = state.activeState == 'unknown';
+      final _Restarts last =
+          seen?[unit] ?? _Restarts(count: seen == null || unread ? null : 0);
       // NOTE a unit that could not be read has no count to measure a rise from.
-      final _Restarts restarts = state.activeState == 'unknown'
-          ? last
-          : last.seeing(state.restarts, now);
+      final _Restarts restarts =
+          unread ? last : last.seeing(state.restarts, now);
       nextSeen[unit] = restarts.toJson();
       final ServiceState reported;
       if (failed.contains(unit)) {
@@ -723,8 +722,8 @@ final class _Reading {
 
 /// One unit's entry in [restartsFile].
 final class _Restarts {
-  /// systemd's restart count as last seen.
-  final int count;
+  /// systemd's restart count as last seen, or null when none is known.
+  final int? count;
 
   /// The restarts seen in total.
   final int total;
@@ -734,10 +733,10 @@ final class _Restarts {
 
   const _Restarts({this.count = 0, this.total = 0, this.roseAt});
 
-  /// The entry [value] holds, or null when it holds no count.
+  /// The entry [value] holds, or null when it does not say what the count is.
   static _Restarts? fromJson(Object? value) {
     if (value
-        case final Map<String, Object?> entry && {'restarts': final int count}) {
+        case final Map<String, Object?> entry && {'restarts': final int? count}) {
       final Object? total = entry['total'];
       final Object? roseAt = entry['lastRestartAt'];
       return _Restarts(
@@ -750,9 +749,11 @@ final class _Restarts {
   }
 
   /// The entry once systemd's count is [seen] at [now]; a count lower than
-  /// the last one has started again from zero.
+  /// the last one has started again from zero, and the first one known is no
+  /// rise.
   _Restarts seeing(int seen, DateTime now) {
-    final int rise = seen >= count ? seen - count : seen;
+    final int last = count ?? seen;
+    final int rise = seen >= last ? seen - last : seen;
     return _Restarts(
       count: seen,
       total: min(total + rise, maxRestarts),
