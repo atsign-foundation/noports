@@ -34,6 +34,19 @@ const DaemonSettings endpoint1 = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
+/// [endpoint1] with its runs set to stay.
+const DaemonSettings staying1 = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'endpoint_1',
+  configAtsign: '@vault',
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+  stay: true,
+);
+
 /// The package version the fakes report, one no release has.
 const String testPackageVersion = '9.8.7-test.1+build.5';
 
@@ -213,9 +226,13 @@ class FakeRecordStore implements RecordStore {
   /// Thrown by the next read of the configuration record, when set.
   Object? failWith;
 
+  /// Called as the configuration record is read, when set.
+  void Function()? onRead;
+
   @override
   Future<ConfigFetch> readConfig(DaemonSettings settings) async {
     reads++;
+    onRead?.call();
     readFrom.add(settings.configAtsign);
     if (failWith case final Object e) throw e;
     return fetch;
@@ -237,6 +254,9 @@ class FakeRecordStore implements RecordStore {
   /// The config Atsign each heartbeat was for, in order.
   final List<String> heartbeatsTo = [];
 
+  /// Called as a heartbeat is sent, when set.
+  void Function()? onHeartbeat;
+
   /// Why each heartbeat is not sent, when set.
   String? heartbeatFails;
 
@@ -250,6 +270,7 @@ class FakeRecordStore implements RecordStore {
     String? statusHash,
   ) async {
     calls.add('heartbeat');
+    onHeartbeat?.call();
     heartbeats.add(statusHash);
     heartbeatsTo.add(settings.configAtsign);
     return heartbeatFails;
@@ -621,6 +642,22 @@ class Endpoint {
     return error;
   }
 
+  /// The time by [clock] since the endpoint was made.
+  Duration get elapsed => clock.now().difference(_madeAt);
+  final DateTime _madeAt = FakeClock().now();
+
+  /// Does each of [happenings] in the first sleep of a run that starts when
+  /// [elapsed] has reached its key.
+  void during(Map<Duration, void Function()> happenings) {
+    final Map<Duration, void Function()> left = {...happenings};
+    clock.onSleep = () {
+      final Duration now = elapsed;
+      for (final Duration at in left.keys.toList()) {
+        if (now >= at) left.remove(at)!();
+      }
+    };
+  }
+
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.
   Future<void> running(String text) async {
@@ -690,14 +727,19 @@ class DiskEndpoint {
   String get settings => path.join(dir.path, 'sshnpd.yaml');
 
   /// Writes the settings file, with [passPhrase] when given, and
-  /// [configAtsign], or none when it is null.
-  void writeSettings(String? passPhrase, {String? configAtsign = '@vault'}) =>
+  /// [configAtsign], or none when it is null; [stay] says that a run stays.
+  void writeSettings(
+    String? passPhrase, {
+    String? configAtsign = '@vault',
+    bool stay = false,
+  }) =>
       File(settings).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
         'device:\n  name: endpoint_1\n'
         '${configAtsign == null ? '' : 'services:\n'
-            '  config-atsign: "$configAtsign"\n'}',
+            '  config-atsign: "$configAtsign"\n'}'
+        '${stay ? '  stay: true\n' : ''}',
       );
 
   /// The text of every file under the state directory, by relative path.
@@ -715,16 +757,18 @@ class DiskEndpoint {
       ];
 
   /// The host for one run of `atsc services`; [root] says whether it runs as
-  /// root, or null when it cannot tell, and [records] makes the store the
-  /// run reads and writes with, instead of this endpoint's fake.
+  /// root, or null when it cannot tell, [records] makes the store the run
+  /// reads and writes with, instead of this endpoint's fake, and [clock] is
+  /// the run's clock.
   ServicesHost host({
     bool? Function() root = notRoot,
     RecordStore Function(String storagePath)? records,
+    FakeClock? clock,
   }) =>
       ServicesHost(
         settingsPath: settings,
         stateDir: state,
-        clock: FakeClock(),
+        clock: clock ?? FakeClock(),
         services: SystemctlServiceManager(run: (exe, args) async {
           systemctl.add(args);
           return ProcessResult(

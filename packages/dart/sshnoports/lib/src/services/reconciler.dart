@@ -29,6 +29,23 @@ const Duration defaultLockWait = Duration(seconds: 60);
 /// states its status reports.
 const Duration settleTime = Duration(seconds: 5);
 
+/// How long after its start a run that stays goes on watching.
+const Duration stayTime = Duration(minutes: 10);
+
+/// How long a run that stays leaves between the end of one look at the units
+/// and the next.
+const Duration watchTick = Duration(seconds: 5);
+
+/// How long after one heartbeat a run that stays sends the next.
+const Duration heartbeatPeriod = Duration(minutes: 5);
+
+/// The least time a run that stays leaves between two reads of the
+/// configuration record, however often it is told the record was written.
+const Duration configReadGap = Duration(seconds: 5);
+
+/// How long a run that stays sleeps when nothing is due.
+const Duration _watchPoll = Duration(seconds: 1);
+
 /// How long after a restart is seen a service configured on is still reported
 /// failing.
 const Duration failingWindow = Duration(minutes: 10);
@@ -38,7 +55,8 @@ const Duration failingWindow = Duration(minutes: 10);
 const Duration statusRefresh = Duration(hours: 4);
 
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
-/// and reports what they are doing.
+/// reports what they are doing, and keeps doing both for as long as a run
+/// stays.
 final class Reconciler {
   final ServiceManager _services;
   final RecordStore _records;
@@ -50,7 +68,9 @@ final class Reconciler {
   final Duration _lockWait;
   final Duration _lockPoll;
   final AtSignLogger _logger = AtSignLogger('atsc services');
-  final List<String> _problems = [];
+  final Map<_Step, List<String>> _problems = {};
+  List<String> _known = const [];
+  List<String> _found = [];
 
   /// Creates a reconciler. [settings] reads the daemon's settings file and
   /// throws [SettingsException] when it cannot. A run waits at most
@@ -77,17 +97,20 @@ final class Reconciler {
         _lockWait = lockWait,
         _lockPoll = lockPoll;
 
-  /// Runs once: takes the lock, reads the configuration from the record the
+  /// Makes one run: takes the lock, reads the configuration from the record the
   /// config Atsign shares, saves it when it is new and valid, starts and stops
   /// units to match the configuration in force, shares the status with the
   /// config Atsign when it has changed or the accepted one is [statusRefresh]
-  /// old, and then sends it the heartbeat. With settings it cannot use it does
-  /// none of these. Closes the record store before it lets the next run start.
-  /// Answers why it could not run, or null when it ran.
+  /// old, and then sends it the heartbeat. When the settings say that a run
+  /// stays, it then watches until [stayTime] after its start. With settings it
+  /// cannot use it does none of these. Closes the record store before it lets
+  /// the next run start. Answers why it could not run, or null when it ran.
   Future<String?> apply() async {
+    final DateTime startedAt = _clock.now();
     if (!await _takeLock()) {
       return 'another atsc services apply run has held the lock for'
-          ' ${_lockWait.inSeconds} seconds; nothing was changed';
+          ' ${_lockWait.inSeconds} seconds, and a run that stays holds it until'
+          ' it ends; nothing was changed';
     }
     try {
       final DaemonSettings settings;
@@ -97,7 +120,9 @@ final class Reconciler {
         return '${e.message}; nothing was started or stopped';
       }
       _problems.clear();
-      await _run(settings);
+      final _Run run = _Run(settings, startedAt: startedAt);
+      await _pass(run, read: true, beat: true);
+      if (settings.stay) await _watch(run);
       return null;
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
@@ -118,17 +143,91 @@ final class Reconciler {
     return true;
   }
 
-  void _warn(String message) {
-    _logger.warning(message);
-    _problems.add(message);
+  /// Does [work], the part [step] of a pass; the problems it meets replace
+  /// those that part met when it was last done.
+  Future<T> _during<T>(_Step step, Future<T> Function() work) {
+    _known = _problems[step] ?? const [];
+    _found = _problems[step] = [];
+    return work();
   }
 
-  Future<void> _run(DaemonSettings settings) async {
-    final _Reading reading = await _read(settings);
-    final ServicesStatus status = await _converge(settings, reading);
-    final String? accepted = await _share(settings, status.encode());
-    await _sendHeartbeat(settings, accepted);
-    await _state.write(statusFile, _localStatus(status));
+  /// Keeps [message] as a problem of the step being done, and logs it unless
+  /// that step met it the last time too.
+  void _warn(String message) {
+    if (!_known.contains(message)) _logger.warning(message);
+    _found.add(message);
+  }
+
+  /// Watches for changes to the configuration record and the units, and acts
+  /// on them, until [run] is over.
+  Future<void> _watch(_Run run) async {
+    if (_isOver(run)) return;
+    await _during(_Step.watch, () => _watchConfig(run));
+    while (!_isOver(run)) {
+      // NOTE one pass at a time, and the heartbeat before the record: a record
+      // written over and over must not keep the heartbeat from its turn.
+      if (_hasPassed(heartbeatPeriod, run.beatAt)) {
+        await _pass(run, beat: true);
+      } else if (run.configWritten && _hasPassed(configReadGap, run.readAt)) {
+        await _pass(run, read: true);
+      } else if (_hasPassed(watchTick, run.passedAt)) {
+        await _pass(run);
+      } else {
+        await _clock.sleep(_watchPoll);
+      }
+    }
+  }
+
+  bool _isOver(_Run run) => _hasPassed(stayTime, run.startedAt);
+
+  /// Whether [period] has passed since [time], or [time] is later than now,
+  /// as after the clock is set back.
+  bool _hasPassed(Duration period, DateTime time) {
+    final Duration age = _clock.now().difference(time);
+    return age.isNegative || age >= period;
+  }
+
+  Future<void> _watchConfig(_Run run) async {
+    final String? notWatched = await _records.watchConfig(
+      run.settings,
+      () => run.configWritten = true,
+    );
+    if (notWatched != null) {
+      _warn('The configuration is not watched in this run: $notWatched');
+    }
+  }
+
+  /// Brings the units to the configuration in force and shares the status when
+  /// it is due. With [read] it reads the configuration record first; without,
+  /// what the last read left stands, and the local files are written only when
+  /// they change. With [beat] it tries again to share a status that was not
+  /// accepted, and sends the heartbeat.
+  Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
+    if (read) {
+      // NOTE cleared before the read, so that a write during it is read too.
+      run.configWritten = false;
+      run.reading = await _during(_Step.read, () => _read(run.settings));
+      run.readAt = _clock.now();
+    }
+    final ServicesStatus status = await _during(
+      _Step.units,
+      () => _converge(run.settings, run.reading, keepSeen: !read),
+    );
+    if (beat) run.notAccepted = null;
+    final String? accepted = await _share(run, status.encode());
+    if (beat) {
+      run.beatAt = _clock.now();
+      await _during(
+        _Step.heartbeat,
+        () => _sendHeartbeat(run.settings, accepted),
+      );
+    }
+    final String local = _localStatus(status);
+    if (read || beat || !sameStatusButForTime(run.localStatus, local)) {
+      await _state.write(statusFile, local);
+      run.localStatus = local;
+    }
+    run.passedAt = _clock.now();
   }
 
   /// Reads the configuration record, and saves the configuration it holds when
@@ -176,30 +275,46 @@ final class Reconciler {
   String _localStatus(ServicesStatus status) => jsonEncode({
         ...status.toJson(),
         'problems': [
-          for (final String p in _problems.take(maxProblems))
+          for (final String p in _Step.values
+              .expand((step) => _problems[step] ?? const <String>[])
+              .take(maxProblems))
             p.length > maxProblemLength ? p.substring(0, maxProblemLength) : p,
         ],
       });
 
-  /// Shares [text] as the status when it is due, and keeps it in
-  /// [acceptedFile] once it is accepted. Answers the text of the accepted
-  /// status the endpoint then keeps, or null when it keeps none.
-  Future<String?> _share(DaemonSettings settings, String text) async {
-    final AcceptedStatus? accepted = await _accepted(settings);
+  /// Shares [text] as the status when it is due and is not, but for its time,
+  /// the status [run] last failed to share, and keeps it in [acceptedFile] once
+  /// it is accepted. Answers the text of the accepted status the endpoint then
+  /// keeps, or null when it keeps none.
+  Future<String?> _share(_Run run, String text) async {
+    final AcceptedStatus? accepted = await _accepted(run.settings);
     if (accepted != null && !_isDue(text, accepted)) return accepted.status;
+    final String? notAccepted = run.notAccepted;
+    if (notAccepted != null && sameStatusButForTime(notAccepted, text)) {
+      return null;
+    }
     // NOTE an unanswered write may have been stored, so none is kept until one is
     // accepted.
     await _state.delete(acceptedFile);
-    final String? notShared = await _records.writeStatus(settings, text);
-    if (notShared != null) {
-      _warn('The status was not shared in this run: $notShared');
-      return null;
-    }
+    final bool shared = await _during(
+      _Step.share,
+      () => _writeStatus(run.settings, text),
+    );
+    run.notAccepted = shared ? null : text;
+    if (!shared) return null;
     await _state.write(
       acceptedFile,
-      encodeAcceptedStatus(text, settings, acceptedAt: _clock.now()),
+      encodeAcceptedStatus(text, run.settings, acceptedAt: _clock.now()),
     );
     return text;
+  }
+
+  /// Writes [text] as the status record; answers whether it was accepted.
+  Future<bool> _writeStatus(DaemonSettings settings, String text) async {
+    final String? notShared = await _records.writeStatus(settings, text);
+    if (notShared == null) return true;
+    _warn('The status was not shared in this run: $notShared');
+    return false;
   }
 
   /// Sends the config Atsign the heartbeat, with the hash of [accepted], the
@@ -235,11 +350,13 @@ final class Reconciler {
   }
 
   /// Starts and stops units to match what [reading] left in force, and answers
-  /// the status they then have.
+  /// the status they then have. With [keepSeen] it leaves [restartsFile] as it
+  /// is when nothing in it has changed.
   Future<ServicesStatus> _converge(
     DaemonSettings settings,
-    _Reading reading,
-  ) async {
+    _Reading reading, {
+    required bool keepSeen,
+  }) async {
     final DateTime? installedAt = _installedAt();
     final ServicesConfig? config = reading.inForce;
     final RunningConfig? running;
@@ -248,7 +365,7 @@ final class Reconciler {
       if (reading.noRecord) await _startDaemon(settings);
       running = null;
     } else {
-      running = await _convergeTo(config, settings);
+      running = await _convergeTo(config, settings, keepSeen: keepSeen);
     }
     return ServicesStatus(
       at: _clock.now(),
@@ -263,8 +380,9 @@ final class Reconciler {
 
   Future<RunningConfig> _convergeTo(
     ServicesConfig config,
-    DaemonSettings settings,
-  ) async {
+    DaemonSettings settings, {
+    required bool keepSeen,
+  }) async {
     final Set<String> failed = {};
     bool startedAny = false;
 
@@ -320,7 +438,8 @@ final class Reconciler {
 
     if (startedAny) await _clock.sleep(settleTime);
 
-    final Map<String, _Restarts>? seen = await _readSeen();
+    final String? seenText = await _state.read(restartsFile);
+    final Map<String, _Restarts>? seen = _decodeSeen(seenText);
     final Map<String, Map<String, Object?>> nextSeen = {};
 
     Future<(ServiceState, int)> report(String unit, bool on) async {
@@ -359,7 +478,10 @@ final class Reconciler {
         restarts: restarts,
       ));
     }
-    await _state.write(restartsFile, jsonEncode(nextSeen));
+    final String nextText = jsonEncode(nextSeen);
+    if (!keepSeen || nextText != seenText) {
+      await _state.write(restartsFile, nextText);
+    }
 
     return RunningConfig(
       version: config.version,
@@ -439,10 +561,9 @@ final class Reconciler {
     }
   }
 
-  /// The entries of [restartsFile] by unit, or null when there is no file that
-  /// can be read.
-  Future<Map<String, _Restarts>?> _readSeen() async {
-    final String? text = await _state.read(restartsFile);
+  /// The entries of [restartsFile] by unit, from its [text], or null when
+  /// there is no file or it cannot be read.
+  Map<String, _Restarts>? _decodeSeen(String? text) {
     if (text == null) return null;
     try {
       final Object? tree = jsonDecode(text);
@@ -457,6 +578,42 @@ final class Reconciler {
     }
     return null;
   }
+}
+
+/// The parts of a run that meet problems, in the order the local status lists
+/// them.
+enum _Step { read, units, share, heartbeat, watch }
+
+/// What a run remembers from one pass to the next.
+final class _Run {
+  final DaemonSettings settings;
+
+  /// When the run started.
+  final DateTime startedAt;
+
+  /// What the last read of the configuration record left.
+  late _Reading reading;
+
+  /// When the configuration record was last read.
+  late DateTime readAt;
+
+  /// When the last heartbeat was sent.
+  late DateTime beatAt;
+
+  /// When the last pass ended.
+  late DateTime passedAt;
+
+  /// What [statusFile] was last given.
+  late String localStatus;
+
+  /// The status that was not accepted when it was last shared, or null when
+  /// the last one was.
+  String? notAccepted;
+
+  /// Whether the configuration record was written since the last read began.
+  bool configWritten = false;
+
+  _Run(this.settings, {required this.startedAt});
 }
 
 /// What a read of the configuration record leaves.
