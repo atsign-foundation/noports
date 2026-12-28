@@ -2008,6 +2008,24 @@ void main() {
       expect(endpoint.inForce, 5);
     });
 
+    test('A stop that ends the write of a file is no failure of the run',
+        () async {
+      for (final String name in [appliedFile, restartsFile, statusFile]) {
+        final Endpoint e = Endpoint()..settings = () => staying1;
+        e.records.fetch = ConfigText(version4());
+        e.state.onWrite = (written) {
+          if (written != name) return;
+          e.askToStop();
+          throw FileSystemException('chmod 600:', name);
+        };
+
+        expect(await e.apply(), isNull, reason: name);
+
+        expect(e.state.held, isFalse, reason: name);
+        expect(e.records.closes, 1, reason: name);
+      }
+    });
+
     test('A stop asked while the status is written sends no heartbeat',
         () async {
       endpoint.records
@@ -2126,6 +2144,23 @@ void main() {
       );
       expect(endpoint.elapsed, minute);
       expect(endpoint.records.reads, 0);
+    });
+
+    test('A status accepted before the clock is set back is shared again once',
+        () async {
+      await endpoint.stayingOn(version4());
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () => endpoint.services.unit('npt@mqtt.service').restarts = 1,
+        minute * 2: () => endpoint.clock.time =
+            endpoint.clock.time.subtract(const Duration(days: 1)),
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes[1] - minute * 2, lessThanOrEqualTo(watchTick),
+          reason: 'its time is later than now, whatever was shared before it');
     });
 
     test('Settings are read when a run starts', () async {
@@ -3189,6 +3224,36 @@ void main() {
 
       expect(atServer.stored.keys, [_configKey]);
       expect(atServer.notificationService.sent.map((s) => s.body), ['']);
+    });
+
+    test('A run that cannot write its files fails, and sends no heartbeat',
+        () async {
+      for (final DaemonSettings settings in [endpoint1, staying1]) {
+        final Endpoint e = Endpoint()..settings = () => settings;
+        e.records.fetch = ConfigText(version4());
+        e.state.onWrite = (name) => throw FileSystemException('full', name);
+
+        await expectLater(e.apply(), throwsA(isA<FileSystemException>()));
+
+        expect(e.records.calls, isEmpty);
+        expect(e.state.held, isFalse);
+      }
+    });
+
+    test('Each heartbeat a staying run cannot send is logged', () async {
+      endpoint.settings = () => staying1;
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..heartbeatFails = 'offline';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      const String says =
+          'The heartbeat was not sent to @vault in this run: offline';
+      expect(journal.messages, [says, says]);
+      expect(endpoint.status['problems'], [says]);
     });
 
     test('A run that does not run sends no heartbeat', () async {

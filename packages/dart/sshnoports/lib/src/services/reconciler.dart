@@ -112,6 +112,8 @@ final class Reconciler {
   /// it cannot watch the configuration record. With settings it
   /// cannot use it does none of these. Closes the record store before it lets
   /// the next run start. Answers why it could not run, or null when it ran.
+  /// Throws [FileSystemException] when it cannot write its files, unless it was
+  /// asked to stop.
   Future<String?> apply() async {
     final Duration startedAt = _clock.elapsed;
     if (!await _takeLock()) {
@@ -128,13 +130,12 @@ final class Reconciler {
       }
       _problems.clear();
       final _Run run = _Run(settings, startedAt: startedAt);
-      if (settings.stay) {
-        unawaited(_stopAsked().then((_) => run.stopAsked = true));
+      try {
+        await _run(run);
+      } on FileSystemException {
+        // NOTE systemd's stop ends the chmod of a file being written too.
+        if (!run.stopAsked) rethrow;
       }
-      // NOTE watched before the first read, so that a write after it is seen.
-      final bool stays = settings.stay && await _watchConfig(run);
-      await _pass(run, read: true, beat: true);
-      if (stays) await _watch(run);
       return null;
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
@@ -144,6 +145,15 @@ final class Reconciler {
         await _state.unlock();
       }
     }
+  }
+
+  Future<void> _run(_Run run) async {
+    final bool stay = run.settings.stay;
+    if (stay) unawaited(_stopAsked().then((_) => run.stopAsked = true));
+    // NOTE watched before the first read, so that a write after it is seen.
+    final bool stays = stay && await _watchConfig(run);
+    await _pass(run, read: true, beat: true);
+    if (stays) await _watch(run);
   }
 
   Future<bool> _takeLock() async {
@@ -164,9 +174,9 @@ final class Reconciler {
   }
 
   /// Keeps [message] as a problem of the step being done, and logs it unless
-  /// that step met it the last time too.
-  void _warn(String message) {
-    if (!_known.contains(message)) _logger.warning(message);
+  /// that step met it the last time too and [again] is false.
+  void _warn(String message, {bool again = false}) {
+    if (again || !_known.contains(message)) _logger.warning(message);
     _found.add(message);
   }
 
@@ -364,8 +374,11 @@ final class Reconciler {
       accepted == null ? null : statusHash(accepted),
     );
     if (notSent != null) {
-      _warn('The heartbeat was not sent to ${settings.configAtsign} in this'
-          ' run: $notSent');
+      _warn(
+        'The heartbeat was not sent to ${settings.configAtsign} in this run:'
+        ' $notSent',
+        again: true,
+      );
     }
   }
 

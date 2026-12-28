@@ -248,7 +248,7 @@ final class AtServerRecordStore implements RecordStore {
     DaemonSettings settings,
     void Function() onChange,
   ) async {
-    final String name = _configKey(settings).toString().toLowerCase();
+    final String name = _configKey(settings).toString();
     try {
       final AtClient client = await _open(settings);
       _watching = client.notificationService

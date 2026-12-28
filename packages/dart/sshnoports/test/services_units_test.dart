@@ -537,6 +537,40 @@ void main() {
       expect(endpoint.daemonStatus, {'state': 'failing', 'restarts': 1});
     });
 
+    test('a status is kept with the UTC time its write was accepted', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.clock.time = DateTime(2026, 12, 9, 12);
+      late DateTime answered;
+      endpoint.records.beforeWriteAnswers = () async {
+        endpoint.clock.time =
+            endpoint.clock.time.add(const Duration(seconds: 20));
+        answered = endpoint.clock.time;
+      };
+
+      await endpoint.apply();
+
+      final Object? kept = (jsonDecode(endpoint.state.files[acceptedFile]!)
+          as Map)['acceptedAt'];
+      expect(kept, answered.toUtc().toIso8601String());
+      expect(kept, endsWith('Z'));
+    });
+
+    test('a restart is kept with the UTC time it was seen', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.clock.time = DateTime(2026, 12, 9, 13);
+
+      await endpoint.apply();
+
+      final Object? kept = ((jsonDecode(endpoint.state.files[restartsFile]!)
+          as Map)['npt@mqtt.service'] as Map)['lastRestartAt'];
+      expect(kept, DateTime(2026, 12, 9, 13).toUtc().toIso8601String());
+      expect(kept, endsWith('Z'));
+    });
+
     test('a unit systemd cannot report on adds nothing to its total', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());

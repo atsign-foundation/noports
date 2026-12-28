@@ -565,8 +565,12 @@ class FakeStateDir implements StateDir {
   @override
   Future<String?> read(String name) async => files[name];
 
+  /// Called before the named file is written, when set.
+  void Function(String name)? onWrite;
+
   @override
   Future<void> write(String name, String text) async {
+    onWrite?.call(name);
     events.add('write $name');
     files[name] = text;
   }
