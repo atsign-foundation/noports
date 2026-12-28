@@ -113,7 +113,7 @@ final class Reconciler {
   /// cannot use it does none of these. Closes the record store before it lets
   /// the next run start. Answers why it could not run, or null when it ran.
   Future<String?> apply() async {
-    final DateTime startedAt = _clock.now();
+    final Duration startedAt = _clock.elapsed;
     if (!await _takeLock()) {
       return 'another atsc services apply run has held the lock for'
           ' ${_lockWait.inSeconds} seconds, and a run that stays holds it until'
@@ -145,9 +145,9 @@ final class Reconciler {
   }
 
   Future<bool> _takeLock() async {
-    final DateTime deadline = _clock.now().add(_lockWait);
+    final Duration since = _clock.elapsed;
     while (!await _state.tryLock()) {
-      if (!_clock.now().isBefore(deadline)) return false;
+      if (_hasPassed(_lockWait, since)) return false;
       await _clock.sleep(_lockPoll);
     }
     return true;
@@ -202,12 +202,9 @@ final class Reconciler {
   bool _isOver(_Run run) =>
       run.stopAsked || _hasPassed(stayTime, run.startedAt);
 
-  /// Whether [period] has passed since [time], or [time] is later than now,
-  /// as after the clock is set back.
-  bool _hasPassed(Duration period, DateTime time) {
-    final Duration age = _clock.now().difference(time);
-    return age.isNegative || age >= period;
-  }
+  /// Whether [period] has passed since [_clock]'s elapsed time was [since].
+  bool _hasPassed(Duration period, Duration since) =>
+      _clock.elapsed - since >= period;
 
   /// Brings the units to the configuration in force and shares the status when
   /// it is due. With [read] it reads the configuration record first, from the
@@ -229,7 +226,7 @@ final class Reconciler {
         _Step.read,
         () => _read(run.settings, fresh: fresh),
       );
-      run.readAt = _clock.now();
+      run.readAt = _clock.elapsed;
     }
     if (read || beat) run.started.clear();
     final ServicesStatus status = await _during(
@@ -244,7 +241,7 @@ final class Reconciler {
     );
     if (run.stopAsked) return;
     if (beat) {
-      run.beatAt = _clock.now();
+      run.beatAt = _clock.elapsed;
       await _during(
         _Step.heartbeat,
         () => _sendHeartbeat(run.settings, accepted),
@@ -256,7 +253,7 @@ final class Reconciler {
       await _state.write(statusFile, local);
       run.localStatus = local;
     }
-    run.passedAt = _clock.now();
+    run.passedAt = _clock.elapsed;
   }
 
   /// Reads the configuration record, and saves the configuration it holds when
@@ -638,25 +635,26 @@ final class Reconciler {
 /// them.
 enum _Step { read, units, share, heartbeat }
 
-/// What a run remembers from one pass to the next.
+/// What a run remembers from one pass to the next; each moment is the clock's
+/// elapsed time then.
 final class _Run {
   final DaemonSettings settings;
 
   /// When the run started.
-  final DateTime startedAt;
+  final Duration startedAt;
 
   /// What the last read of the configuration record left.
   late _Reading reading;
 
   /// When the configuration record was last read, or null before the first
   /// read.
-  DateTime? readAt;
+  Duration? readAt;
 
   /// When the last heartbeat was sent.
-  late DateTime beatAt;
+  late Duration beatAt;
 
   /// When the last pass ended.
-  late DateTime passedAt;
+  late Duration passedAt;
 
   /// What [statusFile] was last given.
   late String localStatus;

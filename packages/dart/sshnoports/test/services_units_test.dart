@@ -16,6 +16,7 @@ import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
 import 'package:sshnoports/src/services/accepted_status.dart';
+import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
@@ -4049,6 +4050,16 @@ void main() {
       isFalse,
     );
   }, testOn: '!windows');
+
+  test("the system clock's elapsed time moves on with its sleeps", () async {
+    const SystemClock clock = SystemClock();
+    final Duration before = clock.elapsed;
+
+    await clock.sleep(const Duration(milliseconds: 20));
+
+    expect(clock.elapsed - before,
+        greaterThanOrEqualTo(const Duration(milliseconds: 19)));
+  });
 
   test('a run is asked to stop by SIGTERM and by SIGINT', () async {
     for (final ProcessSignal signal in [

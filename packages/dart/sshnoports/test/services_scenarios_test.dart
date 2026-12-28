@@ -1963,20 +1963,27 @@ void main() {
       expect(disk.changes.where((call) => call.first == 'stop'), isEmpty);
     });
 
-    test('A run whose clock is set back does not stay longer for it', () async {
-      endpoint.records.fetch = ConfigText(version4());
-      int sleepsBefore = 0;
-      endpoint.during({
-        minute * 2: () {
-          sleepsBefore = endpoint.clock.sleeps.length;
-          endpoint.clock.time =
-              endpoint.clock.time.subtract(const Duration(days: 1));
-        },
-      });
+    test('Setting the clock changes neither how long a run stays nor when it '
+        'acts', () async {
+      for (final (String how, Duration at, Duration step) in [
+        ('back 8 minutes', minute * 9, minute * -8),
+        ('forward 10 hours', minute, const Duration(hours: 10)),
+        ('back a day', minute * 2, const Duration(days: -1)),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.stayingOn(version4());
+        final List<Duration> beats = [];
+        final List<Duration> looks = [];
+        e.records.onHeartbeat = () => beats.add(e.elapsed);
+        e.services.onShow = () => looks.add(e.elapsed);
+        e.during({at: () => e.clock.time = e.clock.time.add(step)});
 
-      expect(await endpoint.apply(), isNull);
+        expect(await e.apply(), isNull, reason: how);
 
-      expect(endpoint.clock.sleeps, hasLength(sleepsBefore));
+        expect(e.elapsed, stayTime, reason: how);
+        expect(beats, [Duration.zero, heartbeatPeriod], reason: how);
+        expect(looks.toSet(), hasLength(120), reason: how);
+      }
     });
 
     test('systemd ends a run that has not ended after fifteen minutes', () {

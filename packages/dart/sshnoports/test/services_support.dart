@@ -569,7 +569,11 @@ class FakeStateDir implements StateDir {
 
 /// A clock whose sleeps move its time on at once.
 class FakeClock implements Clock {
+  /// The time of day, which a test may set without changing [elapsed].
   DateTime time = DateTime.utc(2026, 12, 9, 12);
+
+  @override
+  Duration elapsed = Duration.zero;
 
   /// Every sleep asked for, in order.
   final List<Duration> sleeps = [];
@@ -585,6 +589,7 @@ class FakeClock implements Clock {
     sleeps.add(duration);
     onSleep?.call();
     time = time.add(duration);
+    elapsed += duration;
     return Future<void>.delayed(Duration.zero);
   }
 }
@@ -686,8 +691,8 @@ class Endpoint {
   }
 
   /// The time by [clock] since the endpoint was made, or since [stayingOn].
-  Duration get elapsed => clock.now().difference(_madeAt);
-  DateTime _madeAt = FakeClock().now();
+  Duration get elapsed => clock.elapsed - _madeAt;
+  Duration _madeAt = Duration.zero;
 
   /// Does each of [happenings] in the first sleep of a run that starts when
   /// [elapsed] has reached its key.
@@ -717,7 +722,7 @@ class Endpoint {
     settings = () => staying1;
     records.forget();
     clock.sleeps.clear();
-    _madeAt = clock.now();
+    _madeAt = clock.elapsed;
   }
 
   /// The status the last run saved, as JSON.
