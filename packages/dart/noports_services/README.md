@@ -123,10 +123,12 @@ endpoint's configuration.
 
 ## The heartbeat
 
-Once a run of `atsc services apply` has applied the configuration and written its
-own files it sends the config Atsign a notification named
+Once a run of `atsc services apply` has applied the configuration it sends the
+config Atsign a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, and a run that stays sends
-another every five minutes. It is not a record: it is unencrypted, expires after
+another every five minutes. A run exits 1 at the first of its own files it
+cannot write, and does nothing after that, so it may or may not have sent its
+heartbeat. The notification is not a record: it is unencrypted, expires after
 two minutes, and is ephemeral where the atServers support that, so that they
 store it nowhere. Its value is the `id` of the status the endpoint's atServer
 last accepted, which is random and says nothing of what the status holds. It has

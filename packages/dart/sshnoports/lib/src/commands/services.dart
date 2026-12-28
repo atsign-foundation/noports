@@ -195,8 +195,10 @@ final class _Apply extends _ServicesCommand {
   final String description = 'Starts and stops the daemon and the tunnels to'
       " match the configuration the endpoint's config Atsign shares with it,"
       ' and shares the status with the config Atsign when it has changed, or'
-      ' when the last one shared is four hours old. A run that can write its'
-      ' own files then sends the config Atsign a heartbeat. With "stay: true"'
+      ' when the last one shared is four hours old. A run then sends the config'
+      ' Atsign a heartbeat. A run exits 1 at the first of its own files it'
+      ' cannot write, so it may already have shared its status or sent its'
+      ' heartbeat. With "stay: true"'
       ' under "services:" in the settings file, a run goes on doing all of this'
       ' as things change, until ten minutes after its start or until the'
       ' settings file changes. Run it as the user sshnpd runs as.';

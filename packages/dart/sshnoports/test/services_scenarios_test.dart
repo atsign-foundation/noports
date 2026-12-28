@@ -3318,8 +3318,9 @@ void main() {
       expect(atServer.notificationService.sent.map((s) => s.body), ['']);
     });
 
-    test('A run that cannot write its files fails, and sends no heartbeat',
-        () async {
+    test(
+        'A first run that cannot write its files fails, and shares no status '
+        'and sends no heartbeat', () async {
       for (final DaemonSettings settings in [endpoint1, staying1]) {
         final Endpoint e = Endpoint()..settings = () => settings;
         e.records.fetch = ConfigText(version4());
@@ -3330,6 +3331,22 @@ void main() {
         expect(e.records.calls, isEmpty);
         expect(e.state.held, isFalse);
       }
+    });
+
+    test(
+        'A run that finds nothing changed sends its heartbeat before it fails '
+        'to write its files', () async {
+      await endpoint.running(version4());
+      final String accepted = endpoint.records.written.last;
+      endpoint.records.forget();
+      endpoint.state.onWrite =
+          (name) => throw FileSystemException('full', name);
+
+      await expectLater(endpoint.apply(), throwsA(isA<FileSystemException>()));
+
+      expect(endpoint.records.calls, ['heartbeat']);
+      expect(endpoint.records.heartbeats, [idOf(accepted)]);
+      expect(endpoint.state.held, isFalse);
     });
 
     test('Each heartbeat a staying run cannot send is logged', () async {

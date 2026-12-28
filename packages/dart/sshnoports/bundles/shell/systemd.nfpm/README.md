@@ -219,10 +219,11 @@ or the accepted one is four hours old. A status write that is refused, fails,
 gets no answer or is interrupted leaves the endpoint with no accepted status, so
 the next run shares the status even if it has returned to an earlier one.
 
-A run that can write its files in `/var/lib/noports/services` then sends the
-config Atsign a heartbeat, a notification named
+A run then sends the config Atsign a heartbeat, a notification named
 `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, whether or not it shared a
 status, and a run that [stays](#a-run-that-stays) sends another every 5 minutes.
+A run that [cannot write its files](#exit-statuses-and-what-stops-a-tunnel) may
+end before it does.
 It is not a record: it is unencrypted, expires after two minutes, and is
 ephemeral where the atServers support that, so that they store it nowhere.
 Its value is the `id` of the accepted status the endpoint keeps, and it has no
@@ -455,8 +456,9 @@ else, says why on standard error, which is the journal for the units.
   run, such as when another run holds the lock or it cannot use the settings
   file; in both of those it starts and stops nothing, reads no record and shares
   no status, and a tunnel that is already running is left running. It also exits
-  1 when it cannot write its files in `/var/lib/noports/services`, and then
-  shares no status and sends no heartbeat.
+  1 at the first file it cannot write in `/var/lib/noports/services`, and does
+  nothing after that, so it may already have shared its status or sent its
+  heartbeat.
 - `atsc services tunnel` exits 78 when it cannot use the settings file, or the
   saved configuration gives it no tunnel to run: none is saved, it is not valid,
   another device's or from another config Atsign, or it does not list the tunnel

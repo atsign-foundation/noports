@@ -842,11 +842,19 @@ Feature: An endpoint runs the tunnels its configuration lists
     When it is started
     Then it sends no heartbeat
 
-  Scenario: A run that cannot write its files fails, and sends no heartbeat
-    Given atsc services apply cannot write its files in /var/lib/noports/services
+  Scenario: A first run that cannot write its files fails, and shares no status and sends no heartbeat
+    Given atsc services apply has not run on the endpoint before
+    And it cannot write its files in /var/lib/noports/services
     When it runs, whether it is to stay or not
     Then it says which file it could not write, and exits 1
-    And it shares no status and sends no heartbeat
+    And it does nothing after the first file it cannot write, so it shares no status and sends no heartbeat
+
+  Scenario: A run that finds nothing changed sends its heartbeat before it fails to write its files
+    Given the endpoint keeps an accepted status less than four hours old, and nothing has changed since its last run
+    And atsc services apply cannot write its files in /var/lib/noports/services
+    When it runs
+    Then it shares no status, and sends a heartbeat with the id in the accepted status
+    And it says which file it could not write, and exits 1
 
   Scenario: Each heartbeat a staying run cannot send is logged
     Given a run is staying and its last heartbeat could not be sent
