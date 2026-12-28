@@ -417,7 +417,7 @@ after its start:
 
 Then it exits 0 and the timer starts the next run within seconds. So while the
 timer is enabled a run is nearly always there, and the endpoint keeps one more
-process, and one more connection to its atServer, for 10 minutes at a time.
+process, and two connections to its atServer, for 10 minutes at a time.
 
 `stay` is `true`, or `false`, the default; with any other value a command cannot
 use the settings file. A run reads the settings when it starts, so a change to

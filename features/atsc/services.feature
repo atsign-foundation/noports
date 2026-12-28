@@ -45,7 +45,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   - The heartbeat is not a record. It is a notification to @vault only, named
     @vault:heartbeat.endpoint_1.fleet.atsc@endpoint_1, which expires after 2
     minutes and is marked ephemeral where @endpoint_1's atServer supports
-    that; an atServer that supports it stores it nowhere. Its value is a hash
+    that; an atServer that supports it holds it in memory until it expires and
+    never writes it to its store. Its value is a hash
     of the accepted status the endpoint keeps, so that @vault can tell it is
     holding another and read the status again. @vault knows which endpoint
     sent it from the notification's sender and the device in its name.
@@ -161,8 +162,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   DoS (notifications): however many come, the run reads the record at most
   once every 5 seconds and still sends its heartbeat on time. One that is not
   the record's own is dropped without a line in the journal.
-  DoS (a run that stays): it holds one more connection to @endpoint_1's
-  atServer and one more process on the endpoint, for 10 minutes at a time.
+  DoS (a run that stays): it holds two connections to @endpoint_1's atServer
+  and one more process on the endpoint, for 10 minutes at a time.
   Looking at the services uses no network. A run that does not end is ended by
   systemd 15 minutes after its start.
 
