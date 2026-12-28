@@ -167,11 +167,13 @@ A status may gain fields within status schema 1, and a reader ignores fields
 it does not know. `packageVersion` and `packageInstalledAt` are required from
 the first release that writes a status, so a reader refuses a status without
 them; `packageInstalledAt` may hold null, for an install time that is not
-known. `configUnreadable` is optional: a writer leaves the key out when it has
-nothing to say, and a reader takes a status without the key, or with null, as
-one with none. A new value of an existing status field, such as a new `state`, is not a
-new field: a reader refuses the whole status when a field holds a value it
-does not know.
+known. `id` and `configUnreadable` are optional: a reader takes a status without
+the key, or with null, as one with none. An `id` that is there and is not well
+formed is refused. A writer gives every status it shares an `id`; NoPorts 6.1.0
+and earlier give none. A writer leaves `configUnreadable` out when it has
+nothing to say. A new value of an existing status field, such as a new `state`,
+is not a new field: a reader refuses the whole status when a field holds a value
+it does not know.
 
 ## What the checker promises
 
@@ -230,6 +232,7 @@ import 'package:noports_services/noports_services.dart';
 void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
+    id: '3f1c9a5be07d42688a1b6cf0d92e7b54',
     readsSchemas: supportedSchemas.toList()..sort(),
     packageVersion: '6.1.0',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
@@ -253,7 +256,8 @@ void main() {
 It prints one line like this, shown here wrapped:
 
 ```json
-{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
+{"schema":1,"at":"2026-12-09T12:00:00.000Z",
+ "id":"3f1c9a5be07d42688a1b6cf0d92e7b54","readsSchemas":[1],
  "packageVersion":"6.1.0","packageInstalledAt":"2026-12-09T11:30:00.000Z",
  "running":{"version":5,
   "sshnpd":{"state":"running","restarts":0},
@@ -280,6 +284,7 @@ started `sshnpd` itself.
 |---|---|
 | `schema` | integer; `1` is the only one read |
 | `at` | a UTC time such as `2026-12-09T12:00:00Z`: when the run made the status |
+| `id` | 32 lower-case hex digits: a random name for this writing of the status, which says nothing of what it holds. The endpoint makes a new one each time it writes a status, and its heartbeat carries the one the atServer last accepted. Absent or null when the writer gives none |
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |

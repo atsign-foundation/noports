@@ -795,6 +795,77 @@ void main() {
     });
   });
 
+  group('Given the id field of a status', () {
+    const id = '0123456789abcdef0123456789abcdef';
+
+    test('when it is absent or null, then the status has none', () {
+      for (final r in [
+        ServicesStatus.parse(wire),
+        parseStatus(set: {'id': null}),
+      ]) {
+        expectAccepted(r);
+        expect(r.parsed.id, isNull);
+        expect(r.parsed.toJson().containsKey('id'), isFalse);
+      }
+    });
+
+    test('when it is set, then the text has it after at and is read back', () {
+      final s = ServicesStatus.parse(
+        wire.replaceFirst('"turnedDown":null', '"turnedDown":null,'
+            '"configUnreadable":"other"'),
+      ).parsed;
+
+      final text = s.withId(id).encode();
+
+      expect(
+        text,
+        s.encode().replaceFirst('"readsSchemas"', '"id":"$id","readsSchemas"'),
+      );
+      expect(ServicesStatus.parse(text).parsed.id, id);
+      expect(ServicesStatus.parse(text).parsed.encode(), text);
+    });
+
+    for (final bad in [
+      '',
+      id.substring(1),
+      '${id}0',
+      '$id\n',
+      id.toUpperCase(),
+      id.replaceFirst('0', 'g'),
+      id.replaceFirst('0', ' '),
+      id.replaceFirst('0', '\u0660'),
+    ]) {
+      test('when it is ${jsonEncode(bad)}, then it is refused', () {
+        expectRefused(
+          parseStatus(set: {'id': bad}),
+          'id',
+          ConfigProblemCode.invalidStatusId,
+        );
+        expect(isStatusId(bad), isFalse);
+      });
+    }
+
+    test('when it is not a string, then it is refused', () {
+      for (final bad in [
+        1,
+        true,
+        [id],
+        {'id': id},
+      ]) {
+        expectRefused(
+          parseStatus(set: {'id': bad}),
+          'id',
+          ConfigProblemCode.wrongType,
+        );
+      }
+    });
+
+    test('when it is badly built, then check refuses it', () {
+      final s = ServicesStatus.parse(wire).parsed.withId('no id');
+      expect(s.check().map((p) => p.code), [ConfigProblemCode.invalidStatusId]);
+    });
+  });
+
   group('Given the configUnreadable field of a status', () {
     test('when a status has no such key, then it is read as none and encodes '
         'to the same text', () {

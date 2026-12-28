@@ -42,6 +42,9 @@ enum ConfigProblemCode {
   /// A package version holds a character outside `0-9 A-Z a-z . + -`.
   invalidPackageVersion,
 
+  /// A status id is not 32 lower-case hex digits.
+  invalidStatusId,
+
   /// The schema number is not one this package reads.
   unsupportedSchema,
 

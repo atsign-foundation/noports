@@ -5,7 +5,7 @@
 /// stays.
 library;
 
-export 'src/checker.dart' show parseTimestamp;
+export 'src/checker.dart' show isStatusId, parseTimestamp;
 export 'src/limits.dart';
 export 'src/problem.dart';
 export 'src/records.dart';
