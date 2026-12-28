@@ -4,9 +4,10 @@ Feature: An endpoint runs the tunnels its configuration lists
   daemon (sshnpd) should run, and which tunnels (npt) it should keep open.
   The command `atsc services apply` reads that configuration and starts or
   stops services until the endpoint matches it. Then it writes a status
-  saying what is running, unless only its time differs from the accepted
-  status the endpoint keeps. It runs by itself every 5 minutes and shortly
-  after the endpoint boots, and anyone can run it by hand.
+  saying what is running, when that differs in more than its time from the
+  accepted status the endpoint keeps, or when the accepted one is four hours
+  old. It runs by itself every 5 minutes and shortly after the endpoint boots,
+  and anyone can run it by hand.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -28,8 +29,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   - The status is a record the endpoint shares with its config Atsign:
     @vault:status.endpoint_1.fleet.atsc@endpoint_1, in the same namespace.
     No other device's enrollment on @endpoint_1 can read or write it. Once
-    @endpoint_1's atServer accepts a status, the endpoint keeps a copy of it
-    until it next writes one, to tell whether a later status has changed.
+    @endpoint_1's atServer accepts a status, the endpoint keeps a copy of it,
+    with the time, until it next writes one, to tell whether a later status
+    has changed or the accepted one is four hours old.
   - Keys: Control Center publishes @endpoint_1's namespace key at
     endpoint_1.fleet.atsc before it approves the device, and @vault seals
     the configuration to it. @vault publishes one namespace key at
@@ -41,26 +43,28 @@ Feature: An endpoint runs the tunnels its configuration lists
   Races: only one run works at a time, so two runs can never mix their changes.
   A read by @vault that bypasses the cache while a run is writing can leave the
   older status as the copy on @vault's atServer until the next status reaches
-  it, which is after the status next changes.
+  it, which is after the status next changes, or when the accepted one is four
+  hours old.
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
   sets on it, so a new configuration is picked up at the first run after that
   copy expires. @vault's atServer keeps its copy of a status until the next
   one reaches it. A status's time says when the run that wrote it happened,
-  not when the endpoint last ran: an old time does not say the endpoint has
-  stopped, and a recent one does not say it is still running. A status write
-  that is refused, fails, gets no answer or is interrupted leaves the endpoint
-  with no accepted status, so its next run writes the status even if it has
-  returned to an earlier one.
+  not when the endpoint last ran: an unchanged status is written again only
+  once it is four hours old, so a time some hours old does not say the
+  endpoint has stopped, and a recent one does not say it is still running. A
+  status write that is refused, fails, gets no answer or is interrupted leaves
+  the endpoint with no accepted status, so its next run writes the status even
+  if it has returned to an earlier one.
   DoS: the only writer of the configuration is the config Atsign, which
   already decides what the endpoint runs. Any Atsign can share a record with
   @endpoint_1; the endpoint reads only the one its config Atsign shares, by
   name. Each run shares at most one status with the config Atsign, and none
-  when only its time would differ from the accepted one it keeps. The config
-  Atsign's atServer stores one copy per endpoint, replaced by each status
-  shared with a write and a commit that the config Atsign's syncing clients
-  pull.
+  when only its time would differ from the accepted one it keeps, until that
+  one is four hours old. The config Atsign's atServer stores one copy per
+  endpoint, replaced by each status shared with a write and a commit that the
+  config Atsign's syncing clients pull.
   Forgery: every part of a tunnel is checked before anything is started, so
   nothing in a configuration can add options to a command.
   Impersonation: the endpoint's Atsign, keys and device name are its own.
@@ -367,7 +371,7 @@ Feature: An endpoint runs the tunnels its configuration lists
     When atsc services apply runs
     Then everything version 4 lists is still running
     And atsc services status and the journal say the configuration could not be read in this run, with the error as it was given
-    And it still tries to share a status saying the configuration could not be read, and not why, unless the accepted status it keeps already says so
+    And it still tries to share a status saying the configuration could not be read, and not why, unless the accepted status it keeps already says so and is less than four hours old
     And it exits 0
 
   Scenario: When the status cannot be shared, the run says so and the next run tries again
@@ -436,9 +440,15 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: A run that finds nothing changed shares no status
     Given a run's status differs only in its time from the accepted status the endpoint keeps
+    And that status was accepted less than four hours ago
     When the run ends
     Then it writes no status to the atServer
     And atsc services status shows this run's time
+
+  Scenario: An unchanged status is shared again after four hours
+    Given the endpoint keeps an accepted status that the atServer accepted 4 hours ago or more
+    When atsc services apply runs and nothing but the time has changed
+    Then it shares its status
 
   Scenario: A status that has changed is shared once
     Given something other than the time of a run's status differs from the accepted status the endpoint keeps
