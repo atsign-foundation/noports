@@ -1725,15 +1725,12 @@ void main() {
 
       for (final (String how, void Function(FakeUnit) happens) in [
         ('is down', (unit) => unit.activeState = 'failed'),
-        (
-          'has restarted',
-          (unit) => unit
-            ..activeState = 'activating'
-            ..restarts = 1
-        ),
+        ('is waiting to restart', (unit) => unit.activeState = 'activating'),
+        ('has restarted', (unit) => unit.restarts = 1),
       ]) {
         final Endpoint other = Endpoint();
         other.records.fetch = ConfigText(version4());
+        other.state.files[restartsFile] = '{}';
         other.clock.onSleep =
             () => happens(other.services.unit('npt@mqtt.service'));
 
@@ -1775,7 +1772,6 @@ void main() {
       await endpoint.running(version4());
       endpoint.services.unit('npt@mqtt.service').restarts = 2;
       await endpoint.apply();
-      endpoint.services.unit('npt@mqtt.service').restarts = 0;
       endpoint.state.files.remove(restartsFile);
 
       await endpoint.apply();

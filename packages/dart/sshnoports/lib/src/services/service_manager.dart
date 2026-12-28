@@ -20,6 +20,9 @@ final class UnitState {
   /// Whether the unit is running, or systemd is bringing it up or
   /// restarting it.
   bool get isUp => activeState == 'active' || activeState == 'activating';
+
+  /// Whether systemd shows the unit running, not merely on its way up.
+  bool get isActive => activeState == 'active';
 }
 
 /// A unit action that systemd refused or that failed.

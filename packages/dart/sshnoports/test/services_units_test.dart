@@ -266,18 +266,66 @@ void main() {
           {'name': 'mqtt', 'state': 'running', 'restarts': 0});
     });
 
+    for (final (String how, String? file) in [
+      ('there is no restarts.json', null),
+      ('restarts.json is not JSON', 'not json'),
+      ('restarts.json is not a map', '[]'),
+    ]) {
+      test(
+          'when $how, then each unit counts from what systemd shows and no '
+          'restart is recent', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        if (file == null) {
+          endpoint.state.files.remove(restartsFile);
+        } else {
+          endpoint.state.files[restartsFile] = file;
+        }
+        endpoint.services.unit('npt@mqtt.service').restarts = 3;
+
+        await endpoint.apply();
+
+        expect(endpoint.tunnelStatus('mqtt'),
+            {'name': 'mqtt', 'state': 'running', 'restarts': 0});
+
+        endpoint.services.unit('npt@mqtt.service').restarts = 4;
+        await endpoint.apply();
+
+        expect(endpoint.tunnelStatus('mqtt'),
+            {'name': 'mqtt', 'state': 'failing', 'restarts': 1});
+      });
+    }
+
     test(
-        'when there is no restarts.json, then restarts systemd has already '
-        'counted are added', () async {
+        'when restarts.json has no entry for a new tunnel, then a restart '
+        'while the run waits is counted', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
-      endpoint.state.files.remove(restartsFile);
-      endpoint.services.unit('npt@mqtt.service').restarts = 3;
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      ));
+      endpoint.clock.onSleep =
+          () => endpoint.services.unit('npt@database.service').restarts = 1;
 
       await endpoint.apply();
 
-      expect(endpoint.tunnelStatus('mqtt'),
-          {'name': 'mqtt', 'state': 'failing', 'restarts': 3});
+      expect(endpoint.tunnelStatus('database'),
+          {'name': 'database', 'state': 'failing', 'restarts': 1});
+    });
+
+    test('a unit found activating is not started again, and is failing',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('sshnpd.service').activeState = 'activating';
+      endpoint.services.unit('npt@mqtt.service').activeState = 'activating';
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
     });
 
     test('a unit systemd cannot report on adds nothing to its total', () async {
@@ -322,23 +370,21 @@ void main() {
       expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
     });
 
-    test(
-        'a unit switched off within ten minutes of a restart is reported '
-        'failing until then, and off after', () async {
+    test('a unit switched off within ten minutes of a restart is off at once',
+        () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
       endpoint.services.unit('npt@mqtt.service').restarts = 1;
       await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
       endpoint.records.fetch = ConfigText(
         configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
       );
-      await endpoint.apply();
-      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
-      endpoint.clock.time = endpoint.clock.time.add(failingWindow);
 
       await endpoint.apply();
 
-      expect(endpoint.tunnelStatus('mqtt')['state'], 'off');
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'off', 'restarts': 1});
     });
 
     test('a run that starts or restarts several units waits 5 seconds once',

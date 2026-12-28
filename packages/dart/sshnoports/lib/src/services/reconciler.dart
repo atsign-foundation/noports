@@ -27,7 +27,8 @@ const Duration defaultLockWait = Duration(seconds: 60);
 /// states its status reports.
 const Duration settleTime = Duration(seconds: 5);
 
-/// How long after a restart is seen a service is still reported failing.
+/// How long after a restart is seen a service configured on is still reported
+/// failing.
 const Duration failingWindow = Duration(minutes: 10);
 
 /// Brings the endpoint's daemon and tunnels to the configuration in force,
@@ -256,25 +257,27 @@ final class Reconciler {
 
     if (startedAny) await _clock.sleep(settleTime);
 
-    final Map<String, _Restarts> seen = await _readSeen();
+    final Map<String, _Restarts>? seen = await _readSeen();
     final Map<String, Map<String, Object?>> nextSeen = {};
 
     Future<(ServiceState, int)> report(String unit, bool on) async {
       final UnitState state = await _show(unit);
       final DateTime now = _clock.now();
-      _Restarts restarts = seen[unit] ?? const _Restarts();
+      final _Restarts last = seen == null
+          ? _Restarts(count: state.restarts)
+          : seen[unit] ?? const _Restarts();
       // NOTE a unit that could not be read has no count to measure a rise from.
-      if (state.activeState != 'unknown') {
-        restarts = restarts.seeing(state.restarts, now);
-      }
+      final _Restarts restarts = state.activeState == 'unknown'
+          ? last
+          : last.seeing(state.restarts, now);
       nextSeen[unit] = restarts.toJson();
       final ServiceState reported;
-      if (failed.contains(unit) ||
-          (on && !state.isUp) ||
-          restarts.roseWithin(failingWindow, now)) {
+      if (failed.contains(unit)) {
         reported = ServiceState.failing;
       } else if (!on) {
         reported = ServiceState.off;
+      } else if (!state.isActive || restarts.roseWithin(failingWindow, now)) {
+        reported = ServiceState.failing;
       } else {
         reported = ServiceState.running;
       }
@@ -381,9 +384,11 @@ final class Reconciler {
     }
   }
 
-  Future<Map<String, _Restarts>> _readSeen() async {
+  /// The entries of [restartsFile] by unit, or null when there is no file that
+  /// can be read.
+  Future<Map<String, _Restarts>?> _readSeen() async {
     final String? text = await _state.read(restartsFile);
-    if (text == null) return {};
+    if (text == null) return null;
     try {
       final Object? tree = jsonDecode(text);
       if (tree is Map<String, Object?>) {
@@ -395,7 +400,7 @@ final class Reconciler {
     } on FormatException {
       // NOTE an unreadable restarts file counts as none.
     }
-    return {};
+    return null;
   }
 }
 
