@@ -231,15 +231,30 @@ void main() {
         ConfigProblemCode.wrongType,
       );
     });
-    for (final state in ['running', 'starting', 'failing', 'off']) {
+    for (final state in ['running', 'failing', 'off']) {
       test('when sshnpd.state is "$state", then it is accepted', () {
         expectAccepted(parseStatus(setRunning: {'sshnpd': sshnpd(state, 0)}));
       });
     }
-    test('when sshnpd.state is "stopped", then it is refused', () {
+    for (final state in ['starting', 'stopped']) {
+      test('when sshnpd.state is "$state", then it is refused', () {
+        expectRefused(
+          parseStatus(setRunning: {'sshnpd': sshnpd(state, 0)}),
+          'running.sshnpd.state',
+          ConfigProblemCode.unknownValue,
+        );
+      });
+    }
+    test('when a tunnel state is "starting", then it is refused', () {
       expectRefused(
-        parseStatus(setRunning: {'sshnpd': sshnpd('stopped', 0)}),
-        'running.sshnpd.state',
+        parseStatus(
+          setRunning: {
+            'tunnels': [
+              {'name': 'mqtt', 'state': 'starting', 'restarts': 0},
+            ],
+          },
+        ),
+        'running.tunnels[0].state',
         ConfigProblemCode.unknownValue,
       );
     });

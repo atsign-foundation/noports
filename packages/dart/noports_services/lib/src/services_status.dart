@@ -9,10 +9,8 @@ enum ServiceState {
   /// Running.
   running,
 
-  /// Starting.
-  starting,
-
-  /// Failing and being restarted.
+  /// Not up though configured on, refused a start, stop or restart, or
+  /// restarted recently.
   failing,
 
   /// Configured off.
