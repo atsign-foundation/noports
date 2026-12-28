@@ -6,14 +6,14 @@ import 'package:config/config.dart';
 import 'package:noports_core/sshnpd.dart';
 import 'package:noports_core/utils.dart';
 import 'package:noports_services/noports_services.dart'
-    show configAtsignSetting;
+    show configAtsignSetting, staySetting;
 
 /// The path of the daemon's settings file on Linux.
 const String defaultDaemonSettingsPath = '/etc/noports/sshnpd.yaml';
 
 /// The settings of the endpoint's own daemon that `atsc services` takes:
-/// who the endpoint is, how its Atsign opens, and which Atsign shares its
-/// configuration with it.
+/// who the endpoint is, how its Atsign opens, which Atsign shares its
+/// configuration with it, and whether a run stays.
 final class DaemonSettings {
   /// The endpoint's Atsign, in canonical form.
   final String atsign;
@@ -42,6 +42,10 @@ final class DaemonSettings {
   /// names them.
   final List<String> kems;
 
+  /// Whether a run of `atsc services apply` stays once it has applied the
+  /// configuration, watching for changes, instead of ending.
+  final bool stay;
+
   /// Creates settings.
   const DaemonSettings({
     required this.atsign,
@@ -52,6 +56,7 @@ final class DaemonSettings {
     required this.rootServer,
     required this.allowLegacyEncryption,
     required this.kems,
+    this.stay = false,
   });
 }
 
@@ -102,13 +107,22 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
   return configAtsign;
 }
 
+/// Whether the settings file at [path] says, as [value] under [staySetting],
+/// that a run stays; false when it says nothing there.
+bool _stay(String path, Object? value) => switch (value) {
+      null => false,
+      final bool stay => stay,
+      _ => throw SettingsException('$path: $staySetting must be true or false'),
+    };
+
 /// Reads the daemon's settings from the file at [path], as sshnpd reads it,
-/// and the config Atsign, which sshnpd does not read.
+/// and the config Atsign and whether a run stays, which sshnpd does not read.
 ///
 /// Throws [SettingsException] when the file does not exist or cannot be read,
 /// holds a value [SshnpdConfigBroker.resolve] refuses, names no Atsign or no
-/// device, names no keys file when the home directory is not known, or names
-/// no config Atsign, one that is not a valid Atsign, or the endpoint's own.
+/// device, names no keys file when the home directory is not known, names no
+/// config Atsign, one that is not a valid Atsign, or the endpoint's own, or
+/// says whether a run stays with a value that is not a boolean.
 /// The message names the file and repeats no value read from it.
 DaemonSettings readDaemonSettings(String path) {
   if (!File(path).existsSync()) {
@@ -126,6 +140,7 @@ DaemonSettings readDaemonSettings(String path) {
         '$path names no device at ${SshnpdOption.device.option.configKey!}');
   }
   final Object? configAtsign = broker.valueOrNull(configAtsignSetting, c);
+  final Object? stay = broker.valueOrNull(staySetting, c);
   final String atsign = canonicalAtsign(c.value(SshnpdOption.atsign))!;
   final String? passPhrase = c.optionalValue(SshnpdOption.passPhrase);
   return DaemonSettings(
@@ -138,5 +153,6 @@ DaemonSettings readDaemonSettings(String path) {
     rootServer: c.value(SshnpdOption.rootServer).trim(),
     allowLegacyEncryption: c.value(SshnpdOption.allowLegacyEncryption),
     kems: PostQuantumOptions.parseKems(c.value(SshnpdOption.kems)),
+    stay: _stay(path, stay),
   );
 }

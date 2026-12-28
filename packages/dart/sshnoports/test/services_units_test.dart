@@ -963,6 +963,51 @@ void main() {
       }
     });
 
+    test('reads whether a run stays, which it does not by default', () {
+      for (final (String line, bool stay) in [
+        ('', false),
+        ('  stay:\n', false),
+        ('  stay: false\n', false),
+        ('  stay: true\n', true),
+      ]) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+          services: '$vault$line',
+        );
+        expect(readDaemonSettings(file).stay, stay, reason: '"$line"');
+      }
+    });
+
+    test('reads whether a run stays from where staySetting points', () {
+      final [String root, String section, String name] =
+          staySetting.split('/');
+      expect(root, isEmpty);
+      final String file = write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+        services: '$section:\n  config-atsign: "@vault"\n  $name: true\n',
+      );
+
+      expect(readDaemonSettings(file).stay, isTrue);
+    });
+
+    test('refuses a stay that is neither true nor false', () {
+      for (final String value in ['"true"', 'yes', '1', '[true]', '10m']) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+          services: '$vault  stay: $value\n',
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '$file: /services/stay must be true or false')),
+          reason: value,
+        );
+      }
+    });
+
     test('names the line and column where the file is not valid YAML', () {
       for (final (String lines, String says) in [
         ('  root: @example\n', 'line 4, column 9'),
