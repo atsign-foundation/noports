@@ -412,7 +412,7 @@ after its start:
   it is `failing`, and is started again only when the configuration is next
   read. A start or stop that failed is tried again only then too. A look starts
   two `systemctl` processes, however many tunnels there are, and a third when
-  the run has started or stopped something;
+  the run has started something;
 - it shares its status whenever that has changed, but one in which only totals
   of restarts have risen waits for the next heartbeat. A write that was not
   accepted is tried again with the next heartbeat, or as soon as more changes;

@@ -450,7 +450,6 @@ final class Reconciler {
   Future<RunningConfig> _convergeTo(_Run run, ServicesConfig config) async {
     final Set<String> failed = {};
     bool startedAny = false;
-    bool stoppedAny = false;
 
     Future<bool> act(String unit, Future<void> Function(String) action) async {
       final bool started = await _start(run, unit, action);
@@ -459,7 +458,6 @@ final class Reconciler {
     }
 
     Future<void> stop(String unit, UnitState state) async {
-      stoppedAny |= state.isUp || state.hasFailed;
       if (!await _stopUnit(run, unit, state)) failed.add(unit);
     }
 
@@ -504,7 +502,7 @@ final class Reconciler {
     }
 
     if (startedAny && !run.stopAsked) await _clock.sleep(settleTime);
-    if (startedAny || stoppedAny) {
+    if (startedAny) {
       states = await _look({
         sshnpdUnit,
         for (final TunnelConfig t in config.tunnels) tunnelUnit(t.name),
