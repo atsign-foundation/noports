@@ -44,8 +44,10 @@ final class RecordReadFailed extends ConfigFetch {
 /// notifications that it was written, the status record the endpoint shares
 /// with the config Atsign, and the heartbeat the endpoint sends it.
 abstract interface class RecordStore {
-  /// Reads the configuration record of the endpoint [settings] describe.
-  Future<ConfigFetch> readConfig(DaemonSettings settings);
+  /// Reads the configuration record of the endpoint [settings] describe. With
+  /// [fresh] it asks the config Atsign's atServer for the record, instead of
+  /// taking a copy the endpoint's atServer keeps.
+  Future<ConfigFetch> readConfig(DaemonSettings settings, {bool fresh = false});
 
   /// Shares [text] as the status record of the endpoint [settings] describe,
   /// sealed to the most specific namespace key the config Atsign publishes for
@@ -156,14 +158,20 @@ final class AtServerRecordStore implements RecordStore {
       _client = await _bounded<AtClient>(_opening ??= _opener(settings));
 
   @override
-  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
+  Future<ConfigFetch> readConfig(
+    DaemonSettings settings, {
+    bool fresh = false,
+  }) async {
     try {
       final AtClient client = await _open(settings);
-      // NOTE no bypassCache: the atServer's copy is used for as long as the
-      // config Atsign's ttr lets it keep one.
+      // NOTE no bypassCache unless fresh: the atServer's copy is used for as
+      // long as the config Atsign's ttr lets it keep one. A notification can
+      // arrive before that copy is replaced.
       final AtValue value = await _bounded(client.get(
         _configKey(settings),
-        getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
+        getRequestOptions: GetRequestOptions()
+          ..useRemoteAtServer = true
+          ..bypassCache = fresh,
       ));
       return switch (value.value) {
         final String text => ConfigText(text),

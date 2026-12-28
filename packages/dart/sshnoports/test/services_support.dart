@@ -230,7 +230,10 @@ class FakeRecordStore implements RecordStore {
   void Function()? onRead;
 
   @override
-  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
+  Future<ConfigFetch> readConfig(
+    DaemonSettings settings, {
+    bool fresh = false,
+  }) async {
     reads++;
     onRead?.call();
     readFrom.add(settings.configAtsign);
@@ -460,6 +463,9 @@ class StoredRecordsClient extends Fake implements AtClientImpl {
   /// Every key asked for, in order.
   final List<String> asked = [];
 
+  /// Whether each `get` was asked to bypass the atServer's cache, in order.
+  final List<bool> bypassed = [];
+
   /// Thrown by every `get`, when set.
   Object? getFails;
 
@@ -486,6 +492,7 @@ class StoredRecordsClient extends Fake implements AtClientImpl {
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
+    bypassed.add(getRequestOptions?.bypassCache ?? false);
     if (getHangs) return Completer<AtValue>().future;
     if (getFails case final Object e) throw e;
     final String? text = stored[key.toString()];

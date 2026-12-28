@@ -2141,6 +2141,19 @@ void main() {
           reason: "the atServer's copy is used, for the config Atsign's ttr");
     });
 
+    test("a fresh read asks for no copy of the endpoint's atServer", () async {
+      get(() async => AtValue()..value = '{"x":1}');
+
+      await store().readConfig(endpoint1, fresh: true);
+
+      final GetRequestOptions options = verify(() => client.get(
+            any(),
+            getRequestOptions: captureAny(named: 'getRequestOptions'),
+          )).captured.single as GetRequestOptions;
+      expect(options.bypassCache, isTrue);
+      expect(options.useRemoteAtServer, isTrue);
+    });
+
     test('a record with no value is no configuration', () async {
       get(() async => AtValue());
 

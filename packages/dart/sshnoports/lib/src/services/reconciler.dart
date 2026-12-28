@@ -187,7 +187,7 @@ final class Reconciler {
       // written over and over must not keep the heartbeat from its turn.
       if (_hasPassed(heartbeatPeriod, run.beatAt)) {
         await _pass(run, beat: true);
-      } else if (run.configWritten && _hasPassed(configReadGap, run.readAt)) {
+      } else if (run.configWritten && _hasPassed(configReadGap, run.readAt!)) {
         await _pass(run, read: true);
       } else if (_hasPassed(watchTick, run.passedAt)) {
         await _pass(run);
@@ -208,9 +208,10 @@ final class Reconciler {
   }
 
   /// Brings the units to the configuration in force and shares the status when
-  /// it is due. With [read] it reads the configuration record first; without,
-  /// what the last read left stands, and the local files are written only when
-  /// they change. With [beat] it tries again to share a status that was not
+  /// it is due. With [read] it reads the configuration record first, from the
+  /// config Atsign's atServer when [run] has read it before; without, what the
+  /// last read left stands, and the local files are written only when they
+  /// change. With [beat] it tries again to share a status that was not
   /// accepted, and sends the heartbeat. With neither, a unit [run] has started
   /// since it last did one of the two is not started again, and a status in
   /// which only restart totals have risen is not due.
@@ -218,7 +219,11 @@ final class Reconciler {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
       run.configWritten = false;
-      run.reading = await _during(_Step.read, () => _read(run.settings));
+      final bool fresh = run.readAt != null;
+      run.reading = await _during(
+        _Step.read,
+        () => _read(run.settings, fresh: fresh),
+      );
       run.readAt = _clock.now();
     }
     if (read || beat) run.started.clear();
@@ -248,8 +253,8 @@ final class Reconciler {
   }
 
   /// Reads the configuration record, and saves the configuration it holds when
-  /// that is new and valid.
-  Future<_Reading> _read(DaemonSettings settings) async {
+  /// that is new and valid. [fresh] is as [RecordStore.readConfig] has it.
+  Future<_Reading> _read(DaemonSettings settings, {required bool fresh}) async {
     final String? savedText = await _state.read(appliedFile);
     final ServicesConfig? saved = decodeSavedConfig(savedText, settings);
     if (savedText != null && saved == null) {
@@ -258,7 +263,7 @@ final class Reconciler {
           ' and config Atsign; it is removed, and its tunnels stop unless this'
           ' run reads a configuration that lists them');
     }
-    switch (await _records.readConfig(settings)) {
+    switch (await _records.readConfig(settings, fresh: fresh)) {
       case ConfigText(:final text):
         switch (ServicesConfig.parse(text)) {
           case Parsed(:final value):
@@ -630,8 +635,9 @@ final class _Run {
   /// What the last read of the configuration record left.
   late _Reading reading;
 
-  /// When the configuration record was last read.
-  late DateTime readAt;
+  /// When the configuration record was last read, or null before the first
+  /// read.
+  DateTime? readAt;
 
   /// When the last heartbeat was sent.
   late DateTime beatAt;

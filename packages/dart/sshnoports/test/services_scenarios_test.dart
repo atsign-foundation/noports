@@ -1271,6 +1271,9 @@ void main() {
       expect(await endpoint.apply(), isNull);
 
       expect(atServer.asked, [_configKey, _configKey]);
+      expect(atServer.bypassed, [false, true],
+          reason: "a notification can come before the atServer's own copy of"
+              ' the record is replaced');
       expect(endpoint.services.actions.last, 'stop npt@mqtt.service');
       expect(stoppedAt! - minute * 3, lessThanOrEqualTo(second * 5));
       expect(endpoint.applied['config'], containsPair('version', 5));
