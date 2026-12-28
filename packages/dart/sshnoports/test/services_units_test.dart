@@ -2365,6 +2365,96 @@ void main() {
       );
     });
 
+    group('sends the heartbeat', () {
+      late FakeNotifications notifications;
+
+      setUp(() {
+        notifications = FakeNotifications();
+        when(() => client.notificationService).thenReturn(notifications);
+      });
+
+      Sent heartbeat(String body) => (
+            to: '@vault'.toAtsign(),
+            idAndNamespace: 'heartbeat.endpoint_1.fleet.atsc',
+            body: body,
+            shouldEncrypt: false,
+            ephemeral: true,
+            expiration: const Duration(minutes: 2),
+            cacheAtRecipient: false,
+            recipientCacheExpiration: null,
+            cryptoProviderId: null,
+            sealToNamespace: null,
+          );
+
+      test(
+          'to the config Atsign, unencrypted, ephemeral, expiring in two '
+          'minutes, with the status hash as its value', () async {
+        final String hash = statusHash('{}');
+
+        expect(await store().sendHeartbeat(endpoint1, hash), isNull);
+
+        expect(notifications.sent, [heartbeat(hash)]);
+        verifyNever(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            ));
+      });
+
+      test('with no value when there is no status hash', () async {
+        expect(await store().sendHeartbeat(endpoint1, null), isNull);
+
+        expect(notifications.sent, [heartbeat('')]);
+      });
+
+      test('and answers why when the send fails', () async {
+        for (final Object error in [
+          ...failuresAsThrown(),
+          StateError('notificationService has not yet been set'),
+        ]) {
+          notifications.sendFails = error;
+
+          expect(await store().sendHeartbeat(endpoint1, null), '$error');
+        }
+      });
+
+      test('and waits defaultRecordTimeout for it, saying the bound', () async {
+        notifications.sendHangs = true;
+
+        expect(
+          await timersStartedBy(() => store().sendHeartbeat(endpoint1, null)),
+          [defaultRecordTimeout],
+          reason: 'send',
+        );
+        expect(
+          await withRecordTimeoutsElapsed(
+              () => store().sendHeartbeat(endpoint1, null)),
+          'TimeoutException: no answer came within 30 seconds',
+        );
+      });
+
+      test(
+          'and answers why when the client did not open, without opening '
+          'another', () async {
+        final SecondaryServerConnectivityException offline =
+            SecondaryServerConnectivityException('offline');
+        int opens = 0;
+        final AtServerRecordStore failed = AtServerRecordStore(
+          storagePath: scratch.path,
+          opener: (settings) async {
+            opens++;
+            throw offline;
+          },
+        );
+        await failed.readConfig(endpoint1);
+
+        expect(await failed.sendHeartbeat(endpoint1, null), '$offline');
+
+        expect(opens, 1);
+        expect(notifications.sent, isEmpty);
+      });
+    });
+
     group('writes the status record', () {
       void put(Future<bool> Function() answer) => when(() => client.put(
             any(),

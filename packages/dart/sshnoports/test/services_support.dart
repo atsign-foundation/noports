@@ -223,11 +223,36 @@ class FakeRecordStore implements RecordStore {
 
   @override
   Future<String?> writeStatus(DaemonSettings settings, String text) async {
+    calls.add('write');
     onWrite?.call();
     if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
     return loseAnswer ? 'no answer came' : null;
+  }
+
+  /// The status hash of each heartbeat asked for, in order.
+  final List<String?> heartbeats = [];
+
+  /// The config Atsign each heartbeat was for, in order.
+  final List<String> heartbeatsTo = [];
+
+  /// Why each heartbeat is not sent, when set.
+  String? heartbeatFails;
+
+  /// `write` and `heartbeat`, for each status write and heartbeat asked for,
+  /// in order.
+  final List<String> calls = [];
+
+  @override
+  Future<String?> sendHeartbeat(
+    DaemonSettings settings,
+    String? statusHash,
+  ) async {
+    calls.add('heartbeat');
+    heartbeats.add(statusHash);
+    heartbeatsTo.add(settings.configAtsign);
+    return heartbeatFails;
   }
 
   /// Called when the store is closed, when set.
@@ -251,12 +276,72 @@ class FakeStartUp extends Fake implements PqClientBootstrap {
   Future<void> get startupComplete => _complete();
 }
 
+/// What one call of a client's `send` was given.
+typedef Sent = ({
+  Atsign to,
+  String idAndNamespace,
+  String body,
+  bool shouldEncrypt,
+  bool ephemeral,
+  Duration expiration,
+  bool cacheAtRecipient,
+  DateTime? recipientCacheExpiration,
+  String? cryptoProviderId,
+  String? sealToNamespace,
+});
+
+/// A client's notification service, which keeps what `send` is asked to send.
+class FakeNotifications extends Fake implements NotificationService {
+  /// Every `send`, in order, whether or not it was sent.
+  final List<Sent> sent = [];
+
+  /// Thrown by every `send`, when set.
+  Object? sendFails;
+
+  /// Whether every `send` waits for an answer that never comes.
+  bool sendHangs = false;
+
+  @override
+  Future<String> send({
+    required Atsign to,
+    required String idAndNamespace,
+    String body = '',
+    bool shouldEncrypt = true,
+    String? cryptoProviderId,
+    String? sealToNamespace,
+    Duration expiration = NotificationService.defaultExpiration,
+    bool cacheAtRecipient = false,
+    DateTime? recipientCacheExpiration,
+    bool ephemeral = false,
+  }) async {
+    sent.add((
+      to: to,
+      idAndNamespace: idAndNamespace,
+      body: body,
+      shouldEncrypt: shouldEncrypt,
+      ephemeral: ephemeral,
+      expiration: expiration,
+      cacheAtRecipient: cacheAtRecipient,
+      recipientCacheExpiration: recipientCacheExpiration,
+      cryptoProviderId: cryptoProviderId,
+      sealToNamespace: sealToNamespace,
+    ));
+    if (sendHangs) return Completer<String>().future;
+    if (sendFails case final Object e) throw e;
+    return 'notification-${sent.length}';
+  }
+}
+
 /// An [AtClient] holding the records of one atServer by the text of their
 /// keys: it answers `get` from [stored], and keeps what `put` writes.
 class StoredRecordsClient extends Fake implements AtClientImpl {
   /// The client's post-quantum start-up, or null for none.
   @override
   PqClientBootstrap? pqBootstrap;
+
+  /// What the client sends its notifications with.
+  @override
+  final FakeNotifications notificationService = FakeNotifications();
 
   /// The records the atServer holds, by key.
   final Map<String, String> stored = {};

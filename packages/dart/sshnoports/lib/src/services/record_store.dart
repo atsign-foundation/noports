@@ -40,8 +40,9 @@ final class RecordReadFailed extends ConfigFetch {
   const RecordReadFailed(this.reason, {this.missingKey = false});
 }
 
-/// The configuration record the config Atsign shares with the endpoint, and
-/// the status record the endpoint shares with the config Atsign.
+/// The configuration record the config Atsign shares with the endpoint, the
+/// status record the endpoint shares with the config Atsign, and the heartbeat
+/// the endpoint sends it.
 abstract interface class RecordStore {
   /// Reads the configuration record of the endpoint [settings] describe.
   Future<ConfigFetch> readConfig(DaemonSettings settings);
@@ -51,6 +52,12 @@ abstract interface class RecordStore {
   /// it, and never under legacy encryption. Answers why it was not shared, or
   /// null when it was.
   Future<String?> writeStatus(DaemonSettings settings, String text);
+
+  /// Sends the config Atsign the heartbeat of the endpoint [settings]
+  /// describe, an unencrypted, ephemeral notification whose value is
+  /// [statusHash], with no value when that is null. Answers why it was not
+  /// sent, or null when the endpoint's atServer took it.
+  Future<String?> sendHeartbeat(DaemonSettings settings, String? statusHash);
 
   /// Releases what the store holds open. A closed store is not used again.
   Future<void> close();
@@ -108,8 +115,8 @@ ClientOpener clientOpener(
           atServiceFactory: ServiceFactoryWithNoOpSyncService(),
         );
 
-/// How long [AtServerRecordStore] waits for the client to open, and for each
-/// record it reads or writes.
+/// How long [AtServerRecordStore] waits for the client to open, for each
+/// record it reads or writes, and for the heartbeat it sends.
 const Duration defaultRecordTimeout = Duration(seconds: 30);
 
 /// How long [AtServerRecordStore.close] waits for the client's post-quantum
@@ -117,8 +124,8 @@ const Duration defaultRecordTimeout = Duration(seconds: 30);
 const Duration defaultStartUpWait = Duration(seconds: 30);
 
 /// A [RecordStore] that reads the configuration record the config Atsign
-/// shares and writes the status record shared with it through the
-/// endpoint's atServer, remotely, with no sync.
+/// shares, writes the status record shared with it and sends it the heartbeat
+/// through the endpoint's atServer, remotely, with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
   final AtSignLogger _logger = AtSignLogger('atsc services');
@@ -127,7 +134,7 @@ final class AtServerRecordStore implements RecordStore {
 
   /// Creates a store whose client keeps its local files under
   /// [storagePath], waiting at most [defaultRecordTimeout] for each record
-  /// and [defaultStartUpWait] for the client's start-up when it closes. Only a
+  /// and for the heartbeat, and [defaultStartUpWait] for the client's start-up when it closes. Only a
   /// test gives [opener].
   AtServerRecordStore({required String storagePath, ClientOpener? opener})
       : _opener = opener ?? clientOpener(storagePath);
@@ -189,6 +196,27 @@ final class AtServerRecordStore implements RecordStore {
           ..useRemoteAtServer = true,
       ));
       return written ? null : 'the atServer did not store it';
+    } catch (e) {
+      return '$e';
+    }
+  }
+
+  @override
+  Future<String?> sendHeartbeat(
+    DaemonSettings settings,
+    String? statusHash,
+  ) async {
+    try {
+      final AtClient client = await _open(settings);
+      await _bounded(client.notificationService.send(
+        to: settings.configAtsign.toAtsign(),
+        idAndNamespace: heartbeatName(settings.device),
+        body: statusHash ?? '',
+        shouldEncrypt: false,
+        ephemeral: true,
+        expiration: const Duration(minutes: 2),
+      ));
+      return null;
     } catch (e) {
       return '$e';
     }
