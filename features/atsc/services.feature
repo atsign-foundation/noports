@@ -6,8 +6,10 @@ Feature: An endpoint runs the tunnels its configuration lists
   stops services until the endpoint matches it. Then it writes a status
   saying what is running, when that differs in more than its time from the
   accepted status the endpoint keeps, or when the accepted one is four hours
-  old. It runs by itself every 5 minutes and shortly after the endpoint boots,
-  and anyone can run it by hand.
+  old. Last, it sends its config Atsign a heartbeat, which says that the
+  endpoint is alive and which status it keeps; what is running is said only by
+  the status. It runs by itself every 5 minutes and shortly after the endpoint
+  boots, and anyone can run it by hand.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -32,6 +34,13 @@ Feature: An endpoint runs the tunnels its configuration lists
     @endpoint_1's atServer accepts a status, the endpoint keeps a copy of it,
     with the time, until it next writes one, to tell whether a later status
     has changed or the accepted one is four hours old.
+  - The heartbeat is not a record. It is a notification to @vault only, named
+    @vault:heartbeat.endpoint_1.fleet.atsc@endpoint_1, which expires after 2
+    minutes and is marked ephemeral where @endpoint_1's atServer supports
+    that; an atServer that supports it stores it nowhere. Its value is a hash
+    of the accepted status the endpoint keeps, so that @vault can tell it is
+    holding another and read the status again. @vault knows which endpoint
+    sent it from the notification's sender and the device in its name.
   - Keys: Control Center publishes @endpoint_1's namespace key at
     endpoint_1.fleet.atsc before it approves the device, and @vault seals
     the configuration to it. @vault publishes one namespace key at
@@ -102,6 +111,23 @@ Feature: An endpoint runs the tunnels its configuration lists
   Forgery (could not be read): the writers of the status, named under
   "Forgery and impersonation" above, can already write any of it; the field
   gives them nothing new.
+
+  Heartbeat (what it says): that atsc services apply has just run and reached
+  @endpoint_1's atServer. It says nothing about whether any service is working.
+  Heartbeat (who can read it): it is unencrypted, so @endpoint_1's atServer and
+  @vault's can read its hash and the endpoint's device name. A status takes few
+  shapes, so a hash of one could be matched against guesses, though the hashed
+  text holds the status's time, which a guess must also match.
+  Forgery and impersonation (heartbeat): it carries no signature; @vault goes by
+  its sender. @endpoint_1's atServer sends a notification only as @endpoint_1,
+  and one of this name only for an enrollment that may write under
+  endpoint_1.fleet.atsc, as the writers of the status may. Only @endpoint_1's
+  atServer or @vault's could alter or replay one, which would at worst make
+  @vault read the status again, or, for as long as one is replayed, take a
+  stopped endpoint for alive.
+  DoS (heartbeat): each run sends one, waiting at most 30 seconds for
+  @endpoint_1's atServer to take it, and nothing sends it again. Nothing @vault
+  or any other Atsign does makes the endpoint send more.
 
   Forgery and impersonation (record names): atsc services records prints
   what the NoPorts installed on the endpoint uses; whoever could make it
@@ -398,7 +424,7 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   Scenario: systemd does not stop a run while it waits for the lock or the atServer
     Given atsc services apply waits its full minute for another run
-    And each of its three requests to @endpoint_1's atServer takes its full 30 seconds
+    And each of its four requests to @endpoint_1's atServer takes its full 30 seconds
     And its wait for key housekeeping takes its full 30 seconds
     When it runs on its timer
     Then systemd does not stop the run during those waits
@@ -604,6 +630,49 @@ Feature: An endpoint runs the tunnels its configuration lists
     When someone runs atsc services status
     Then it shows the version and each service's state beside what the configuration asks for
     And it works with no network
+
+  # The heartbeat
+
+  Scenario: Each run sends one heartbeat
+    Given atsc services apply can use the settings file and has taken the lock
+    When the run ends, having reached @endpoint_1's atServer
+    Then it has sent one heartbeat, after any status write, whether or not it wrote a status
+    And it does so whether a configuration is in force, none is, one was turned down or it could not be read
+
+  Scenario: The heartbeat is an unencrypted notification to the config Atsign that says which status the endpoint keeps
+    When atsc services apply runs
+    Then it sends a notification to @vault only, named heartbeat.endpoint_1.fleet.atsc
+    And the notification is unencrypted, expires after 2 minutes and is marked ephemeral where @endpoint_1's atServer supports that
+    And its value is the lower-case hex SHA-256 of the exact text of the accepted status the endpoint keeps, or it has no value when the endpoint keeps none
+
+  Scenario: After a status write that was not accepted, the heartbeat has no value
+    Given a run's status write is refused or gets no answer
+    When the run ends
+    Then the endpoint keeps no accepted status
+    And that run's heartbeat has no value
+
+  Scenario: A heartbeat that cannot be sent does not fail the run
+    Given the heartbeat cannot be sent to @vault
+    When atsc services apply runs
+    Then the journal warns, and atsc services status says, that the heartbeat was not sent to @vault, with the error as it was given
+    And it exits 0, and the status record is unaffected
+    And nothing sends that heartbeat again
+
+  Scenario: An endpoint that cannot read its configuration is still alive
+    Given @endpoint_1's atServer is reached and the configuration cannot be read
+    When atsc services apply runs
+    Then it sends the heartbeat
+
+  Scenario: An endpoint whose config Atsign has published no key for its status still sends a heartbeat
+    Given @vault has published no namespace key that covers the status record
+    When atsc services apply runs
+    Then it writes no status
+    And it sends a heartbeat with no value
+
+  Scenario: A run that does not run sends no heartbeat
+    Given atsc services apply cannot use the settings file, or cannot take the lock
+    When it is started
+    Then it sends no heartbeat
 
   # Record names
 

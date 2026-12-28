@@ -59,7 +59,7 @@ an endpoint that no longer runs: its `at` says when the run that wrote it
 happened. `atsc services` writes a status when something other than `at` has
 changed, when its last write was not accepted, or when the accepted one is four
 hours old, so an `at` some hours old does not say that the endpoint has stopped,
-nor a recent one that it still runs. The copy
+nor a recent one that it still runs; the heartbeat, below, says that. The copy
 of an endpoint that is gone stays until the status is deleted on the endpoint's
 atServer and that delete reaches the config Atsign's. The config Atsign can
 delete the copy itself, with `metadata.isCached` set to true on the key and
@@ -115,6 +115,30 @@ A role word is stable and lines may be added, so an installer matches each line
 it depends on exactly, and checks them before it enrolls an endpoint: a NoPorts
 that uses other names, or has no such command, would never read the
 endpoint's configuration.
+
+## The heartbeat
+
+`atsc services apply` ends each run by sending the config Atsign a notification
+named `@<config>:heartbeat.<device>.fleet.atsc@<atsign>`. It is not a record:
+it is unencrypted, expires after two minutes, and is ephemeral where the
+atServers support that, so that they store it nowhere. Its value is the
+lower-case hex SHA-256 of the UTF-8 text of the status the endpoint's atServer
+last accepted, as `statusHash` computes it. It has no value when the endpoint
+keeps none, such as after a status write that was not accepted.
+
+A receiver:
+
+- identifies the endpoint by the notification's sender, `from`, together with
+  the device `heartbeatDevice` reads from its name; the heartbeat carries no
+  signature;
+- takes it to say that the endpoint is alive, not that its services work, which
+  the status says;
+- compares the value with `statusHash` of the status text it holds for that
+  endpoint, and reads the status record again when they differ.
+
+The heartbeat and the config Atsign's copy of the status travel separately, so
+a read of the copy may still give the older status; a read that bypasses the
+cache, described above, asks the endpoint's atServer for the current one.
 
 ## How the records change
 

@@ -90,8 +90,9 @@ journalctl -u srvd -f
 config Atsign shares with it, `@<atsign>:config.<device>.fleet.atsc@<config>`,
 and starts and stops `sshnpd` and the tunnels it lists, each as an
 `npt@<name>` unit, then shares a status with the config Atsign when the status
-has changed, or the last one shared is four hours old. This managed mode is
-installed by the deb and rpm packages only, for now.
+has changed, or the last one shared is four hours old, and then sends it a
+heartbeat. This managed mode is installed by the deb and rpm packages only, for
+now.
 
 An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
 again. The upgrade restarts running tunnels, and each then stops and stays
@@ -215,20 +216,32 @@ or the accepted one is four hours old. A status write that is refused, fails,
 gets no answer or is interrupted leaves the endpoint with no accepted status, so
 the next run shares the status even if it has returned to an earlier one.
 
+Every run then sends the config Atsign a heartbeat, a notification named
+`@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, whether or not it shared a
+status. It is not a record: it is unencrypted, expires after two minutes, and
+is ephemeral where the atServers support that, so that they store it nowhere.
+Its value is the lower-case hex SHA-256 of the accepted status the endpoint
+keeps, and it has no value when the endpoint keeps none. It says that the
+endpoint is alive, and which status it keeps; only the status says what is
+running.
+
 When the configuration cannot be read, for any reason, `atsc services apply`
 keeps the last configuration running and still shares its status when it is to
-be shared, as above. When the status cannot be shared, it carries on too.
-Either way it exits 0, and the next run tries again. The journal and
+be shared, as above. When the status cannot be shared or the heartbeat cannot
+be sent, it carries on too. Each way it exits 0, and the next run tries again;
+a heartbeat that was not sent is not sent again. The journal and
 `atsc services status` say so, with the error as it was given:
 
 ```text
 The configuration could not be read in this run: <error>
 The status was not shared in this run: <error>
+The heartbeat was not sent to <config> in this run: <error>
 ```
 
-When opening the connection, reading or sharing takes more than 30 seconds, the
-error is `TimeoutException: no answer came within 30 seconds`. The status keeps
-the first 200 characters of each message; the journal has it whole.
+When opening the connection, reading, sharing or sending the heartbeat takes
+more than 30 seconds, the error is
+`TimeoutException: no answer came within 30 seconds`. The status keeps the
+first 200 characters of each message; the journal has it whole.
 
 Whoever manages the endpoint publishes its namespace key at
 `<device>.fleet.atsc` before approving the device, seals the configuration to
