@@ -171,9 +171,9 @@ final class ServicesStatus {
   /// field (`packageInstalledAt` must be present, though it may be null; `id`
   /// and `configUnreadable` may be absent), a wrong type, a badly formed id, an
   /// unknown enum value, an over-long reason or more than [maxStatusTunnels]
-  /// tunnels is a problem. It never throws on bad input. The size limit of [maxRecordBytes] applies to the bytes of [json]
-  /// as given, whitespace included. A JSON key given twice takes its last
-  /// value.
+  /// tunnels is a problem. It never throws on bad input. The size limit of
+  /// [maxRecordBytes] applies to the bytes of [json] as given, whitespace
+  /// included. A JSON key given twice takes its last value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);

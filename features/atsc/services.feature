@@ -169,8 +169,8 @@ Feature: An endpoint runs the tunnels its configuration lists
   and one more process on the endpoint, for 10 minutes at a time.
   Looking at the services, every 5 seconds, uses no network and starts two
   systemctl processes, however many tunnels there are, and a third when the run
-  has started something, beside one for each start or stop. A run that does not end is ended by
-  systemd 15 minutes after its start.
+  has started something, beside one for each start or stop. A run that does not
+  end is ended by systemd 15 minutes after its start.
 
   Forgery and impersonation (record names): atsc services records prints
   what the NoPorts installed on the endpoint uses; whoever could make it
