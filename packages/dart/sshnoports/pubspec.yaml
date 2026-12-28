@@ -11,7 +11,7 @@ dependencies:
     path: "../noports_core"
   noports_services:
     path: "../noports_services"
-  at_commons: ^5.21.0
+  at_commons: ^5.28.0
   at_client_cli: ^1.4.0
   at_client: ^4.7.2
   args: 2.7.0
