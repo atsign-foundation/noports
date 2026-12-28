@@ -131,8 +131,10 @@ final class Reconciler {
       if (settings.stay) {
         unawaited(_stopAsked().then((_) => run.stopAsked = true));
       }
+      // NOTE watched before the first read, so that a write after it is seen.
+      final bool stays = settings.stay && await _watchConfig(run);
       await _pass(run, read: true, beat: true);
-      if (settings.stay) await _watch(run);
+      if (stays) await _watch(run);
       return null;
     } finally {
       // NOTE the next run opens the same local storage once it has the lock
@@ -168,29 +170,29 @@ final class Reconciler {
     _found.add(message);
   }
 
-  /// Watches for changes to the configuration record and the units, and acts
-  /// on them, until [run] is over, or not at all when the record cannot be
-  /// watched.
-  Future<void> _watch(_Run run) async {
-    if (_isOver(run)) return;
+  /// Has [run] told when the configuration record is written; answers whether
+  /// it can be.
+  Future<bool> _watchConfig(_Run run) async {
     final String? notWatched = await _records.watchConfig(
       run.settings,
       () => run.readAsked = true,
     );
-    if (notWatched != null) {
-      _logger.warning('The run does not stay, because the configuration cannot'
-          ' be watched: $notWatched');
-      return;
-    }
+    if (notWatched == null) return true;
+    _logger.warning('The run does not stay, because the configuration cannot be'
+        ' watched: $notWatched');
+    return false;
+  }
+
+  /// Reads the configuration record again when it is written and at each
+  /// heartbeat, looks at the units in between, and acts on what it finds,
+  /// until [run] is over.
+  Future<void> _watch(_Run run) async {
     while (!_isOver(run)) {
-      // NOTE one pass at a time, and the heartbeat first: a record written over
-      // and over must not keep the heartbeat from its turn.
+      // NOTE one pass at a time, and a read takes a heartbeat that is due with
+      // it: a record written over and over must not keep that from its turn.
       final bool beat = _hasPassed(heartbeatPeriod, run.beatAt);
-      if (beat && run.reading.unreadable != null) run.readAsked = true;
-      final bool read =
-          run.readAsked && _hasPassed(configReadGap, run.readAt!);
-      if (read || beat) {
-        await _pass(run, read: read, beat: beat);
+      if ((beat || run.readAsked) && _hasPassed(configReadGap, run.readAt)) {
+        await _pass(run, read: true, beat: beat);
       } else if (_hasPassed(watchTick, run.passedAt)) {
         await _pass(run);
       } else {
@@ -208,36 +210,37 @@ final class Reconciler {
 
   /// Brings the units to the configuration in force and shares the status when
   /// it is due. With [read] it reads the configuration record first, from the
-  /// config Atsign's atServer when [run] has read it before; without, what the
-  /// last read left stands, and the local files are written only when they
-  /// change. With [beat] it tries again to share a status that was not
-  /// accepted, and sends the heartbeat. With neither, a unit [run] has started
-  /// since it last did one of the two is not started again, and a status in
-  /// which only restart totals have risen is not due. A pass in which a stop is
+  /// config Atsign's atServer when [run] was told that it was written; without,
+  /// what the last read left stands, and a unit [run] has started since that
+  /// read is not started again. With [beat], which is for a pass with [read],
+  /// it tries again to share a status that was not accepted, sends the heartbeat
+  /// and writes the local status; without, a status in which only restart totals
+  /// have risen is not due, and the local status is written only when more than
+  /// its time has changed. A pass in which a stop is
   /// asked for shares and sends nothing more, and leaves [statusFile],
   /// [restartsFile], [acceptedFile] and each [startedFile] for the next run to
   /// bring up to date.
   Future<void> _pass(_Run run, {bool read = false, bool beat = false}) async {
     if (read) {
       // NOTE cleared before the read, so that a write during it is read too.
+      final bool fresh = run.readAsked;
       run.readAsked = false;
-      final bool fresh = run.readAt != null;
       run.reading = await _during(
         _Step.read,
         () => _read(run.settings, fresh: fresh),
       );
       run.readAt = _clock.elapsed;
     }
-    if (read || beat) run.started.clear();
+    if (read) run.started.clear();
     final ServicesStatus status = await _during(
       _Step.units,
-      () => _converge(run, keepSeen: !read),
+      () => _converge(run),
     );
     if (beat) run.notAccepted = null;
     final String? accepted = await _share(
       run,
       status.encode(),
-      same: read || beat ? sameStatusButForTime : sameStatusButForRestarts,
+      same: beat ? sameStatusButForTime : sameStatusButForRestarts,
     );
     if (run.stopAsked) return;
     if (beat) {
@@ -249,7 +252,7 @@ final class Reconciler {
       if (run.stopAsked) return;
     }
     final String local = _localStatus(status);
-    if (read || beat || !sameStatusButForTime(run.localStatus, local)) {
+    if (beat || !sameStatusButForTime(run.localStatus, local)) {
       await _state.write(statusFile, local);
       run.localStatus = local;
     }
@@ -387,9 +390,8 @@ final class Reconciler {
   }
 
   /// Starts and stops units to match what the last read of [run] left in force,
-  /// and answers the status they then have. With [keepSeen] it leaves
-  /// [restartsFile] as it is when nothing in it has changed.
-  Future<ServicesStatus> _converge(_Run run, {required bool keepSeen}) async {
+  /// and answers the status they then have.
+  Future<ServicesStatus> _converge(_Run run) async {
     final _Reading reading = run.reading;
     final DateTime? installedAt = _installedAt();
     final ServicesConfig? config = reading.inForce;
@@ -399,7 +401,7 @@ final class Reconciler {
       if (reading.noRecord) await _startDaemon(run);
       running = null;
     } else {
-      running = await _convergeTo(run, config, keepSeen: keepSeen);
+      running = await _convergeTo(run, config);
     }
     return ServicesStatus(
       at: _clock.now(),
@@ -412,11 +414,7 @@ final class Reconciler {
     );
   }
 
-  Future<RunningConfig> _convergeTo(
-    _Run run,
-    ServicesConfig config, {
-    required bool keepSeen,
-  }) async {
+  Future<RunningConfig> _convergeTo(_Run run, ServicesConfig config) async {
     final Set<String> failed = {};
     bool startedAny = false;
 
@@ -510,7 +508,7 @@ final class Reconciler {
       ));
     }
     final String nextText = jsonEncode(nextSeen);
-    if (!run.stopAsked && (!keepSeen || nextText != seenText)) {
+    if (!run.stopAsked && nextText != seenText) {
       await _state.write(restartsFile, nextText);
     }
 
@@ -646,9 +644,8 @@ final class _Run {
   /// What the last read of the configuration record left.
   late _Reading reading;
 
-  /// When the configuration record was last read, or null before the first
-  /// read.
-  Duration? readAt;
+  /// When the configuration record was last read.
+  late Duration readAt;
 
   /// When the last heartbeat was sent.
   late Duration beatAt;
@@ -663,13 +660,11 @@ final class _Run {
   /// the last one was.
   String? notAccepted;
 
-  /// The units started or restarted since the last read or heartbeat, each
-  /// with why that was refused, or null when it was not.
+  /// The units started or restarted since the last read, each with why that
+  /// was refused, or null when it was not.
   final Map<String, String?> started = {};
 
-  /// Whether the configuration record is to be read again: it was written
-  /// since the last read began, or a heartbeat came due after a read that
-  /// failed.
+  /// Whether the configuration record was written since the last read began.
   bool readAsked = false;
 
   /// Whether the run was asked to stop.

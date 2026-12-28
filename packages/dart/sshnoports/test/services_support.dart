@@ -209,6 +209,9 @@ class FakeRecordStore implements RecordStore {
   /// How many times the configuration record was read.
   int reads = 0;
 
+  /// How many of those reads were to be fresh.
+  int freshReads = 0;
+
   /// The config Atsign of each read of the configuration record, in order.
   final List<String> readFrom = [];
 
@@ -242,6 +245,7 @@ class FakeRecordStore implements RecordStore {
     bool fresh = false,
   }) async {
     reads++;
+    if (fresh) freshReads++;
     onRead?.call();
     readFrom.add(settings.configAtsign);
     if (failWith case final Object e) throw e;
@@ -271,6 +275,7 @@ class FakeRecordStore implements RecordStore {
   /// Forgets every read, write and heartbeat so far.
   void forget() {
     reads = 0;
+    freshReads = 0;
     for (final List<Object?> list in [
       readFrom,
       written,

@@ -1270,10 +1270,9 @@ void main() {
 
       expect(await endpoint.apply(), isNull);
 
-      expect(atServer.asked, [_configKey, _configKey]);
-      expect(atServer.bypassed, [false, true],
+      expect(atServer.bypassed, [false, true, false],
           reason: "a notification can come before the atServer's own copy of"
-              ' the record is replaced');
+              ' the record is replaced; the last read is the heartbeat\'s');
       expect(endpoint.services.actions.last, 'stop npt@mqtt.service');
       expect(stoppedAt! - minute * 3, lessThanOrEqualTo(second * 5));
       expect(endpoint.applied['config'], containsPair('version', 5));
@@ -1293,11 +1292,13 @@ void main() {
         minute * 3: () =>
             arriving.arrives('@endpoint_1:config.endpoint_2.fleet.atsc@vault'),
         minute * 4: () => arriving.arrives('@endpoint_1:other.sshnp@vault'),
+        minute * 4 + second * 55: () => expect(atServer.asked, [_configKey]),
       });
 
       expect(await endpoint.apply(), isNull);
 
-      expect(atServer.asked, [_configKey]);
+      expect(atServer.asked, [_configKey, _configKey],
+          reason: "the second read is the heartbeat's");
       expect(atServer.putAsked, [_statusKey]);
     });
 
@@ -1320,7 +1321,8 @@ void main() {
 
       expect(await endpoint.apply(), isNull);
 
-      expect(reads, hasLength(3), reason: 'the first, one, and one trailing');
+      expect(reads, hasLength(4),
+          reason: "the first, one, one trailing, and the heartbeat's");
       expect(reads[1], minute + second);
       expect(reads[2] - reads[1], configReadGap);
     });
@@ -1375,12 +1377,12 @@ void main() {
           ['start npt@mqtt.service', 'stop npt@database.service']);
       expect(acted[0] - minute * 2, lessThanOrEqualTo(watchTick));
       expect(acted[1] - minute * 3, lessThanOrEqualTo(watchTick));
-      expect(endpoint.records.reads, 1, reason: 'watching services is local');
+      expect(endpoint.records.reads, 2, reason: 'a look reads nothing');
       expect(endpoint.records.written, hasLength(1),
           reason: 'only the restart changed the status');
       expect(endpoint.tunnelStatus('mqtt'),
           {'name': 'mqtt', 'state': 'failing', 'restarts': 1});
-      expect(writesOf(restartsFile), 2);
+      expect(writesOf(restartsFile), 1);
       expect(writesOf(statusFile), 3, reason: 'with the heartbeat');
     });
 
@@ -1652,7 +1654,7 @@ void main() {
       expect(await endpoint.apply(), isNull);
 
       expect(atServer.asked, hasLength(3));
-      expect(atServer.bypassed, [false, true, true]);
+      expect(atServer.bypassed, [false, true, false]);
       expect(atServer.notificationService.sent, hasLength(2),
           reason: 'the read shares the heartbeat\'s turn');
       expect(endpoint.inForce, 5);
@@ -1662,44 +1664,48 @@ void main() {
           statusHash(atServer.stored[_statusKey]!));
     });
 
-    test('Only a read that failed is tried again with the heartbeat',
+    test('A staying run reads the configuration with every heartbeat',
         () async {
-      for (final (String how, ConfigFetch fetch, int reads) in [
-        ('it was read', ConfigText(version4()), 1),
-        ('there is none', const NoConfigRecord(), 1),
+      for (final (String how, ConfigFetch fetch) in [
+        ('it was read', ConfigText(version4())),
+        ('there is none', const NoConfigRecord()),
         (
           'it was turned down',
           ConfigText(configText(version: 1, extra: {'priority': 'high'})),
-          1,
         ),
-        ('it could not be read', const RecordReadFailed('offline'), 2),
-        (
-          'its key is missing',
-          const RecordReadFailed('no key', missingKey: true),
-          2,
-        ),
+        ('it could not be read', const RecordReadFailed('offline')),
       ]) {
         final Endpoint e = Endpoint()
           ..settings = (() => staying1)
           ..records.fetch = fetch;
+        final List<Duration> reads = [];
+        e.records.onRead = () => reads.add(e.elapsed);
+        // NOTE no notification tells of it.
+        e.during({
+          minute * 3: () => e.records.fetch = ConfigText(configText(version: 7)),
+        });
 
         expect(await e.apply(), isNull);
 
-        expect(e.records.reads, reads, reason: how);
+        expect(reads, hasLength(2), reason: how);
+        expect(reads.last - heartbeatPeriod, lessThanOrEqualTo(settleTime),
+            reason: how);
+        expect(e.records.freshReads, 0, reason: how);
+        expect(e.inForce, 7, reason: how);
       }
     });
 
-    test('A retry that comes due just after a read keeps the gap', () async {
+    test('A heartbeat that comes due just after a read waits for the gap',
+        () async {
       endpoint.services.unit(sshnpdUnit).activeState = 'active';
       endpoint.records.fetch = ConfigText(configText(version: 1));
       final List<Duration> reads = [];
-      endpoint.records.onRead = () => reads.add(endpoint.elapsed);
+      final List<Duration> beats = [];
+      endpoint.records
+        ..onRead = (() => reads.add(endpoint.elapsed))
+        ..onHeartbeat = () => beats.add(endpoint.elapsed);
       endpoint.during({
-        heartbeatPeriod - second * 3: () => endpoint.records
-          ..fetch = const RecordReadFailed('offline')
-          ..configWritten(),
-        heartbeatPeriod: () =>
-            endpoint.records.fetch = ConfigText(configText(version: 2)),
+        heartbeatPeriod - second * 3: endpoint.records.configWritten,
       });
 
       expect(await endpoint.apply(), isNull);
@@ -1707,7 +1713,44 @@ void main() {
       expect(reads, hasLength(3));
       expect(reads[1], heartbeatPeriod - second * 2);
       expect(reads[2] - reads[1], configReadGap);
-      expect(endpoint.inForce, 2);
+      expect(beats, [Duration.zero, reads[2]]);
+    });
+
+    test('A configuration written while a staying run first applies is applied'
+        ' in seconds', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.beforeAction = () async {
+        endpoint.services.beforeAction = null;
+        endpoint.records
+          ..fetch = ConfigText(configText(version: 5))
+          ..configWritten();
+      };
+      final List<Duration> reads = [];
+      endpoint.records.onRead = () => reads.add(endpoint.elapsed);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads[1], lessThanOrEqualTo(configReadGap + settleTime));
+      expect(endpoint.records.freshReads, 1);
+      expect(endpoint.inForce, 5);
+    });
+
+    test('A configuration written over and over while a service restarts does '
+        'not have each new total shared', () async {
+      await endpoint.stayingOn(version4());
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.clock.onSleep = () {
+        endpoint.records.configWritten();
+        endpoint.services.unit('npt@mqtt.service').restarts++;
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.reads, greaterThan(50));
+      expect(writes, hasLength(2),
+          reason: 'as it turns failing, and with the heartbeat');
+      expect(writes.last, greaterThanOrEqualTo(heartbeatPeriod));
     });
 
     test('A run that cannot watch its configuration does not stay', () async {
@@ -1767,11 +1810,11 @@ void main() {
         expect(
             journal.messages,
             [
+              'The run does not stay, because the configuration cannot be'
+                  ' watched: $why',
               'The configuration could not be read in this run: $why',
               'The status was not shared in this run: $why',
               'The heartbeat was not sent to @vault in this run: $why',
-              'The run does not stay, because the configuration cannot be'
-                  ' watched: $why',
             ],
             reason: how);
         expect(await FileStateDir(disk.state).tryLock(), isTrue, reason: how);
@@ -1819,7 +1862,6 @@ void main() {
       expect(endpoint.records.calls, isEmpty);
       expect(endpoint.state.files.keys, [appliedFile]);
       expect(endpoint.clock.sleeps, isEmpty);
-      expect(endpoint.records.watches, 0);
       expect(endpoint.records.closes, 1);
       expect(endpoint.state.held, isFalse);
     });
