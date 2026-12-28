@@ -1625,6 +1625,19 @@ void main() {
           reason: 'the heartbeat moves the time the endpoint shows');
     });
 
+    test('A prompted read that changes nothing leaves the local status alone',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.during({minute * 2: endpoint.records.configWritten});
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.reads, 3);
+      expect(endpoint.events.where((e) => e == 'write $statusFile'),
+          hasLength(2),
+          reason: 'the first pass and the heartbeat');
+    });
+
     test('A staying run sends a heartbeat every five minutes', () async {
       endpoint.services.unit(sshnpdUnit).activeState = 'active';
       endpoint.records.fetch = ConfigText(configText(version: 1));
@@ -2239,6 +2252,19 @@ void main() {
       expect(await runServices(['apply'], disk.host(clock: clock)), 0);
 
       expect(clock.elapsed, stayTime);
+    });
+
+    test('A settings file changed while it is being read ends the run',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.settings = () {
+        endpoint.settingsBytes = 'changed';
+        return staying1;
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed, lessThanOrEqualTo(watchTick));
     });
 
     test('A tunnel started again with new settings is left as it is', () async {
