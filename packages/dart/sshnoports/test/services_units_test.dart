@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_client/src/manager/monitor.dart' show Monitor;
+import 'package:at_client/src/service/notification_service_impl.dart'
+    show NotificationServiceImpl;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
     show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
@@ -2500,6 +2503,197 @@ void main() {
       });
     });
 
+    group('watches the configuration record', () {
+      const String key = '@endpoint_1:config.endpoint_1.fleet.atsc@vault';
+      late FakeNotifications notifications;
+      late int changes;
+
+      setUp(() {
+        notifications = FakeNotifications();
+        changes = 0;
+        when(() => client.notificationService).thenReturn(notifications);
+        when(() => client.pqBootstrap).thenReturn(null);
+        when(() => client.stop()).thenAnswer((_) async {});
+      });
+
+      Future<AtServerRecordStore> watching([
+        DaemonSettings settings = endpoint1,
+      ]) async {
+        final AtServerRecordStore watched = store();
+        expect(await watched.watchConfig(settings, () => changes++), isNull);
+        return watched;
+      }
+
+      test('with one subscription that decrypts nothing', () async {
+        await watching();
+
+        expect(notifications.subscribed.single.shouldDecrypt, isFalse);
+      });
+
+      test('by its whole key: the regex takes no other', () async {
+        await watching();
+        final RegExp regex =
+            RegExp(notifications.subscribed.single.regex!);
+
+        expect(regex.hasMatch(key), isTrue);
+        for (final String other in [
+          'x$key',
+          'cached:$key',
+          '${key}2',
+          '$key.other',
+          '@endpoint_1:config.endpoint_12.fleet.atsc@vault',
+          '@endpoint_1:config.endpoint_1.fleet.atsc@vault2',
+          '@endpoint_1:config.endpoint_1xfleetxatsc@vault',
+          '@endpoint_1:status.endpoint_1.fleet.atsc@vault',
+          'config.endpoint_1.fleet.atsc@vault',
+        ]) {
+          expect(regex.hasMatch(other), isFalse, reason: other);
+        }
+      });
+
+      test('with a regex in which each character of a name is itself',
+          () async {
+        await watching(const DaemonSettings(
+          atsign: '@a+b',
+          device: 'dev_ice',
+          configAtsign: r'@c|v$',
+          keysFile: '/k/a.atKeys',
+          passPhrase: null,
+          rootServer: 'root.atsign.org',
+          allowLegacyEncryption: false,
+          kems: [],
+        ));
+        final RegExp regex =
+            RegExp(notifications.subscribed.single.regex!);
+
+        expect(regex.hasMatch(r'@a+b:config.dev_ice.fleet.atsc@c|v$'), isTrue);
+        expect(regex.hasMatch(r'@aab:config.dev_ice.fleet.atsc@c|v$'), isFalse);
+        expect(regex.hasMatch(r'v$'), isFalse);
+      });
+
+      test('and tells each write of it, in any case', () async {
+        await watching();
+
+        notifications.arrives(key);
+        notifications.arrives(key.toUpperCase(), from: 'Vault');
+
+        expect(changes, 2);
+      });
+
+      test('and tells nothing of a notification from another Atsign',
+          () async {
+        await watching();
+
+        for (final String from in ['@hub', '@endpoint_1', '@vault2', '', '@']) {
+          notifications.arrives(key, from: from);
+        }
+
+        expect(changes, 0);
+      });
+
+      test('and tells nothing of another record of the config Atsign',
+          () async {
+        await watching();
+
+        for (final String other in [
+          '@endpoint_1:config.endpoint_2.fleet.atsc@vault',
+          '@endpoint_1:config2.endpoint_1.fleet.atsc@vault',
+          '@endpoint_1:sub.config.endpoint_1.fleet.atsc@vault',
+          'config.endpoint_1.fleet.atsc@vault',
+          '$key.other',
+          'x$key',
+          '',
+        ]) {
+          notifications.arrives(other);
+        }
+
+        expect(changes, 0);
+      });
+
+      test('and logs nothing about a notification it drops', () async {
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+        await watching();
+
+        notifications
+          ..arrives(key, from: '@hub')
+          ..arrives('@endpoint_1:anything.at.all@hub', from: '@hub');
+
+        expect(journal.messages, isEmpty);
+      });
+
+      test('until it is closed, which it is before the client stops',
+          () async {
+        final List<String> order = [];
+        notifications.onCancel = () => order.add('cancel');
+        when(() => client.stop()).thenAnswer((_) async {
+          notifications.arrives(key);
+          order.add('stop');
+        });
+        final AtServerRecordStore watched = await watching();
+
+        await watched.close();
+        notifications.arrives(key);
+        await pumpEventQueue();
+
+        expect(order, ['cancel', 'stop']);
+        expect(changes, 0);
+      });
+
+      test('and answers why when it cannot', () async {
+        notifications.subscribeFails = StoppedException('it has stopped');
+        expect(await store().watchConfig(endpoint1, () => changes++),
+            contains('it has stopped'));
+
+        openError = Exception('No keys for @endpoint_1');
+        expect(await store().watchConfig(endpoint1, () => changes++),
+            'Exception: No keys for @endpoint_1');
+      });
+
+      test('through at_client, from the line an atServer writes', () async {
+        when(() => client.getCurrentAtSign()).thenReturn('@endpoint_1');
+        when(() => client.atSign).thenReturn(Atsign('@endpoint_1'));
+        when(() => client.getPreferences())
+            .thenReturn(AtClientPreference()..namespace = 'sshnp');
+        when(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).thenAnswer((_) async => true);
+        final NotificationServiceImpl service =
+            await NotificationServiceImpl.create(
+          client,
+          monitor: _FakeMonitor(),
+          secondaryAddressFinder: _FakeAddressFinder(),
+        ) as NotificationServiceImpl;
+        when(() => client.notificationService).thenReturn(service);
+        await watching();
+        int sent = 0;
+        Future<void> arrives(String key, String from) async {
+          await service.handleNotificationReceipt('notification: ${jsonEncode({
+                'id': 'id-${sent++}',
+                'from': from,
+                'to': '@endpoint_1',
+                'key': key,
+                'value': 'sealed under a key this client lacks',
+                'operation': 'update',
+                'epochMillis': 1000 + sent,
+                'messageType': 'MessageType.key',
+                'isEncrypted': true,
+                'metadata': <String, Object?>{},
+              })}');
+          await pumpEventQueue();
+        }
+
+        await arrives('@endpoint_1:config.endpoint_1.fleet.atsc@hub', '@hub');
+        await arrives('@endpoint_1:config.other.fleet.atsc@vault', '@vault');
+        expect(changes, 0);
+
+        await arrives(key, '@vault');
+        expect(changes, 1);
+      });
+    });
+
     group('writes the status record', () {
       void put(Future<bool> Function() answer) => when(() => client.put(
             any(),
@@ -3867,5 +4061,17 @@ class _VanishingFile extends Fake implements File {
 }
 
 class _MockAtClient extends Mock implements AtClient {}
+
+/// A monitor that opens no connection.
+class _FakeMonitor extends Fake implements Monitor {
+  @override
+  NotificationListenerState targetState =
+      NotificationListenerState.notConnected;
+
+  @override
+  void start() => targetState = NotificationListenerState.listening;
+}
+
+class _FakeAddressFinder extends Fake implements SecondaryAddressFinder {}
 
 class _MockAtClientImpl extends Mock implements AtClientImpl {}

@@ -40,9 +40,9 @@ final class RecordReadFailed extends ConfigFetch {
   const RecordReadFailed(this.reason, {this.missingKey = false});
 }
 
-/// The configuration record the config Atsign shares with the endpoint, the
-/// status record the endpoint shares with the config Atsign, and the heartbeat
-/// the endpoint sends it.
+/// The configuration record the config Atsign shares with the endpoint and the
+/// notifications that it was written, the status record the endpoint shares
+/// with the config Atsign, and the heartbeat the endpoint sends it.
 abstract interface class RecordStore {
   /// Reads the configuration record of the endpoint [settings] describe.
   Future<ConfigFetch> readConfig(DaemonSettings settings);
@@ -58,6 +58,16 @@ abstract interface class RecordStore {
   /// [statusHash], with no value when that is null. Answers why it was not
   /// sent, or null when the endpoint's atServer took it.
   Future<String?> sendHeartbeat(DaemonSettings settings, String? statusHash);
+
+  /// Calls [onChange] each time the config Atsign's atServer says that the
+  /// configuration record of the endpoint [settings] describe was written,
+  /// until the store is closed; a run calls this once at most. [onChange] is
+  /// a prompt to read the record, and is told nothing of what was written.
+  /// Answers why the record is not watched, or null when it is.
+  Future<String?> watchConfig(
+    DaemonSettings settings,
+    void Function() onChange,
+  );
 
   /// Releases what the store holds open. A closed store is not used again.
   Future<void> close();
@@ -123,14 +133,15 @@ const Duration defaultRecordTimeout = Duration(seconds: 30);
 /// start-up to complete before it stops the client anyway.
 const Duration defaultStartUpWait = Duration(seconds: 30);
 
-/// A [RecordStore] that reads the configuration record the config Atsign
-/// shares, writes the status record shared with it and sends it the heartbeat
-/// through the endpoint's atServer, remotely, with no sync.
+/// A [RecordStore] that reads and watches the configuration record the config
+/// Atsign shares, writes the status record shared with it and sends it the
+/// heartbeat through the endpoint's atServer, remotely, with no sync.
 final class AtServerRecordStore implements RecordStore {
   final ClientOpener _opener;
   final AtSignLogger _logger = AtSignLogger('atsc services');
   Future<AtClient>? _opening;
   AtClient? _client;
+  StreamSubscription<AtNotification>? _watching;
 
   /// Creates a store whose client keeps its local files under
   /// [storagePath], waiting at most [defaultRecordTimeout] for each record
@@ -151,11 +162,7 @@ final class AtServerRecordStore implements RecordStore {
       // NOTE no bypassCache: the atServer's copy is used for as long as the
       // config Atsign's ttr lets it keep one.
       final AtValue value = await _bounded(client.get(
-        configRecordKey(
-          device: settings.device,
-          atsign: settings.atsign,
-          configAtsign: settings.configAtsign,
-        ),
+        _configKey(settings),
         getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
       ));
       return switch (value.value) {
@@ -172,6 +179,12 @@ final class AtServerRecordStore implements RecordStore {
       );
     }
   }
+
+  AtKey _configKey(DaemonSettings settings) => configRecordKey(
+        device: settings.device,
+        atsign: settings.atsign,
+        configAtsign: settings.configAtsign,
+      );
 
   Future<T> _bounded<T>(Future<T> work) => work.timeout(
         defaultRecordTimeout,
@@ -222,11 +235,39 @@ final class AtServerRecordStore implements RecordStore {
     }
   }
 
-  /// Stops the client once its start-up completes or the wait for that runs
+  @override
+  Future<String?> watchConfig(
+    DaemonSettings settings,
+    void Function() onChange,
+  ) async {
+    final String name = _configKey(settings).toString().toLowerCase();
+    try {
+      final AtClient client = await _open(settings);
+      _watching = client.notificationService
+          .subscribe(
+        regex: '^${RegExp.escape(name)}\$',
+        shouldDecrypt: false,
+      )
+          .listen((AtNotification n) {
+        // NOTE the regex is matched against the key alone, so the sender is
+        // checked here, and the key whole.
+        if (n.key.toLowerCase() == name &&
+            sameAtsign(n.from, settings.configAtsign)) {
+          onChange();
+        }
+      });
+      return null;
+    } catch (e) {
+      return '$e';
+    }
+  }
+
+  /// Stops watching the configuration record, then stops the client once its start-up completes or the wait for that runs
   /// out. A client still opening when the last wait for it ran out is left to
   /// the exit that ends every `atsc services apply`.
   @override
   Future<void> close() async {
+    await _watching?.cancel();
     final AtClient? client = _client;
     if (client == null) return;
     await _awaitStartUp(client);

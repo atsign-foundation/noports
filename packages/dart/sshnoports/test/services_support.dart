@@ -255,11 +255,40 @@ class FakeRecordStore implements RecordStore {
     return heartbeatFails;
   }
 
+  /// How many times a run asked to watch the configuration record.
+  int watches = 0;
+
+  /// Why the configuration record is not watched, when set.
+  String? watchFails;
+
+  void Function()? _onChange;
+
+  /// Tells the run watching the configuration record that it was written, if
+  /// one is.
+  void configWritten() => _onChange?.call();
+
+  @override
+  Future<String?> watchConfig(
+    DaemonSettings settings,
+    void Function() onChange,
+  ) async {
+    watches++;
+    if (watchFails == null) _onChange = onChange;
+    return watchFails;
+  }
+
+  /// How many times the store was closed.
+  int closes = 0;
+
   /// Called when the store is closed, when set.
   void Function()? onClose;
 
   @override
-  Future<void> close() async => onClose?.call();
+  Future<void> close() async {
+    closes++;
+    _onChange = null;
+    onClose?.call();
+  }
 }
 
 /// A client's post-quantum start-up, which completes when the future
@@ -290,8 +319,54 @@ typedef Sent = ({
   String? sealToNamespace,
 });
 
-/// A client's notification service, which keeps what `send` is asked to send.
+/// A client's notification service, which keeps what `send` is asked to send
+/// and gives a subscriber the notifications a test says arrive.
 class FakeNotifications extends Fake implements NotificationService {
+  /// The regex and decryption of each `subscribe`, in order.
+  final List<({String? regex, bool shouldDecrypt})> subscribed = [];
+
+  /// Thrown by every `subscribe`, when set.
+  Object? subscribeFails;
+
+  /// Called when a subscriber cancels, when set.
+  void Function()? onCancel;
+
+  final List<StreamController<AtNotification>> _subscribers = [];
+
+  @override
+  Stream<AtNotification> subscribe({
+    String? regex,
+    bool shouldDecrypt = false,
+  }) {
+    if (subscribeFails case final Object e) throw e;
+    subscribed.add((regex: regex, shouldDecrypt: shouldDecrypt));
+    final StreamController<AtNotification> subscriber =
+        StreamController<AtNotification>(
+      sync: true,
+      onCancel: () => onCancel?.call(),
+    );
+    _subscribers.add(subscriber);
+    return subscriber.stream;
+  }
+
+  /// Gives every subscriber the notification of [key] from [from], whatever
+  /// regex it asked for.
+  void arrives(String key, {String from = '@vault'}) {
+    for (final StreamController<AtNotification> subscriber in _subscribers) {
+      subscriber.add(AtNotification(
+        'id-$key-$from',
+        key,
+        from,
+        '@endpoint_1',
+        0,
+        'MessageType.key',
+        true,
+        value: 'sealed',
+        operation: 'update',
+      ));
+    }
+  }
+
   /// Every `send`, in order, whether or not it was sent.
   final List<Sent> sent = [];
 
