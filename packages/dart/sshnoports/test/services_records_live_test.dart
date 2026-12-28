@@ -1425,6 +1425,8 @@ void runSuite(Posture posture, String envAtsign) {
         expect(own['ns'], ns);
         expect(jsonDecode(await readStatusAsVault(r)), sharedPart(first.local));
 
+        // NOTE an unchanged run shares no status unless none is kept as accepted.
+        File('${h.state}/$acceptedFile').deleteSync();
         final Applied second = await runApply(h);
         expect(second.code, 0);
         final List<String> afterSecond = await contentKeys();
@@ -1859,6 +1861,10 @@ void runSuite(Posture posture, String envAtsign) {
         // NOTE the config Atsign looks nothing up before the atServer stops,
         // so only a notification can have made a copy.
         Future<Map<String, Object?>> applyAndAwaitCopy() async {
+          // NOTE an unchanged run shares no status unless none is kept as
+          // accepted.
+          final File accepted = File('${h.state}/$acceptedFile');
+          if (accepted.existsSync()) accepted.deleteSync();
           final Applied a = await runApply(h);
           expect(a.code, 0);
           expect(a.local['problems'], isEmpty);
