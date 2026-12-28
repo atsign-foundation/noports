@@ -609,10 +609,9 @@ final class Reconciler {
   Future<Set<String>> _knownTunnels() async =>
       {...await _tunnelsLoaded(), ...await _tunnelsStarted()};
 
-  /// Stops [unit] and clears its failed state, unless [run] has already failed
-  /// to in a way that still stands in [_Run.notStopped], which one that stopped
-  /// it does not once it is up again; false when it is up or failed and could
-  /// not be stopped.
+  /// Stops [unit] and clears its failed state; false when it is up or failed
+  /// and could not be stopped. A failure in [_Run.notStopped] is reported again
+  /// without a new try, unless the unit had stopped and is up again.
   Future<bool> _stopUnit(_Run run, String unit, UnitState state) async {
     final bool failed = state.hasFailed;
     if (!state.isUp && !failed) return true;

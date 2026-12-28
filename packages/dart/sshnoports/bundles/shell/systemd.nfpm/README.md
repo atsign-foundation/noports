@@ -427,8 +427,7 @@ process, and two connections to its atServer, for 10 minutes at a time.
 `stay` is `true`, or `false`, the default; with any other value a command cannot
 use the settings file. A run that stays ends within seconds of a change to the
 file, and says so in the journal; the next run uses the new settings. The timer
-starts that run when it is next due, which can be up to about 6 minutes later;
-`sudo systemctl start atsc-apply.service` starts one now.
+starts that run when it is next due, which can be up to about 6 minutes later.
 
 A run that never opened its connection to its atServer, or cannot watch the
 configuration, does not stay: the journal says so, and the timer starts the next
@@ -461,7 +460,8 @@ else, says why on standard error, which is the journal for the units.
   no status, and a tunnel that is already running is left running. It also exits
   1 at the first file it cannot write in `/var/lib/noports/services`, and does
   nothing after that, so it may already have shared its status or sent its
-  heartbeat.
+  heartbeat. A run that is asked to stop, by systemd or with Ctrl-C, finishes
+  what it is doing to the services, shares nothing more and exits 0.
 - `atsc services tunnel` exits 78 when it cannot use the settings file, or the
   saved configuration gives it no tunnel to run: none is saved, it is not valid,
   another device's or from another config Atsign, or it does not list the tunnel
