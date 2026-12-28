@@ -195,10 +195,13 @@ final class Reconciler {
   }
 
   /// Shares [text] as the status unless it differs only in its time from the
-  /// last one the atServer accepted, and keeps it once it is accepted.
+  /// accepted one [acceptedFile] holds, and keeps it there once it is accepted.
   Future<void> _share(DaemonSettings settings, String text) async {
     final String? accepted = await _accepted(settings);
     if (accepted != null && sameStatusButForTime(accepted, text)) return;
+    // NOTE an unanswered write may have been stored, so none is kept until one is
+    // accepted.
+    await _state.delete(acceptedFile);
     final String? notShared = await _records.writeStatus(settings, text);
     if (notShared != null) {
       _warn('The status was not shared in this run: $notShared');
@@ -207,8 +210,8 @@ final class Reconciler {
     await _state.write(acceptedFile, encodeAcceptedStatus(text, settings));
   }
 
-  /// The last status the atServer accepted from this endpoint, or null when
-  /// [acceptedFile] gives none.
+  /// The accepted status [acceptedFile] holds for this endpoint, or null when
+  /// it gives none.
   Future<String?> _accepted(DaemonSettings settings) async {
     try {
       return decodeAcceptedStatus(await _state.read(acceptedFile), settings);

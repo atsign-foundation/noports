@@ -204,6 +204,9 @@ class FakeRecordStore implements RecordStore {
   /// Whether writing the status fails.
   bool failWrite = false;
 
+  /// Whether a status is stored and the write then answers that no answer came.
+  bool loseAnswer = false;
+
   /// Called as a status is written, when set.
   void Function()? onWrite;
 
@@ -224,7 +227,7 @@ class FakeRecordStore implements RecordStore {
     if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
-    return null;
+    return loseAnswer ? 'no answer came' : null;
   }
 
   /// Called when the store is closed, when set.

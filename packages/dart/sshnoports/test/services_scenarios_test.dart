@@ -1112,7 +1112,6 @@ void main() {
           'tries again: the share $how', () async {
         atServer.stored[_configKey] = version4();
         endpoint.installedAt = DateTime.utc(2026, 12, 10);
-        final String accepted = endpoint.state.files[acceptedFile]!;
         arrange();
 
         final String? notRun =
@@ -1123,7 +1122,7 @@ void main() {
         expect(endpoint.status, isNot(contains('configUnreadable')));
         expect(atServer.putAsked, [_statusKey]);
         expect(atServer.stored, isNot(contains(_statusKey)));
-        expect(endpoint.state.files[acceptedFile], accepted);
+        expect(endpoint.state.files, isNot(contains(acceptedFile)));
 
         atServer
           ..putFails = null
@@ -1163,12 +1162,11 @@ void main() {
       expect(endpoint.status['configUnreadable'], 'other');
 
       newRun(fails: false);
-      atServer.stored[_configKey] =
-          configText(version: 5, tunnels: [tunnel('mqtt')]);
+      atServer.stored[_configKey] = version4();
       await endpoint.apply();
 
       expect(opens, 2);
-      expect((remoteStatus()['running'] as Map)['version'], 5);
+      expect((remoteStatus()['running'] as Map)['version'], 4);
       expect(endpoint.status['problems'], isEmpty);
     });
 
@@ -1585,6 +1583,7 @@ void main() {
 
       expect(endpoint.records.written, hasLength(1));
       expect(endpoint.state.files[acceptedFile], accepted);
+      expect(endpoint.events, isNot(contains('write accepted.json')));
       expect(endpoint.status['at'], '2026-12-09T12:05:00.000Z');
     });
 

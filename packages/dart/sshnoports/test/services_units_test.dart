@@ -637,18 +637,16 @@ void main() {
     });
 
     test(
-        'a status the atServer does not take leaves the accepted one byte for '
-        'byte, and the next run shares it', () async {
+        'a status the atServer does not take leaves none accepted, and the '
+        'next run shares it', () async {
       final Endpoint endpoint = Endpoint();
       await endpoint.running(version4());
-      final String accepted = endpoint.state.files[acceptedFile]!;
       endpoint.services.unit('npt@mqtt.service').restarts = 1;
       endpoint.records.failWrite = true;
 
       await endpoint.apply();
 
-      expect(endpoint.state.files[acceptedFile], accepted);
-      expect(endpoint.events, isNot(contains('write accepted.json')));
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
 
       endpoint.records.failWrite = false;
       await endpoint.apply();
@@ -658,6 +656,63 @@ void main() {
         decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
         endpoint.records.written.last,
       );
+    });
+
+    test(
+        'a status stored with no answer leaves none accepted, so a return to '
+        'the earlier status is shared', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records
+        ..fetch = const RecordReadFailed('network is down')
+        ..loseAnswer = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..loseAnswer = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(3));
+      expect(
+        sameStatusButForTime(
+            endpoint.records.written.last, endpoint.records.written.first),
+        isTrue,
+      );
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        endpoint.records.written.last,
+      );
+    });
+
+    test(
+        'a run cut as it writes a changed status leaves none accepted, so the '
+        'next run shares its status', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final List<bool> keptAtWrite = [];
+      endpoint.records
+        ..fetch = const RecordReadFailed('network is down')
+        ..onWrite = () {
+          keptAtWrite.add(endpoint.state.files.containsKey(acceptedFile));
+          throw StateError('the run is cut');
+        };
+
+      await expectLater(endpoint.reconciler().apply(), throwsStateError);
+
+      expect(keptAtWrite, [false]);
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..onWrite = null;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
     });
 
     for (final (String what, String Function(Map<String, Object?>) text) in [
