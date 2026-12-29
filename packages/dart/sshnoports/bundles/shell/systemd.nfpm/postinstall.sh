@@ -27,12 +27,20 @@ case "$atsign" in
 '' | '~' | null) not_configured=yes ;;
 esac
 
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # A run that stays goes on with the version it started with; the timer
+    # starts the next one
+    # NOTE before the install time below, which such a run would report beside
+    # its own version
+    systemctl --quiet stop atsc-apply.service || true
+fi
+
 /usr/lib/noports/install-note.sh postinstall "$1" ||
     echo "the time of this install could not be written to /var/lib/noports/installed"
 
 if [ -d /run/systemd/system ]; then
     echo "Systemd detected. Configuring sshnpd service..."
-    systemctl daemon-reload
     case "$(systemctl is-enabled sshnpd.service 2>/dev/null || true)" in
     masked*) ;;
     *)

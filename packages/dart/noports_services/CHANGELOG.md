@@ -8,3 +8,6 @@
   last installed or upgraded
 - The names of the records an endpoint and its config Atsign share, and the
   grant an endpoint needs for them
+- `configAtsignSetting`, the pointer at which `atsc services` reads the config
+  Atsign in an endpoint's settings file
+- `statusRecordDevice`, the device a status record's name is for

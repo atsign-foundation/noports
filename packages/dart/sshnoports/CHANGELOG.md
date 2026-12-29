@@ -2,7 +2,7 @@
 
 <!-- pyml disable md034-->
 
-## v6.1.0
+## v6.2.0
 
 * feat: NoPorts Configuration, a desktop app for the device side: edit
   `sshnpd.yaml` with the daemon's own options and checks, start, stop and
@@ -14,7 +14,24 @@
 * chore: on Linux the app makes the sshnpd unit run as the user who enrolled,
   as universal.sh does, and saves `/etc/noports/sshnpd.yaml` root-owned and
   readable through that user's group only
-* build: at_client 4.7.1, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
+* BREAKING: an atsc service's state is `running`, `failing` or `off`, no longer
+  `starting`, and `restarts` is a running total
+* feat: `atsc services apply` writes its status only when it changes or is 4
+  hours old, and sends a heartbeat notification after each read
+* feat: `stay: true` under `services:` keeps an `atsc services apply` run
+  watching for 10 minutes, so a configuration change is applied in seconds
+* build: at_client 4.8.0
+
+## v6.1.1
+
+* build: at_commons 5.28.0
+* fix: `universal.sh` says when the package manager installed a version other
+  than its own release and, on apt, dnf and yum when that version is older,
+  prints the command that installs its own release
+
+## v6.1.0
+
+* build: at_client 4.7.2, at_client_cli 1.4.0, at_chops 3.11.0 and pqcrypto
   0.5.0
 * feat: at_activate reads a passcode, semi-permanent passcode, CRAM secret or
   keyfile pass phrase from a file or standard input (`--passcode-file`,
@@ -54,6 +71,8 @@
     removed
   * `atsc services` refuses a settings file it cannot read, or a value in it
     sshnpd would refuse, with the same message
+  * the config Atsign's atServer keeps a copy of each endpoint's latest
+    status, so it can be read while the endpoint's atServer cannot be reached
 
 ## v6.0.1
 

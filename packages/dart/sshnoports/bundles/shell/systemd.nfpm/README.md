@@ -89,8 +89,10 @@ journalctl -u srvd -f
 `atsc services apply` reads this endpoint's configuration from the record its
 config Atsign shares with it, `@<atsign>:config.<device>.fleet.atsc@<config>`,
 and starts and stops `sshnpd` and the tunnels it lists, each as an
-`npt@<name>` unit, then shares a status with the config Atsign. This managed
-mode is installed by the deb and rpm packages only, for now.
+`npt@<name>` unit, then shares a status with the config Atsign when the status
+has changed, or the last one shared is four hours old, and then sends it a
+heartbeat. This managed mode is installed by the deb and rpm packages only, for
+now.
 
 An endpoint that ran `atsc services` under 6.0.1 or earlier must be set up
 again. The upgrade restarts running tunnels, and each then stops and stays
@@ -131,8 +133,12 @@ from: setting `config-atsign` to another Atsign removes it at the next run, so
 one config Atsign's configuration never runs under another. Before changing it,
 share the configuration from the new config Atsign, so that the tunnels do not
 stop in between. A mistyped name that is a valid Atsign is such a change too.
-The status last shared with the old one stays on the endpoint's atServer until
-someone deletes it.
+The status last shared with the old one stays on the endpoint's atServer, and
+the old one's atServer keeps its copy. Deleting the status record on the
+endpoint's atServer removes that copy too, if the old one's atServer can be
+reached. Each content key the status was sealed with is a record of its own,
+`@<config>:<id>.__ck.<device>.fleet.atsc@<atsign>`, and it and the old one's
+copy of it stay until that record is deleted too.
 
 Whenever no configuration is in force, each run that can use the settings file
 stops every tunnel. That includes when the record could not be read and none is
@@ -145,8 +151,11 @@ configuration is in force that has `sshnpd` off.
 To keep `sshnpd` stopped on an endpoint with no configuration, have the config
 Atsign share a configuration for it with `sshnpd` off, or stop
 `atsc services apply` from running with
-`sudo systemctl disable --now atsc-apply.timer`. A `systemctl stop sshnpd` by
-hand lasts only until the next run while the timer is enabled.
+`sudo systemctl disable --now atsc-apply.timer` and, if a run is staying,
+`sudo systemctl stop atsc-apply.service`. A `systemctl stop sshnpd` by hand
+lasts only until the next run while the timer is enabled, or, while a run
+[stays](#a-run-that-stays), a few seconds, or until its next heartbeat when that
+run started `sshnpd` itself.
 `sshnpd.service` stays enabled, so it also starts at boot until you run
 `sudo systemctl disable sshnpd`.
 
@@ -200,20 +209,47 @@ A managed endpoint must not be enrolled with `--key-exchange legacy` or
 An enrollment without `<device>.fleet.atsc` cannot open the configuration or
 share its status.
 
+A run shares its status only when something other than its time, `at`, differs
+from the accepted status the endpoint keeps in
+`/var/lib/noports/services/accepted.json`, when it keeps none, or when the
+accepted one is four hours old or is dated later than the endpoint's clock. So
+the time in the shared status is that of the run that shared it, not of the last
+run, and a status record that is deleted is shared again when the status changes
+or the accepted one is four hours old. A status write that is refused, fails,
+gets no answer or is interrupted leaves the endpoint with no accepted status, so
+the next run shares the status even if it has returned to an earlier one.
+
+A run then sends the config Atsign a heartbeat, a notification named
+`@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, whether or not it shared a
+status, and a run that [stays](#a-run-that-stays) sends another every 5 minutes.
+A run that [cannot write its files](#exit-statuses-and-what-stops-a-tunnel) may
+end before it does.
+It is not a record: it is unencrypted, expires after two minutes, and is
+ephemeral where the atServers support that, so that they store it nowhere.
+Its value is the `id` of the accepted status the endpoint keeps, and it has no
+value when the endpoint keeps none. The `id` is random, says nothing of what the
+status holds, and is new each time a status is shared. The heartbeat says that
+the endpoint is alive, and which status it keeps; only the status says what is
+running.
+
 When the configuration cannot be read, for any reason, `atsc services apply`
-keeps the last configuration running and still tries to share its status. When
-the status cannot be shared, it carries on too. Either way it exits 0, and the
-next run tries again. The journal and `atsc services status` say so, with the
-error as it was given:
+keeps the last configuration running and still shares its status when it is to
+be shared, as above. When the status cannot be shared or the heartbeat cannot
+be sent, it carries on too. Each way it exits 0, and the next run tries again,
+or a run that [stays](#a-run-that-stays) does; a heartbeat that was not sent is
+not sent again. The journal and `atsc services status` say so, with the error
+as it was given:
 
 ```text
 The configuration could not be read in this run: <error>
 The status was not shared in this run: <error>
+The heartbeat was not sent to <config> in this run: <error>
 ```
 
-When opening the connection, reading or sharing takes more than 30 seconds, the
-error is `TimeoutException: no answer came within 30 seconds`. The status keeps
-the first 200 characters of each message; the journal has it whole.
+When opening the connection, reading, sharing or sending the heartbeat takes
+more than 30 seconds, the error is
+`TimeoutException: no answer came within 30 seconds`. The status keeps the
+first 200 characters of each message; the journal has it whole.
 
 Whoever manages the endpoint publishes its namespace key at
 `<device>.fleet.atsc` before approving the device, seals the configuration to
@@ -307,6 +343,9 @@ To run it once now, as the user sshnpd runs as:
 sudo systemctl start atsc-apply.service
 ```
 
+That waits until the run has ended. systemd ends a run that has not ended 15
+minutes after its start, and the timer starts the next.
+
 To see the configuration in force, the configuration schemas this version
 reads, the NoPorts version and when it was installed, and what each service
 was doing at the last run, with no network, as any user:
@@ -315,6 +354,9 @@ was doing at the last run, with no network, as any user:
 atsc services status
 ```
 
+While a run stays, that is what it last found, and the time shown moves on when
+something changes and with each heartbeat.
+
 Run by a user other than sshnpd's, it shows the status alone, without what
 the configuration asks of each service. A user who cannot read the settings
 file also sees one line, on standard error, saying that it could not be read.
@@ -322,9 +364,12 @@ file also sees one line, on standard error, saying that it could not be read.
 The NoPorts version and install time it shows are those recorded at the last
 `atsc services apply` run, not what is installed at this moment.
 
-The status gives each service's state and how many times it restarted
-since the previous run. Why a service stopped is in its journal, which
-root or a member of the systemd-journal group can read:
+The status gives each service's state and how many times it has been seen
+to restart in total. A service is `failing` when starting, stopping or
+restarting it failed in that run, or when it is asked on and was not running
+when the run looked or restarted in the last 10 minutes. A run that starts or
+restarts a service waits 5 seconds before it looks. Why a service stopped is in
+its journal, which root or a member of the systemd-journal group can read:
 `sudo journalctl -u npt@<name>` for a tunnel, `sudo journalctl -u sshnpd`
 for the daemon.
 
@@ -345,6 +390,64 @@ journalctl -u npt@<name> -f
 journalctl -u atsc-apply
 ```
 
+### A run that stays
+
+By default a change of the configuration is applied, and a service that stopped
+is started again, at the next run. To have both happen within seconds, let each
+run stay, with `stay` in `/etc/noports/sshnpd.yaml`:
+
+```yaml
+services:
+  config-atsign: <config>
+  stay: true
+```
+
+A run that stays does what any run does, and then goes on until 10 minutes
+after its start:
+
+- it reads the configuration again, at most every 5 seconds, when its atServer
+  says that the config Atsign wrote the record, and applies what it reads. Such
+  a read goes to the config Atsign's atServer, whatever the record's `ttr`;
+- it looks at the daemon and the tunnels every 5 seconds, and starts or stops
+  each as the configuration asks. One that goes down again after the run started
+  it is `failing`, and is started again only when the configuration is next
+  read. A start or stop that failed is tried again only then too. A look starts
+  two `systemctl` processes, however many tunnels there are, and a third when
+  the run has started something;
+- it shares its status whenever that has changed, but one in which only totals
+  of restarts have risen waits for the next heartbeat. A write that was not
+  accepted is tried again with the next heartbeat, or as soon as more changes;
+- it sends a heartbeat every 5 minutes, and first reads the configuration
+  again, as a new run would.
+
+Then it exits 0 and the timer starts the next run within seconds. So while the
+timer is enabled a run is nearly always there, and the endpoint keeps one more
+process, and two connections to its atServer, for 10 minutes at a time.
+
+`stay` is `true`, or `false`, the default; with any other value a command cannot
+use the settings file. A run that stays ends within seconds of a change to the
+file, and says so in the journal; the next run uses the new settings. The timer
+starts that run when it is next due, which can be up to about 6 minutes later.
+
+A run that never opened its connection to its atServer, or cannot watch the
+configuration, does not stay: the journal says so, and the timer starts the next
+run 5 to 6 minutes after that one started. When the connection is lost later,
+the run goes on watching the services. It reads the configuration again when it
+is next told of a write, and with its next heartbeat.
+
+Stopping the unit, with `sudo systemctl stop atsc-apply.service`, is clean: the
+run finishes what it is doing to the services and ends, usually within seconds,
+without sharing a status. `sshnpd` and the tunnels keep running, and the timer
+starts the next run when that is due. A run that does not stay is stopped in the
+same way. An upgrade of the package stops whichever run is going, and the first
+run after it uses the new version.
+
+Only one run works at a time. While one stays,
+`sudo systemctl start atsc-apply.service` starts no other and waits for it to
+end, and `atsc services apply` run by hand gives up after 60 seconds, saying
+that another run holds the lock. To have a run start afresh, stop the unit and
+start it again.
+
 ### Exit statuses and what stops a tunnel
 
 A command that cannot use the settings file, for its `config-atsign` or anything
@@ -354,7 +457,11 @@ else, says why on standard error, which is the journal for the units.
   a configuration that was turned down included. It exits 1 when it could not
   run, such as when another run holds the lock or it cannot use the settings
   file; in both of those it starts and stops nothing, reads no record and shares
-  no status, and a tunnel that is already running is left running.
+  no status, and a tunnel that is already running is left running. It also exits
+  1 at the first file it cannot write in `/var/lib/noports/services`, and does
+  nothing after that, so it may already have shared its status or sent its
+  heartbeat. A run that is asked to stop, by systemd or with Ctrl-C, finishes
+  what it is doing to the services, shares nothing more and exits 0.
 - `atsc services tunnel` exits 78 when it cannot use the settings file, or the
   saved configuration gives it no tunnel to run: none is saved, it is not valid,
   another device's or from another config Atsign, or it does not list the tunnel
@@ -369,7 +476,8 @@ else, says why on standard error, which is the journal for the units.
 ### What it does not do
 
 - A tunnel stopped or started by hand, or a state file edited by hand, is
-  put back at the next run. A drop-in added to an `npt@` unit by hand, with
+  put back at the next run; while a run stays, the tunnel is put back
+  [sooner](#a-run-that-stays). A drop-in added to an `npt@` unit by hand, with
   `systemctl edit` for example, is not undone.
 - Nothing runs by itself until the timer is enabled: the install does not
   enable it, the operator does, with the command above.

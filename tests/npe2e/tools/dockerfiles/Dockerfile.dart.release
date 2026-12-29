@@ -1,4 +1,4 @@
-FROM debian:stable-20261123-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab AS buildimage
+FROM debian:stable-20261218-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db AS buildimage
 
 ENV URL="https://api.github.com/repos/atsign-foundation/noports/releases/latest"
 ENV URLP="https://github.com/atsign-foundation/noports/releases/download"
@@ -29,7 +29,7 @@ RUN apt-get update && \
     cd sshnp && \
     mv -f atsc at_activate install.sh np_admin npp npp_atserver npp_file npt srv srvd sshnp sshnpd npevents ${OUTPUT_DIR} || true
 
-FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:35d12184a01c0272b2895bacd8cad9f2bc104dccd3d6d9fac81d055f5045be78 AS runtime
+FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:bd1173e0cd16c114a4cb978c680551a20c8ad40c06f85422647838def67e6655 AS runtime
 
 ENV USER=atsign
 ENV HOMEDIR=/${USER}

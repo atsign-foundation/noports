@@ -34,6 +34,19 @@ const DaemonSettings endpoint1 = DaemonSettings(
   kems: ['ml-kem-1024', 'x-wing'],
 );
 
+/// [endpoint1] with its runs set to stay.
+const DaemonSettings staying1 = DaemonSettings(
+  atsign: '@endpoint_1',
+  device: 'endpoint_1',
+  configAtsign: '@vault',
+  keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+  passPhrase: null,
+  rootServer: 'root.atsign.org',
+  allowLegacyEncryption: false,
+  kems: ['ml-kem-1024', 'x-wing'],
+  stay: true,
+);
+
 /// The package version the fakes report, one no release has.
 const String testPackageVersion = '9.8.7-test.1+build.5';
 
@@ -60,8 +73,15 @@ class FakeServiceManager implements ServiceManager {
   /// Units whose failed state may not be cleared.
   final Set<String> refusedReset = {};
 
+  /// Whether a unit that has failed stays so when it is stopped, as systemd
+  /// has it, until its failed state is cleared.
+  bool stopLeavesFailed = false;
+
   /// Units systemd cannot report on.
   final Set<String> unreadable = {};
+
+  /// Called before each look at the units, when set.
+  void Function()? onShow;
 
   /// Awaited before each start, stop or restart, when set.
   Future<void> Function()? beforeAction;
@@ -86,7 +106,11 @@ class FakeServiceManager implements ServiceManager {
     if ((verb == 'stop' ? failingStop : failing).contains(name)) {
       throw UnitActionException('$name failed to $verb');
     }
-    unit(name).activeState = verb == 'stop' ? 'inactive' : 'active';
+    final FakeUnit acted = unit(name);
+    if (verb == 'stop' && acted.activeState == 'failed' && stopLeavesFailed) {
+      return;
+    }
+    acted.activeState = verb == 'stop' ? 'inactive' : 'active';
   }
 
   @override
@@ -115,14 +139,31 @@ class FakeServiceManager implements ServiceManager {
       ];
 
   @override
-  Future<UnitState> show(String name) async {
-    if (unreadable.contains(name)) {
-      throw UnitActionException('systemctl show $name: no answer');
-    }
-    final FakeUnit u = units[name] ?? FakeUnit();
-    return UnitState(activeState: u.activeState, restarts: u.restarts);
+  Future<Map<String, UnitState>> show(Set<String> names) async {
+    onShow?.call();
+    return {
+      for (final String name in names.difference(unreadable))
+        name: UnitState(
+          activeState: units[name]?.activeState ?? 'inactive',
+          restarts: units[name]?.restarts ?? 0,
+        ),
+    };
   }
 }
+
+/// The id in the status [text].
+String idOf(String text) => (jsonDecode(text) as Map)['id'] as String;
+
+/// Matches a well-formed status id.
+final Matcher aStatusId =
+    predicate((id) => id is String && isStatusId(id), 'a status id');
+
+/// What `systemctl` prints for `show` with [args], every unit being
+/// [activeState] and never restarted.
+String shownUnits(List<String> args, {String activeState = 'inactive'}) => [
+      for (final String unit in args.skip(2))
+        'Names=$unit\nActiveState=$activeState\nNRestarts=0\n',
+    ].join('\n');
 
 /// What at_client's `get` and `put` throw when the lookup under them throws
 /// [lookup]: the exception its code stands for, with [lookup] as its original
@@ -192,6 +233,9 @@ class FakeRecordStore implements RecordStore {
   /// How many times the configuration record was read.
   int reads = 0;
 
+  /// How many of those reads were to be fresh.
+  int freshReads = 0;
+
   /// The config Atsign of each read of the configuration record, in order.
   final List<String> readFrom = [];
 
@@ -204,12 +248,29 @@ class FakeRecordStore implements RecordStore {
   /// Whether writing the status fails.
   bool failWrite = false;
 
+  /// Whether a status is stored and the write then answers that no answer came.
+  bool loseAnswer = false;
+
+  /// Awaited before a status write or a heartbeat answers, when set.
+  Future<void> Function()? beforeWriteAnswers, beforeHeartbeatAnswers;
+
+  /// Called as a status is written, when set.
+  void Function()? onWrite;
+
   /// Thrown by the next read of the configuration record, when set.
   Object? failWith;
 
+  /// Called as the configuration record is read, when set.
+  void Function()? onRead;
+
   @override
-  Future<ConfigFetch> readConfig(DaemonSettings settings) async {
+  Future<ConfigFetch> readConfig(
+    DaemonSettings settings, {
+    bool fresh = false,
+  }) async {
     reads++;
+    if (fresh) freshReads++;
+    onRead?.call();
     readFrom.add(settings.configAtsign);
     if (failWith case final Object e) throw e;
     return fetch;
@@ -217,17 +278,94 @@ class FakeRecordStore implements RecordStore {
 
   @override
   Future<String?> writeStatus(DaemonSettings settings, String text) async {
+    calls.add('write');
+    onWrite?.call();
+    await beforeWriteAnswers?.call();
     if (failWrite) return 'refused';
     written.add(text);
     sharedWith.add(settings.configAtsign);
-    return null;
+    return loseAnswer ? 'no answer came' : null;
   }
+
+  /// The status id of each heartbeat asked for, in order.
+  final List<String?> heartbeats = [];
+
+  /// The config Atsign each heartbeat was for, in order.
+  final List<String> heartbeatsTo = [];
+
+  /// Called as a heartbeat is sent, when set.
+  void Function()? onHeartbeat;
+
+  /// Forgets every read, write and heartbeat so far.
+  void forget() {
+    reads = 0;
+    freshReads = 0;
+    for (final List<Object?> list in [
+      readFrom,
+      written,
+      sharedWith,
+      heartbeats,
+      heartbeatsTo,
+      calls,
+    ]) {
+      list.clear();
+    }
+  }
+
+  /// Why each heartbeat is not sent, when set.
+  String? heartbeatFails;
+
+  /// `write` and `heartbeat`, for each status write and heartbeat asked for,
+  /// in order.
+  final List<String> calls = [];
+
+  @override
+  Future<String?> sendHeartbeat(
+    DaemonSettings settings,
+    String? statusId,
+  ) async {
+    calls.add('heartbeat');
+    onHeartbeat?.call();
+    await beforeHeartbeatAnswers?.call();
+    heartbeats.add(statusId);
+    heartbeatsTo.add(settings.configAtsign);
+    return heartbeatFails;
+  }
+
+  /// How many times a run asked to watch the configuration record.
+  int watches = 0;
+
+  /// Why the configuration record is not watched, when set.
+  String? watchFails;
+
+  void Function()? _onChange;
+
+  /// Tells the run watching the configuration record that it was written, if
+  /// one is.
+  void configWritten() => _onChange?.call();
+
+  @override
+  Future<String?> watchConfig(
+    DaemonSettings settings,
+    void Function() onChange,
+  ) async {
+    watches++;
+    if (watchFails == null) _onChange = onChange;
+    return watchFails;
+  }
+
+  /// How many times the store was closed.
+  int closes = 0;
 
   /// Called when the store is closed, when set.
   void Function()? onClose;
 
   @override
-  Future<void> close() async => onClose?.call();
+  Future<void> close() async {
+    closes++;
+    _onChange = null;
+    onClose?.call();
+  }
 }
 
 /// A client's post-quantum start-up, which completes when the future
@@ -244,6 +382,108 @@ class FakeStartUp extends Fake implements PqClientBootstrap {
   Future<void> get startupComplete => _complete();
 }
 
+/// What one call of a client's `send` was given.
+typedef Sent = ({
+  Atsign to,
+  String idAndNamespace,
+  String body,
+  bool shouldEncrypt,
+  bool ephemeral,
+  Duration expiration,
+  bool cacheAtRecipient,
+  DateTime? recipientCacheExpiration,
+  String? cryptoProviderId,
+  String? sealToNamespace,
+});
+
+/// A client's notification service, which keeps what `send` is asked to send
+/// and gives a subscriber the notifications a test says arrive.
+class FakeNotifications extends Fake implements NotificationService {
+  /// The regex and decryption of each `subscribe`, in order.
+  final List<({String? regex, bool shouldDecrypt})> subscribed = [];
+
+  /// Thrown by every `subscribe`, when set.
+  Object? subscribeFails;
+
+  /// Called when a subscriber cancels, when set.
+  void Function()? onCancel;
+
+  final List<StreamController<AtNotification>> _subscribers = [];
+
+  @override
+  Stream<AtNotification> subscribe({
+    String? regex,
+    bool shouldDecrypt = false,
+  }) {
+    if (subscribeFails case final Object e) throw e;
+    subscribed.add((regex: regex, shouldDecrypt: shouldDecrypt));
+    final StreamController<AtNotification> subscriber =
+        StreamController<AtNotification>(
+      sync: true,
+      onCancel: () => onCancel?.call(),
+    );
+    _subscribers.add(subscriber);
+    return subscriber.stream;
+  }
+
+  /// Gives every subscriber the notification of [key] from [from], whatever
+  /// regex it asked for.
+  void arrives(String key, {String from = '@vault'}) {
+    for (final StreamController<AtNotification> subscriber in _subscribers) {
+      subscriber.add(AtNotification(
+        'id-$key-$from',
+        key,
+        from,
+        '@endpoint_1',
+        0,
+        'MessageType.key',
+        true,
+        value: 'sealed',
+        operation: 'update',
+      ));
+    }
+  }
+
+  /// Every `send`, in order, whether or not it was sent.
+  final List<Sent> sent = [];
+
+  /// Thrown by every `send`, when set.
+  Object? sendFails;
+
+  /// Whether every `send` waits for an answer that never comes.
+  bool sendHangs = false;
+
+  @override
+  Future<String> send({
+    required Atsign to,
+    required String idAndNamespace,
+    String body = '',
+    bool shouldEncrypt = true,
+    String? cryptoProviderId,
+    String? sealToNamespace,
+    Duration expiration = NotificationService.defaultExpiration,
+    bool cacheAtRecipient = false,
+    DateTime? recipientCacheExpiration,
+    bool ephemeral = false,
+  }) async {
+    sent.add((
+      to: to,
+      idAndNamespace: idAndNamespace,
+      body: body,
+      shouldEncrypt: shouldEncrypt,
+      ephemeral: ephemeral,
+      expiration: expiration,
+      cacheAtRecipient: cacheAtRecipient,
+      recipientCacheExpiration: recipientCacheExpiration,
+      cryptoProviderId: cryptoProviderId,
+      sealToNamespace: sealToNamespace,
+    ));
+    if (sendHangs) return Completer<String>().future;
+    if (sendFails case final Object e) throw e;
+    return 'notification-${sent.length}';
+  }
+}
+
 /// An [AtClient] holding the records of one atServer by the text of their
 /// keys: it answers `get` from [stored], and keeps what `put` writes.
 class StoredRecordsClient extends Fake implements AtClientImpl {
@@ -251,11 +491,18 @@ class StoredRecordsClient extends Fake implements AtClientImpl {
   @override
   PqClientBootstrap? pqBootstrap;
 
+  /// What the client sends its notifications with.
+  @override
+  final FakeNotifications notificationService = FakeNotifications();
+
   /// The records the atServer holds, by key.
   final Map<String, String> stored = {};
 
   /// Every key asked for, in order.
   final List<String> asked = [];
+
+  /// Whether each `get` was asked to bypass the atServer's cache, in order.
+  final List<bool> bypassed = [];
 
   /// Thrown by every `get`, when set.
   Object? getFails;
@@ -283,6 +530,7 @@ class StoredRecordsClient extends Fake implements AtClientImpl {
   @override
   Future<AtValue> get(AtKey key, {GetRequestOptions? getRequestOptions}) async {
     asked.add(key.toString());
+    bypassed.add(getRequestOptions?.bypassCache ?? false);
     if (getHangs) return Completer<AtValue>().future;
     if (getFails case final Object e) throw e;
     final String? text = stored[key.toString()];
@@ -324,8 +572,12 @@ class FakeStateDir implements StateDir {
   @override
   Future<String?> read(String name) async => files[name];
 
+  /// Called before the named file is written, when set.
+  void Function(String name)? onWrite;
+
   @override
   Future<void> write(String name, String text) async {
+    onWrite?.call(name);
     events.add('write $name');
     files[name] = text;
   }
@@ -350,14 +602,27 @@ class FakeStateDir implements StateDir {
 
 /// A clock whose sleeps move its time on at once.
 class FakeClock implements Clock {
+  /// The time of day, which a test may set without changing [elapsed].
   DateTime time = DateTime.utc(2026, 12, 9, 12);
+
+  @override
+  Duration elapsed = Duration.zero;
+
+  /// Every sleep asked for, in order.
+  final List<Duration> sleeps = [];
+
+  /// Called during each sleep, when set.
+  void Function()? onSleep;
 
   @override
   DateTime now() => time;
 
   @override
   Future<void> sleep(Duration duration) {
+    sleeps.add(duration);
+    onSleep?.call();
     time = time.add(duration);
+    elapsed += duration;
     return Future<void>.delayed(Duration.zero);
   }
 }
@@ -412,6 +677,9 @@ class Endpoint {
   final FakeClock clock = FakeClock();
   DaemonSettings Function() settings = () => endpoint1;
 
+  /// What the settings file holds.
+  String settingsBytes = '';
+
   /// When the package was installed, as the next run finds it.
   DateTime? installedAt = testInstalledAt;
 
@@ -426,9 +694,16 @@ class Endpoint {
         state: state,
         clock: clock,
         settings: settings,
+        settingsBytes: () => settingsBytes,
         packageVersion: testPackageVersion,
         installedAt: () => installedAt,
+        stopAsked: () => (_stop = Completer<void>()).future,
       );
+
+  Completer<void> _stop = Completer<void>();
+
+  /// Asks the run to stop, as SIGTERM does.
+  void askToStop() => _stop.complete();
 
   /// Runs `atsc services apply` once, and throws unless every status it wrote
   /// passes the record's own checks.
@@ -446,12 +721,39 @@ class Endpoint {
     return error;
   }
 
+  /// The time by [clock] since the endpoint was made, or since [stayingOn].
+  Duration get elapsed => clock.elapsed - _madeAt;
+  Duration _madeAt = Duration.zero;
+
+  /// Does each of [happenings] in the first sleep of a run that starts when
+  /// [elapsed] has reached its key.
+  void during(Map<Duration, void Function()> happenings) {
+    final Map<Duration, void Function()> left = {...happenings};
+    clock.onSleep = () {
+      final Duration now = elapsed;
+      for (final Duration at in left.keys.toList()) {
+        if (now >= at) left.remove(at)!();
+      }
+    };
+  }
+
   /// Makes the endpoint run [text] from its atServer, then forgets the
   /// events that took.
   Future<void> running(String text) async {
     records.fetch = ConfigText(text);
     if (await apply() case final String error) throw StateError(error);
     events.clear();
+  }
+
+  /// Makes the endpoint run [text] from its atServer, then sets its runs to
+  /// stay and forgets what that took and the time it took.
+  Future<void> stayingOn(String text) async {
+    settings = () => endpoint1;
+    await running(text);
+    settings = () => staying1;
+    records.forget();
+    clock.sleeps.clear();
+    _madeAt = clock.elapsed;
   }
 
   /// The status the last run saved, as JSON.
@@ -515,14 +817,19 @@ class DiskEndpoint {
   String get settings => path.join(dir.path, 'sshnpd.yaml');
 
   /// Writes the settings file, with [passPhrase] when given, and
-  /// [configAtsign], or none when it is null.
-  void writeSettings(String? passPhrase, {String? configAtsign = '@vault'}) =>
+  /// [configAtsign], or none when it is null; [stay] says that a run stays.
+  void writeSettings(
+    String? passPhrase, {
+    String? configAtsign = '@vault',
+    bool stay = false,
+  }) =>
       File(settings).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
         'device:\n  name: endpoint_1\n'
         '${configAtsign == null ? '' : 'services:\n'
-            '  config-atsign: "$configAtsign"\n'}',
+            '  config-atsign: "$configAtsign"\n'}'
+        '${stay ? '  stay: true\n' : ''}',
       );
 
   /// The text of every file under the state directory, by relative path.
@@ -540,23 +847,26 @@ class DiskEndpoint {
       ];
 
   /// The host for one run of `atsc services`; [root] says whether it runs as
-  /// root, or null when it cannot tell, and [records] makes the store the
-  /// run reads and writes with, instead of this endpoint's fake.
+  /// root, or null when it cannot tell, [records] makes the store the run
+  /// reads and writes with, instead of this endpoint's fake, [clock] is the
+  /// run's clock, and [stopAsked] says when it is asked to stop.
   ServicesHost host({
     bool? Function() root = notRoot,
     RecordStore Function(String storagePath)? records,
+    FakeClock? clock,
+    Future<void> Function() stopAsked = neverAsked,
   }) =>
       ServicesHost(
         settingsPath: settings,
         stateDir: state,
+        clock: clock ?? FakeClock(),
         services: SystemctlServiceManager(run: (exe, args) async {
           systemctl.add(args);
           return ProcessResult(
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=${active ? 'active' : 'inactive'}\n'
-                    'NRestarts=0\n'
+                ? shownUnits(args, activeState: active ? 'active' : 'inactive')
                 : '',
             '',
           );
@@ -565,6 +875,7 @@ class DiskEndpoint {
         npt: (args) async => nptRuns.add(args),
         root: root,
         installedAt: () => readInstallTime(installNote),
+        stopAsked: stopAsked,
         out: out,
         err: err,
       );
@@ -572,6 +883,9 @@ class DiskEndpoint {
 
 /// A root check that says the process is not root.
 bool? notRoot() => false;
+
+/// Never completes, as when nobody asks a run to stop.
+Future<void> neverAsked() => Completer<void>().future;
 
 /// The package formats that run the maintainer scripts.
 enum PackageFormat { deb, rpm }

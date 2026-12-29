@@ -5,7 +5,15 @@ import 'package:at_commons/at_commons.dart';
 import 'limits.dart';
 import 'problem.dart';
 
-final RegExp _namePattern = RegExp(r'^[a-z0-9_][a-z0-9_-]{1,35}$');
+final RegExp _statusId = RegExp(r'^[0-9a-f]{32}$');
+
+/// Whether [text] is a status id: 32 lower-case hex digits.
+bool isStatusId(String text) => _statusId.hasMatch(text);
+
+/// What a device or tunnel name is, as the text of a regular expression.
+const String nameRule = r'[a-z0-9_][a-z0-9_-]{1,35}';
+
+final RegExp _namePattern = RegExp('^$nameRule\$');
 final RegExp _dnsLabel = RegExp(
   r'^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$',
 );
@@ -247,6 +255,21 @@ final class Checker {
         path,
         '${_label(path)} must be 2 to 36 characters of a-z, 0-9, _ and -, '
         'starting with a letter, digit or _',
+      );
+      return null;
+    }
+    return s;
+  }
+
+  /// Reads a status id.
+  String? statusId(Object? v, String path) {
+    final s = string(v, path);
+    if (s == null) return null;
+    if (!isStatusId(s)) {
+      add(
+        ConfigProblemCode.invalidStatusId,
+        path,
+        '${_label(path)} must be 32 lower-case hex digits',
       );
       return null;
     }

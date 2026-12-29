@@ -8,6 +8,7 @@
 #include <argparse/argparse.h>
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,11 +32,13 @@ static int prefix_cmp(const char *str, const char *prefix) {
 }
 
 static void argparse_error(struct argparse *self, const struct argparse_option *opt, const char *reason, int flags) {
-  (void)self;
   if (flags & OPT_LONG) {
-    fprintf(stderr, "error: option `--%s` %s\n", opt->long_name, reason);
+    fprintf(stderr, "error: option `--%s%s` %s\n", flags & OPT_UNSET ? "no-" : "", opt->long_name, reason);
   } else {
     fprintf(stderr, "error: option `-%c` %s\n", opt->short_name, reason);
+  }
+  if (self->error_hint) {
+    fprintf(stderr, "%s\n", self->error_hint);
   }
   exit(EXIT_FAILURE);
 }
@@ -70,22 +73,26 @@ static int argparse_getvalue(struct argparse *self, const struct argparse_option
       argparse_error(self, opt, "requires a value", flags);
     }
     break;
-  case ARGPARSE_OPT_INTEGER:
+  case ARGPARSE_OPT_INTEGER: {
+    const char *value = NULL;
     errno = 0;
     if (self->optvalue) {
-      *(int *)opt->value = strtol(self->optvalue, (char **)&s, 0);
+      value = self->optvalue;
       self->optvalue = NULL;
     } else if (self->argc > 1) {
       self->argc--;
-      *(int *)opt->value = strtol(*++self->argv, (char **)&s, 0);
+      value = *++self->argv;
     } else {
       argparse_error(self, opt, "requires a value", flags);
     }
-    if (errno == ERANGE)
+    long number = strtol(value, (char **)&s, 0);
+    if (errno == ERANGE || number < INT_MIN || number > INT_MAX)
       argparse_error(self, opt, "numerical result out of range", flags);
-    if (s[0] != '\0') // no digits or contains invalid characters
+    if (s == value || s[0] != '\0') // no digits or contains invalid characters
       argparse_error(self, opt, "expects an integer value", flags);
+    *(int *)opt->value = (int)number;
     break;
+  }
   case ARGPARSE_OPT_FLOAT:
     errno = 0;
     if (self->optvalue) {
@@ -170,6 +177,8 @@ static int argparse_long_opt(struct argparse *self, const struct argparse_option
     if (*rest) {
       if (*rest != '=')
         continue;
+      if (options->type == ARGPARSE_OPT_BOOLEAN)
+        argparse_error(self, options, "takes no value", opt_flags | OPT_LONG);
       self->optvalue = rest + 1;
     }
     return argparse_getvalue(self, options, opt_flags | OPT_LONG);
@@ -245,8 +254,13 @@ int argparse_parse(struct argparse *self, int argc, const char **argv) {
 
   unknown:
     fprintf(stderr, "error: unknown option `%s`\n", self->argv[0]);
-    argparse_usage(self);
+    if (!self->error_hint) {
+      argparse_usage(self);
+    }
     if (!(self->flags & ARGPARSE_IGNORE_UNKNOWN_ARGS)) {
+      if (self->error_hint) {
+        fprintf(stderr, "%s\n", self->error_hint);
+      }
       exit(EXIT_FAILURE);
     }
   }

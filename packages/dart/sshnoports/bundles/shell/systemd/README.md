@@ -98,9 +98,9 @@ journalctl -u srvd -f
 `atsc services apply` reads an endpoint's configuration from the record its
 config Atsign shares with it, and starts and stops `sshnpd` and the tunnels it
 lists, each as an `npt@<name>` unit, then shares a status with the config
-Atsign. This managed mode is installed by the deb and rpm packages only, for
-now, from the unit files in `../systemd.nfpm`; `install.sh` does not install
-them.
+Atsign and sends it a heartbeat. This managed mode is installed by the deb and
+rpm packages only, for now, from the unit files in `../systemd.nfpm`;
+`install.sh` does not install them.
 
 Managed mode reads the endpoint's identity (its Atsign, device name and
 keys) and its config Atsign (`services:` `config-atsign: <config>`) from
