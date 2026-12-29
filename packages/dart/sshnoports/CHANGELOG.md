@@ -2,6 +2,12 @@
 
 <!-- pyml disable md034-->
 
+## v6.2.1
+
+* fix: srvd started with `--telemetry-collector-atsign` publishes a
+  post-quantum key for `at_telemetry`, so its collector no longer falls back
+  to legacy encryption
+
 ## v6.2.0
 
 * BREAKING: an atsc service's state is `running`, `failing` or `off`, no longer
