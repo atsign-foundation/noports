@@ -10,6 +10,7 @@
   hours old, and sends a heartbeat notification after each read
 * feat: `stay: true` under `services:` keeps an `atsc services apply` run
   watching for 10 minutes, so a configuration change is applied in seconds
+* build: at_client 4.8.0
 
 ## v6.1.1
 

@@ -86,10 +86,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_client
-      sha256: "7d74de27c49d6ff054ed34bf7d2ffb30e4f20c648719b586be0530484d857427"
+      sha256: "090e3909e70acad10d26bc71a477b10f9e698970f35ad5b4e86399f6b9b3ef78"
       url: "https://pub.dev"
     source: hosted
-    version: "4.7.2"
+    version: "4.8.0"
   at_client_cli:
     dependency: "direct main"
     description:
@@ -102,10 +102,10 @@ packages:
     dependency: "direct main"
     description:
       name: at_commons
-      sha256: "8eca5d2e1c3adc12577983a79d687b62dfed4cfa06db39dfa2c79d81f2b57aea"
+      sha256: "6291b14f49d029b3e7c90d025693d3b64a0542969ac438788490934dcd9a6cf3"
       url: "https://pub.dev"
     source: hosted
-    version: "5.28.0"
+    version: "5.29.0"
   at_lookup:
     dependency: transitive
     description:

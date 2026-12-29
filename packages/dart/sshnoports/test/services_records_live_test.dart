@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:at_client/src/client/pq_client_bootstrap.dart'
+import 'package:at_client/src/client/pq_startup_gates.dart'
     show PqStartupGates;
 import 'package:at_client/src/service/notification_service_impl.dart'
     show NotificationServiceImpl;
