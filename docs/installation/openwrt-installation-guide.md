@@ -116,7 +116,7 @@ Packages are installed using `opkg install` for OpenWrt 24.10 and earlier releas
 For example, to install the c1.2.3 release:
 
 ```
-RELEASE="1.2.3"
+RELEASE="1.2.4"
 ARCH=$(opkg print-architecture | grep ' 10$' | awk '{print $2}')
 PACKAGE="csshnpd_${RELEASE}-1_${ARCH}.ipk"
 wget -O ${PACKAGE} https://github.com/atsign-foundation/Atsign_OpenWrt_packages/releases/download/c${RELEASE}/${PACKAGE}

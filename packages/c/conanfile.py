@@ -8,7 +8,7 @@ from conan.tools.files import get
 
 class at_cRecipe(ConanFile):
     name = "noports"
-    version = "1.2.3"
+    version = "1.2.4"
     package_type = "application"
 
     # Optional metadata
@@ -44,7 +44,7 @@ class at_cRecipe(ConanFile):
         tc.generate()
 
     def requirements(self):
-        self.requires("at_c/0.4.6")
+        self.requires("at_c/0.4.7")
         self.requires("mbedtls/3.6.8", override=True)
         self.requires("libcurl/8.23.0")
 
