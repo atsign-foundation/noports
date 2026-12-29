@@ -1,7 +1,7 @@
 name: sshnoports
 publish_to: none
 
-version: 6.1.1
+version: 6.2.0
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -13,7 +13,7 @@ dependencies:
     path: "../noports_services"
   at_commons: ^5.28.0
   at_client_cli: ^1.4.0
-  at_client: ^4.7.2
+  at_client: ^4.8.0
   args: 2.7.0
   socket_connector: 2.8.1
   # Pinned: dartssh2 added SSHSocket.flush in the 2.22.2 minor release (a semver
