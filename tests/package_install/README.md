@@ -51,7 +51,7 @@ or a part of it, in this order the first time:
 
 Settings, as environment variables: `OUT` (where packages, logs and results
 go), `JOBS` (containers at once, default 8), `IMAGES`, `ARMS`, `ONLY` (a
-regular expression over the scenario ids `s01` to `s25`, in the order of the
+regular expression over the scenario ids `s01` to `s26`, in the order of the
 feature file), `FAST` (below), `TARMS` (the `tarball` arms) and `REAL_ATSC`
 (the compiled `atsc` the `treal` arm packs, by default the one `real` built).
 

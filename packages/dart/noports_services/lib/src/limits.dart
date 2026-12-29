@@ -27,3 +27,6 @@ const int maxPackageVersionCharacters = 64;
 
 /// The largest configuration version.
 const int maxVersion = 2147483647;
+
+/// The largest restart total a status may report.
+const int maxRestarts = 2147483647;
