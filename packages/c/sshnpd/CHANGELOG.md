@@ -7,6 +7,12 @@
 - fix: sshnpd refuses an integer option with an empty value or a value over
   2147483647, and a yes/no option given a value with `=` (`--verbose=true`); a
   command line with one of these no longer starts
+- build(deps): bump atsdk to at_c v0.4.7: whether a connection's hooks can
+  run is re-evaluated at every hook site, so a hook that disables or
+  replaces its connection's hooks mid-call — as sshnpd's pre-write hooks do —
+  no longer leaves the rest of that call using the freed hooks (at_c#758);
+  also a corrected parenthesis in atkey to_string's shared_by check, no
+  behaviour change (at_c#756)
 
 ## 1.2.3
 
