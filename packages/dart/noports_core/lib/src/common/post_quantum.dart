@@ -208,8 +208,8 @@ Future<void> Function(Duration) waitBeforeRefusing = Future.delayed;
 /// [publishes]; does nothing for a client whose posture configures no
 /// post-quantum providers.
 ///
-/// Also publishes a key in each of [publishesIfAble] when it can, and when it
-/// cannot logs one SHOUT line saying why and carries on.
+/// Also makes sure it publishes a key in each of [publishesIfAble], and when
+/// it cannot logs one SHOUT line saying why and carries on.
 ///
 /// Logs [postQuantumStartLine] first, and at SHOUT, which every program shows
 /// without `-v`, a warning for each of those keys whose private half the
@@ -266,17 +266,20 @@ Future<void> completePostQuantumStartUp(
       limit,
     );
     if (!result.isReachable) {
-      final String unpublished =
-          'it could not publish its post-quantum key at "$namespace"'
-          ' (${result.outcome.name}'
+      final String why =
+          '(${result.outcome.name}'
           '${result.error == null ? '' : ': ${result.error}'})';
       if (required) {
-        await _refuse(logger, 'This $program did not start: $unpublished');
+        await _refuse(
+          logger,
+          'This $program did not start: it could not publish its'
+          ' post-quantum key at "$namespace" $why',
+        );
       }
       logger.shout(
-        'This $program started, but $unpublished, so what peers send it'
-        ' there is sent with legacy encryption, or not at all by a peer that'
-        ' does not allow legacy encryption',
+        'This $program could not make sure its post-quantum key at'
+        ' "$namespace" is published $why, and carries on; its enrollment'
+        ' needs read and write access to "$namespace"',
       );
       continue;
     }

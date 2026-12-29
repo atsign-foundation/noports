@@ -28,11 +28,11 @@ void main() {
   const long = Timeout(Duration(seconds: 90));
   const served = {Srvd.namespace: 'rw', Srvd.sshnpNamespace: 'rw'};
   const follows =
-      'what peers send it there is sent with legacy encryption, or not at all'
-      ' by a peer that does not allow legacy encryption';
-  const unpublished =
-      'This relay started, but it could not publish its post-quantum key at'
+      'and carries on; its enrollment needs read and write access to'
       ' "$telemetry"';
+  const unpublished =
+      'This relay could not make sure its post-quantum key at "$telemetry" is'
+      ' published';
 
   late Duration limit;
   setUp(() => limit = postQuantumStartUpLimit);
@@ -155,7 +155,7 @@ void main() {
       final lines = telemetryKeyLines(records);
       expect(lines, hasLength(1));
       expect(lines.single, startsWith('$unpublished ($why'));
-      expect(lines.single, endsWith('), so $follows'));
+      expect(lines.single, endsWith('), $follows'));
       expect(publishes(harness, telemetry), isFalse);
       expect(publishes(harness, Srvd.namespace), isTrue);
       expect(publishes(harness, Srvd.sshnpNamespace), isTrue);
