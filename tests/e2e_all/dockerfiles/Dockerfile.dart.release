@@ -29,7 +29,7 @@ RUN apt-get update && \
     cd sshnp && \
     mv -f atsc at_activate install.sh np_admin npp_atserver npp_file npt srv srvd sshnp sshnpd npevents ${OUTPUT_DIR} || true
 
-FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:35d12184a01c0272b2895bacd8cad9f2bc104dccd3d6d9fac81d055f5045be78 AS runtime
+FROM atsigncompany/noports_e2e_all_base_runtime:latest@sha256:bd1173e0cd16c114a4cb978c680551a20c8ad40c06f85422647838def67e6655 AS runtime
 
 ENV USER=atsign
 ENV HOMEDIR=/${USER}
