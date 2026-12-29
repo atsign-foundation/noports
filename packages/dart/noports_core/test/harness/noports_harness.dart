@@ -191,7 +191,7 @@ class NoPortsHarness {
   /// and looking public records up over HTTP on
   /// [relayHttp], each lookup giving up after [lookupTimeout]. Its discover
   /// answer names [relayListener]'s port, so clients and daemons can measure
-  /// it.
+  /// it. With [telemetryCollector] it sends telemetry to that atSign.
   Future<SrvdImpl> startRelay({
     String atSign = relayAtSign,
     FakeEnrollment? enrollment,
@@ -200,6 +200,7 @@ class NoPortsHarness {
     Set<SigningAlgoType>? dataSigningKeyAlgorithms,
     Duration signingKeyCheckInterval = defaultSigningKeyCheckInterval,
     Duration lookupTimeout = DirectPublicLookup.defaultTimeout,
+    String? telemetryCollector,
   }) async {
     final atClient = await openClient(
       atSign,
@@ -229,6 +230,13 @@ class NoPortsHarness {
       localBindPort443: 443,
       signingKeyCheckInterval: signingKeyCheckInterval,
       publicLookup: lookupOn(relayHttp, atClient, timeout: lookupTimeout),
+      telemetry: telemetryCollector == null
+          ? null
+          : SrvdImpl.relayTelemetryFor(
+              atClient: atClient,
+              collector: telemetryCollector,
+              version: '1.0.0',
+            ),
     )..discoverPort = listener.port;
     await relay.init();
     await relay.run();

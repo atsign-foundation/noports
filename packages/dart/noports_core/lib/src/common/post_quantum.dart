@@ -208,8 +208,11 @@ Future<void> Function(Duration) waitBeforeRefusing = Future.delayed;
 /// [publishes]; does nothing for a client whose posture configures no
 /// post-quantum providers.
 ///
+/// Also publishes a key in each of [publishesIfAble] when it can, and when it
+/// cannot logs one SHOUT line saying why and carries on.
+///
 /// Logs [postQuantumStartLine] first, and at SHOUT, which every program shows
-/// without `-v`, a warning for each key in [publishes] whose private half the
+/// without `-v`, a warning for each of those keys whose private half the
 /// client does not hold. Throws an [SshnpException] saying why,
 /// [refusedStartDelay] after logging it, when the client still authenticates
 /// with a key other than ML-DSA-65, when its start-up has not completed
@@ -220,6 +223,7 @@ Future<void> completePostQuantumStartUp(
   AtClient atClient, {
   required String program,
   required Iterable<String> publishes,
+  Iterable<String> publishesIfAble = const [],
 }) async {
   final bool client = program == 'client';
   if (client) _legacyPeersSaid[atClient] = <String>{};
@@ -252,19 +256,29 @@ Future<void> completePostQuantumStartUp(
     );
   }
 
-  for (final namespace in publishes) {
+  for (final (namespace, required) in [
+    for (final namespace in publishes) (namespace, true),
+    for (final namespace in publishesIfAble) (namespace, false),
+  ]) {
     final AtReachabilityResult result = await ensureReachableWithin(
       atClient,
       namespace,
       limit,
     );
     if (!result.isReachable) {
-      await _refuse(
-        logger,
-        'This $program did not start: it could not publish its'
-        ' post-quantum key at "$namespace" (${result.outcome.name}'
-        '${result.error == null ? '' : ': ${result.error}'})',
+      final String unpublished =
+          'it could not publish its post-quantum key at "$namespace"'
+          ' (${result.outcome.name}'
+          '${result.error == null ? '' : ': ${result.error}'})';
+      if (required) {
+        await _refuse(logger, 'This $program did not start: $unpublished');
+      }
+      logger.shout(
+        'This $program started, but $unpublished, so what peers send it'
+        ' there is sent with legacy encryption, or not at all by a peer that'
+        ' does not allow legacy encryption',
       );
+      continue;
     }
     if (!result.holdsPrivate) {
       (_privatesNotHeld[atClient] ??= {}).add(namespace);
