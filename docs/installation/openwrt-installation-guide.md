@@ -113,7 +113,7 @@ Those command line snippets set some variables for the `RELEASE` number, `ARCH` 
 
 Packages are installed using `opkg install` for OpenWrt 24.10 and earlier releases that use `.ipk` type packages, or `apk add` for newer OpenWrt which uses `.apk` packages.
 
-For example, to install the c1.2.3 release:
+For example, to install the c1.2.4 release:
 
 ```
 RELEASE="1.2.4"
