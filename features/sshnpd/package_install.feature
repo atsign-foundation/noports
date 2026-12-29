@@ -243,3 +243,9 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
     Given a release archive from 6.0.1 or earlier
     When universal.sh installs sshnpd from it with --local as root on a systemd host
     Then the install succeeds and installs no retry timer
+
+  Scenario: An upgrade ends a run of atsc services apply that the old version started
+    Given a configured host with sshnpd running, on which a run of atsc services apply is staying
+    When the package manager upgrades NoPorts
+    Then the run is asked to stop, and ends, before the install time is noted and before sshnpd and the tunnels are restarted
+    And atsc-apply.service has not failed

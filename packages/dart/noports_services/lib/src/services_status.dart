@@ -9,10 +9,8 @@ enum ServiceState {
   /// Running.
   running,
 
-  /// Starting.
-  starting,
-
-  /// Failing and being restarted.
+  /// Refused a start, stop or restart, or configured on and either not running
+  /// or recently restarted.
   failing,
 
   /// Configured off.
@@ -83,7 +81,7 @@ final class ServiceStatus {
   /// How the service is doing.
   final ServiceState state;
 
-  /// How many times it has restarted since the last run.
+  /// How many restarts have been seen in total.
   final int restarts;
 
   /// Creates a service status.
@@ -101,7 +99,7 @@ final class TunnelStatus {
   /// How the tunnel is doing.
   final ServiceState state;
 
-  /// How many times it has restarted since the last run.
+  /// How many restarts have been seen in total.
   final int restarts;
 
   /// Creates a tunnel status.
@@ -124,8 +122,12 @@ final class ServicesStatus {
   /// The schema this status is written in.
   final int schema;
 
-  /// When the run ended, in UTC.
+  /// When the run made the status, in UTC.
   final DateTime at;
+
+  /// What names this writing of the status, as [isStatusId] has it; null when
+  /// it has not been written, or its writer gives it none.
+  final String? id;
 
   /// The configuration schemas the endpoint reads, lowest first.
   final List<int> readsSchemas;
@@ -154,6 +156,7 @@ final class ServicesStatus {
   ServicesStatus({
     this.schema = 1,
     required DateTime at,
+    this.id,
     required List<int> readsSchemas,
     required this.packageVersion,
     required DateTime? packageInstalledAt,
@@ -165,13 +168,12 @@ final class ServicesStatus {
        packageInstalledAt = packageInstalledAt?.toUtc();
 
   /// Reads a status from JSON text. Unknown fields are ignored; a missing
-  /// field (`packageInstalledAt` must be present, though it may be null;
-  /// `configUnreadable` may be absent), a
-  /// wrong type, an unknown enum value, an over-long reason or more
-  /// than [maxStatusTunnels] tunnels is a problem. It never throws on bad
-  /// input. The size limit of [maxRecordBytes] applies to the bytes of [json]
-  /// as given, whitespace included. A JSON key given twice takes its last
-  /// value.
+  /// field (`packageInstalledAt` must be present, though it may be null; `id`
+  /// and `configUnreadable` may be absent), a wrong type, a badly formed id, an
+  /// unknown enum value, an over-long reason or more than [maxStatusTunnels]
+  /// tunnels is a problem. It never throws on bad input. The size limit of
+  /// [maxRecordBytes] applies to the bytes of [json] as given, whitespace
+  /// included. A JSON key given twice takes its last value.
   static ParseResult<ServicesStatus> parse(String json) {
     final checker = Checker();
     final tree = checker.decode(json);
@@ -194,6 +196,19 @@ final class ServicesStatus {
     return status == null ? Refused(checker.problems) : Parsed(status);
   }
 
+  /// This status, named [id].
+  ServicesStatus withId(String id) => ServicesStatus(
+    schema: schema,
+    at: at,
+    id: id,
+    readsSchemas: readsSchemas,
+    packageVersion: packageVersion,
+    packageInstalledAt: packageInstalledAt,
+    running: running,
+    turnedDown: turnedDown,
+    configUnreadable: configUnreadable,
+  );
+
   /// Every problem with this value; empty when it is valid. It answers as
   /// [read] does for the map [toJson] returns.
   List<ConfigProblem> check() {
@@ -209,6 +224,7 @@ final class ServicesStatus {
   Map<String, Object?> toJson() => {
     'schema': schema,
     'at': at.toIso8601String(),
+    if (id != null) 'id': id,
     'readsSchemas': readsSchemas,
     'packageVersion': packageVersion,
     'packageInstalledAt': packageInstalledAt?.toIso8601String(),
@@ -217,8 +233,6 @@ final class ServicesStatus {
     if (configUnreadable != null) 'configUnreadable': configUnreadable!.name,
   };
 }
-
-const int _maxRestarts = 2147483647;
 
 ServicesStatus? _readStatus(Checker c, Object? tree) {
   final root = c.object(tree, '');
@@ -232,6 +246,7 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
   );
   if (schema == null && root['schema'] is int) return null;
   final at = c.read(root, '', 'at', c.timestamp);
+  final id = c.readOptional(root, '', 'id', c.statusId);
   final readsSchemas = c.read(
     root,
     '',
@@ -267,6 +282,7 @@ ServicesStatus? _readStatus(Checker c, Object? tree) {
   return ServicesStatus(
     schema: schema!,
     at: at!,
+    id: id,
     readsSchemas: readsSchemas!,
     packageVersion: packageVersion!,
     packageInstalledAt: packageInstalledAt,
@@ -361,7 +377,7 @@ ServiceStatus? _readService(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
+    (v, p) => c.integer(v, p, min: 0, max: maxRestarts),
   );
   if (c.problems.length != start) return null;
   return ServiceStatus(state: state!, restarts: restarts!);
@@ -410,7 +426,7 @@ TunnelStatus? _readTunnel(Checker c, Object? v, String path) {
     map,
     path,
     'restarts',
-    (v, p) => c.integer(v, p, min: 0, max: _maxRestarts),
+    (v, p) => c.integer(v, p, min: 0, max: maxRestarts),
   );
   if (c.problems.length != start) return null;
   return TunnelStatus(

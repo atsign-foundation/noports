@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:at_client/at_client.dart' hide StringBuffer;
+import 'package:at_client/src/manager/monitor.dart' show Monitor;
+import 'package:at_client/src/service/notification_service_impl.dart'
+    show NotificationServiceImpl;
 import 'package:mocktail/mocktail.dart';
 import 'package:noports_core/sshnpd.dart'
     show SshnpdConfigurationError, SshnpdOption, SshnpdParams;
@@ -12,6 +15,8 @@ import 'package:noports_services/noports_services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
+import 'package:sshnoports/src/services/accepted_status.dart';
+import 'package:sshnoports/src/services/clock.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/npt_args.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
@@ -19,6 +24,7 @@ import 'package:sshnoports/src/services/record_store.dart';
 import 'package:sshnoports/src/services/saved_config.dart';
 import 'package:sshnoports/src/services/service_manager.dart';
 import 'package:sshnoports/src/services/state_dir.dart';
+import 'package:sshnoports/src/services/status_id.dart';
 import 'package:sshnoports/src/services/status_report.dart';
 import 'package:sshnoports/src/services/tunnel_args.dart';
 import 'package:test/test.dart';
@@ -103,6 +109,213 @@ void main() {
         '--kems=ml-kem-1024',
         '--allow-legacy-encryption',
       ]);
+    });
+  });
+
+  test('a random status id is well formed, and another each time', () {
+    final List<String> ids = [for (int i = 0; i < 1000; i++) randomStatusId()];
+
+    expect(ids, everyElement(aStatusId));
+    expect(ids.toSet(), hasLength(ids.length));
+  });
+
+  group('the accepted status', () {
+    const String id = '0123456789abcdef0123456789abcdef';
+    const String text =
+        '{"at":"2026-12-09T12:00:00.000Z","id":"$id","name":"é\\n"}';
+
+    final DateTime acceptedAt = DateTime.utc(2026, 12, 9, 12, 0, 5);
+
+    test('is kept byte for byte, with its id and time, for its endpoint', () {
+      expect(
+        decodeAcceptedStatus(
+          encodeAcceptedStatus(text, endpoint1, acceptedAt: acceptedAt),
+          endpoint1,
+        ),
+        (status: text, id: id, acceptedAt: acceptedAt),
+      );
+    });
+
+    for (final (String what, String? Function(Map<String, Object?>) saved) in [
+      ('there is no file', (kept) => null),
+      ('the file is not JSON', (kept) => 'not json'),
+      ('the file is not an object', (kept) => '[]'),
+      ('the file holds no status', (kept) => jsonEncode(kept..remove('status'))),
+      (
+        'the file holds a status that is not text',
+        (kept) => jsonEncode(kept..['status'] = {'at': 'now'}),
+      ),
+      (
+        'the file holds a status that is not JSON',
+        (kept) => jsonEncode(kept..['status'] = 'not json'),
+      ),
+      (
+        'the file holds a status with no id',
+        (kept) => jsonEncode(kept..['status'] = '{"at":"now"}'),
+      ),
+      (
+        'the file holds a status whose id is badly formed',
+        (kept) => jsonEncode(kept..['status'] = '{"id":"${id}0"}'),
+      ),
+      (
+        'the file holds no time',
+        (kept) => jsonEncode(kept..remove('acceptedAt')),
+      ),
+      (
+        'the file holds a time that cannot be read',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 'yesterday'),
+      ),
+      (
+        'the file holds a time that is not text',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 1),
+      ),
+      for (final (String field, String other) in [
+        ('atsign', '@endpoint_2'),
+        ('device', 'endpoint_2'),
+        ('configAtsign', '@vault2'),
+      ]) ...[
+        (
+          'the file is for another $field',
+          (kept) => jsonEncode(kept..[field] = other),
+        ),
+        ('the file gives no $field', (kept) => jsonEncode(kept..remove(field))),
+      ],
+    ]) {
+      test('is none when $what', () {
+        final Map<String, Object?> kept =
+            jsonDecode(encodeAcceptedStatus(text, endpoint1,
+                acceptedAt: acceptedAt)) as Map<String, Object?>;
+
+        expect(decodeAcceptedStatus(saved(kept), endpoint1), isNull);
+      });
+    }
+
+    ServicesStatus status({
+      DateTime? at,
+      List<int> readsSchemas = const [1],
+      String packageVersion = testPackageVersion,
+      DateTime? installedAt,
+      int? version = 4,
+      ServiceState daemon = ServiceState.running,
+      int daemonRestarts = 0,
+      List<TunnelStatus> tunnels = const [
+        TunnelStatus(name: 'mqtt', state: ServiceState.running, restarts: 0),
+      ],
+      TurnedDown? turnedDown,
+      ConfigUnreadable? configUnreadable,
+    }) =>
+        ServicesStatus(
+          at: at ?? DateTime.utc(2026, 12, 9, 12),
+          readsSchemas: readsSchemas,
+          packageVersion: packageVersion,
+          packageInstalledAt: installedAt,
+          running: version == null
+              ? null
+              : RunningConfig(
+                  version: version,
+                  sshnpd:
+                      ServiceStatus(state: daemon, restarts: daemonRestarts),
+                  tunnels: tunnels,
+                ),
+          turnedDown: turnedDown,
+          configUnreadable: configUnreadable,
+        );
+
+    TunnelStatus mqtt({
+      ServiceState state = ServiceState.running,
+      int restarts = 0,
+    }) =>
+        TunnelStatus(name: 'mqtt', state: state, restarts: restarts);
+
+    test('says the same as a status that differs only in its time and id', () {
+      for (final same in [sameStatusButForTime, sameStatusButForRestarts]) {
+        for (final ServicesStatus other in [
+          status(at: DateTime.utc(2027)),
+          status().withId(id),
+          status(at: DateTime.utc(2027)).withId(id.split('').reversed.join()),
+        ]) {
+          expect(same(status().encode(), other.encode()), isTrue);
+          expect(same(other.encode(), status().withId(id).encode()), isTrue);
+        }
+      }
+    });
+
+    test('says the same whatever order the keys are in', () {
+      expect(
+        sameStatusButForTime(
+          '{"at":1,"a":{"b":[1,{"c":2,"d":3}],"e":null}}',
+          '{"a":{"e":null,"b":[1,{"d":3,"c":2}]},"at":2}',
+        ),
+        isTrue,
+      );
+    });
+
+    for (final (String what, ServicesStatus other) in [
+      ('the schemas read', status(readsSchemas: [1, 2])),
+      ('the package version', status(packageVersion: '9.8.8')),
+      ('the install time', status(installedAt: testInstalledAt)),
+      ('the configuration version', status(version: 5)),
+      ('the configuration in force', status(version: null)),
+      ('the daemon state', status(daemon: ServiceState.failing)),
+      ('the daemon restarts', status(daemonRestarts: 1)),
+      ('a tunnel state', status(tunnels: [mqtt(state: ServiceState.off)])),
+      ('a tunnel restarts', status(tunnels: [mqtt(restarts: 1)])),
+      ('a tunnel removed', status(tunnels: [])),
+      (
+        'a tunnel added',
+        status(tunnels: [
+          mqtt(),
+          const TunnelStatus(
+              name: 'database', state: ServiceState.running, restarts: 0),
+        ]),
+      ),
+      (
+        'a configuration turned down',
+        status(turnedDown: TurnedDown(version: 5, reason: 'no')),
+      ),
+      (
+        'the configuration unreadable',
+        status(configUnreadable: ConfigUnreadable.other),
+      ),
+    ]) {
+      test('differs from a status that changes $what', () {
+        expect(
+          sameStatusButForTime(status().encode(), other.encode()),
+          isFalse,
+        );
+        expect(
+          sameStatusButForTime(other.encode(), status().encode()),
+          isFalse,
+        );
+        expect(
+          sameStatusButForRestarts(status().encode(), other.encode()),
+          what.endsWith(' restarts'),
+        );
+        expect(
+          sameStatusButForRestarts(other.encode(), status().encode()),
+          what.endsWith(' restarts'),
+        );
+      });
+    }
+
+    test('differs when an `at` below the top level does', () {
+      expect(
+        sameStatusButForTime('{"a":{"id":1}}', '{"a":{"id":2}}'),
+        isFalse,
+      );
+      expect(
+        sameStatusButForTime('{"a":{"at":1}}', '{"a":{"at":2}}'),
+        isFalse,
+      );
+    });
+
+    test('differs from text that is not a JSON object', () {
+      for (final String other in ['not json', '[]', 'null', '"a"']) {
+        expect(sameStatusButForTime(other, other), isFalse, reason: other);
+        expect(sameStatusButForTime('{}', other), isFalse, reason: other);
+        expect(sameStatusButForRestarts(other, other), isFalse, reason: other);
+        expect(sameStatusButForRestarts('{}', other), isFalse, reason: other);
+      }
     });
   });
 
@@ -202,11 +415,13 @@ void main() {
           state: endpoint.state,
           clock: endpoint.clock,
           settings: () => endpoint1,
+          settingsBytes: () => '',
           packageVersion: testPackageVersion,
           installedAt: () {
             reads++;
             return testInstalledAt;
           },
+          stopAsked: neverAsked,
         );
 
         await reconciler.apply();
@@ -229,8 +444,7 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
-      expect(endpoint.tunnelStatus('mqtt')['restarts'], 0);
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 2);
     });
 
     test('counts restarts from zero when systemd has reset its count',
@@ -243,12 +457,269 @@ void main() {
 
       await endpoint.apply();
 
-      expect(endpoint.tunnelStatus('mqtt')['restarts'], 1);
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 10);
       // NOTE restarts.json is pinned raw: a later run reads it back.
       expect(
           endpoint.state.files[restartsFile],
-          '{"sshnpd.service":{"restarts":0},'
-          '"npt@mqtt.service":{"restarts":1}}');
+          '{"sshnpd.service":{"restarts":0,"total":0},'
+          '"npt@mqtt.service":{"restarts":1,"total":10,'
+          '"lastRestartAt":"2026-12-09T12:00:05.000Z"}}');
+    });
+
+    test(
+        'when restarts.json holds only counts, then totals start at 0 and no '
+        'restart is recent', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[restartsFile] =
+          '{"sshnpd.service":{"restarts":0},"npt@mqtt.service":{"restarts":9}}';
+      endpoint.services.unit('npt@mqtt.service').restarts = 9;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'running', 'restarts': 0});
+    });
+
+    for (final (String how, String? file) in [
+      ('there is no restarts.json', null),
+      ('restarts.json is not JSON', 'not json'),
+      ('restarts.json is not a map', '[]'),
+    ]) {
+      test(
+          'when $how, then each unit counts from what systemd shows and no '
+          'restart is recent', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        if (file == null) {
+          endpoint.state.files.remove(restartsFile);
+        } else {
+          endpoint.state.files[restartsFile] = file;
+        }
+        endpoint.services.unit('npt@mqtt.service').restarts = 3;
+
+        await endpoint.apply();
+
+        expect(endpoint.tunnelStatus('mqtt'),
+            {'name': 'mqtt', 'state': 'running', 'restarts': 0});
+
+        endpoint.services.unit('npt@mqtt.service').restarts = 4;
+        await endpoint.apply();
+
+        expect(endpoint.tunnelStatus('mqtt'),
+            {'name': 'mqtt', 'state': 'failing', 'restarts': 1});
+      });
+    }
+
+    test(
+        'when restarts.json has no entry for a new tunnel, then a restart '
+        'while the run waits is counted', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records.fetch = ConfigText(configText(
+        version: 5,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      ));
+      endpoint.clock.onSleep =
+          () => endpoint.services.unit('npt@database.service').restarts = 1;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('database'),
+          {'name': 'database', 'state': 'failing', 'restarts': 1});
+    });
+
+    test('a unit found activating is not started again, and is failing',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('sshnpd.service').activeState = 'activating';
+      endpoint.services.unit('npt@mqtt.service').activeState = 'activating';
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+    });
+
+    test('a unit first seen after a look that could not read it counts from '
+        'there', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit(sshnpdUnit)
+        ..activeState = 'active'
+        ..restarts = 7;
+      endpoint.services.unreadable.add(sshnpdUnit);
+      await endpoint.apply();
+      expect(endpoint.daemonStatus['restarts'], 0);
+      expect(jsonDecode(endpoint.state.files[restartsFile]!)[sshnpdUnit],
+          {'restarts': null, 'total': 0});
+      endpoint.services.unreadable.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'running', 'restarts': 0});
+
+      endpoint.services.unit(sshnpdUnit).restarts = 8;
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'failing', 'restarts': 1});
+    });
+
+    test('a status is kept with the UTC time its write was accepted', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.clock.time = DateTime(2026, 12, 9, 12);
+      late DateTime answered;
+      endpoint.records.beforeWriteAnswers = () async {
+        endpoint.clock.time =
+            endpoint.clock.time.add(const Duration(seconds: 20));
+        answered = endpoint.clock.time;
+      };
+
+      await endpoint.apply();
+
+      final Object? kept = (jsonDecode(endpoint.state.files[acceptedFile]!)
+          as Map)['acceptedAt'];
+      expect(kept, answered.toUtc().toIso8601String());
+      expect(kept, endsWith('Z'));
+    });
+
+    test('a restart is kept with the UTC time it was seen', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.clock.time = DateTime(2026, 12, 9, 13);
+
+      await endpoint.apply();
+
+      final Object? kept = ((jsonDecode(endpoint.state.files[restartsFile]!)
+          as Map)['npt@mqtt.service'] as Map)['lastRestartAt'];
+      expect(kept, DateTime(2026, 12, 9, 13).toUtc().toIso8601String());
+      expect(kept, endsWith('Z'));
+    });
+
+    test('a unit new to the restarts file that cannot be read has no count yet',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(configText(version: 3));
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit('npt@mqtt.service')
+        ..activeState = 'active'
+        ..restarts = 7;
+      endpoint.services.unreadable.add('npt@mqtt.service');
+      await endpoint.apply();
+      endpoint.services.unreadable.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 0);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+    });
+
+    test('a unit systemd cannot report on adds nothing to its total', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 4;
+      await endpoint.apply();
+      endpoint.services.unreadable.add('npt@mqtt.service');
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 4);
+      endpoint.services.unreadable.clear();
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], 4);
+    });
+
+    test('a total stops at $maxRestarts', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.state.files[restartsFile] =
+          '{"npt@mqtt.service":{"restarts":0,"total":${maxRestarts - 1}}}';
+      endpoint.services.unit('npt@mqtt.service').restarts = 5;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['restarts'], maxRestarts);
+    });
+
+    test(
+        'a restart seen more than ten minutes after the clock\'s time is not '
+        'recent', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      await endpoint.apply();
+      endpoint.clock.time =
+          endpoint.clock.time.subtract(const Duration(days: 1));
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+    });
+
+    test('a unit switched off within ten minutes of a restart is off at once',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'off', 'restarts': 1});
+    });
+
+    test('a run that starts or restarts several units waits 5 seconds once',
+        () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(configText(
+        version: 4,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      ));
+      expect(endpoint.clock.sleeps, [settleTime]);
+      endpoint.clock.sleeps.clear();
+      endpoint.services.unit('npt@database.service').activeState = 'inactive';
+      endpoint.records.fetch = ConfigText(configText(
+        version: 9,
+        tunnels: [
+          tunnel('mqtt', localPort: 12000),
+          tunnel('database', localPort: 15432),
+        ],
+      ));
+
+      await endpoint.apply();
+
+      expect(endpoint.services.actions, contains('restart npt@mqtt.service'));
+      expect(endpoint.clock.sleeps, [settleTime]);
+    });
+
+    test('a run that starts nothing does not wait', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.clock.sleeps.clear();
+
+      await endpoint.apply();
+      expect(endpoint.clock.sleeps, isEmpty, reason: 'nothing changed');
+
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+      await endpoint.apply();
+      expect(endpoint.clock.sleeps, isEmpty, reason: 'a stop');
+
+      endpoint.services.failing.add('npt@mqtt.service');
+      endpoint.records.fetch = ConfigText(version4());
+      await endpoint.apply();
+      expect(endpoint.clock.sleeps, isEmpty, reason: 'a refused start');
     });
 
     test('when a restarts.json entry carries keys besides restarts, then its'
@@ -283,6 +754,213 @@ void main() {
       expect(error, isNull);
       expect(endpoint.state.files[statusFile], isNotNull);
     });
+
+    test(
+        'keeps the exact text of a status as accepted, only once the atServer '
+        'has accepted it', () async {
+      final Endpoint endpoint = Endpoint();
+      endpoint.records.fetch = ConfigText(version4());
+      final List<bool> keptAtWrite = [];
+      endpoint.records.onWrite =
+          () => keptAtWrite.add(endpoint.state.files.containsKey(acceptedFile));
+
+      await endpoint.apply();
+
+      expect(keptAtWrite, [false]);
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
+        endpoint.records.written.single,
+      );
+    });
+
+    test(
+        'a status the atServer does not take leaves none accepted, and the '
+        'next run shares it', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      endpoint.records.failWrite = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records.failWrite = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
+        endpoint.records.written.last,
+      );
+    });
+
+    test(
+        'a status stored with no answer leaves none accepted, so a return to '
+        'the earlier status is shared', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.records
+        ..fetch = const RecordReadFailed('network is down')
+        ..loseAnswer = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..loseAnswer = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(3));
+      expect(
+        sameStatusButForTime(
+            endpoint.records.written.last, endpoint.records.written.first),
+        isTrue,
+      );
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
+        endpoint.records.written.last,
+      );
+    });
+
+    test(
+        'a run cut as it writes a changed status leaves none accepted, so the '
+        'next run shares its status', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      final List<bool> keptAtWrite = [];
+      endpoint.records
+        ..fetch = const RecordReadFailed('network is down')
+        ..onWrite = () {
+          keptAtWrite.add(endpoint.state.files.containsKey(acceptedFile));
+          throw StateError('the run is cut');
+        };
+
+      await expectLater(endpoint.reconciler().apply(), throwsStateError);
+
+      expect(keptAtWrite, [false]);
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..onWrite = null;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+    });
+
+    for (final (String moment, Duration age, bool shared) in [
+      ('just under four hours ago', const Duration(seconds: 14399), false),
+      ('four hours ago', const Duration(hours: 4), true),
+      ('after the time the clock gives', const Duration(seconds: -1), true),
+    ]) {
+      test(
+          'given a status accepted $moment, then an unchanged run '
+          '${shared ? 'shares it again' : 'shares nothing'}', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final String accepted = endpoint.state.files[acceptedFile]!;
+        endpoint.clock.time =
+            decodeAcceptedStatus(accepted, endpoint1)!.acceptedAt.add(age);
+        final DateTime now = endpoint.clock.now();
+
+        await endpoint.apply();
+
+        expect(endpoint.records.written, hasLength(shared ? 2 : 1));
+        expect(
+          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+          (
+            status: endpoint.records.written.last,
+            id: idOf(endpoint.records.written.last),
+            acceptedAt: shared ? now : now.subtract(age),
+          ),
+        );
+      });
+    }
+
+    test(
+        'a refresh the atServer does not take leaves none accepted, and the '
+        'next run shares it', () async {
+      final Endpoint endpoint = Endpoint();
+      await endpoint.running(version4());
+      endpoint.clock.time = endpoint.clock.time.add(statusRefresh);
+      endpoint.records.failWrite = true;
+
+      await endpoint.apply();
+
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+
+      endpoint.records.failWrite = false;
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(endpoint.state.files, contains(acceptedFile));
+    });
+
+    for (final (String what, String Function(Map<String, Object?>) text) in [
+      ('is not JSON', (kept) => 'not json'),
+      ('is not an object', (kept) => '[]'),
+      ('holds no status', (kept) => jsonEncode(kept..remove('status'))),
+      ('holds no time', (kept) => jsonEncode(kept..remove('acceptedAt'))),
+      (
+        'holds a time that cannot be read',
+        (kept) => jsonEncode(kept..['acceptedAt'] = 'yesterday'),
+      ),
+      (
+        'holds a status that is not JSON',
+        (kept) => jsonEncode(kept..['status'] = 'not json'),
+      ),
+      ('is for another Atsign', (kept) => jsonEncode(kept..['atsign'] = '@e2')),
+      ('is for another device', (kept) => jsonEncode(kept..['device'] = 'e2')),
+      (
+        'is for another config Atsign',
+        (kept) => jsonEncode(kept..['configAtsign'] = '@vault2'),
+      ),
+    ]) {
+      test(
+          'given an accepted file that $what, then an unchanged run shares its '
+          'status and replaces the file', () async {
+        final Endpoint endpoint = Endpoint();
+        await endpoint.running(version4());
+        final String accepted = endpoint.state.files[acceptedFile]!;
+        endpoint.state.files[acceptedFile] =
+            text(jsonDecode(accepted) as Map<String, Object?>);
+
+        await endpoint.apply();
+
+        expect(endpoint.records.written, hasLength(2));
+        expect(
+          decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+              ?.status,
+          endpoint.records.written.last,
+        );
+      });
+    }
+
+    test(
+        'an accepted file that is not text counts as none, and the run '
+        'replaces it', () async {
+      final DiskEndpoint disk = DiskEndpoint();
+      disk.records.fetch = ConfigText(version4());
+      final File accepted = File(path.join(disk.state, acceptedFile))
+        ..writeAsBytesSync([0xff]);
+
+      expect(await runServices(['apply'], disk.host()), 0,
+          reason: '${disk.err}');
+
+      expect(disk.records.written, hasLength(1));
+      expect(
+        decodeAcceptedStatus(accepted.readAsStringSync(), endpoint1)?.status,
+        disk.records.written.single,
+      );
+      expect(accepted.statSync().mode & 0x1ff, 0x180);
+    }, testOn: '!windows');
 
     test('a settings file it cannot read stops the run, changing nothing',
         () async {
@@ -402,6 +1080,51 @@ void main() {
               (e) => e.message,
               'message',
               '$file: /services/config-atsign is not a valid Atsign$hint')),
+          reason: value,
+        );
+      }
+    });
+
+    test('reads whether a run stays, which it does not by default', () {
+      for (final (String line, bool stay) in [
+        ('', false),
+        ('  stay:\n', false),
+        ('  stay: false\n', false),
+        ('  stay: true\n', true),
+      ]) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+          services: '$vault$line',
+        );
+        expect(readDaemonSettings(file).stay, stay, reason: '"$line"');
+      }
+    });
+
+    test('reads whether a run stays from where staySetting points', () {
+      final [String root, String section, String name] =
+          staySetting.split('/');
+      expect(root, isEmpty);
+      final String file = write(
+        'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+        'device:\n  name: endpoint_1\n',
+        services: '$section:\n  config-atsign: "@vault"\n  $name: true\n',
+      );
+
+      expect(readDaemonSettings(file).stay, isTrue);
+    });
+
+    test('refuses a stay that is neither true nor false', () {
+      for (final String value in ['"true"', 'yes', '1', '[true]', '10m']) {
+        final String file = write(
+          'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
+          'device:\n  name: endpoint_1\n',
+          services: '$vault  stay: $value\n',
+        );
+        expect(
+          () => readDaemonSettings(file),
+          throwsA(isA<SettingsException>().having((e) => e.message, 'message',
+              '$file: /services/stay must be true or false')),
           reason: value,
         );
       }
@@ -1066,12 +1789,14 @@ void main() {
       addTearDown(state.unlock);
       await state.write(statusFile, '{}');
       await state.write(appliedFile, '{}');
+      await state.write(acceptedFile, '{}');
       await state.write(startedFile('mqtt'), '[]');
 
       for (final (String name, int mode) in [
         (statusFile, 0x1a4),
         (lockFile, 0x180),
         (appliedFile, 0x180),
+        (acceptedFile, 0x180),
         (startedFile('mqtt'), 0x180),
       ]) {
         expect(
@@ -1224,19 +1949,50 @@ void main() {
           m.stop('sshnpd.service'), throwsA(isA<UnitActionException>()));
     });
 
-    test('reads the state and restart count of a unit', () async {
-      final UnitState state = await manager(
-        stdout: 'ActiveState=activating\nNRestarts=7\n',
-      ).show('npt@mqtt.service');
+    test('reads the state and restart count of several units at once',
+        () async {
+      final Map<String, UnitState> states = await manager(
+        stdout: 'NRestarts=7\nNames=npt@mqtt.service\nActiveState=activating\n'
+            '\n'
+            'NRestarts=0\nNames=np.service sshnpd.service\nActiveState=active\n'
+            '\n'
+            'Names=npt@odd.service\n',
+      ).show({
+        'npt@mqtt.service',
+        'sshnpd.service',
+        'npt@odd.service',
+        'npt@missing.service',
+      });
 
       expect(calls.single, [
         'systemctl',
         'show',
-        '--property=ActiveState,NRestarts',
+        '--property=Names,ActiveState,NRestarts',
         'npt@mqtt.service',
+        'sshnpd.service',
+        'npt@odd.service',
+        'npt@missing.service',
       ]);
-      expect(state.activeState, 'activating');
-      expect(state.restarts, 7);
+      expect(
+        {
+          for (final MapEntry(:key, :value) in states.entries)
+            key: (value.activeState, value.restarts),
+        },
+        {
+          'npt@mqtt.service': ('activating', 7),
+          'sshnpd.service': ('active', 0),
+          'npt@odd.service': ('unknown', 0),
+        },
+      );
+    });
+
+    test('a look that fails names no unit, however many it was for', () async {
+      await expectLater(
+        manager(exitCode: 1, stderr: 'Failed to connect to bus')
+            .show({'npt@mqtt.service', 'sshnpd.service'}),
+        throwsA(isA<UnitActionException>().having((e) => e.message, 'message',
+            'systemctl show exited 1: Failed to connect to bus')),
+      );
     });
 
     test('clearing the failed state of a unit no longer loaded is done',
@@ -1524,6 +2280,19 @@ void main() {
           reason: "the atServer's copy is used, for the config Atsign's ttr");
     });
 
+    test("a fresh read asks for no copy of the endpoint's atServer", () async {
+      get(() async => AtValue()..value = '{"x":1}');
+
+      await store().readConfig(endpoint1, fresh: true);
+
+      final GetRequestOptions options = verify(() => client.get(
+            any(),
+            getRequestOptions: captureAny(named: 'getRequestOptions'),
+          )).captured.single as GetRequestOptions;
+      expect(options.bypassCache, isTrue);
+      expect(options.useRemoteAtServer, isTrue);
+    });
+
     test('a record with no value is no configuration', () async {
       get(() async => AtValue());
 
@@ -1805,6 +2574,303 @@ void main() {
             .having((f) => f.missingKey, 'missingKey', isTrue)
             .having((f) => f.reason, 'reason', contains('not conveyed')),
       );
+    });
+
+    group('sends the heartbeat', () {
+      late FakeNotifications notifications;
+
+      setUp(() {
+        notifications = FakeNotifications();
+        when(() => client.notificationService).thenReturn(notifications);
+      });
+
+      Sent heartbeat(String body) => (
+            to: '@vault'.toAtsign(),
+            idAndNamespace: 'heartbeat.endpoint_1.fleet.atsc',
+            body: body,
+            shouldEncrypt: false,
+            ephemeral: true,
+            expiration: const Duration(minutes: 2),
+            cacheAtRecipient: false,
+            recipientCacheExpiration: null,
+            cryptoProviderId: null,
+            sealToNamespace: null,
+          );
+
+      test(
+          'to the config Atsign, unencrypted, ephemeral, expiring in two '
+          'minutes, with the status id as its value', () async {
+        final String id = randomStatusId();
+
+        expect(await store().sendHeartbeat(endpoint1, id), isNull);
+
+        expect(notifications.sent, [heartbeat(id)]);
+        verifyNever(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            ));
+      });
+
+      test('with no value when there is no status id', () async {
+        expect(await store().sendHeartbeat(endpoint1, null), isNull);
+
+        expect(notifications.sent, [heartbeat('')]);
+      });
+
+      test('never with a value that is no status id', () async {
+        for (final String bad in [
+          '',
+          '{"schema":1}',
+          randomStatusId().substring(1),
+          '${randomStatusId()}0',
+          '${randomStatusId()}\n',
+          'A' * 32,
+        ]) {
+          expect(await store().sendHeartbeat(endpoint1, bad),
+              'the status has no well-formed id',
+              reason: bad);
+        }
+        expect(notifications.sent, isEmpty);
+      });
+
+      test('and answers why when the send fails', () async {
+        for (final Object error in [
+          ...failuresAsThrown(),
+          StateError('notificationService has not yet been set'),
+        ]) {
+          notifications.sendFails = error;
+
+          expect(await store().sendHeartbeat(endpoint1, null), '$error');
+        }
+      });
+
+      test('and waits defaultRecordTimeout for it, saying the bound', () async {
+        notifications.sendHangs = true;
+
+        expect(
+          await timersStartedBy(() => store().sendHeartbeat(endpoint1, null)),
+          [defaultRecordTimeout],
+          reason: 'send',
+        );
+        expect(
+          await withRecordTimeoutsElapsed(
+              () => store().sendHeartbeat(endpoint1, null)),
+          'TimeoutException: no answer came within 30 seconds',
+        );
+      });
+
+      test(
+          'and answers why when the client did not open, without opening '
+          'another', () async {
+        final SecondaryServerConnectivityException offline =
+            SecondaryServerConnectivityException('offline');
+        int opens = 0;
+        final AtServerRecordStore failed = AtServerRecordStore(
+          storagePath: scratch.path,
+          opener: (settings) async {
+            opens++;
+            throw offline;
+          },
+        );
+        await failed.readConfig(endpoint1);
+
+        expect(await failed.sendHeartbeat(endpoint1, null), '$offline');
+
+        expect(opens, 1);
+        expect(notifications.sent, isEmpty);
+      });
+    });
+
+    group('watches the configuration record', () {
+      const String key = '@endpoint_1:config.endpoint_1.fleet.atsc@vault';
+      late FakeNotifications notifications;
+      late int changes;
+
+      setUp(() {
+        notifications = FakeNotifications();
+        changes = 0;
+        when(() => client.notificationService).thenReturn(notifications);
+        when(() => client.pqBootstrap).thenReturn(null);
+        when(() => client.stop()).thenAnswer((_) async {});
+      });
+
+      Future<AtServerRecordStore> watching([
+        DaemonSettings settings = endpoint1,
+      ]) async {
+        final AtServerRecordStore watched = store();
+        expect(await watched.watchConfig(settings, () => changes++), isNull);
+        return watched;
+      }
+
+      test('with one subscription that decrypts nothing', () async {
+        await watching();
+
+        expect(notifications.subscribed.single.shouldDecrypt, isFalse);
+      });
+
+      test('by its whole key: the regex takes no other', () async {
+        await watching();
+        final RegExp regex =
+            RegExp(notifications.subscribed.single.regex!);
+
+        expect(regex.hasMatch(key), isTrue);
+        for (final String other in [
+          'x$key',
+          'cached:$key',
+          '${key}2',
+          '$key.other',
+          '@endpoint_1:config.endpoint_12.fleet.atsc@vault',
+          '@endpoint_1:config.endpoint_1.fleet.atsc@vault2',
+          '@endpoint_1:config.endpoint_1xfleetxatsc@vault',
+          '@endpoint_1:status.endpoint_1.fleet.atsc@vault',
+          'config.endpoint_1.fleet.atsc@vault',
+        ]) {
+          expect(regex.hasMatch(other), isFalse, reason: other);
+        }
+      });
+
+      test('with a regex in which each character of a name is itself',
+          () async {
+        await watching(const DaemonSettings(
+          atsign: '@a+b',
+          device: 'dev_ice',
+          configAtsign: r'@c|v$',
+          keysFile: '/k/a.atKeys',
+          passPhrase: null,
+          rootServer: 'root.atsign.org',
+          allowLegacyEncryption: false,
+          kems: [],
+        ));
+        final RegExp regex =
+            RegExp(notifications.subscribed.single.regex!);
+
+        expect(regex.hasMatch(r'@a+b:config.dev_ice.fleet.atsc@c|v$'), isTrue);
+        expect(regex.hasMatch(r'@aab:config.dev_ice.fleet.atsc@c|v$'), isFalse);
+        expect(regex.hasMatch(r'v$'), isFalse);
+      });
+
+      test('and tells each write of it, in any case', () async {
+        await watching();
+
+        notifications.arrives(key);
+        notifications.arrives(key.toUpperCase(), from: 'Vault');
+
+        expect(changes, 2);
+      });
+
+      test('and tells nothing of a notification from another Atsign',
+          () async {
+        await watching();
+
+        for (final String from in ['@hub', '@endpoint_1', '@vault2', '', '@']) {
+          notifications.arrives(key, from: from);
+        }
+
+        expect(changes, 0);
+      });
+
+      test('and tells nothing of another record of the config Atsign',
+          () async {
+        await watching();
+
+        for (final String other in [
+          '@endpoint_1:config.endpoint_2.fleet.atsc@vault',
+          '@endpoint_1:config2.endpoint_1.fleet.atsc@vault',
+          '@endpoint_1:sub.config.endpoint_1.fleet.atsc@vault',
+          'config.endpoint_1.fleet.atsc@vault',
+          '$key.other',
+          'x$key',
+          '',
+        ]) {
+          notifications.arrives(other);
+        }
+
+        expect(changes, 0);
+      });
+
+      test('and logs nothing about a notification it drops', () async {
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+        await watching();
+
+        notifications
+          ..arrives(key, from: '@hub')
+          ..arrives('@endpoint_1:anything.at.all@hub', from: '@hub');
+
+        expect(journal.messages, isEmpty);
+      });
+
+      test('until it is closed, which it is before the client stops',
+          () async {
+        final List<String> order = [];
+        notifications.onCancel = () => order.add('cancel');
+        when(() => client.stop()).thenAnswer((_) async {
+          notifications.arrives(key);
+          order.add('stop');
+        });
+        final AtServerRecordStore watched = await watching();
+
+        await watched.close();
+        notifications.arrives(key);
+        await pumpEventQueue();
+
+        expect(order, ['cancel', 'stop']);
+        expect(changes, 0);
+      });
+
+      test('and answers why when it cannot', () async {
+        notifications.subscribeFails = StoppedException('it has stopped');
+        expect(await store().watchConfig(endpoint1, () => changes++),
+            contains('it has stopped'));
+
+        openError = Exception('No keys for @endpoint_1');
+        expect(await store().watchConfig(endpoint1, () => changes++),
+            'Exception: No keys for @endpoint_1');
+      });
+
+      test('through at_client, from the line an atServer writes', () async {
+        when(() => client.getCurrentAtSign()).thenReturn('@endpoint_1');
+        when(() => client.atSign).thenReturn(Atsign('@endpoint_1'));
+        when(() => client.getPreferences())
+            .thenReturn(AtClientPreference()..namespace = 'sshnp');
+        when(() => client.put(
+              any(),
+              any(),
+              putRequestOptions: any(named: 'putRequestOptions'),
+            )).thenAnswer((_) async => true);
+        final NotificationServiceImpl service =
+            await NotificationServiceImpl.create(
+          client,
+          monitor: _FakeMonitor(),
+          secondaryAddressFinder: _FakeAddressFinder(),
+        ) as NotificationServiceImpl;
+        when(() => client.notificationService).thenReturn(service);
+        await watching();
+        int sent = 0;
+        Future<void> arrives(String key, String from) async {
+          await service.handleNotificationReceipt('notification: ${jsonEncode({
+                'id': 'id-${sent++}',
+                'from': from,
+                'to': '@endpoint_1',
+                'key': key,
+                'value': 'sealed under a key this client lacks',
+                'operation': 'update',
+                'epochMillis': 1000 + sent,
+                'messageType': 'MessageType.key',
+                'isEncrypted': true,
+                'metadata': <String, Object?>{},
+              })}');
+          await pumpEventQueue();
+        }
+
+        await arrives('@endpoint_1:config.endpoint_1.fleet.atsc@hub', '@hub');
+        await arrives('@endpoint_1:config.other.fleet.atsc@vault', '@vault');
+        expect(changes, 0);
+
+        await arrives(key, '@vault');
+        expect(changes, 1);
+      });
     });
 
     group('writes the status record', () {
@@ -2224,7 +3290,7 @@ void main() {
         endpoint.services.unreadable.add('npt@echo.service');
         await endpoint.apply();
         expect(endpoint.services.actions, isEmpty);
-        expect(endpoint.status['problems'].toString(), contains('no answer'));
+        expect(endpoint.status['problems'].toString(), contains('said nothing of it'));
         endpoint.services.unreadable.clear();
 
         await endpoint.apply();
@@ -2282,7 +3348,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, ['start npt@mqtt.service']);
-      expect(endpoint.tunnelStatus('mqtt')['state'], 'starting');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
     });
 
     test('a restart that failed is tried again at the next run', () async {
@@ -2353,7 +3419,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, contains('start npt@mqtt.service'));
-      expect(endpoint.status['problems'].toString(), contains('no answer'));
+      expect(endpoint.status['problems'].toString(), contains('said nothing of it'));
     });
 
     test('the daemon switched off and already stopped is left stopped',
@@ -2404,25 +3470,20 @@ void main() {
     });
 
     test(
-        'a wanted daemon found failed is started and reported failing, and'
-        ' one found stopped is started and reported starting', () async {
-      final Endpoint failed = Endpoint();
-      failed.services.unit('sshnpd.service').activeState = 'failed';
-      failed.records.fetch = ConfigText(version4());
+        'a wanted daemon found failed or stopped is started and reported '
+        'running once it is up', () async {
+      for (final String found in ['failed', 'inactive']) {
+        final Endpoint endpoint = Endpoint();
+        endpoint.services.unit('sshnpd.service').activeState = found;
+        endpoint.records.fetch = ConfigText(version4());
 
-      await failed.apply();
+        await endpoint.apply();
 
-      expect(failed.services.actions, contains('start sshnpd.service'));
-      expect(failed.daemonStatus, {'state': 'failing', 'restarts': 0});
-
-      final Endpoint stopped = Endpoint();
-      stopped.services.unit('sshnpd.service').activeState = 'inactive';
-      stopped.records.fetch = ConfigText(version4());
-
-      await stopped.apply();
-
-      expect(stopped.services.actions, contains('start sshnpd.service'));
-      expect(stopped.daemonStatus, {'state': 'starting', 'restarts': 0});
+        expect(endpoint.services.actions, contains('start sshnpd.service'),
+            reason: found);
+        expect(endpoint.daemonStatus, {'state': 'running', 'restarts': 0},
+            reason: found);
+      }
     });
 
     test('an unwanted unit left failed is cleared', () async {
@@ -2579,12 +3640,12 @@ void main() {
     });
 
     test(
-        'a unit that starts and then exits is starting, then failing from '
-        'its restart count', () async {
+        'a unit that exits after the run that started it is failing from its '
+        'restart count at the next', () async {
       final Endpoint endpoint = Endpoint();
       endpoint.records.fetch = ConfigText(version4());
       await endpoint.apply();
-      expect(endpoint.tunnelStatus('mqtt')['state'], 'starting');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
       endpoint.services.unit('npt@mqtt.service')
         ..activeState = 'activating'
         ..restarts = 4;
@@ -2647,12 +3708,13 @@ void main() {
     ServicesHost host() => ServicesHost(
           settingsPath: path.join(scratch.path, 'sshnpd.yaml'),
           stateDir: path.join(scratch.path, 'state'),
+          clock: FakeClock(),
           services: SystemctlServiceManager(run: (exe, args) async {
             calls.add(args);
             return ProcessResult(
               0,
               0,
-              args.first == 'show' ? 'ActiveState=inactive\nNRestarts=0\n' : '',
+              args.first == 'show' ? shownUnits(args) : '',
               '',
             );
           }),
@@ -2661,6 +3723,7 @@ void main() {
           root: () => false,
           packageVersion: testPackageVersion,
           installedAt: () => null,
+          stopAsked: neverAsked,
           out: out,
           err: err,
         );
@@ -2690,10 +3753,13 @@ void main() {
       expect(code, 0, reason: '$err');
       expect(calls, contains(equals(['start', 'npt@mqtt.service'])));
       final String state = path.join(scratch.path, 'state');
-      expect(
-        FileStat.statSync(path.join(state, appliedFile)).mode & 0x1ff,
-        0x180,
-      );
+      for (final String name in [appliedFile, acceptedFile]) {
+        expect(
+          FileStat.statSync(path.join(state, name)).mode & 0x1ff,
+          0x180,
+          reason: name,
+        );
+      }
       expect(File(path.join(state, 'npt@mqtt.args')).existsSync(), isTrue);
       expect('$out', startsWith('Configuration: version 3\nLast run: '));
 
@@ -2711,6 +3777,7 @@ void main() {
       final String state = path.join(scratch.path, 'state');
       final List<String> hidden = [
         appliedFile,
+        acceptedFile,
         lockFile,
         restartsFile,
         'npt@mqtt.args',
@@ -2732,8 +3799,8 @@ void main() {
         'Configuration: version 3',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, install time not known',
-        'sshnpd       state starting  restarts 0',
-        'tunnel mqtt  state starting  restarts 0',
+        'sshnpd       state failing  restarts 0',
+        'tunnel mqtt  state failing  restarts 0',
         '',
       ]);
     }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
@@ -2786,7 +3853,7 @@ void main() {
 
       expect('$err', '$settings could not be read: Permission denied\n');
       expect('$out', startsWith('Configuration: version 3\nLast run: '));
-      expect('$out', contains('tunnel mqtt  state starting  restarts 0\n'));
+      expect('$out', contains('tunnel mqtt  state failing  restarts 0\n'));
     }, testOn: '!windows', skip: _root ? 'root can read any file' : null);
 
     test('status exits 1 when it cannot read the last status', () async {
@@ -3138,6 +4205,39 @@ void main() {
     );
   }, testOn: '!windows');
 
+  test("the system clock's elapsed time moves on with its sleeps", () async {
+    const SystemClock clock = SystemClock();
+    final Duration before = clock.elapsed;
+
+    await clock.sleep(const Duration(milliseconds: 20));
+
+    expect(clock.elapsed - before,
+        greaterThanOrEqualTo(const Duration(milliseconds: 19)));
+  });
+
+  test('a run is asked to stop by SIGTERM and by SIGINT', () async {
+    for (final ProcessSignal signal in [
+      ProcessSignal.sigterm,
+      ProcessSignal.sigint,
+    ]) {
+      final Process process = await Process.start(
+        Platform.resolvedExecutable,
+        ['run', path.join('test', 'services_stop_asked.dart')],
+      );
+      final Stream<String> lines = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .asBroadcastStream();
+      final Future<String> last = lines.last;
+      await lines.firstWhere((line) => line == 'waiting');
+
+      process.kill(signal);
+
+      expect(await last, 'stopping', reason: '$signal');
+      expect(await process.exitCode, 0, reason: '$signal');
+    }
+  });
+
   group('atsc services, on disk', () {
     test('npt is given a passphrase only when the settings file sets one',
         () async {
@@ -3174,5 +4274,17 @@ class _VanishingFile extends Fake implements File {
 }
 
 class _MockAtClient extends Mock implements AtClient {}
+
+/// A monitor that opens no connection.
+class _FakeMonitor extends Fake implements Monitor {
+  @override
+  NotificationListenerState targetState =
+      NotificationListenerState.notConnected;
+
+  @override
+  void start() => targetState = NotificationListenerState.listening;
+}
+
+class _FakeAddressFinder extends Fake implements SecondaryAddressFinder {}
 
 class _MockAtClientImpl extends Mock implements AtClientImpl {}

@@ -727,6 +727,33 @@ s17() {
   want "after a restart, runs as, and its settings" "$(probe mainuser) $(probe settings)" "npcarol readable"
 }
 
+s26() {
+  boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
+  yaml configured
+  x systemctl restart sshnpd.service
+  probe wait-state sshnpd.service SubState running 10
+  xs 'touch /var/lib/np-pkgtest/stay'
+  local noted log
+  noted=$(x cat /var/lib/noports/installed)
+  x systemctl start --no-block atsc-apply.service
+  probe wait-state atsc-apply.service SubState start 10
+  want "given: the run" "$(prop atsc-apply.service ActiveState)" activating
+  x systemctl start npt@t1.service
+  # NOTE the install time is kept to the second
+  sleep 2
+  probe mark
+  pm upgrade "$NEXT"
+  pm_ok $?
+  probe wait-state sshnpd.service SubState running 15
+  log=$(probe since)
+  echo "$log" >"$JOBDIR/since.txt"
+  want "install time as the run ended" "$(echo "$log" | sed -n 's/.* atsc-term installed=//p')" "$noted"
+  want_cmd "the install time moved" test "$(x cat /var/lib/noports/installed)" != "$noted"
+  want "the first in the log" "$(echo "$log" | awk 'NR==1{print $2}')" atsc-term
+  want "the run" "$(prop atsc-apply.service ActiveState) $(prop atsc-apply.service Result)" "inactive success"
+  want "after the upgrade" "$(prop npt@t1.service ActiveState) $(probe running-version)" "active $NEXTV"
+}
+
 # The checks of what the package does to sshnpd's override on a host with a
 # uid 1000, beside the scenarios.
 
@@ -1099,7 +1126,7 @@ cmd_scenarios() {
   local arm img sid ex list=()
   for arm in $ARMS; do
     for img in $IMAGES; do
-      for sid in s01 s02 s03 s04 s05 s06 s07 s08 s09 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21 s22 s23 apath confup refup; do
+      for sid in s01 s02 s03 s04 s05 s06 s07 s08 s09 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21 s22 s23 s26 apath confup refup; do
         echo "$sid" | grep -Eq -- "$ONLY" || continue
         [ "$sid:$arm" = confup:v601 ] && continue
         [ "$sid:$arm" = refup:v601 ] && continue

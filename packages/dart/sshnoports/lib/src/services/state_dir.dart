@@ -8,11 +8,16 @@ const String defaultStateDir = '/var/lib/noports/services';
 /// The saved configuration in force, and where it came from.
 const String appliedFile = 'applied.json';
 
-/// Each unit's systemd restart count at the last run.
+/// Each unit's systemd restart count at the last run, its restarts in total and
+/// when the count last rose.
 const String restartsFile = 'restarts.json';
 
 /// The status of the last run.
 const String statusFile = 'status.json';
+
+/// The status the atServer accepted at the last write, who it was accepted for
+/// and when; there is none after a write that was not accepted.
+const String acceptedFile = 'accepted.json';
 
 /// The file a run locks while it works.
 const String lockFile = 'apply.lock';

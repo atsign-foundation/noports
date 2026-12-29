@@ -148,4 +148,73 @@ void main() {
       expect(statusRecordDevice(longer), isNull, reason: longer);
     }
   });
+
+  test('the heartbeat is named under the endpoint\'s device namespace, in '
+      'lower case', () {
+    expect(heartbeatName('device_3'), 'heartbeat.device_3.fleet.atsc');
+    expect(heartbeatName('Pump'), 'heartbeat.pump.fleet.atsc');
+  });
+
+  test('a heartbeat\'s name gives its device', () {
+    expect(
+      heartbeatDevice('@vault:heartbeat.sensor-7.fleet.atsc@endpoint_1'),
+      'sensor-7',
+    );
+  });
+
+  test('a heartbeat\'s name in capitals gives the device in lower case', () {
+    expect(
+      heartbeatDevice('@Vault:HEARTBEAT.Sensor-7.FLEET.ATSC@Endpoint_1'),
+      'sensor-7',
+    );
+  });
+
+  test('a notification named with heartbeatName gives its device in lower '
+      'case', () {
+    for (final device in ['p7', '_pump', 'Sensor-7', 'a' * 36]) {
+      expect(
+        heartbeatDevice('@vault:${heartbeatName(device)}@endpoint_1'),
+        device.toLowerCase(),
+      );
+    }
+  });
+
+  for (final MapEntry(key: what, value: name) in {
+    'a status record\'s name': '@vault:status.sensor-7.fleet.atsc@endpoint_1',
+    'a cached heartbeat\'s name':
+        'cached:@vault:heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'a dotted device': '@vault:heartbeat.a.b.fleet.atsc@endpoint_1',
+    'a device of one character': '@vault:heartbeat.a.fleet.atsc@endpoint_1',
+    'a device of 37 characters':
+        '@vault:heartbeat.${'a' * 37}.fleet.atsc@endpoint_1',
+    'a namespace that only ends like the fleet\'s':
+        '@vault:heartbeat.x1.myfleet.atsc@endpoint_1',
+    'a public name': 'public:heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'an empty string': '',
+    'a name with no Atsigns': 'heartbeat.sensor-7.fleet.atsc',
+    'a name shared with nobody': 'heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'a namespace with another character for its dot':
+        '@vault:heartbeat.sensor-7.fleetxatsc@endpoint_1',
+    'another character after heartbeat':
+        '@vault:heartbeatxsensor-7.fleet.atsc@endpoint_1',
+    'another character before the namespace':
+        '@vault:heartbeat.sensor-7xfleet.atsc@endpoint_1',
+    'two Atsigns before the colon':
+        '@a@b:heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'two colons': '@a:b:heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'an empty first Atsign': '@:heartbeat.sensor-7.fleet.atsc@endpoint_1',
+    'an empty sender': '@vault:heartbeat.sensor-7.fleet.atsc@',
+  }.entries) {
+    test('$what gives no heartbeat device', () {
+      expect(heartbeatDevice(name), isNull);
+    });
+  }
+
+  test('a heartbeat\'s name with text around it gives no device', () {
+    const name = '@vault:heartbeat.sensor-7.fleet.atsc@endpoint_1';
+
+    for (final longer in ['local:$name', '$name:x', '$name@x']) {
+      expect(heartbeatDevice(longer), isNull, reason: longer);
+    }
+  });
 }

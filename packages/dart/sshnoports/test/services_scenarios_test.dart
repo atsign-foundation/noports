@@ -11,6 +11,7 @@ import 'package:noports_core/utils.dart' show PostQuantumOptions;
 import 'package:path/path.dart' as path;
 import 'package:sshnoports/src/commands/services.dart';
 import 'package:sshnoports/src/create_at_client_cli.dart' show cliPreference;
+import 'package:sshnoports/src/services/accepted_status.dart';
 import 'package:sshnoports/src/services/daemon_settings.dart';
 import 'package:sshnoports/src/services/reconciler.dart';
 import 'package:sshnoports/src/services/record_store.dart';
@@ -71,6 +72,19 @@ const DaemonSettings pumpElsewhere = DaemonSettings(
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
 );
+
+/// The text of the package's file [name].
+String _bundled(String name) =>
+    File(path.join(packageScripts, name)).readAsStringSync();
+
+/// The limit the package's unit sets on a run.
+Duration _runLimit() => Duration(
+      seconds: int.parse(
+        RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
+            .firstMatch(_bundled('atsc-apply.service'))!
+            .group(1)!,
+      ),
+    );
 
 void main() {
   late Endpoint endpoint;
@@ -240,7 +254,7 @@ void main() {
       await endpoint.apply();
 
       expect(endpoint.services.actions, ['restart npt@database.service']);
-      expect(endpoint.tunnelStatus('database')['state'], 'starting');
+      expect(endpoint.tunnelStatus('database')['state'], 'running');
       expect(
         tunnelNptArgs(
           appliedText: endpoint.state.files[appliedFile],
@@ -426,6 +440,7 @@ void main() {
       expect(jsonDecode(endpoint.records.written.single), {
         'schema': 1,
         'at': '2026-12-09T12:00:00.000Z',
+        'id': aStatusId,
         'readsSchemas': [1],
         'packageVersion': testPackageVersion,
         'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1068,7 +1083,8 @@ void main() {
         expect(atServer.putAsked, [_statusKey]);
         expect(remoteStatus(), {
           'schema': 1,
-          'at': '2026-12-09T12:00:00.000Z',
+          'at': '2026-12-09T12:00:05.000Z',
+          'id': aStatusId,
           'readsSchemas': [1],
           'packageVersion': testPackageVersion,
           'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1110,6 +1126,7 @@ void main() {
           'When the status cannot be shared, the run says so and the next run '
           'tries again: the share $how', () async {
         atServer.stored[_configKey] = version4();
+        endpoint.installedAt = DateTime.utc(2026, 12, 10);
         arrange();
 
         final String? notRun =
@@ -1120,6 +1137,7 @@ void main() {
         expect(endpoint.status, isNot(contains('configUnreadable')));
         expect(atServer.putAsked, [_statusKey]);
         expect(atServer.stored, isNot(contains(_statusKey)));
+        expect(endpoint.state.files, isNot(contains(acceptedFile)));
 
         atServer
           ..putFails = null
@@ -1127,13 +1145,14 @@ void main() {
         await endpoint.apply();
 
         expect((remoteStatus()['running'] as Map)['version'], 4);
+        expect(remoteStatus()['packageInstalledAt'], '2026-12-10T00:00:00.000Z');
         expect(endpoint.status['problems'], isEmpty);
       });
     }
 
     test(
-        'A client that does not open fails the read and the status with one '
-        'error, and the next run opens another', () async {
+        'A client that does not open fails the read, the status and the '
+        'heartbeat with one error, and the next run opens another', () async {
       int opens = 0;
       void newRun({required bool fails}) =>
           endpoint.store = AtServerRecordStore(
@@ -1151,6 +1170,8 @@ void main() {
         'The configuration could not be read in this run: Exception: '
             '@endpoint_1 is offline',
         'The status was not shared in this run: Exception: '
+            '@endpoint_1 is offline',
+        'The heartbeat was not sent to @vault in this run: Exception: '
             '@endpoint_1 is offline',
       ]);
       expect(opens, 1);
@@ -1180,6 +1201,1134 @@ void main() {
       expect(endpoint.services.unit(sshnpdUnit).activeState, 'inactive');
       expect(remoteStatus()['running'], isNull);
       expect(remoteStatus()['configUnreadable'], 'other');
+    });
+  });
+
+  group('Runs that stay', () {
+    const Duration second = Duration(seconds: 1);
+    const Duration minute = Duration(minutes: 1);
+
+    /// How many times this run wrote the local file [name].
+    int writesOf(String name) =>
+        endpoint.events.where((e) => e == 'write $name').length;
+
+    setUp(() => endpoint.settings = () => staying1);
+
+    test('By default a run does not stay', () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      endpoint.settings = () => endpoint1;
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.clock.sleeps, [settleTime]);
+      expect(atServer.asked, [_configKey]);
+      expect(atServer.putAsked, [_statusKey]);
+      expect(atServer.notificationService.sent, hasLength(1));
+      expect(atServer.notificationService.subscribed, isEmpty);
+      expect(atServer.events, ['stop']);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('A run that stays ends by itself after ten minutes', () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final FakeClock clock = FakeClock();
+      final DateTime started = clock.now();
+      late DateTime closed;
+      disk.records.onClose = () => closed = clock.now();
+
+      final int exitCode =
+          await runServices(['apply'], disk.host(clock: clock));
+
+      expect(exitCode, 0, reason: '${disk.err}');
+      expect(closed.difference(started), const Duration(minutes: 10));
+      expect(clock.now(), closed);
+      expect(disk.records.closes, 1);
+      expect(disk.records.watches, 1);
+      expect(await FileStateDir(disk.state).tryLock(), isTrue);
+      expect('${disk.out}', contains('Configuration: version 4'));
+    });
+
+    test('A configuration change applies in seconds while a run stays',
+        () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      Duration? stoppedAt;
+      endpoint.services.beforeAction = () async {
+        if (atServer.asked.length > 1) stoppedAt ??= endpoint.elapsed;
+      };
+      endpoint.during({
+        minute * 3: () {
+          atServer.stored[_configKey] =
+              configText(version: 5, tunnels: [tunnel('mqtt', on: false)]);
+          atServer.notificationService.arrives(_configKey);
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(atServer.bypassed, [false, true, false],
+          reason: "a notification can come before the atServer's own copy of"
+              ' the record is replaced; the last read is the heartbeat\'s');
+      expect(endpoint.services.actions.last, 'stop npt@mqtt.service');
+      expect(stoppedAt! - minute * 3, lessThanOrEqualTo(second * 5));
+      expect(endpoint.applied['config'], containsPair('version', 5));
+      expect((remoteStatus()['running'] as Map)['version'], 5);
+    });
+
+    test(
+        "Only the configuration record's own notification makes a staying run "
+        'read it', () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      final FakeNotifications arriving = atServer.notificationService;
+      endpoint.during({
+        minute: () => arriving.arrives(_configKey, from: '@hub'),
+        minute * 2: () => arriving
+            .arrives('@endpoint_1:config.endpoint_1.fleet.atsc@hub', from: '@hub'),
+        minute * 3: () =>
+            arriving.arrives('@endpoint_1:config.endpoint_2.fleet.atsc@vault'),
+        minute * 4: () => arriving.arrives('@endpoint_1:other.sshnp@vault'),
+        minute * 4 + second * 55: () => expect(atServer.asked, [_configKey]),
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(atServer.asked, [_configKey, _configKey],
+          reason: "the second read is the heartbeat's");
+      expect(atServer.putAsked, [_statusKey]);
+    });
+
+    test('Notifications cannot make a staying run busy', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      final List<Duration> reads = [];
+      endpoint.records.onRead = () => reads.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () {
+          for (int i = 0; i < 20; i++) {
+            endpoint.records.configWritten();
+          }
+          // NOTE one more while the read these prompt is being made.
+          endpoint.records.onRead = () {
+            reads.add(endpoint.elapsed);
+            if (reads.length == 2) endpoint.records.configWritten();
+          };
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads, hasLength(4),
+          reason: "the first, one, one trailing, and the heartbeat's");
+      expect(reads[1], minute + second);
+      expect(reads[2] - reads[1], configReadGap);
+    });
+
+    test(
+        'A record written over and over is read at most every 5 seconds, and '
+        'the heartbeat keeps its time', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      final List<Duration> reads = [];
+      final List<Duration> beats = [];
+      endpoint.records
+        ..onRead = (() => reads.add(endpoint.elapsed))
+        ..onHeartbeat = () => beats.add(endpoint.elapsed);
+      // NOTE a unit that is down at each pass makes each take settleTime, so
+      // that the next read is due as soon as a pass ends.
+      endpoint.clock.onSleep = () {
+        endpoint.records.configWritten();
+        endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads.length, greaterThan(50));
+      for (int i = 1; i < reads.length; i++) {
+        expect(reads[i] - reads[i - 1], greaterThanOrEqualTo(configReadGap));
+      }
+      expect(beats, hasLength(2));
+      expect(beats[1] - beats[0], lessThan(heartbeatPeriod + second * 10));
+    });
+
+    test('A staying run sees a service change in seconds', () async {
+      await endpoint.stayingOn(configText(version: 4, tunnels: [
+        tunnel('mqtt'),
+        tunnel('database', on: false, localPort: 15432),
+      ]));
+      final List<Duration> acted = [];
+      endpoint.services.beforeAction =
+          () async => acted.add(endpoint.elapsed);
+      endpoint.during({
+        minute * 2: () =>
+            endpoint.services.unit('npt@mqtt.service').activeState = 'inactive',
+        minute * 3: () =>
+            endpoint.services.unit('npt@database.service').activeState =
+                'active',
+        minute * 4: () =>
+            endpoint.services.unit('npt@mqtt.service').restarts = 1,
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['start npt@mqtt.service', 'stop npt@database.service']);
+      expect(acted[0] - minute * 2, lessThanOrEqualTo(watchTick));
+      expect(acted[1] - minute * 3, lessThanOrEqualTo(watchTick));
+      expect(endpoint.records.reads, 2, reason: 'a look reads nothing');
+      expect(endpoint.records.written, hasLength(1),
+          reason: 'only the restart changed the status');
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 1});
+      expect(writesOf(restartsFile), 1);
+      expect(writesOf(statusFile), 3, reason: 'with the heartbeat');
+    });
+
+    /// When a run that stays on version 4 starts "mqtt", which goes down
+    /// again a second after each start.
+    Future<List<Duration>> startsOfDyingTunnel(
+        [Map<Duration, void Function()> happenings = const {}]) async {
+      final List<Duration> starts = [];
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.services.beforeAction =
+          () async => starts.add(endpoint.elapsed);
+      endpoint.during(happenings);
+      final void Function() happen = endpoint.clock.onSleep!;
+      endpoint.clock.onSleep = () {
+        happen();
+        endpoint.services.unit('npt@mqtt.service').activeState = 'failed';
+      };
+      expect(await endpoint.apply(), isNull);
+      return starts;
+    }
+
+    test(
+        'A service that goes down again is started once for each heartbeat',
+        () async {
+      final List<Duration> starts = await startsOfDyingTunnel();
+
+      expect(starts, hasLength(2));
+      expect(starts.first, Duration.zero);
+      expect(starts.last - heartbeatPeriod, lessThanOrEqualTo(settleTime));
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      expect(endpoint.records.written, hasLength(1));
+    });
+
+    test('A service that goes down again is started when a configuration is read',
+        () async {
+      final List<Duration> starts = await startsOfDyingTunnel({
+        minute * 2: endpoint.records.configWritten,
+      });
+
+      expect(starts, hasLength(3));
+      expect(starts[1] - minute * 2, lessThanOrEqualTo(watchTick));
+    });
+
+    test('A start that is refused is not tried again until the heartbeat',
+        () async {
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.failing.add('npt@mqtt.service');
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions, [
+        'start sshnpd.service',
+        'start npt@mqtt.service',
+        'start npt@mqtt.service',
+      ]);
+      const String says =
+          'npt@mqtt.service: npt@mqtt.service failed to start';
+      expect(endpoint.status['problems'], [says]);
+      expect(journal.messages, [says]);
+      expect(writesOf(statusFile), 2);
+    });
+
+    test('A stop that is refused is not tried again until the heartbeat',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, sshnpd: false, tunnels: [
+          tunnel('mqtt', on: false),
+        ]),
+      );
+      endpoint.services.failingStop.add(sshnpdUnit);
+      endpoint.services.unit('npt@mqtt.service').activeState = 'failed';
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      endpoint.services.stopLeavesFailed = true;
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions, [
+        'stop sshnpd.service',
+        'stop npt@mqtt.service',
+        'stop sshnpd.service',
+        'stop npt@mqtt.service',
+      ]);
+      expect(endpoint.daemonStatus['state'], 'failing');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'off');
+      expect(endpoint.status['problems'], hasLength(2));
+      expect(journal.messages, hasLength(2));
+    });
+
+    test(
+        'A tunnel whose failed state could not be cleared is stopped again when '
+        'it is started', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      final List<Duration> stops = [];
+      endpoint.services.beforeAction =
+          () async => stops.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () =>
+            endpoint.services.unit('npt@mqtt.service').activeState = 'active',
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['stop npt@mqtt.service', 'stop npt@mqtt.service']);
+      expect(stops.last - minute, lessThanOrEqualTo(watchTick));
+    });
+
+    test(
+        'A tunnel that fails after its failed state was cleared at a second '
+        'try has it cleared again', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', on: false)]),
+      );
+      endpoint.services.refusedReset.add('npt@mqtt.service');
+      final List<Duration> stops = [];
+      endpoint.services.beforeAction =
+          () async => stops.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () {
+          endpoint.services.refusedReset.clear();
+          endpoint.services.unit('npt@mqtt.service').activeState = 'active';
+        },
+        minute * 2: () =>
+            endpoint.services.unit('npt@mqtt.service').activeState = 'failed',
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(
+        stops.where((at) => at >= minute * 2 && at <= minute * 2 + watchTick),
+        isNotEmpty,
+      );
+    });
+
+    test('A restart that is refused leaves the service failing', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.records.fetch = ConfigText(
+        configText(version: 5, tunnels: [tunnel('mqtt', localPort: 12000)]),
+      );
+      endpoint.services.failing.add('npt@mqtt.service');
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['restart npt@mqtt.service', 'restart npt@mqtt.service']);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
+      expect(endpoint.records.written, hasLength(1));
+    });
+
+    test('With no configuration, a daemon that goes down again is started once'
+        ' for each heartbeat', () async {
+      endpoint.clock.onSleep = () =>
+          endpoint.services.unit(sshnpdUnit).activeState = 'failed';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['start sshnpd.service', 'start sshnpd.service']);
+      expect(journal.messages, hasLength(2));
+    });
+
+    test(
+        'A service that keeps restarting has a staying run write its status '
+        'only with the heartbeat', () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records.fetch = ConfigText(configText(version: 1));
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.clock.onSleep = () {
+        if (endpoint.elapsed >= minute) {
+          endpoint.services.unit(sshnpdUnit).restarts++;
+        }
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes, hasLength(3));
+      expect(writes.first, Duration.zero);
+      expect(writes[1] - minute, lessThanOrEqualTo(watchTick),
+          reason: 'it turns failing');
+      expect(writes.last, heartbeatPeriod);
+      final int shared = ((jsonDecode(endpoint.records.written.last)
+          as Map)['running'] as Map)['sshnpd']['restarts'] as int;
+      expect(shared, greaterThan(200));
+      expect(endpoint.daemonStatus['restarts'], greaterThan(shared),
+          reason: 'the endpoint itself shows the latest total');
+    });
+
+    test('A run that does not stay shares a status with new restarts at once',
+        () async {
+      endpoint.settings = () => endpoint1;
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 1;
+      await endpoint.apply();
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(3));
+    });
+
+    test('A look at the services starts two processes, however many there are',
+        () async {
+      endpoint.records.fetch = ConfigText(configText(version: 1, tunnels: [
+        for (int i = 0; i < 64; i++) tunnel('t$i', localPort: 20000 + i),
+      ]));
+      final List<String> calls = [];
+      final Reconciler reconciler = Reconciler(
+        services: SystemctlServiceManager(run: (exe, args) async {
+          calls.add(args.first);
+          final String out = args.first == 'show'
+              ? shownUnits(args, activeState: 'active')
+              : '';
+          return ProcessResult(0, 0, out, '');
+        }),
+        records: endpoint.records,
+        state: endpoint.state,
+        clock: endpoint.clock,
+        settings: () => staying1,
+        settingsBytes: () => '',
+        packageVersion: testPackageVersion,
+        installedAt: () => testInstalledAt,
+        stopAsked: neverAsked,
+      );
+      late List<String> inAMinute;
+      endpoint.during({
+        minute: calls.clear,
+        minute * 2: () => inAMinute = [...calls],
+      });
+
+      expect(await reconciler.apply(), isNull);
+
+      expect(inAMinute, [
+        for (int look = 0; look < 12; look++) ...['list-units', 'show'],
+      ]);
+    });
+
+    test('A staying run that finds nothing changed writes nothing', () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.calls, ['write', 'heartbeat', 'heartbeat']);
+      expect(endpoint.events, [
+        'write applied.json',
+        'start sshnpd.service',
+        'start npt@mqtt.service',
+        'write npt@mqtt.args',
+        'write restarts.json',
+        'write accepted.json',
+        'write status.json',
+        'write status.json',
+      ]);
+      expect(DateTime.parse('${endpoint.status['at']}').minute, 5,
+          reason: 'the heartbeat moves the time the endpoint shows');
+    });
+
+    test('A prompted read that changes nothing leaves the local status alone',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.during({minute * 2: endpoint.records.configWritten});
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.reads, 3);
+      expect(endpoint.events.where((e) => e == 'write $statusFile'),
+          hasLength(2),
+          reason: 'the first pass and the heartbeat');
+    });
+
+    test('A staying run sends a heartbeat every five minutes', () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records.fetch = ConfigText(configText(version: 1));
+      final List<Duration> beats = [];
+      endpoint.records.onHeartbeat = () => beats.add(endpoint.elapsed);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(beats, [Duration.zero, heartbeatPeriod]);
+      expect(endpoint.elapsed, stayTime);
+    });
+
+    test(
+        'A status write that fails in a staying run is tried again at the '
+        'next heartbeat', () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records
+        ..fetch = ConfigText(configText(version: 1))
+        ..failWrite = true;
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes, [Duration.zero, heartbeatPeriod]);
+      expect(endpoint.records.heartbeats, [isNull, isNull]);
+      expect(
+          journal.messages, ['The status was not shared in this run: refused']);
+      expect(endpoint.status['problems'],
+          ['The status was not shared in this run: refused']);
+    });
+
+    test('A status that differs from the one not accepted is tried at once',
+        () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records
+        ..fetch = ConfigText(configText(version: 1))
+        ..failWrite = true;
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.during({
+        minute: () => endpoint.services.unit(sshnpdUnit).restarts = 1,
+        minute * 2: () {
+          endpoint.services.unit(sshnpdUnit).restarts = 2;
+          endpoint.records.failWrite = false;
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes, hasLength(3));
+      expect(writes[1] - minute, lessThanOrEqualTo(watchTick));
+      expect(writes[2], heartbeatPeriod,
+          reason: 'more restarts alone wait for the heartbeat');
+      expect(endpoint.status['problems'], isEmpty,
+          reason: 'a status that was shared leaves no problem');
+      expect(endpoint.records.heartbeats.last,
+          idOf(endpoint.records.written.single));
+    });
+
+    test(
+        'A staying run that loses its atServer goes on watching its services',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.during({
+        minute: () {
+          endpoint.records
+            ..fetch = const RecordReadFailed('connection closed')
+            ..failWrite = true
+            ..heartbeatFails = 'connection closed'
+            ..configWritten();
+        },
+        minute * 2: () =>
+            endpoint.services.unit('npt@mqtt.service').activeState = 'inactive',
+        minute * 7: () {
+          expect(endpoint.services.actions.last, 'start npt@mqtt.service');
+          expect(endpoint.services.actions, hasLength(1));
+          expect(endpoint.records.reads, 3, reason: 'one with the heartbeat');
+          endpoint.records
+            ..fetch = ConfigText(configText(version: 5))
+            ..failWrite = false
+            ..heartbeatFails = null
+            ..configWritten();
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed, stayTime);
+      expect(endpoint.records.reads, 4);
+      expect(endpoint.inForce, 5);
+      expect(endpoint.status['configUnreadable'], isNull);
+    });
+
+    test('A read that failed is tried again with the next heartbeat', () async {
+      await endpoint.stayingOn(version4());
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      endpoint.during({
+        minute: () {
+          atServer.getFails = Exception('connection closed');
+          atServer.notificationService.arrives(_configKey);
+        },
+        minute * 2: () {
+          expect(atServer.asked, hasLength(2));
+          expect(remoteStatus()['configUnreadable'], 'other');
+          atServer
+            ..getFails = null
+            ..stored[_configKey] = configText(version: 5);
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(atServer.asked, hasLength(3));
+      expect(atServer.bypassed, [false, true, false]);
+      expect(atServer.notificationService.sent, hasLength(2),
+          reason: 'the read shares the heartbeat\'s turn');
+      expect(endpoint.inForce, 5);
+      expect(remoteStatus()['configUnreadable'], isNull);
+      expect((remoteStatus()['running'] as Map)['version'], 5);
+      expect(atServer.notificationService.sent.last.body,
+          idOf(atServer.stored[_statusKey]!));
+    });
+
+    test('A staying run reads the configuration with every heartbeat',
+        () async {
+      for (final (String how, ConfigFetch fetch) in [
+        ('it was read', ConfigText(version4())),
+        ('there is none', const NoConfigRecord()),
+        (
+          'it was turned down',
+          ConfigText(configText(version: 1, extra: {'priority': 'high'})),
+        ),
+        ('it could not be read', const RecordReadFailed('offline')),
+      ]) {
+        final Endpoint e = Endpoint()
+          ..settings = (() => staying1)
+          ..records.fetch = fetch;
+        final List<Duration> reads = [];
+        e.records.onRead = () => reads.add(e.elapsed);
+        // NOTE no notification tells of it.
+        e.during({
+          minute * 3: () => e.records.fetch = ConfigText(configText(version: 7)),
+        });
+
+        expect(await e.apply(), isNull);
+
+        expect(reads, hasLength(2), reason: how);
+        expect(reads.last - heartbeatPeriod, lessThanOrEqualTo(settleTime),
+            reason: how);
+        expect(e.records.freshReads, 0, reason: how);
+        expect(e.inForce, 7, reason: how);
+      }
+    });
+
+    test('A heartbeat that comes due just after a read waits for the gap',
+        () async {
+      endpoint.services.unit(sshnpdUnit).activeState = 'active';
+      endpoint.records.fetch = ConfigText(configText(version: 1));
+      final List<Duration> reads = [];
+      final List<Duration> beats = [];
+      endpoint.records
+        ..onRead = (() => reads.add(endpoint.elapsed))
+        ..onHeartbeat = () => beats.add(endpoint.elapsed);
+      endpoint.during({
+        heartbeatPeriod - second * 3: endpoint.records.configWritten,
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads, hasLength(3));
+      expect(reads[1], heartbeatPeriod - second * 2);
+      expect(reads[2] - reads[1], configReadGap);
+      expect(beats, [Duration.zero, reads[2]]);
+    });
+
+    test('A configuration written while a staying run first applies is applied'
+        ' in seconds', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      endpoint.services.beforeAction = () async {
+        endpoint.services.beforeAction = null;
+        endpoint.records
+          ..fetch = ConfigText(configText(version: 5))
+          ..configWritten();
+      };
+      final List<Duration> reads = [];
+      endpoint.records.onRead = () => reads.add(endpoint.elapsed);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(reads[1], lessThanOrEqualTo(configReadGap + settleTime));
+      expect(endpoint.records.freshReads, 1);
+      expect(endpoint.inForce, 5);
+    });
+
+    test('A configuration written over and over while a service restarts does '
+        'not have each new total shared', () async {
+      await endpoint.stayingOn(version4());
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.clock.onSleep = () {
+        endpoint.records.configWritten();
+        endpoint.services.unit('npt@mqtt.service').restarts++;
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.reads, greaterThan(50));
+      expect(writes, hasLength(2),
+          reason: 'as it turns failing, and with the heartbeat');
+      expect(writes.last, greaterThanOrEqualTo(heartbeatPeriod));
+    });
+
+    test('A run that cannot watch its configuration does not stay', () async {
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..watchFails = 'it has stopped';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.clock.sleeps, [settleTime]);
+      expect(endpoint.records.calls, ['write', 'heartbeat']);
+      expect(endpoint.records.closes, 1);
+      expect(endpoint.state.held, isFalse);
+      expect(journal.messages, [
+        'The run does not stay, because the configuration cannot be watched:'
+            ' it has stopped',
+      ]);
+    });
+
+    test('A run whose connection never opened does not stay', () async {
+      for (final (String how, Future<AtClient> Function() open, String why)
+          in [
+        (
+          'fails',
+          () async => throw Exception('offline'),
+          'Exception: offline',
+        ),
+        (
+          'gets no answer',
+          () => Completer<AtClient>().future,
+          'TimeoutException: no answer came within 30 seconds',
+        ),
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint()
+          ..writeSettings(null, stay: true);
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+        final FakeClock clock = FakeClock();
+
+        final int exitCode = await withRecordTimeoutsElapsed(
+          () => runServices(
+            ['apply'],
+            disk.host(
+              clock: clock,
+              records: (_) => AtServerRecordStore(
+                storagePath: '/unused',
+                opener: (settings) => open(),
+              ),
+            ),
+          ),
+        );
+
+        expect(exitCode, 0, reason: how);
+        expect(clock.sleeps, isEmpty, reason: how);
+        expect(
+            journal.messages,
+            [
+              'The run does not stay, because the configuration cannot be'
+                  ' watched: $why',
+              'The configuration could not be read in this run: $why',
+              'The status was not shared in this run: $why',
+              'The heartbeat was not sent to @vault in this run: $why',
+            ],
+            reason: how);
+        expect(await FileStateDir(disk.state).tryLock(), isTrue, reason: how);
+      }
+    });
+
+    test('Stopping a staying run is clean', () async {
+      endpoint.records.fetch = ConfigText(version4());
+      late Duration askedAt;
+      late int actions;
+      endpoint.during({
+        minute * 3: () {
+          askedAt = endpoint.elapsed;
+          actions = endpoint.services.actions.length;
+          // NOTE due at once, were the run not asked to stop.
+          endpoint.records.configWritten();
+          endpoint.services.unit('npt@mqtt.service').activeState = 'inactive';
+          endpoint.askToStop();
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed - askedAt, lessThanOrEqualTo(second));
+      expect(endpoint.records.closes, 1);
+      expect(endpoint.state.held, isFalse);
+      expect(endpoint.records.reads, 1);
+      expect(endpoint.services.actions, hasLength(actions));
+      expect(endpoint.services.unit(sshnpdUnit).activeState, 'active');
+    });
+
+    test('A pass during which a stop is asked reports nothing', () async {
+      for (final DaemonSettings settings in [endpoint1, staying1]) {
+        final String how = 'stay: ${settings.stay}';
+        final Endpoint e = Endpoint()..settings = () => settings;
+        e.records.fetch = ConfigText(version4());
+        e.services.beforeAction = () async {
+          e.services.beforeAction = null;
+          e.askToStop();
+          await pumpEventQueue();
+        };
+
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(e.services.actions,
+            ['start sshnpd.service', 'start npt@mqtt.service'],
+            reason: 'it finishes what it is doing to the services, $how');
+        expect(e.records.calls, isEmpty, reason: how);
+        expect(e.state.files.keys, [appliedFile], reason: how);
+        expect(e.clock.sleeps, isEmpty, reason: how);
+        expect(e.records.closes, 1, reason: how);
+        expect(e.state.held, isFalse, reason: how);
+      }
+    });
+
+    test(
+        'A stop that also ends the systemctl calls in hand reports no service '
+        'failing, and the next run finds all as it was', () async {
+      for (final (String how, void Function(Endpoint) due) in [
+        ('a look', (e) {}),
+        ('a read', (e) => e.records.configWritten()),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.stayingOn(version4());
+        final Map<String, String> before = {};
+        int looks = 0;
+        e.during({
+          minute * 2: () {
+            before.addAll(e.state.files);
+            due(e);
+            e.services.onShow = () {
+              looks++;
+              e.services.unreadable.addAll([sshnpdUnit, 'npt@mqtt.service']);
+              e.services.failing.addAll([sshnpdUnit, 'npt@mqtt.service']);
+              e.askToStop();
+            };
+          },
+        });
+
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(looks, 1, reason: how);
+        expect(e.elapsed, lessThan(minute * 2 + second * 6), reason: how);
+        expect(e.records.calls, ['heartbeat'], reason: how);
+        expect(e.state.files, before, reason: how);
+        expect(e.state.held, isFalse, reason: how);
+
+        e.services
+          ..onShow = null
+          ..unreadable.clear()
+          ..failing.clear();
+        e.settings = () => endpoint1;
+        e.events.clear();
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(e.services.actions, isEmpty, reason: how);
+        expect(e.records.calls, ['heartbeat', 'heartbeat'], reason: how);
+        expect(e.tunnelStatus('mqtt')['state'], 'running', reason: how);
+      }
+    });
+
+    test(
+        'A tunnel that a stop kept from being restarted is restarted by the '
+        'next run', () async {
+      await endpoint.stayingOn(version4());
+      endpoint.during({
+        minute: () {
+          endpoint.records
+            ..fetch = ConfigText(configText(
+              version: 5,
+              tunnels: [tunnel('mqtt', localPort: 12000)],
+            ))
+            ..onRead = () {
+              // NOTE systemctl show is ended by the stop, and the start after
+              // it finds the tunnel up.
+              endpoint.services.unreadable.add('npt@mqtt.service');
+              endpoint.askToStop();
+            }
+            ..configWritten();
+        },
+      });
+      expect(await endpoint.apply(), isNull);
+      expect(endpoint.services.actions, ['start npt@mqtt.service']);
+
+      endpoint.services.unreadable.clear();
+      endpoint.records.onRead = null;
+      endpoint.settings = () => endpoint1;
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions.last, 'restart npt@mqtt.service');
+      expect(endpoint.inForce, 5);
+    });
+
+    test('A stop that ends the write of a file is no failure of the run',
+        () async {
+      for (final String name in [appliedFile, restartsFile, statusFile]) {
+        final Endpoint e = Endpoint()..settings = () => staying1;
+        e.records.fetch = ConfigText(version4());
+        e.state.onWrite = (written) {
+          if (written != name) return;
+          e.askToStop();
+          throw FileSystemException('chmod 600:', name);
+        };
+
+        expect(await e.apply(), isNull, reason: name);
+
+        expect(e.state.held, isFalse, reason: name);
+        expect(e.records.closes, 1, reason: name);
+      }
+    });
+
+    test('A stop asked while the status is written sends no heartbeat',
+        () async {
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..beforeWriteAnswers = () {
+          endpoint.askToStop();
+          return pumpEventQueue();
+        };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.calls, ['write']);
+      expect(endpoint.state.files, isNot(contains(acceptedFile)));
+      expect(endpoint.state.files, isNot(contains(statusFile)));
+
+      endpoint.records.beforeWriteAnswers = null;
+      endpoint.settings = () => endpoint1;
+      await endpoint.apply();
+
+      expect(endpoint.records.calls, ['write', 'write', 'heartbeat'],
+          reason: 'the next run shares it again');
+    });
+
+    test('A stop asked while the heartbeat is sent keeps the last local status',
+        () async {
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..beforeHeartbeatAnswers = () {
+          endpoint.askToStop();
+          return pumpEventQueue();
+        };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.records.calls, ['write', 'heartbeat']);
+      expect(endpoint.state.files, contains(acceptedFile));
+      expect(endpoint.state.files, isNot(contains(statusFile)));
+    });
+
+    test('A staying run that is asked to stop exits 0', () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final Completer<void> stop = Completer<void>();
+      final FakeClock clock = FakeClock();
+      clock.onSleep = () {
+        if (clock.sleeps.length == 30) stop.complete();
+      };
+
+      final int exitCode = await runServices(
+        ['apply'],
+        disk.host(clock: clock, stopAsked: () => stop.future),
+      );
+
+      expect(exitCode, 0, reason: '${disk.err}');
+      expect(clock.sleeps, hasLength(30));
+      expect('${disk.err}', isEmpty);
+      expect(disk.changes.where((call) => call.first == 'stop'), isEmpty);
+    });
+
+    test('Setting the clock changes neither how long a run stays nor when it '
+        'acts', () async {
+      for (final (String how, Duration at, Duration step) in [
+        ('back 8 minutes', minute * 9, minute * -8),
+        ('forward 10 hours', minute, const Duration(hours: 10)),
+        ('back a day', minute * 2, const Duration(days: -1)),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.stayingOn(version4());
+        final List<Duration> beats = [];
+        final List<Duration> looks = [];
+        e.records.onHeartbeat = () => beats.add(e.elapsed);
+        e.services.onShow = () => looks.add(e.elapsed);
+        e.during({at: () => e.clock.time = e.clock.time.add(step)});
+
+        expect(await e.apply(), isNull, reason: how);
+
+        expect(e.elapsed, stayTime, reason: how);
+        expect(beats, [Duration.zero, heartbeatPeriod], reason: how);
+        expect(looks.toSet(), hasLength(120), reason: how);
+      }
+    });
+
+    test('systemd ends a run that has not ended after fifteen minutes', () {
+      expect(_runLimit(), const Duration(minutes: 15));
+      // NOTE a last pass that begins as the stay ends waits for three answers
+      // of the atServer at most, and the close then waits for the client.
+      expect(
+        _runLimit(),
+        greaterThan(stayTime +
+            settleTime +
+            defaultRecordTimeout * 3 +
+            defaultStartUpWait),
+      );
+    });
+
+    test('The next run follows a staying run at once', () {
+      final int minutes = int.parse(
+        RegExp(r'^OnUnitActiveSec=(\d+)min$', multiLine: true)
+            .firstMatch(_bundled('atsc-apply.timer'))!
+            .group(1)!,
+      );
+
+      expect(Duration(minutes: minutes), lessThan(stayTime),
+          reason: 'the timer is due again before a staying run ends');
+    });
+
+    test('A run started while another stays gives up after a minute', () async {
+      endpoint.state.held = true;
+
+      expect(
+        await endpoint.apply(),
+        'another atsc services apply run has held the lock for 60 seconds, and'
+        ' a run that stays holds it until it ends; nothing was changed',
+      );
+      expect(endpoint.elapsed, minute);
+      expect(endpoint.records.reads, 0);
+    });
+
+    test('A status accepted before the clock is set back is shared again once',
+        () async {
+      await endpoint.stayingOn(version4());
+      final List<Duration> writes = [];
+      endpoint.records.onWrite = () => writes.add(endpoint.elapsed);
+      endpoint.during({
+        // NOTE a restart would not do: the clock also says whether it is recent.
+        minute: () => endpoint.records
+          ..fetch = ConfigText(configText(version: 5))
+          ..configWritten(),
+        minute * 2: () => endpoint.clock.time =
+            endpoint.clock.time.subtract(const Duration(days: 1)),
+      });
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(writes, hasLength(2));
+      expect(writes[1] - minute * 2, lessThanOrEqualTo(watchTick),
+          reason: 'its time is later than now, whatever was shared before it');
+    });
+
+    test('A staying run ends when the settings file changes', () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+      for (final (String how, void Function() change) in [
+        ('is edited', () => disk.writeSettings('p', stay: true)),
+        ('is removed', () => File(disk.settings).deleteSync()),
+      ]) {
+        journal.messages.clear();
+        final FakeClock clock = FakeClock();
+        clock.onSleep = () {
+          if (clock.elapsed == minute) change();
+        };
+
+        expect(await runServices(['apply'], disk.host(clock: clock)), 0,
+            reason: how);
+
+        expect(clock.elapsed - minute, lessThanOrEqualTo(watchTick),
+            reason: how);
+        expect(
+            journal.messages,
+            [
+              'The settings file has changed, so this run ends and the next'
+                  ' one uses it',
+            ],
+            reason: how);
+      }
+    });
+
+    test('A settings file written again with the same text ends no run',
+        () async {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: true)
+        ..active = true;
+      disk.records.fetch = ConfigText(version4());
+      final FakeClock clock = FakeClock();
+      clock.onSleep = () => disk.writeSettings(null, stay: true);
+
+      expect(await runServices(['apply'], disk.host(clock: clock)), 0);
+
+      expect(clock.elapsed, stayTime);
+    });
+
+    test('A settings file changed while it is being read ends the run',
+        () async {
+      await endpoint.stayingOn(version4());
+      endpoint.settings = () {
+        endpoint.settingsBytes = 'changed';
+        return staying1;
+      };
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed, lessThanOrEqualTo(watchTick));
+    });
+
+    test('A tunnel started again with new settings is left as it is', () async {
+      await endpoint.stayingOn(version4());
+      const DaemonSettings changed = DaemonSettings(
+        atsign: '@endpoint_1',
+        device: 'endpoint_1',
+        configAtsign: '@vault',
+        keysFile: '/home/np/.atsign/keys/@endpoint_1_key.atKeys',
+        passPhrase: null,
+        rootServer: 'root.atsign.org',
+        allowLegacyEncryption: true,
+        kems: ['x-wing'],
+        stay: true,
+      );
+      endpoint.during({
+        minute: () {
+          endpoint
+            ..settings = (() => changed)
+            ..settingsBytes = 'changed';
+          endpoint.state.files[startedFile('mqtt')] = jsonEncode(tunnelNptArgs(
+            appliedText: endpoint.state.files[appliedFile],
+            settings: changed,
+            name: 'mqtt',
+          ));
+        },
+      });
+
+      expect(await endpoint.apply(), isNull);
+      expect(endpoint.elapsed - minute, lessThanOrEqualTo(watchTick));
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.elapsed, greaterThan(stayTime));
+      expect(endpoint.services.actions, isEmpty);
+      expect(endpoint.records.written, isEmpty);
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
     });
   });
 
@@ -1327,39 +2476,30 @@ void main() {
     test(
         'systemd does not stop a run while it waits for the lock or the '
         'atServer', () {
-      final String unit = File(
-        path.join('bundles', 'shell', 'systemd.nfpm', 'atsc-apply.service'),
-      ).readAsStringSync();
-      final Duration timeout = Duration(
-        seconds: int.parse(
-          RegExp(r'^TimeoutStartSec=(\d+)$', multiLine: true)
-              .firstMatch(unit)!
-              .group(1)!,
-        ),
-      );
-
-      // NOTE the atServer is asked three times: open, read and write.
+      // NOTE the atServer is asked four times: open, read, write and
+      // heartbeat.
       final Duration lockAndAtServerWaits =
-          defaultLockWait + defaultRecordTimeout * 3 + defaultStartUpWait;
+          defaultLockWait + defaultRecordTimeout * 4 + defaultStartUpWait;
 
-      expect(timeout, greaterThan(lockAndAtServerWaits));
+      expect(_runLimit(), greaterThan(lockAndAtServerWaits));
     });
 
     test(
-        'A run whose every wait runs out ends in three minutes, whenever its '
-        'client opens', () async {
+        'A run whose every wait runs out ends in three and a half minutes, '
+        'whenever its client opens', () async {
       const Duration bound = Duration(seconds: 30);
       for (final (int? opensDuringWait, int waits, List<String> stops) in [
-        (1, 4, ['stop']),
-        (2, 4, ['stop']),
-        (null, 2, <String>[]),
+        (1, 5, ['stop']),
+        (2, 5, ['stop']),
+        (null, 3, <String>[]),
       ]) {
         atServer.events.clear();
         final Completer<AtClient> open = Completer<AtClient>();
         atServer
           ..getHangs = true
           ..putHangs = true
-          ..pqBootstrap = FakeStartUp.never();
+          ..pqBootstrap = FakeStartUp.never()
+          ..notificationService.sendHangs = true;
         int opened = 0;
         endpoint.store = AtServerRecordStore(
           storagePath: '/unused',
@@ -1386,7 +2526,7 @@ void main() {
         expect(atServer.events, stops);
         expect(waited, List.filled(waits, bound));
         expect(waited.fold(defaultLockWait, (a, b) => a + b),
-            lessThanOrEqualTo(const Duration(minutes: 3)));
+            lessThanOrEqualTo(const Duration(minutes: 3, seconds: 30)));
       }
     });
 
@@ -1452,7 +2592,7 @@ void main() {
       expect(
           endpoint.services.unit('npt@database.service').activeState, 'active');
       expect(endpoint.tunnelStatus('mqtt')['state'], 'failing');
-      expect(endpoint.tunnelStatus('database')['state'], 'starting');
+      expect(endpoint.tunnelStatus('database')['state'], 'running');
     });
 
     test('atsc services apply does not run as root', () async {
@@ -1464,7 +2604,7 @@ void main() {
             0,
             0,
             args.first == 'show'
-                ? 'ActiveState=inactive\nNRestarts=0\n'
+                ? shownUnits(args)
                 : args.first == 'list-units'
                     ? 'npt@mqtt.service loaded inactive dead NoPorts tunnel'
                         ' mqtt\n'
@@ -1476,35 +2616,28 @@ void main() {
         state: endpoint.state,
         clock: endpoint.clock,
         settings: () => endpoint1,
+        settingsBytes: () => '',
         packageVersion: testPackageVersion,
         installedAt: () => testInstalledAt,
+        stopAsked: neverAsked,
       );
 
       final String? error = await reconciler.apply();
 
       expect(error, isNull);
       expect(calls.map((c) => c.$1).toSet(), {'systemctl'});
-      expect(
-        {
-          for (final c in calls)
-            if (c.$2.first != 'list-units') c.$2.last
-        },
-        {'sshnpd.service', 'npt@mqtt.service'},
-      );
-      expect(
-        [
-          for (final c in calls)
-            if (c.$2.first != 'show' && c.$2.first != 'list-units') c.$2
-        ],
-        [
-          ['start', 'sshnpd.service'],
-          ['start', 'npt@mqtt.service'],
-        ],
-      );
-      expect(calls.first.$2, [
+      const List<String> look = [
         'show',
-        '--property=ActiveState,NRestarts',
+        '--property=Names,ActiveState,NRestarts',
         'sshnpd.service',
+        'npt@mqtt.service',
+      ];
+      expect(calls.map((c) => c.$2), [
+        ['list-units', '--all', '--plain', '--no-legend', 'npt@*.service'],
+        look,
+        ['start', 'sshnpd.service'],
+        ['start', 'npt@mqtt.service'],
+        look,
       ]);
 
       for (final String dir in ['systemd.nfpm']) {
@@ -1570,7 +2703,78 @@ void main() {
   });
 
   group('Status', () {
-    test('Every run reports what the endpoint is running', () async {
+    test('A run that finds nothing changed shares no status', () async {
+      await endpoint.running(version4());
+      final String accepted = endpoint.state.files[acceptedFile]!;
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(1));
+      expect(endpoint.state.files[acceptedFile], accepted);
+      expect(endpoint.events, isNot(contains('write accepted.json')));
+      expect(endpoint.status['at'], '2026-12-09T12:05:00.000Z');
+    });
+
+    test('An unchanged status is shared again after four hours', () async {
+      await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 16, 0, 5);
+
+      await endpoint.apply();
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(jsonDecode(endpoint.records.written.last)['at'],
+          '2026-12-09T16:00:05.000Z');
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1),
+        (
+          status: endpoint.records.written.last,
+          id: idOf(endpoint.records.written.last),
+          acceptedAt: DateTime.utc(2026, 12, 9, 16, 0, 5),
+        ),
+      );
+    });
+
+    test('A status that has changed is shared once', () async {
+      await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 13);
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+      expect(
+        (jsonDecode(endpoint.records.written.last)['running']['tunnels'] as List)
+            .single,
+        {'name': 'mqtt', 'state': 'failing', 'restarts': 2},
+      );
+      expect(
+        decodeAcceptedStatus(endpoint.state.files[acceptedFile], endpoint1)
+            ?.status,
+        endpoint.records.written.last,
+      );
+    });
+
+    test(
+        'The first run after an install or an upgrade shares the status',
+        () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(1));
+
+      // NOTE an endpoint upgraded from a NoPorts that kept no accepted status
+      // has every other state file and not that one.
+      endpoint.state.files.remove(acceptedFile);
+      await endpoint.apply();
+
+      expect(endpoint.records.written, hasLength(2));
+    });
+
+    test('The status reports what the endpoint is running', () async {
       endpoint.records.fetch = ConfigText(version4());
       await endpoint.apply();
       endpoint.services.unit('npt@mqtt.service')
@@ -1583,6 +2787,7 @@ void main() {
       expect(jsonDecode(endpoint.records.written.last), {
         'schema': 1,
         'at': '2026-12-09T12:05:00.000Z',
+        'id': aStatusId,
         'readsSchemas': [1],
         'packageVersion': testPackageVersion,
         'packageInstalledAt': '2026-12-09T11:30:00.000Z',
@@ -1713,33 +2918,107 @@ void main() {
           reason: 'with the key algorithms the settings file names');
     });
 
-    test('Each service is in one of four states', () async {
+    test('A service the run started is looked at again', () async {
+      endpoint.records.fetch = ConfigText(version4());
+
+      await endpoint.apply();
+
+      expect(endpoint.clock.sleeps, [const Duration(seconds: 5)]);
+      expect(endpoint.daemonStatus['state'], 'running');
+      expect(endpoint.tunnelStatus('mqtt')['state'], 'running');
+      expect(endpoint.records.written.single, isNot(contains('starting')));
+
+      for (final (String how, void Function(FakeUnit) happens) in [
+        ('is down', (unit) => unit.activeState = 'failed'),
+        ('is waiting to restart', (unit) => unit.activeState = 'activating'),
+        ('has restarted', (unit) => unit.restarts = 1),
+      ]) {
+        final Endpoint other = Endpoint();
+        other.records.fetch = ConfigText(version4());
+        other.state.files[restartsFile] = '{}';
+        other.clock.onSleep =
+            () => happens(other.services.unit('npt@mqtt.service'));
+
+        await other.apply();
+
+        expect(other.tunnelStatus('mqtt')['state'], 'failing', reason: how);
+        expect(other.daemonStatus['state'], 'running', reason: how);
+      }
+    });
+
+    test('A restart shows for ten minutes', () async {
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+
+      await endpoint.apply();
+
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 2});
+      final DateTime seen = endpoint.clock.now();
+
+      endpoint.clock.time =
+          seen.add(const Duration(minutes: 9, seconds: 59));
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 2});
+
+      endpoint.clock.time = seen.add(const Duration(minutes: 10));
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'running', 'restarts': 2});
+
+      endpoint.services.unit('npt@mqtt.service').restarts = 5;
+      await endpoint.apply();
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'failing', 'restarts': 5});
+    });
+
+    test('With no restarts file every total starts at 0', () async {
+      await endpoint.running(version4());
+      endpoint.services.unit('npt@mqtt.service').restarts = 2;
+      await endpoint.apply();
+      endpoint.state.files.remove(restartsFile);
+
+      await endpoint.apply();
+
+      expect(endpoint.daemonStatus, {'state': 'running', 'restarts': 0});
+      expect(endpoint.tunnelStatus('mqtt'),
+          {'name': 'mqtt', 'state': 'running', 'restarts': 0});
+    });
+
+    test('Each service is in one of three states', () async {
       final Endpoint running = Endpoint();
       await running.running(version4());
       await running.apply();
       expect(running.tunnelStatus('mqtt')['state'], 'running',
-          reason: 'up and has not restarted since the last run');
+          reason: 'up and has not restarted lately');
 
-      final Endpoint starting = Endpoint();
-      starting.records.fetch = ConfigText(version4());
-      await starting.apply();
-      expect(starting.tunnelStatus('mqtt')['state'], 'starting',
-          reason: 'this run has just started it');
+      final Endpoint down = Endpoint();
+      await down.running(configText(
+        version: 4,
+        tunnels: [tunnel('mqtt'), tunnel('database', localPort: 15432)],
+      ));
+      down.services.unit('npt@database.service').activeState = 'inactive';
+      down.clock.onSleep = () =>
+          down.services.unit('npt@mqtt.service').activeState = 'inactive';
+      await down.apply();
+      expect(down.services.actions, ['start npt@database.service']);
+      expect(down.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'switched on and not up at the end of the run');
 
-      final Endpoint failing = Endpoint();
-      await failing.running(version4());
-      failing.services.unit('npt@mqtt.service').restarts++;
-      await failing.apply();
-      expect(failing.tunnelStatus('mqtt')['state'], 'failing',
-          reason: 'restarted since the last run');
+      final Endpoint refused = Endpoint();
+      refused.services.failing.add('npt@mqtt.service');
+      refused.records.fetch = ConfigText(version4());
+      await refused.apply();
+      expect(refused.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'its start was refused');
 
-      final Endpoint retried = Endpoint();
-      await retried.running(version4());
-      retried.services.unit('npt@mqtt.service').activeState = 'failed';
-      await retried.apply();
-      expect(retried.services.actions, ['start npt@mqtt.service']);
-      expect(retried.tunnelStatus('mqtt')['state'], 'failing',
-          reason: 'had failed when this run started it');
+      final Endpoint restarted = Endpoint();
+      await restarted.running(version4());
+      restarted.services.unit('npt@mqtt.service').restarts++;
+      await restarted.apply();
+      expect(restarted.tunnelStatus('mqtt')['state'], 'failing',
+          reason: 'restarted lately');
 
       final Endpoint off = Endpoint();
       off.records.fetch = ConfigText(
@@ -1769,7 +3048,7 @@ void main() {
       });
     });
 
-    test('Every run reports which NoPorts version is installed', () async {
+    test('The status reports which NoPorts version is installed', () async {
       endpoint.records.fetch = ConfigText(version4());
 
       await endpoint.apply();
@@ -1925,7 +3204,7 @@ void main() {
 
       expect(shown.split('\n'), [
         'Configuration: version 5',
-        'Last run: 2026-12-09T12:00:00.000Z',
+        'Last run: 2026-12-09T12:00:05.000Z',
         'Reads configuration schemas: 1',
         'NoPorts: version $testPackageVersion, '
             'installed 2026-12-09T11:30:00.000Z',
@@ -1934,6 +3213,248 @@ void main() {
         'tunnel database  asked on   state running  restarts 0',
         '',
       ]);
+    });
+  });
+
+  group('The heartbeat', () {
+    /// The id of the accepted status [e] keeps.
+    String keptId(Endpoint e) =>
+        decodeAcceptedStatus(e.state.files[acceptedFile], endpoint1)!.id;
+
+    test('Each status written has an id of its own, and the heartbeat the id of'
+        ' the one kept', () async {
+      await endpoint.running(version4());
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+      await endpoint.apply();
+      endpoint.clock.time = DateTime.utc(2026, 12, 9, 16, 5);
+      await endpoint.apply();
+      endpoint.records.failWrite = true;
+      endpoint.services.unit(sshnpdUnit).restarts = 1;
+      await endpoint.apply();
+      await endpoint.apply();
+
+      final List<String> ids = endpoint.records.written.map(idOf).toList();
+      expect(ids, hasLength(greaterThanOrEqualTo(2)));
+      expect(ids, everyElement(aStatusId));
+      expect(ids.toSet(), hasLength(ids.length));
+      expect(endpoint.records.heartbeats,
+          [ids[0], ids[0], ids[1], null, null]);
+      expect(endpoint.status, isNot(contains('id')),
+          reason: 'the local status is that of the last look, not of a write');
+    });
+
+    test('Each run sends one heartbeat', () async {
+      for (final (String how, ConfigFetch fetch) in [
+        ('with a configuration in force', ConfigText(version4())),
+        ('with none', const NoConfigRecord()),
+        (
+          'with one turned down',
+          ConfigText(configText(version: 1, extra: {'priority': 'high'})),
+        ),
+        ('with one that cannot be read', const RecordReadFailed('offline')),
+      ]) {
+        final Endpoint e = Endpoint()..records.fetch = fetch;
+
+        await e.apply();
+        e.clock.time = DateTime.utc(2026, 12, 9, 12, 5);
+        await e.apply();
+
+        expect(e.records.calls, ['write', 'heartbeat', 'heartbeat'],
+            reason: how);
+        final String id = idOf(e.records.written.single);
+        expect(e.records.heartbeats, [id, id], reason: how);
+        expect(keptId(e), id, reason: how);
+        expect(e.records.heartbeatsTo, ['@vault', '@vault'], reason: how);
+
+        e.services.unit(sshnpdUnit).restarts = 1;
+        e.clock.time = DateTime.utc(2026, 12, 9, 16, 30);
+        await e.apply();
+
+        expect(e.records.calls.skip(3), ['write', 'heartbeat'], reason: how);
+        expect(e.records.heartbeats.last, idOf(e.records.written.last),
+            reason: how);
+        expect(e.records.heartbeats, hasLength(3), reason: how);
+      }
+    });
+
+    test(
+        'The heartbeat is an unencrypted notification to the config Atsign '
+        'that says which status the endpoint keeps', () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+
+      await endpoint.apply();
+
+      expect(atServer.notificationService.sent, [
+        (
+          to: '@vault'.toAtsign(),
+          idAndNamespace: 'heartbeat.endpoint_1.fleet.atsc',
+          body: idOf(atServer.stored[_statusKey]!),
+          shouldEncrypt: false,
+          ephemeral: true,
+          expiration: const Duration(minutes: 2),
+          cacheAtRecipient: false,
+          recipientCacheExpiration: null,
+          cryptoProviderId: null,
+          sealToNamespace: null,
+        ),
+      ]);
+      expect(atServer.putAsked, [_statusKey],
+          reason: 'the heartbeat is stored as no record');
+    });
+
+    test(
+        'After a status write that was not accepted, the heartbeat has no '
+        'value', () async {
+      for (final (String how, void Function(FakeRecordStore) arrange) in [
+        ('is refused', (records) => records.failWrite = true),
+        ('gets no answer', (records) => records.loseAnswer = true),
+      ]) {
+        final Endpoint e = Endpoint();
+        await e.running(version4());
+        e.services.unit('npt@mqtt.service').restarts = 1;
+        arrange(e.records);
+
+        await e.apply();
+
+        expect(e.records.heartbeats, [isNotNull, isNull], reason: how);
+        expect(e.state.files, isNot(contains(acceptedFile)), reason: how);
+      }
+    });
+
+    test('A heartbeat that cannot be sent does not fail the run', () async {
+      for (final (
+            String how,
+            void Function(FakeNotifications) arrange,
+            String error
+          ) in [
+        (
+          'is refused',
+          (notifications) => notifications.sendFails = refusedByAtServer(),
+          'Exception: not authorised for this key',
+        ),
+        (
+          'gets no answer',
+          (notifications) => notifications.sendHangs = true,
+          'TimeoutException: no answer came within 30 seconds',
+        ),
+      ]) {
+        final DiskEndpoint disk = DiskEndpoint();
+        final StoredRecordsClient server = StoredRecordsClient()
+          ..stored[_configKey] = configText(version: 1, sshnpd: false);
+        arrange(server.notificationService);
+        final JournalHandler journal = JournalHandler();
+        journalTo(journal);
+
+        final int exitCode = await withRecordTimeoutsElapsed(
+          () => runServices(
+            ['apply'],
+            disk.host(
+              records: (_) => AtServerRecordStore(
+                storagePath: '/unused',
+                opener: (settings) async => server,
+              ),
+            ),
+          ),
+        );
+
+        expect(exitCode, 0, reason: how);
+        final String says =
+            'The heartbeat was not sent to @vault in this run: $error';
+        expect(journal.messages, [says], reason: how);
+        expect(jsonDecode(disk.keptFiles[statusFile]!)['problems'], [says],
+            reason: how);
+        expect(server.notificationService.sent, hasLength(1),
+            reason: 'nothing sends it again: $how');
+        expect(server.stored.keys, contains(_statusKey), reason: how);
+        expect(disk.keptFiles, contains(acceptedFile), reason: how);
+      }
+    });
+
+    test('An endpoint that cannot read its configuration is still alive',
+        () async {
+      await endpoint.running(version4());
+      endpoint.records.fetch = const RecordReadFailed('offline');
+
+      await endpoint.apply();
+
+      expect(endpoint.records.heartbeats, hasLength(2));
+      expect(endpoint.records.heartbeats.last,
+          idOf(endpoint.records.written.last));
+    });
+
+    test(
+        'An endpoint whose config Atsign has published no key for its status '
+        'still sends a heartbeat', () async {
+      useAtServer();
+      atServer
+        ..stored[_configKey] = version4()
+        ..putFails =
+            NamespaceKeyUnavailableException('@vault', 'endpoint_1.fleet.atsc');
+
+      await endpoint.apply();
+
+      expect(atServer.stored.keys, [_configKey]);
+      expect(atServer.notificationService.sent.map((s) => s.body), ['']);
+    });
+
+    test(
+        'A first run that cannot write its files fails, and shares no status '
+        'and sends no heartbeat', () async {
+      for (final DaemonSettings settings in [endpoint1, staying1]) {
+        final Endpoint e = Endpoint()..settings = () => settings;
+        e.records.fetch = ConfigText(version4());
+        e.state.onWrite = (name) => throw FileSystemException('full', name);
+
+        await expectLater(e.apply(), throwsA(isA<FileSystemException>()));
+
+        expect(e.records.calls, isEmpty);
+        expect(e.state.held, isFalse);
+      }
+    });
+
+    test(
+        'A run that finds nothing changed sends its heartbeat before it fails '
+        'to write its files', () async {
+      await endpoint.running(version4());
+      final String accepted = endpoint.records.written.last;
+      endpoint.records.forget();
+      endpoint.state.onWrite =
+          (name) => throw FileSystemException('full', name);
+
+      await expectLater(endpoint.apply(), throwsA(isA<FileSystemException>()));
+
+      expect(endpoint.records.calls, ['heartbeat']);
+      expect(endpoint.records.heartbeats, [idOf(accepted)]);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('Each heartbeat a staying run cannot send is logged', () async {
+      endpoint.settings = () => staying1;
+      endpoint.records
+        ..fetch = ConfigText(version4())
+        ..heartbeatFails = 'offline';
+      final JournalHandler journal = JournalHandler();
+      journalTo(journal);
+
+      expect(await endpoint.apply(), isNull);
+
+      const String says =
+          'The heartbeat was not sent to @vault in this run: offline';
+      expect(journal.messages, [says, says]);
+      expect(endpoint.status['problems'], [says]);
+    });
+
+    test('A run that does not run sends no heartbeat', () async {
+      endpoint.settings =
+          () => throw const SettingsException('no config Atsign');
+      expect(await endpoint.apply(), isNotNull);
+
+      endpoint.settings = () => endpoint1;
+      endpoint.state.held = true;
+      expect(await endpoint.apply(), contains('lock'));
+
+      expect(endpoint.records.calls, isEmpty);
     });
   });
 

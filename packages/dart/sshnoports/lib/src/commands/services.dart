@@ -33,6 +33,9 @@ final class ServicesHost {
   /// The endpoint's systemd units.
   final ServiceManager services;
 
+  /// The time, and the waits of a run.
+  final Clock clock;
+
   /// The record store whose client keeps its files in the given directory.
   final RecordStore Function(String storagePath) records;
 
@@ -54,21 +57,36 @@ final class ServicesHost {
   /// When the NoPorts package was last installed, or null when not known.
   final DateTime? Function() installedAt;
 
+  /// Gives a future that completes when the process is asked to stop.
+  final Future<void> Function() stopAsked;
+
   /// Creates a host.
   ServicesHost({
     this.settingsPath = defaultDaemonSettingsPath,
     this.stateDir = defaultStateDir,
     this.services = const SystemctlServiceManager(),
+    this.clock = const SystemClock(),
     this.records = _atServerRecords,
     this.npt = _npt,
     this.root = runningAsRoot,
     this.packageVersion = binaries.packageVersion,
     this.installedAt = readInstallTime,
+    this.stopAsked = askedToStop,
     StringSink? out,
     StringSink? err,
   })  : out = out ?? stdout,
         err = err ?? stderr;
 }
+
+/// Completes at the first SIGTERM or SIGINT the process gets from this call on.
+/// That one does not end the process; the same signal sent again does.
+Future<void> askedToStop() => Future.any([
+      for (final ProcessSignal signal in [
+        ProcessSignal.sigterm,
+        ProcessSignal.sigint,
+      ])
+        signal.watch().first,
+    ]);
 
 RecordStore _atServerRecords(String storagePath) =>
     AtServerRecordStore(storagePath: storagePath);
@@ -176,8 +194,14 @@ final class _Apply extends _ServicesCommand {
   @override
   final String description = 'Starts and stops the daemon and the tunnels to'
       " match the configuration the endpoint's config Atsign shares with it,"
-      ' and shares the status with the config Atsign. Run it as the user'
-      ' sshnpd runs as.';
+      ' and shares the status with the config Atsign when it has changed, or'
+      ' when the last one shared is four hours old. A run then sends the config'
+      ' Atsign a heartbeat. A run exits 1 at the first of its own files it'
+      ' cannot write, so it may already have shared its status or sent its'
+      ' heartbeat. With "stay: true"'
+      ' under "services:" in the settings file, a run goes on doing all of this'
+      ' as things change, until ten minutes after its start or until the'
+      ' settings file changes. Run it as the user sshnpd runs as.';
 
   @override
   Future<int> run() async {
@@ -195,10 +219,12 @@ final class _Apply extends _ServicesCommand {
         services: host.services,
         records: records,
         state: FileStateDir(host.stateDir),
-        clock: const SystemClock(),
+        clock: host.clock,
         settings: () => readDaemonSettings(host.settingsPath),
+        settingsBytes: () => readSettingsBytes(host.settingsPath),
         packageVersion: host.packageVersion,
         installedAt: host.installedAt,
+        stopAsked: host.stopAsked,
       ).apply();
       if (error != null) {
         host.err.writeln(error);
