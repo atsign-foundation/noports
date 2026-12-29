@@ -1,8 +1,9 @@
 # noports_services
 
 The two JSON records that a NoPorts endpoint and its management service
-exchange, and the one set of rules that checks them. It also exports the name
-of the setting in which an endpoint's settings file names its config Atsign.
+exchange, and the one set of rules that checks them. It also exports the names
+of the settings in which an endpoint's settings file names its config Atsign and
+says whether a run of `atsc services apply` stays.
 It is pure Dart: no file, network or Atsign client access.
 
 - `ServicesConfig`: the configuration an endpoint should run: the daemon on or
@@ -55,9 +56,15 @@ endpoint's `/etc/noports/sshnpd.yaml` names under `services:` as
   service's read of the status from that copy.
 
 A status that is read may be older than the endpoint's last run, or belong to
-an endpoint that no longer runs: its `at` says when its run happened. The copy
-of an endpoint that is gone stays until the status is deleted on the endpoint's
-atServer and that delete reaches the config Atsign's. The config Atsign can
+an endpoint that no longer runs: its `at` says when it was made.
+`atsc services` writes a status when something other than `at` has
+changed, when its last write was not accepted, or when the accepted one is four
+hours old. A run that stays holds back one in which only totals of restarts have
+risen until its next heartbeat. So an `at` some hours old does not say that the
+endpoint has stopped, nor a recent one that it still runs; the heartbeat, below,
+says that. The copy of an endpoint that is gone stays until the status is
+deleted on the endpoint's atServer and that delete reaches the config Atsign's.
+The config Atsign can
 delete the copy itself, with `metadata.isCached` set to true on the key and
 with `useRemoteAtServer`; while the endpoint's atServer still holds the status,
 the next read that is not marked cached brings the copy back.
@@ -77,12 +84,17 @@ enrollment grant on the device namespace, and `recordLines` for the lines
 `statusRecordDevice` gives the device that the name of a status record is for;
 a device name is unique only within its Atsign, so pair it with the record's
 owner.
+For the heartbeat notification, which is not a record, `heartbeatName` gives
+its name and `heartbeatDevice` the device a name is for; `isStatusId` says
+whether a text is a well-formed status id, which is its value.
 
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
 `/etc/noports/sshnpd.yaml`: the key `config-atsign` under `services:`.
+`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`
+or `false`, the default.
 
-What `atsc services` does with the setting, and everything the endpoint's
+What `atsc services` does with the settings, and everything the endpoint's
 enrollment must and must not hold, are in the
 [systemd.nfpm README](../sshnoports/bundles/shell/systemd.nfpm/README.md).
 
@@ -109,6 +121,40 @@ it depends on exactly, and checks them before it enrolls an endpoint: a NoPorts
 that uses other names, or has no such command, would never read the
 endpoint's configuration.
 
+## The heartbeat
+
+Once a run of `atsc services apply` has applied the configuration it sends the
+config Atsign a notification named
+`@<config>:heartbeat.<device>.fleet.atsc@<atsign>`, and a run that stays sends
+another every five minutes. A run exits 1 at the first of its own files it
+cannot write, and does nothing after that, so it may or may not have sent its
+heartbeat. The notification is not a record: it is unencrypted, expires after
+two minutes, and is ephemeral where the atServers support that, so that they
+store it nowhere. Its value is the `id` of the status the endpoint's atServer
+last accepted, which is random and says nothing of what the status holds. It has
+no value when the endpoint keeps no accepted status, such as after a status
+write that was not accepted.
+
+A receiver:
+
+- identifies the endpoint by the notification's sender, `from`, together with
+  the device `heartbeatDevice` reads from its name; the heartbeat carries no
+  signature;
+- takes it to say that the endpoint is alive, not that its services work, which
+  the status says;
+- expects one about every five minutes, whether or not the endpoint's runs stay,
+  and takes several missed ones, not one, to mean that the endpoint is no longer
+  heard from;
+- compares the value with the `id` of the status it holds for that endpoint, and
+  reads the status record again when they differ;
+- takes one with no value to say that the endpoint keeps no accepted status. It
+  matches no status, and is no reason to read the record again: an endpoint
+  whose status is never accepted sends every heartbeat so.
+
+The heartbeat and the config Atsign's copy of the status travel separately, so
+a read of the copy may still give the older status; a read that bypasses the
+cache, described above, asks the endpoint's atServer for the current one.
+
 ## How the records change
 
 The rules inside a schema never change: a record that one release accepts
@@ -125,11 +171,13 @@ A status may gain fields within status schema 1, and a reader ignores fields
 it does not know. `packageVersion` and `packageInstalledAt` are required from
 the first release that writes a status, so a reader refuses a status without
 them; `packageInstalledAt` may hold null, for an install time that is not
-known. `configUnreadable` is optional: a writer leaves the key out when it has
-nothing to say, and a reader takes a status without the key, or with null, as
-one with none. A new value of an existing status field, such as a new `state`, is not a
-new field: a reader refuses the whole status when a field holds a value it
-does not know.
+known. `id` and `configUnreadable` are optional: a reader takes a status without
+the key, or with null, as one with none. An `id` that is there and is not well
+formed is refused. A writer gives every status it shares an `id`; NoPorts 6.1.0
+and earlier give none. A writer leaves `configUnreadable` out when it has
+nothing to say. A new value of an existing status field, such as a new `state`,
+is not a new field: a reader refuses the whole status when a field holds a value
+it does not know.
 
 ## What the checker promises
 
@@ -188,6 +236,7 @@ import 'package:noports_services/noports_services.dart';
 void main() {
   final status = ServicesStatus(
     at: DateTime.now(),
+    id: '3f1c9a5be07d42688a1b6cf0d92e7b54',
     readsSchemas: supportedSchemas.toList()..sort(),
     packageVersion: '6.1.0',
     packageInstalledAt: DateTime.utc(2026, 12, 9, 11, 30),
@@ -211,7 +260,8 @@ void main() {
 It prints one line like this, shown here wrapped:
 
 ```json
-{"schema":1,"at":"2026-12-09T12:00:00.000Z","readsSchemas":[1],
+{"schema":1,"at":"2026-12-09T12:00:00.000Z",
+ "id":"3f1c9a5be07d42688a1b6cf0d92e7b54","readsSchemas":[1],
  "packageVersion":"6.1.0","packageInstalledAt":"2026-12-09T11:30:00.000Z",
  "running":{"version":5,
   "sshnpd":{"state":"running","restarts":0},
@@ -230,21 +280,29 @@ saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
 no configuration record for the device (a record that is turned down is one). To
 keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
 off, or stop `atsc services apply` from running, for example by disabling
-`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run.
+`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run, or,
+while a run stays, a few seconds, or until its next heartbeat when that run
+started `sshnpd` itself.
 
 | Field | Rule |
 |---|---|
 | `schema` | integer; `1` is the only one read |
-| `at` | a UTC time such as `2026-12-09T12:00:00Z` |
+| `at` | a UTC time such as `2026-12-09T12:00:00Z`: when the run made the status |
+| `id` | 32 lower-case hex digits: a random name for this writing of the status, which says nothing of what it holds. The endpoint makes a new one each time it writes a status, and its heartbeat carries the one the atServer last accepted. Absent or null when the writer gives none |
 | `readsSchemas` | 1 to 16 configuration schemas, each 1 to 2147483647, lowest first, none twice |
 | `packageVersion` | the version of the NoPorts package installed, 1 to 64 characters of `0-9`, `A-Z`, `a-z`, `.`, `+` and `-` |
 | `packageInstalledAt` | a UTC time such as `2026-12-09T11:30:00Z`, the last time the package was installed, upgraded or reinstalled; null when the endpoint does not know. The key is always present |
 | `running` | null, or `version`, `sshnpd` and `tunnels` |
 | `turnedDown` | null, or `version` (null when none could be read) and `reason` |
 | `configUnreadable` | absent or null when the run read the stored configuration or none is stored; `missingKey` when the endpoint's enrollment does not hold the key the stored configuration is sealed with; `other` when the read failed for any other reason, which the status does not give. Neither says that waiting will help: an endpoint may never be given the key. A writer leaves the key out when there is nothing to say |
-| `state` | `running`, `starting`, `failing` or `off` |
-| `restarts` | integer, 0 to 2147483647 |
+| `state` | `running`, `failing` or `off` |
+| `restarts` | integer, 0 to 2147483647: how many restarts of the service have been seen in total. It starts again from 0 when a tunnel is taken out of the configuration and put back, or the endpoint's own file of restarts is lost |
 | `tunnels` | up to 64; names listed once each |
+
+A `state` is `failing` when starting, stopping or restarting the service was
+refused or failed in that run. Otherwise it is `off` when the service is
+configured off; `failing` when it is wanted on and not running as the run
+looks, or restarted in the last 10 minutes; and `running` when not.
 
 `packageVersion` and `packageInstalledAt` are what the endpoint says about
 itself, in the record it writes with its own keys; they are not attested by

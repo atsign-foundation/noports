@@ -20,6 +20,12 @@ final class UnitState {
   /// Whether the unit is running, or systemd is bringing it up or
   /// restarting it.
   bool get isUp => activeState == 'active' || activeState == 'activating';
+
+  /// Whether the unit has failed and systemd is not restarting it.
+  bool get hasFailed => activeState == 'failed';
+
+  /// Whether systemd shows the unit running, not merely on its way up.
+  bool get isActive => activeState == 'active';
 }
 
 /// A unit action that systemd refused or that failed.
@@ -49,9 +55,10 @@ abstract interface class ServiceManager {
   /// fails.
   Future<void> resetFailed(String unit);
 
-  /// What systemd reports about [unit]; throws [UnitActionException] when it
-  /// cannot be read.
-  Future<UnitState> show(String unit);
+  /// What systemd reports about each of [units], by the name asked for; one it
+  /// says nothing about is left out. Throws [UnitActionException] when none can
+  /// be read.
+  Future<Map<String, UnitState>> show(Set<String> units);
 
   /// The names of the tunnels whose `npt@<name>.service` units systemd has
   /// loaded, running or not; throws [UnitActionException] when they cannot
@@ -75,22 +82,25 @@ final class SystemctlServiceManager implements ServiceManager {
   /// Creates a manager running `systemctl` through [run].
   const SystemctlServiceManager({ProcessRunner run = Process.run}) : _run = run;
 
-  Future<String> _systemctl(List<String> args) async {
+  /// Runs `systemctl` with [args]; a failure names [command], by default all of
+  /// it.
+  Future<String> _systemctl(List<String> args, {String? command}) async {
+    command ??= 'systemctl ${args.join(' ')}';
     final ProcessResult result;
     try {
       result = await _run('systemctl', args);
     } on ProcessException catch (e) {
-      throw UnitActionException('systemctl ${args.join(' ')}: ${e.message}');
+      throw UnitActionException('$command: ${e.message}');
     }
     if (result.exitCode != 0) {
       final String stderr = '${result.stderr}'.trim();
       throw UnitActionException(
         stderr.contains('Access denied') ||
                 stderr.contains('authentication required')
-            ? 'systemctl ${args.join(' ')}: $notPermitted; this needs polkit'
+            ? '$command: $notPermitted; this needs polkit'
                 ' 0.106 or later and /etc/polkit-1/rules.d/'
                 '50-noports-services.rules naming this user'
-            : 'systemctl ${args.join(' ')} exited ${result.exitCode}: $stderr',
+            : '$command exited ${result.exitCode}: $stderr',
       );
     }
     return '${result.stdout}';
@@ -116,22 +126,29 @@ final class SystemctlServiceManager implements ServiceManager {
   }
 
   @override
-  Future<UnitState> show(String unit) async {
-    final String out = await _systemctl([
-      'show',
-      '--property=ActiveState,NRestarts',
-      unit,
-    ]);
-    final Map<String, String> values = {
-      for (final String line in out.split('\n'))
-        if (line.contains('='))
-          line.substring(0, line.indexOf('=')):
-              line.substring(line.indexOf('=') + 1).trim(),
-    };
-    return UnitState(
-      activeState: values['ActiveState'] ?? 'unknown',
-      restarts: int.tryParse(values['NRestarts'] ?? '') ?? 0,
+  Future<Map<String, UnitState>> show(Set<String> units) async {
+    // NOTE Names, not Id: a unit asked for by an alias has another Id.
+    final String out = await _systemctl(
+      ['show', '--property=Names,ActiveState,NRestarts', ...units],
+      command: 'systemctl show',
     );
+    final Map<String, UnitState> shown = {};
+    for (final String unit in out.split('\n\n')) {
+      final Map<String, String> values = {
+        for (final String line in unit.split('\n'))
+          if (line.contains('='))
+            line.substring(0, line.indexOf('=')):
+                line.substring(line.indexOf('=') + 1).trim(),
+      };
+      final UnitState state = UnitState(
+        activeState: values['ActiveState'] ?? 'unknown',
+        restarts: int.tryParse(values['NRestarts'] ?? '') ?? 0,
+      );
+      for (final String name in (values['Names'] ?? '').split(' ')) {
+        if (units.contains(name)) shown[name] = state;
+      }
+    }
+    return shown;
   }
 
   @override

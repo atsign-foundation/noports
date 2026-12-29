@@ -51,6 +51,20 @@ AtKey statusRecordKey({
 String? statusRecordDevice(String name) =>
     _statusRecordName.firstMatch(name.toLowerCase())?[1];
 
+/// The id and namespace of the heartbeat notification of the endpoint that is
+/// [device]: `heartbeat.<device>.fleet.atsc`, with [device] in lower case.
+String heartbeatName(String device) => 'heartbeat.${deviceNamespace(device)}';
+
+/// The device a heartbeat notification's key [name] is for, in lower case, or
+/// null when [name] is not the whole name of a heartbeat with a valid device
+/// name: `@<to>:heartbeat.<device>.fleet.atsc@<from>` in any case.
+///
+/// The two Atsigns are not validated, and the name says nothing about who sent
+/// the notification. A device name is unique only within its Atsign, so pair
+/// the device with the notification's sender.
+String? heartbeatDevice(String name) =>
+    _heartbeatName.firstMatch(name.toLowerCase())?[1];
+
 /// The grant the enrollment of the endpoint [device] needs for its own
 /// records, as a map from namespace to access, for whoever approves that
 /// enrollment, such as Control Center.
@@ -72,4 +86,8 @@ const String _config = '<config>';
 
 final RegExp _statusRecordName = RegExp(
   '^(?:cached:)?@[^@:]+:status\\.($nameRule)\\.fleet\\.atsc@[^@:]+\$',
+);
+
+final RegExp _heartbeatName = RegExp(
+  '^@[^@:]+:heartbeat\\.($nameRule)\\.fleet\\.atsc@[^@:]+\$',
 );
