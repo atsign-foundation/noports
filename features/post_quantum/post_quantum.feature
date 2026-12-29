@@ -157,6 +157,7 @@ Feature: NoPorts programs use post-quantum encryption
       | daemon for "pump", wide                             | "pump.sshnp" and "sshnp"   |
       | daemon for "pump", on a keyfile made from primary keys | "pump.sshnp" and "sshnp" |
       | relay enrolled for "sshrvd" and "relays.sshnp"      | "sshrvd" and "relays.sshnp" |
+      | relay with access to every namespace, started with a collector Atsign | "sshrvd", "relays.sshnp" and "at_telemetry" |
       | client                                              | "sshnp" and "sshrvd"       |
       | policy service                                      | "sshnp"                    |
 

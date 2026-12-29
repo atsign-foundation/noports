@@ -225,9 +225,10 @@ is reported:
   `noportsRelay` role, and
 - the collector shares its opted-in list with the relay's Atsign.
 
-At start, such a relay publishes a post-quantum key for `at_telemetry`, which
-the collector seals what it sends the relay to. A relay that cannot publish
-the key says so in its log and starts all the same.
+The relay's enrollment needs `at_telemetry:rw`, or access to every namespace.
+At start the relay publishes a post-quantum key for `at_telemetry`, and the
+collector encrypts what it sends the relay to that key. A relay that cannot
+make sure the key is published says so in its log and starts all the same.
 
 Each reported session's records carry the client-side Atsign, the
 device-side Atsign, whether each was verified, the device name when the
