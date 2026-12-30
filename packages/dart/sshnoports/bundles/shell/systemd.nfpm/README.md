@@ -199,8 +199,9 @@ reads. Only root on the endpoint can change `config-atsign`, and root already
 holds the endpoint's keys.
 
 How long the endpoint's atServer may answer a read from its copy of the config
-Atsign's record is the `ttr` the config Atsign sets on that record, so a change
-is picked up at the first run after that copy expires. A record shared with no
+Atsign's record is the `ttr` the config Atsign sets on that record, so a run
+that does not [stay](#a-run-that-stays) picks a change up at the first run after
+that copy expires. A record shared with no
 `ttr` is not copied, so each run reads it from the config Atsign's atServer. A
 `ttr` of -1 gives the copy no expiry.
 
@@ -331,20 +332,22 @@ replace each other's keys at every start.
 ### Usage
 
 The timer is not enabled by the install. To run `atsc services apply` 30 to
-90 seconds after boot and every 5 to 6 minutes after that:
+90 seconds after boot, and again as each run ends (every 5 to 6 minutes when
+runs do not [stay](#a-run-that-stays)):
 
 ```sh
 sudo systemctl enable --now atsc-apply.timer
 ```
 
-To run it once now, as the user sshnpd runs as:
+To run it now, as the user sshnpd runs as, when no run is there:
 
 ```sh
-sudo systemctl start atsc-apply.service
+sudo systemctl start --no-block atsc-apply.service
 ```
 
-That waits until the run has ended. systemd ends a run that has not ended 15
-minutes after its start, and the timer starts the next.
+Without `--no-block` that waits until the run has ended, which for a run that
+[stays](#a-run-that-stays) is 10 minutes after its start. systemd ends a run
+that has not ended 15 minutes after its start, and the timer starts the next.
 
 To see the configuration in force, the configuration schemas this version
 reads, the NoPorts version and when it was installed, and what each service
@@ -392,14 +395,16 @@ journalctl -u atsc-apply
 
 ### A run that stays
 
-By default a change of the configuration is applied, and a service that stopped
-is started again, at the next run. To have both happen within seconds, let each
-run stay, with `stay` in `/etc/noports/sshnpd.yaml`:
+By default each run stays, whether the timer started it or someone did by hand,
+so that a change of the configuration is applied, and a service that stopped is
+started again, within seconds. `atsc services apply` typed at a terminal prints
+the status when it ends, and Ctrl-C ends it. To end each run after one pass, so that both wait for the next run, set
+`stay` to `false` in `/etc/noports/sshnpd.yaml`:
 
 ```yaml
 services:
   config-atsign: <config>
-  stay: true
+  stay: false
 ```
 
 A run that stays does what any run does, and then goes on until 10 minutes
@@ -424,7 +429,11 @@ Then it exits 0 and the timer starts the next run within seconds. So while the
 timer is enabled a run is nearly always there, and the endpoint keeps one more
 process, and two connections to its atServer, for 10 minutes at a time.
 
-`stay` is `true`, or `false`, the default; with any other value a command cannot
+`atsc services apply` typed at a terminal holds the lock for as long as it
+stays. Each run the timer starts meanwhile gives up after a minute and exits 1,
+so `atsc-apply.service` shows `failed` until a run of its own has ended.
+
+`stay` is `true`, the default, or `false`; with any other value a command cannot
 use the settings file. A run that stays ends within seconds of a change to the
 file, and says so in the journal; the next run uses the new settings. The timer
 starts that run when it is next due, which can be up to about 6 minutes later.

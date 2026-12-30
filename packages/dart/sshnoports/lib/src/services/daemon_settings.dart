@@ -56,7 +56,7 @@ final class DaemonSettings {
     required this.rootServer,
     required this.allowLegacyEncryption,
     required this.kems,
-    this.stay = false,
+    required this.stay,
   });
 }
 
@@ -108,9 +108,9 @@ String _configAtsign(String path, Object? value, {required String atsign}) {
 }
 
 /// Whether the settings file at [path] says, as [value] under [staySetting],
-/// that a run stays; false when it says nothing there.
+/// that a run stays; true when it says nothing there.
 bool _stay(String path, Object? value) => switch (value) {
-      null => false,
+      null => true,
       final bool stay => stay,
       _ => throw SettingsException('$path: $staySetting must be true or false'),
     };

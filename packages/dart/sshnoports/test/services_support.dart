@@ -32,6 +32,7 @@ const DaemonSettings endpoint1 = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 /// [endpoint1] with its runs set to stay.
@@ -817,19 +818,20 @@ class DiskEndpoint {
   String get settings => path.join(dir.path, 'sshnpd.yaml');
 
   /// Writes the settings file, with [passPhrase] when given, and
-  /// [configAtsign], or none when it is null; [stay] says that a run stays.
+  /// [configAtsign], or none when it is null; [stay] is its `services: stay`,
+  /// which it leaves out when null.
   void writeSettings(
     String? passPhrase, {
     String? configAtsign = '@vault',
-    bool stay = false,
+    Object? stay = false,
   }) =>
       File(settings).writeAsStringSync(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         '${passPhrase == null ? '' : '  passphrase: "$passPhrase"\n'}'
         'device:\n  name: endpoint_1\n'
-        '${configAtsign == null ? '' : 'services:\n'
-            '  config-atsign: "$configAtsign"\n'}'
-        '${stay ? '  stay: true\n' : ''}',
+        '${configAtsign == null && stay == null ? '' : 'services:\n'}'
+        '${configAtsign == null ? '' : '  config-atsign: "$configAtsign"\n'}'
+        '${stay == null ? '' : '  stay: $stay\n'}',
       );
 
   /// The text of every file under the state directory, by relative path.
