@@ -154,6 +154,23 @@ class KeysFileCheck extends HealthCheck {
           : '';
       return fail('${file.path} not found.$hint', fix: HealthFix.keys);
     }
+    // With no keys path in the config, the daemon looks in its own
+    // account's ~/.atsign/keys; where that account's home is not this
+    // user's (Windows, whose service runs as LocalSystem), a file here is
+    // one the daemon never sees, however healthy it looks to this check.
+    final serviceHome = ctx.paths.serviceHomeDir;
+    if (doc.keysFile == null &&
+        serviceHome != null &&
+        serviceHome.path != ctx.paths.userHomeDir.path &&
+        file.path == ctx.paths.keysFileFor(doc.atsign!).path) {
+      return fail(
+        '${file.path} exists, but the config names no keys path, so the '
+        'daemon looks in ${serviceHome.path}'
+        '${Platform.pathSeparator}.atsign and will not find it. '
+        'Save the configuration: the app fills the keys path in.',
+        fix: HealthFix.configuration,
+      );
+    }
     final passPhrase = doc.getOption(SshnpdOption.passPhrase)?.toString();
     final seen = await KeysRepository.inspect(file, passPhrase: passPhrase);
     switch (seen.status) {

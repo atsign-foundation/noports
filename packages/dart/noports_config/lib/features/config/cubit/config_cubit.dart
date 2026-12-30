@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/config_repository.dart';
+import 'package:noports_config/features/keys/keys_repository.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
 import 'package:noports_config/features/config/model/sshnpd_config_document.dart';
 import 'package:noports_config/platform/atsigns.dart';
@@ -174,13 +175,19 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// [andThen] is a shell script run right after the file is written, in
   /// the same privileged call where the write itself needs one, so the
   /// user sees a single prompt for "save and restart" (Linux: pkexec).
-  Future<bool> save({bool force = false, String? andThen}) async {
+  /// [ownerGroup] as on [ConfigRepository.save].
+  Future<bool> save({
+    bool force = false,
+    String? andThen,
+    String? ownerGroup,
+  }) async {
     final doc = state.doc;
     if (doc == null) return false;
+    _nameKeysForService(doc);
     if (!force && doc.validate().isNotEmpty) return false;
     emit(state.copyWith(saving: true, clearError: true));
     try {
-      await _repo.save(doc, andThen: andThen);
+      await _repo.save(doc, andThen: andThen, ownerGroup: ownerGroup);
       emit(
         state.copyWith(saving: false, savedSource: doc.source, existed: true),
       );
@@ -188,6 +195,28 @@ class ConfigCubit extends Cubit<ConfigState> {
     } catch (e) {
       emit(state.copyWith(saving: false, error: e.toString()));
       return false;
+    }
+  }
+
+  /// The daemon resolves `~/.atsign/keys` in its own account's home. Where
+  /// that account's home is not this user's (Windows, whose MSI registers
+  /// the service as LocalSystem; a Linux unit left on another account), a
+  /// usable keyfile in this user's directory has to be named in the file,
+  /// or the daemon looks in its own profile and finds nothing. Enrolling
+  /// and importing write `keys:` themselves; this covers keys that were
+  /// already on the machine when the app first ran.
+  void _nameKeysForService(SshnpdConfigDocument doc) {
+    if ((doc.keysFile ?? '').trim().isNotEmpty) return;
+    final atsign = doc.atsign;
+    if (atsign == null) return;
+    final paths = _repo.paths;
+    final serviceHome = paths.serviceHomeDir;
+    if (serviceHome == null || serviceHome.path == paths.userHomeDir.path) {
+      return;
+    }
+    final managed = paths.keysFileFor(atsign);
+    if (KeysRepository.looksLikeAtKeys(managed)) {
+      doc.keysFile = managed.path;
     }
   }
 

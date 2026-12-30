@@ -36,7 +36,8 @@ class DaemonPaths {
   /// the app enrolls or imports live in `~/.atsign/keys` here, owned by
   /// the user, exactly where at_activate and NoPorts Desktop keep them.
   /// sshnpd.yaml then points at that file by absolute path, which the
-  /// service account (root / LocalSystem) can read.
+  /// service account (LocalSystem on Windows; on Linux the unit's `User=`,
+  /// if the user lets the app switch it to themselves) can read.
   final Directory userHomeDir;
 
   /// Directory holding sshnpd.yaml.

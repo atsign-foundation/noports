@@ -43,6 +43,63 @@ void main() {
 
   tearDown(() => tmp.deleteSync(recursive: true));
 
+  test('a save names keys the daemon could not otherwise find', () async {
+    // The daemon resolves ~/.atsign/keys in its own account's home. Where
+    // that is not this user's home (Windows, whose service runs as
+    // LocalSystem), keys already in the user's profile must be written
+    // into the config, or the daemon looks in its own profile and finds
+    // nothing — enrolling and importing write `keys:` themselves, but keys
+    // from an earlier install are only picked up at save.
+    const usable =
+        '{"version":1,"atsign":"@dev","keys":[],"enrollments":[],'
+        '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
+        '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
+        '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}';
+    DaemonPaths pathsWith({required String serviceHome}) =>
+        DaemonPaths.forTest(
+          // One config dir each: the first save writes `keys:` into its
+          // file, which must not leak into the second load.
+          configDir: Directory('${tmp.path}/etc-$serviceHome'),
+          binDir: Directory('${tmp.path}/bin'),
+          userHomeDir: Directory('${tmp.path}/home'),
+          serviceHomeDir: Directory('${tmp.path}/$serviceHome'),
+        );
+
+    final far = pathsWith(serviceHome: 'systemprofile');
+    File(far.keysFileFor('@dev').path)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(usable);
+    final cubit = ConfigCubit(
+      ConfigRepository(
+        paths: far,
+        template: () async => template,
+        runner: DirectRunner(),
+      ),
+    );
+    await cubit.load();
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    expect(cubit.state.doc!.keysFile, isNull);
+    expect(await cubit.save(), isTrue, reason: cubit.state.error);
+    expect(cubit.state.doc!.keysFile, far.keysFileFor('@dev').path);
+
+    // Where the daemon's account is this user (macOS; an adopted Linux
+    // unit), the daemon's own ~/.atsign/keys default works: write nothing.
+    final near = pathsWith(serviceHome: 'home');
+    final cubit2 = ConfigCubit(
+      ConfigRepository(
+        paths: near,
+        template: () async => template,
+        runner: DirectRunner(),
+      ),
+    );
+    await cubit2.load();
+    cubit2.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit2.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    expect(await cubit2.save(), isTrue, reason: cubit2.state.error);
+    expect(cubit2.state.doc!.keysFile, isNull);
+  });
+
   test('loads template when no file, saves creates file and backup', () async {
     final cubit = ConfigCubit(repo);
     await cubit.load();

@@ -42,15 +42,25 @@ is activated beforehand in NoPorts Desktop, never here.
   person who enrolled. The noports package ships
   `/etc/systemd/system/sshnpd.service.d/override.conf` with `User=1000`
   as a placeholder (the file `systemctl edit sshnpd` edits), and
-  universal.sh replaces it with the user who ran the install. The app does
-  the same for the user running it: when the unit's account differs, the
-  save-and-restart call also rewrites that `User=` line (or adds one) and
-  reloads systemd, and the result says so. `sudo systemctl edit sshnpd`
-  changes it afterwards; the Diagnostics tab reports keys the daemon's
-  account cannot read.
+  universal.sh replaces it with the user who ran the install. The app
+  offers the same switch for the user running it — offers, never assumes:
+  when the unit's account differs, every start, restart and
+  save-and-restart first asks whether to switch (a unit may run as another
+  account on purpose), and only a yes makes the privileged call run the
+  package's `set-services-user.sh` (or edit the `User=` line) and reload
+  systemd; the result says so. A plain save gives `/etc/noports/sshnpd.yaml`
+  to the group of whatever account the unit runs as, so a daemon the user
+  chose not to switch can still read its config. `sudo systemctl edit
+  sshnpd` changes the account afterwards; the Diagnostics tab reports keys
+  the daemon's account cannot read.
 * **Windows.** The linker's `/MANIFESTUAC` requests administrator so a UAC
   prompt appears on launch (Windows has no per-operation prompt); the user
   account is still the same, so keys go to `%USERPROFILE%\.atsign\keys`.
+  The service runs as LocalSystem, whose profile that is not, so every
+  save writes the keyfile's absolute path into `sshnpd.yaml` (`keys:`) —
+  enrolling and importing do it directly, and a save picks up keys a
+  CLI enrollment left in the profile; Diagnostics flags a config that
+  still relies on the daemon's own `~/.atsign/keys`.
   The release bundle needs the Visual C++ runtime; CI copies
   `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` next to the
   exe with `tools/bundle_msvc_runtime.ps1` (app-local deployment, as the
