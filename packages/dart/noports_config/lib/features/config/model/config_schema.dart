@@ -1,3 +1,4 @@
+import 'package:config/config.dart' show IntOption;
 import 'package:noports_core/sshnpd.dart';
 
 /// Which part of the form a field belongs to. Order here is display order.
@@ -75,14 +76,14 @@ class ConfigField {
 
   Object? get defaultValue => option.option.defaultsTo;
 
-  int? get min => switch (option) {
-    SshnpdOption.localSshdPort => 1,
-    SshnpdOption.clientKeyCheckSecs => 0,
+  /// The daemon's own bounds, straight from its option definition: what
+  /// its config parser refuses at startup, the form refuses here.
+  int? get min => switch (option.option) {
+    IntOption(:final min) => min,
     _ => null,
   };
-  int? get max => switch (option) {
-    SshnpdOption.localSshdPort => 65535,
-    SshnpdOption.clientKeyCheckSecs => 86400,
+  int? get max => switch (option.option) {
+    IntOption(:final max) => max,
     _ => null,
   };
 }

@@ -137,7 +137,39 @@ void main() {
       expect(msgs, contains('"localhost:99999"'));
       expect(msgs, isNot(contains('"*:*"')));
       expect(msgs, isNot(contains('"host:80"')));
-      expect(msgs, contains('Port must be'));
+      expect(msgs, contains('Local sshd port must be a whole number'));
+    });
+
+    test('whole-number settings keep to the daemon\'s own bounds', () {
+      // The bounds come from the daemon's option definitions (IntOption min
+      // and max), the same ones its config parser enforces at startup.
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      final check = ConfigSchema.byOption(SshnpdOption.clientKeyCheckSecs);
+      expect(check.min, 0);
+      expect(check.max, 86400);
+      for (final (value, ok) in [
+        (0, true),
+        (86400, true),
+        (100000, false),
+        (-1, false),
+        ('abc', false),
+      ]) {
+        doc.setOption(SshnpdOption.clientKeyCheckSecs, value);
+        expect(
+          doc.validate().any(
+            (p) => p.option == SshnpdOption.clientKeyCheckSecs,
+          ),
+          !ok,
+          reason: '$value',
+        );
+      }
+      doc.setOption(SshnpdOption.clientKeyCheckSecs, 100000);
+      expect(
+        doc.validate().map((p) => p.message).join(),
+        contains('from 0 to 86400'),
+      );
     });
 
     test('permitopen takes a unix socket by its absolute path only', () {

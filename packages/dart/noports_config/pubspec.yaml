@@ -22,6 +22,9 @@ dependencies:
   # Daemon schema, defaults and onboarding
   noports_core:
     path: ../noports_core
+  # The option types sshnpd's own schema is written in, so the form can
+  # read the daemon's bounds instead of restating them.
+  config: ^1.0.0
   at_utils: ^4.0.0
   at_lookup: ^4.0.0
   at_client: ^4.7.0

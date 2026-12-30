@@ -226,14 +226,28 @@ class SshnpdConfigDocument {
         problems.add(ConfigProblem(SshnpdOption.permitOpen, problem));
       }
     }
-    final port = getOption(SshnpdOption.localSshdPort);
-    if (port != null) {
-      final n = port is int ? port : int.tryParse(port.toString());
-      if (n == null || n < 1 || n > 65535) {
+    // Whole numbers inside the daemon's own bounds ([ConfigField.min] and
+    // [ConfigField.max], read from its option definitions): outside them
+    // its config parser refuses to start.
+    for (final f in ConfigSchema.fields) {
+      if (f.kind != FieldKind.integer) continue;
+      final v = getOption(f.option);
+      if (v == null || v.toString().trim().isEmpty) continue;
+      final n = v is int ? v : int.tryParse(v.toString().trim());
+      final min = f.min;
+      final max = f.max;
+      if (n == null || (min != null && n < min) || (max != null && n > max)) {
+        final bounds = min != null && max != null
+            ? ' from $min to $max'
+            : min != null
+            ? ' of at least $min'
+            : max != null
+            ? ' of at most $max'
+            : '';
         problems.add(
           ConfigProblem(
-            SshnpdOption.localSshdPort,
-            'Port must be between 1 and 65535.',
+            f.option,
+            '${f.label} must be a whole number$bounds.',
           ),
         );
       }

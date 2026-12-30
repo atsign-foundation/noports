@@ -210,7 +210,7 @@ packages:
     source: hosted
     version: "1.19.1"
   config:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: config
       sha256: "744090d5ecb042e428068b50d6b337a736e3d3466434ab801c5a818cda7dc302"
