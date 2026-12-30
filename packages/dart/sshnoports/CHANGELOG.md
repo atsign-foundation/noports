@@ -2,7 +2,7 @@
 
 <!-- pyml disable md034-->
 
-## v6.2.0
+## v6.3.0
 
 * feat: NoPorts Configuration, a desktop app for the device side: edit
   `sshnpd.yaml` with the daemon's own options and checks, start, stop and
@@ -11,9 +11,13 @@
   installs it with a Start Menu shortcut and an offer to open it when the
   install finishes; the release build that ships it on Windows, Linux and
   macOS is a separate change
-* chore: on Linux the app makes the sshnpd unit run as the user who enrolled,
-  as universal.sh does, and saves `/etc/noports/sshnpd.yaml` root-owned and
-  readable through that user's group only
+* chore: on Linux the app offers to make the sshnpd unit run as the user who
+  enrolled, as universal.sh does, asking before it changes the unit's
+  account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable
+  through the group of the account the unit runs as
+
+## v6.2.0
+
 * BREAKING: an atsc service's state is `running`, `failing` or `off`, no longer
   `starting`, and `restarts` is a running total
 * feat: `atsc services apply` writes its status only when it changes or is 4
