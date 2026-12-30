@@ -126,6 +126,9 @@ class MacOSUtils implements PlatformUtils {
   @override
   List<String> getPotentialConfigPaths() {
     return [
+        // Where universal.sh and the NoPorts Configuration app put the
+        // config the LaunchAgent's --config flag names.
+        '$homeDirectory/Library/Application Support/NoPorts/sshnpd.yaml',
         '$homeDirectory/Library/LaunchAgents/com.atsign.sshnpd.plist'
     ];
   }
@@ -293,6 +296,8 @@ class LinuxUtils implements PlatformUtils {
   @override
   List<String> getPotentialConfigPaths() {
     return [
+      // Where the deb and rpm packages, and universal.sh, put the config.
+      '/etc/noports/sshnpd.yaml',
       '/etc/systemd/system/sshnpd.service.d/override.conf'
     ];
   }

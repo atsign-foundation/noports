@@ -16,18 +16,27 @@ void main() {
     setUp(() => dir = Directory.systemTemp.createTempSync('config_check'));
     tearDown(() => dir.deleteSync(recursive: true));
 
-    final String looked = PlatformUtils.instance
-        .getPotentialConfigPaths()
-        .first;
+    final List<String> potentialPaths = PlatformUtils.instance
+        .getPotentialConfigPaths();
+    final String looked = potentialPaths.first;
 
-    /// Runs the check with [standIn] in place of the file it looks for.
+    /// Runs the check with [standIn] in place of the first file it looks
+    /// for, and nothing in place of the platform's other potential files,
+    /// so the machine the test runs on cannot satisfy the check itself.
     Future<CheckResult> checkWith(
       String standIn,
       Map<String, dynamic> context,
     ) => IOOverrides.runZoned(
       () => ConfigCheck().run(context),
-      createFile: (String path) =>
-          Zone.root.run(() => File(path == looked ? standIn : path)),
+      createFile: (String path) => Zone.root.run(
+        () => File(
+          path == looked
+              ? standIn
+              : potentialPaths.contains(path)
+              ? '${dir.path}/absent-${potentialPaths.indexOf(path)}'
+              : path,
+        ),
+      ),
     );
 
     test('a file which is there', () async {
@@ -53,7 +62,8 @@ void main() {
       expect(result.status, CheckStatus.fail);
       expect(
         result.message,
-        'No file at $looked (Running CLI arguments is not recommended).',
+        'No file at ${potentialPaths.join(', ')}'
+        ' (Running CLI arguments is not recommended).',
       );
     });
   });

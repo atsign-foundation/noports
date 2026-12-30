@@ -21,6 +21,9 @@
 - feat: `PostQuantumOptions` sets the post-quantum key types and whether a
   program works with programs not yet upgraded
 - feat: new libraries `commands.dart`, `npp.dart` and `events.dart`
+- feat: `commands.dart` exports the enrollment constants (`defaultAppName`,
+  `defaultEnrollmentNamespaces`) so other front ends request the same grants
+  as `noports activate`
 - feat: `RelaySelector` picks the fastest relay; `SshnpdDoctor` checks a
   device's set-up
 - feat: a session request is signed with the client's enrollment key, and
