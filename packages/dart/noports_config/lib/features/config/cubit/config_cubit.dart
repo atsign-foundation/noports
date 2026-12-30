@@ -204,7 +204,10 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// usable keyfile in this user's directory has to be named in the file,
   /// or the daemon looks in its own profile and finds nothing. Enrolling
   /// and importing write `keys:` themselves; this covers keys that were
-  /// already on the machine when the app first ran.
+  /// already on the machine when the app first ran. Only a file the
+  /// daemon's account can read is named: LocalSystem reads everything,
+  /// but a Linux unit on another account may not, and naming a path it
+  /// cannot open breaks a daemon that would have found keys of its own.
   void _nameKeysForService(SshnpdConfigDocument doc) {
     if ((doc.keysFile ?? '').trim().isNotEmpty) return;
     final atsign = doc.atsign;
@@ -215,9 +218,12 @@ class ConfigCubit extends Cubit<ConfigState> {
       return;
     }
     final managed = paths.keysFileFor(atsign);
-    if (KeysRepository.looksLikeAtKeys(managed)) {
-      doc.keysFile = managed.path;
+    if (!KeysRepository.looksLikeAtKeys(managed)) return;
+    final uid = paths.serviceUid;
+    if (uid != null && KeysRepository.readableBy(managed, uid) != true) {
+      return;
     }
+    doc.keysFile = managed.path;
   }
 
   void revert() {

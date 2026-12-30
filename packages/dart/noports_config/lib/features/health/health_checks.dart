@@ -163,12 +163,38 @@ class KeysFileCheck extends HealthCheck {
         serviceHome != null &&
         serviceHome.path != ctx.paths.userHomeDir.path &&
         file.path == ctx.paths.keysFileFor(doc.atsign!).path) {
-      return fail(
-        '${file.path} exists, but the config names no keys path, so the '
-        'daemon looks in ${serviceHome.path}'
-        '${Platform.pathSeparator}.atsign and will not find it. '
-        'Save the configuration: the app fills the keys path in.',
-        fix: HealthFix.configuration,
+      // "Save and the app fills the path in" is only the remedy when the
+      // daemon's account could then read the file (LocalSystem, uid null,
+      // reads everything; a Linux unit on another account may not). Where
+      // it could not, the daemon keeps to its own ~/.atsign/keys, which
+      // may hold perfectly good keys this user cannot see: a working
+      // daemon must not be failed over them.
+      final uid = ctx.paths.serviceUid;
+      if (uid == null || KeysRepository.readableBy(file, uid) == true) {
+        return fail(
+          '${file.path} exists, but the config names no keys path, so the '
+          'daemon looks in ${serviceHome.path}'
+          '${Platform.pathSeparator}.atsign and will not find it. '
+          'Save the configuration: the app fills the keys path in.',
+          fix: HealthFix.configuration,
+        );
+      }
+      final sep = Platform.pathSeparator;
+      final name = file.path.split(sep).last;
+      final own = File('${serviceHome.path}$sep.atsign${sep}keys$sep$name');
+      if (own.existsSync()) {
+        return pass(
+          'Keys for ${doc.atsign} at ${own.path} '
+          "(the daemon's own account).",
+        );
+      }
+      return warn(
+        'The config names no keys path, so the daemon looks in '
+        '${serviceHome.path}$sep.atsign${sep}keys, which this account '
+        'cannot check. ${file.path} is not named in the config because '
+        "the daemon's account (uid $uid) cannot read it; to use it, make "
+        'it readable to that account and save again, or enroll as that '
+        'account.',
       );
     }
     final passPhrase = doc.getOption(SshnpdOption.passPhrase)?.toString();

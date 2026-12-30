@@ -24,6 +24,12 @@ class DirectRunner extends PrivilegedRunner {
   Future<bool> alreadyPrivileged() async => true;
 }
 
+const String usableKeys =
+    '{"version":1,"atsign":"@dev","keys":[],"enrollments":[],'
+    '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
+    '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
+    '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}';
+
 void main() {
   late Directory tmp;
   late ConfigRepository repo;
@@ -50,11 +56,7 @@ void main() {
     // into the config, or the daemon looks in its own profile and finds
     // nothing — enrolling and importing write `keys:` themselves, but keys
     // from an earlier install are only picked up at save.
-    const usable =
-        '{"version":1,"atsign":"@dev","keys":[],"enrollments":[],'
-        '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
-        '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
-        '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}';
+    const usable = usableKeys;
     DaemonPaths pathsWith({required String serviceHome}) => DaemonPaths.forTest(
       // One config dir each: the first save writes `keys:` into its
       // file, which must not leak into the second load.
@@ -98,6 +100,49 @@ void main() {
     expect(await cubit2.save(), isTrue, reason: cubit2.state.error);
     expect(cubit2.state.doc!.keysFile, isNull);
   });
+
+  test(
+    "a save never names keys the daemon's account cannot read",
+    () async {
+      // A Linux unit can run as another account (the deb's unit runs as
+      // uid 1000). That account may have perfectly good keys of its own in
+      // its ~/.atsign/keys, found by the daemon's default exactly because
+      // `keys:` is empty; writing this user's path there would point the
+      // daemon at a file it cannot open and break it at its next start.
+      const nobody = 65534;
+      final paths = DaemonPaths.forTest(
+        configDir: Directory('${tmp.path}/etc-other'),
+        binDir: Directory('${tmp.path}/bin'),
+        userHomeDir: Directory('${tmp.path}/home'),
+        serviceHomeDir: Directory('${tmp.path}/other-home'),
+        serviceUid: nobody,
+      );
+      final keyfile = File(paths.keysFileFor('@dev').path)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(usableKeys);
+      Process.runSync('chmod', ['600', keyfile.path]);
+      final cubit = ConfigCubit(
+        ConfigRepository(
+          paths: paths,
+          template: () async => template,
+          runner: DirectRunner(),
+        ),
+      );
+      await cubit.load();
+      cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+      cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+      expect(await cubit.save(), isTrue, reason: cubit.state.error);
+      expect(cubit.state.doc!.keysFile, isNull);
+
+      // Once that account can read the file, a save names it as before.
+      Process.runSync('chmod', ['644', keyfile.path]);
+      expect(await cubit.save(), isTrue, reason: cubit.state.error);
+      expect(cubit.state.doc!.keysFile, keyfile.path);
+    },
+    skip: Platform.isLinux
+        ? false
+        : 'POSIX owner/mode semantics: covered on the Linux CI runner',
+  );
 
   test('loads template when no file, saves creates file and backup', () async {
     final cubit = ConfigCubit(repo);

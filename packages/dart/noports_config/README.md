@@ -50,9 +50,12 @@ is activated beforehand in NoPorts Desktop, never here.
   package's `set-services-user.sh` (or edit the `User=` line) and reload
   systemd; the result says so. A plain save gives `/etc/noports/sshnpd.yaml`
   to the group of whatever account the unit runs as, so a daemon the user
-  chose not to switch can still read its config. `sudo systemctl edit
-  sshnpd` changes the account afterwards; the Diagnostics tab reports keys
-  the daemon's account cannot read.
+  chose not to switch can still read its config. A save names a keyfile
+  from this user's `~/.atsign/keys` in `keys:` only when the unit's
+  account can read it: an unswitched unit keeps using its own account's
+  keys, and Diagnostics reports — without failing a working daemon it
+  cannot inspect — where those live. `sudo systemctl edit sshnpd` changes
+  the account afterwards.
 * **Windows.** The linker's `/MANIFESTUAC` requests administrator so a UAC
   prompt appears on launch (Windows has no per-operation prompt); the user
   account is still the same, so keys go to `%USERPROFILE%\.atsign\keys`.
