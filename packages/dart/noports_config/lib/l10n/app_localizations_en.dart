@@ -181,6 +181,24 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get adoptAskTitle => 'Which account should the daemon run as?';
+
+  @override
+  String adoptAskBody(String service, String current, String me) {
+    return 'The $service service runs as $current. The daemon reads ~/.atsign/keys and adds session keys to ~/.ssh/authorized_keys as the account it runs as, and the keys this app enrolls or imports belong to $me. Switching also moves the npt tunnels, atsc and their state to $me, as sudo /usr/lib/noports/set-services-user.sh would.';
+  }
+
+  @override
+  String adoptKeep(String current) {
+    return 'Keep $current';
+  }
+
+  @override
+  String adoptSwitch(String me) {
+    return 'Switch to $me';
+  }
+
+  @override
   String deviceSummary(String device, String atsign) {
     return 'Device $device as $atsign';
   }

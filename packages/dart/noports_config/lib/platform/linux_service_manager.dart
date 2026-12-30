@@ -78,8 +78,10 @@ class LinuxServiceManager extends ServiceManager {
   }
 
   @override
-  Future<void> start() async {
-    await runner.runShell(_withAdoption('systemctl start $serviceName'));
+  Future<void> start({bool adoptUser = false}) async {
+    await runner.runShell(
+      _withAdoption('systemctl start $serviceName', adoptUser),
+    );
     final s = await waitFor((s) => !s.isTransitioning);
     if (!s.isRunning) {
       throw ServiceException(
@@ -95,8 +97,8 @@ class LinuxServiceManager extends ServiceManager {
   }
 
   @override
-  Future<void> restart() async {
-    await runner.runShell(privilegedRestartScript);
+  Future<void> restart({bool adoptUser = false}) async {
+    await runner.runShell(privilegedRestartScript(adoptUser: adoptUser));
     final s = await waitFor((s) => !s.isTransitioning);
     if (!s.isRunning) {
       throw ServiceException(
@@ -106,19 +108,22 @@ class LinuxServiceManager extends ServiceManager {
   }
 
   /// `systemctl restart` starts a stopped unit too, so one line covers
-  /// both the first start and later restarts. Where the unit still runs
-  /// as another account, the same call first makes it run as this user.
+  /// both the first start and later restarts. With `adoptUser: true` (the
+  /// user's own answer, see [ServiceManager.adoptedUser]) the same call
+  /// first makes a unit that runs as another account run as this user.
   @override
-  String get privilegedRestartScript =>
-      _withAdoption('systemctl restart $serviceName');
+  String privilegedRestartScript({bool adoptUser = false}) =>
+      _withAdoption('systemctl restart $serviceName', adoptUser);
 
   /// The daemon runs as its unit's `User=`, and that account is the one
   /// whose `~/.atsign/keys` it reads and whose `~/.ssh/authorized_keys` it
-  /// adds session keys to, so it has to be the person who enrolled here.
-  /// The noports package ships `User=1000` as a placeholder; universal.sh
-  /// replaces it with the user who ran the install, and this does the same
-  /// for the user running the app. Null when the unit already runs as
-  /// that account or systemd cannot be asked.
+  /// adds session keys to, so for keys enrolled here it has to be this
+  /// user. The noports package ships `User=1000` as a placeholder;
+  /// universal.sh replaces it with the user who ran the install, and the
+  /// app offers the same switch — but only offers: the unit may belong to
+  /// another account on purpose, so the UI asks and passes the answer as
+  /// `adoptUser`. Null when the unit already runs as this user or systemd
+  /// cannot be asked.
   @override
   String? get adoptedUser {
     final unit = unitUid();
@@ -160,7 +165,8 @@ class LinuxServiceManager extends ServiceManager {
         "then $script '$user'; else $byHand; fi";
   }
 
-  String _withAdoption(String command) {
+  String _withAdoption(String command, bool adoptUser) {
+    if (!adoptUser) return command;
     final adopt = adoptUserScript();
     if (adopt.isEmpty) return command;
     return '$adopt && systemctl daemon-reload && $command';
@@ -186,6 +192,28 @@ class LinuxServiceManager extends ServiceManager {
     final uid = int.tryParse(_out('id', ['-u']) ?? '') ?? 0;
     final group = _out('id', ['-gn']) ?? (uid == 0 ? 'root' : name);
     return (uid: uid, name: name, group: group);
+  }
+
+  /// The account the unit runs as now, to name it when asking the user
+  /// whether to change it: null when systemd cannot be asked.
+  @override
+  String? get serviceAccountName {
+    final uid = unitUid();
+    if (uid == null) return null;
+    if (uid == 0) return 'root';
+    if (uid == appUser.uid) return appUser.name;
+    final line = _out('getent', ['passwd', '$uid']);
+    final name = line?.split(':').first;
+    return name == null || name.isEmpty ? 'uid $uid' : name;
+  }
+
+  /// The primary group of the account the [unit] runs as, which is the
+  /// group the config file must be readable through: null when there is
+  /// no unit to ask or the account has no passwd entry.
+  static String? unitGroup(String unit) {
+    final uid = _unitUidOf(unit);
+    if (uid == null) return null;
+    return _out('id', ['-gn', '$uid']);
   }
 
   /// The unit's `User=` as a uid: root when unset, null when systemctl is

@@ -91,7 +91,7 @@ class WindowsServiceManager extends ServiceManager {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start({bool adoptUser = false}) async {
     await runChecked(windowsSystemExe('sc.exe'), ['start', serviceName]);
     final s = await waitFor((s) => !s.isTransitioning);
     if (!s.isRunning) {

@@ -29,12 +29,16 @@ class ConfigRepository {
   final String? Function() _ownerGroup;
 
   /// Group that may read a privileged (Linux) config: the primary group of
-  /// the account the daemon runs as, which is the user of this app. Null
-  /// means leave owner and mode alone.
+  /// the account the daemon runs as, which need not be the user of this
+  /// app (the unit's account is the user's choice; see
+  /// `ServiceManager.adoptedUser`). Null means leave owner and mode alone.
   String? get ownerGroup => _ownerGroup();
 
-  static String? _defaultOwnerGroup() =>
-      Platform.isLinux ? LinuxServiceManager.currentUser().group : null;
+  static String? _defaultOwnerGroup() {
+    if (!Platform.isLinux) return null;
+    return LinuxServiceManager.unitGroup('sshnpd') ??
+        LinuxServiceManager.currentUser().group;
+  }
 
   DaemonPaths get paths => _paths ?? DaemonPaths.instance;
   PrivilegedRunner get runner => _runner ?? PrivilegedRunner.instance;
@@ -90,7 +94,15 @@ class ConfigRepository {
   /// in place. Where the write needs administrator rights it goes into the
   /// same privileged call, so "save and restart" asks for the password
   /// once; elsewhere it runs through the runner on its own.
-  Future<void> save(SshnpdConfigDocument doc, {String? andThen}) async {
+  ///
+  /// [ownerGroup] overrides [this.ownerGroup] for this save: the caller
+  /// whose [andThen] switches the unit's account in the same call knows
+  /// the group the daemon will read through better than the unit does.
+  Future<void> save(
+    SshnpdConfigDocument doc, {
+    String? andThen,
+    String? ownerGroup,
+  }) async {
     // Staged in a directory only this user can enter, at 0600: the file can
     // hold the keys passphrase, and on Linux root copies it after the
     // prompt is answered, so nothing else may swap it in the meantime.
@@ -124,7 +136,7 @@ class ConfigRepository {
         // 640, readable through the group of the account the daemon runs
         // as (the package ships it 0644; universal.sh sets the same
         // root:<user> 640). The backup gets the same treatment.
-        final group = ownerGroup;
+        final group = ownerGroup ?? this.ownerGroup;
         final own = group == null
             ? ''
             : ' && for f in $dest $dest.bak; do '

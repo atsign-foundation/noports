@@ -26,7 +26,7 @@ class FakeServiceManager extends ServiceManager {
   @override
   Future<ServiceStatus> status() async => const ServiceStatus.notInstalled();
   @override
-  Future<void> start() async {}
+  Future<void> start({bool adoptUser = false}) async {}
   @override
   Future<void> stop() async {}
   @override
@@ -171,12 +171,18 @@ void main() {
     );
     expect(next.onPressed, isNull, reason: 'no keys yet');
 
-    // Keys arrive (as enrolling or importing would put them).
+    // Keys arrive (as enrolling or importing would put them): usable ones,
+    // since the step refuses the husk a cancelled enrollment leaves.
     // Synchronous I/O: runAsync here would let the app bar's package_info
     // lookup (no plugin in tests) surface as the test's failure.
     final keys = paths.keysFileFor('@dev');
     keys.parent.createSync(recursive: true);
-    keys.writeAsStringSync('{"atsign":"@dev"}');
+    keys.writeAsStringSync(
+      '{"version":1,"atsign":"@dev","keys":[],"enrollments":[],'
+      '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
+      '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
+      '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}',
+    );
     config.update((d) => d.keysFile = keys.path);
     await tester.pump(const Duration(milliseconds: 300));
 

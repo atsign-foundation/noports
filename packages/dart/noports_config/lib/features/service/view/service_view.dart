@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
+import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
 import 'package:noports_config/l10n/app_localizations.dart';
 import 'package:noports_config/pages/nav_cubit.dart';
 import 'package:noports_config/platform/install_hints.dart';
@@ -162,6 +163,16 @@ class _ServiceCard extends StatelessWidget {
         (status?.isInstalled ?? false) &&
         !state.isBusy;
 
+    // A start or restart may change the daemon's account (Linux User=);
+    // that is the user's call, so ask first and do nothing on dismiss.
+    Future<void> run(
+      Future<bool> Function({bool adoptUser}) action,
+    ) async {
+      final adopt = await confirmAdoptUser(context, cubit.manager);
+      if (adopt == null) return;
+      await action(adoptUser: adopt);
+    }
+
     return SectionCard(
       title: strings.serviceTitle,
       subtitle: strings.serviceSubtitle,
@@ -173,7 +184,7 @@ class _ServiceCard extends StatelessWidget {
             children: [
               FilledButton.icon(
                 onPressed: canControl && !(status?.isRunning ?? false)
-                    ? cubit.start
+                    ? () => run(cubit.start)
                     : null,
                 icon: state.busy == ServiceAction.start
                     ? const _Busy()
@@ -192,7 +203,7 @@ class _ServiceCard extends StatelessWidget {
               ),
               gapW8,
               OutlinedButton.icon(
-                onPressed: canControl ? cubit.restart : null,
+                onPressed: canControl ? () => run(cubit.restart) : null,
                 icon: state.busy == ServiceAction.restart
                     ? const _Busy()
                     : const Icon(Icons.refresh),

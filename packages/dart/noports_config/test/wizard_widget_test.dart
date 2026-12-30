@@ -22,7 +22,7 @@ class FakeServiceManager extends ServiceManager {
   @override
   Future<ServiceStatus> status() async => const ServiceStatus.notInstalled();
   @override
-  Future<void> start() async {}
+  Future<void> start({bool adoptUser = false}) async {}
   @override
   Future<void> stop() async {}
   @override

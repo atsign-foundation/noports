@@ -8,7 +8,9 @@ import 'package:noports_config/features/health/view/health_view.dart';
 import 'package:noports_config/features/keys/keys_actions.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
+import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
 import 'package:noports_config/l10n/app_localizations.dart';
+import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/pages/nav_cubit.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
@@ -60,8 +62,13 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     }
     _prefillDeviceName(context.read<ConfigCubit>());
 
+    // Usable keys, not any file: the husk a cancelled or denied enrollment
+    // leaves is not "enrolled", and the step must offer Enroll again.
     final keysFile = KeysRepository().resolve(doc.atsign, doc.keysFile);
-    final keysReady = doc.atsign != null && (keysFile?.existsSync() ?? false);
+    final keysReady =
+        doc.atsign != null &&
+        keysFile != null &&
+        KeysRepository.looksLikeAtKeys(keysFile);
     final accessReady = doc.managers.isNotEmpty || doc.policyManager != null;
     final deviceReady = doc.validate().every(
       (p) =>
@@ -165,6 +172,11 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     final config = context.read<ConfigCubit>();
     final service = context.read<ServiceCubit>();
     final health = context.read<HealthCubit>();
+    // Finishing starts or restarts the unit, which could change the
+    // daemon's account (Linux User=); that is the user's call, so ask
+    // first and stay on this step if they back out.
+    final adopt = await confirmAdoptUser(context, service.manager);
+    if (adopt == null || !mounted) return;
     setState(() {
       _failure = null;
       _phase = _Phase.saving;
@@ -178,10 +190,17 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     // One administrator prompt for the save and the start together, where
     // the platform needs a prompt for each (Linux) and the unit exists.
     final combined = installed && !legacy
-        ? service.manager.privilegedRestartScript
+        ? service.manager.privilegedRestartScript(adoptUser: adopt)
         : null;
-    _adoptedUser = combined == null ? null : service.manager.adoptedUser;
-    final saved = await config.save(andThen: combined);
+    _adoptedUser = adopt ? service.manager.adoptedUser : null;
+    // The config must be readable through the group of the account the
+    // daemon runs as: after an adoption in this same call, this user's.
+    final saved = await config.save(
+      andThen: combined,
+      ownerGroup: _adoptedUser == null
+          ? null
+          : LinuxServiceManager.currentUser().group,
+    );
     if (!saved) {
       setState(() {
         _failure = config.state.error ?? config.state.problems.join('\n');
@@ -200,7 +219,9 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       if (!_startedOk) _failure = service.state.error;
     } else if (installed) {
       final running = service.state.status?.isRunning ?? false;
-      _startedOk = running ? await service.restart() : await service.start();
+      _startedOk = running
+          ? await service.restart(adoptUser: adopt)
+          : await service.start(adoptUser: adopt);
       if (!_startedOk) _failure = service.state.error;
     } else {
       _startedOk = false;

@@ -34,7 +34,7 @@ class InstalledServiceManager extends ServiceManager {
     pid: 1964,
   );
   @override
-  Future<void> start() async => startCalls++;
+  Future<void> start({bool adoptUser = false}) async => startCalls++;
   @override
   Future<void> stop() async => stopCalls++;
   @override
@@ -119,10 +119,16 @@ void main() {
       expect(find.text('Set up this device for NoPorts'), findsOneWidget);
 
       // Fill the document the steps check, including a keys file where the
-      // app manages them, then walk to the finish step.
+      // app manages them (usable, as the Keys step now insists), then walk
+      // to the finish step.
       File(paths.keysFileFor('@ssh_1').path)
         ..parent.createSync(recursive: true)
-        ..writeAsStringSync('{}');
+        ..writeAsStringSync(
+          '{"version":1,"atsign":"@ssh_1","keys":[],"enrollments":[],'
+          '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
+          '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
+          '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}',
+        );
       config.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@ssh_1');
       config.setField(ConfigSchema.byOption(SshnpdOption.device), 'tarial');
       config.setField(

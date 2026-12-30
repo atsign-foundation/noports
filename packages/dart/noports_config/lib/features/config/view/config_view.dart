@@ -4,7 +4,9 @@ import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
 import 'package:noports_config/features/config/widgets/config_field_widget.dart';
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
+import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
 import 'package:noports_config/l10n/app_localizations.dart';
+import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
 import 'package:noports_config/widgets/custom_snack_bar.dart';
@@ -287,11 +289,28 @@ class _ActionBar extends StatelessWidget {
       return;
     }
     final service = context.read<ServiceCubit>();
+    // A restart may change the daemon's account (Linux User=); that is the
+    // user's call, so ask first and stop here if they back out.
+    var adopt = false;
+    if (restart) {
+      final answer = await confirmAdoptUser(context, service.manager);
+      if (answer == null || !context.mounted) return;
+      adopt = answer;
+    }
     // Where both the write and the restart need an administrator prompt
     // (Linux), do them in one privileged call so there is a single prompt.
-    final combined = restart ? service.manager.privilegedRestartScript : null;
-    final adopted = restart ? service.manager.adoptedUser : null;
-    final ok = await cubit.save(andThen: combined);
+    final combined = restart
+        ? service.manager.privilegedRestartScript(adoptUser: adopt)
+        : null;
+    final adopted = adopt ? service.manager.adoptedUser : null;
+    // The config must be readable through the group of the account the
+    // daemon runs as: after an adoption in this same call, this user's.
+    final ok = await cubit.save(
+      andThen: combined,
+      ownerGroup: adopted == null
+          ? null
+          : LinuxServiceManager.currentUser().group,
+    );
     if (!context.mounted) return;
     if (!ok) {
       CustomSnackBar.error(
@@ -309,7 +328,9 @@ class _ActionBar extends StatelessWidget {
       restarted = await service.settleAfterRestart();
     } else {
       final running = service.state.status?.isRunning ?? false;
-      restarted = running ? await service.restart() : await service.start();
+      restarted = running
+          ? await service.restart(adoptUser: adopt)
+          : await service.start(adoptUser: adopt);
     }
     if (!context.mounted) return;
     if (restarted) {

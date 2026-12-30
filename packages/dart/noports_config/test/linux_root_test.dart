@@ -86,14 +86,21 @@ void main() {
 
       // The package's unit says User=1000; the daemon must run as the
       // person who enrolled (SUDO_USER here), like universal.sh arranges.
+      // In the app the user answers that question (confirmAdoptUser); here
+      // the test plays the user saying yes.
       final me = LinuxServiceManager.currentUser();
-      final script = manager_.privilegedRestartScript;
+      expect(
+        manager_.privilegedRestartScript(),
+        'systemctl restart sshnpd',
+        reason: 'without consent the account is never touched',
+      );
+      final script = manager_.privilegedRestartScript(adoptUser: true);
       expect(script, endsWith('systemctl restart sshnpd'));
       if (manager_.unitUid() != me.uid) {
         expect(manager_.adoptedUser, me.name);
         expect(script, contains('systemctl daemon-reload'));
       }
-      final ok = await cubit.save(andThen: script);
+      final ok = await cubit.save(andThen: script, ownerGroup: me.group);
       expect(ok, isTrue, reason: cubit.state.error);
       expect(manager_.unitUid(), me.uid, reason: 'unit now runs as $me');
       expect(manager_.adoptedUser, isNull);

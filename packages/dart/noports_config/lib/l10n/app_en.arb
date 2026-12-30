@@ -65,6 +65,13 @@
       }
     }
   },
+  "adoptAskTitle": "Which account should the daemon run as?",
+  "adoptAskBody": "The {service} service runs as {current}. The daemon reads ~/.atsign/keys and adds session keys to ~/.ssh/authorized_keys as the account it runs as, and the keys this app enrolls or imports belong to {me}. Switching also moves the npt tunnels, atsc and their state to {me}, as sudo /usr/lib/noports/set-services-user.sh would.",
+  "@adoptAskBody": {"placeholders": {"service": {"type": "String"}, "current": {"type": "String"}, "me": {"type": "String"}}},
+  "adoptKeep": "Keep {current}",
+  "@adoptKeep": {"placeholders": {"current": {"type": "String"}}},
+  "adoptSwitch": "Switch to {me}",
+  "@adoptSwitch": {"placeholders": {"me": {"type": "String"}}},
   "deviceSummary": "Device {device} as {atsign}",
   "@deviceSummary": {"placeholders": {"device": {"type": "String"}, "atsign": {"type": "String"}}},
   "configuredManagers": "Managers: {managers}",

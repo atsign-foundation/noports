@@ -157,7 +157,7 @@ class MacosServiceManager extends ServiceManager {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start({bool adoptUser = false}) async {
     if (!plistFile.existsSync()) {
       throw ServiceException(
         'No service definition at ${plistFile.path}. Install the service first.',
@@ -191,7 +191,7 @@ class MacosServiceManager extends ServiceManager {
   }
 
   @override
-  Future<void> restart() async {
+  Future<void> restart({bool adoptUser = false}) async {
     await _rotateLogIfLarge();
     if (await _loaded()) {
       await runChecked('launchctl', [

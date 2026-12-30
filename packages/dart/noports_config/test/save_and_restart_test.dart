@@ -63,7 +63,7 @@ void main() {
       runner: runner,
       appUser: (uid: 1234, name: 'alice', group: 'alice'),
       unitUid: () => 1234,
-    ).privilegedRestartScript;
+    ).privilegedRestartScript();
     expect(restart, 'systemctl restart sshnpd');
 
     // Stand in for systemctl: record that the restart ran after the write.
@@ -135,7 +135,10 @@ void main() {
       final m = managerFor(unitUid: 1234);
       expect(m.adoptedUser, isNull);
       expect(m.adoptUserScript(), isEmpty);
-      expect(m.privilegedRestartScript, 'systemctl restart sshnpd');
+      expect(
+        m.privilegedRestartScript(adoptUser: true),
+        'systemctl restart sshnpd',
+      );
     });
 
     test('nothing is added when systemd cannot be asked', () {
@@ -145,7 +148,22 @@ void main() {
         unitUid: () => null,
       );
       expect(m.adoptedUser, isNull);
-      expect(m.privilegedRestartScript, 'systemctl restart sshnpd');
+      expect(
+        m.privilegedRestartScript(adoptUser: true),
+        'systemctl restart sshnpd',
+      );
+    });
+
+    test('without the user saying yes, another account is left alone', () {
+      // The unit runs as somebody else; only adoptUser (the user's own
+      // answer, see confirmAdoptUser) may change that.
+      final m = managerFor(unitUid: 1000);
+      expect(m.adoptedUser, 'alice', reason: 'so the UI knows to ask');
+      expect(m.privilegedRestartScript(), 'systemctl restart sshnpd');
+      expect(
+        m.privilegedRestartScript(adoptUser: true),
+        isNot('systemctl restart sshnpd'),
+      );
     });
 
     test(
@@ -160,7 +178,7 @@ void main() {
             '# MANDATORY: User to run the daemon as\nUser=1000\n',
           );
         expect(
-          m.privilegedRestartScript,
+          m.privilegedRestartScript(adoptUser: true),
           endsWith('&& systemctl daemon-reload && systemctl restart sshnpd'),
         );
         await runner.runShell(m.adoptUserScript());

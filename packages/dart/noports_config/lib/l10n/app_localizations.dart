@@ -415,6 +415,30 @@ abstract class AppLocalizations {
   /// **'The daemon now runs as {user}, the account whose ~/.atsign/keys it reads and that sessions sign in to. To change this later run: sudo /usr/lib/noports/set-services-user.sh <user>'**
   String serviceRunsAsNote(String user);
 
+  /// No description provided for @adoptAskTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Which account should the daemon run as?'**
+  String get adoptAskTitle;
+
+  /// No description provided for @adoptAskBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The {service} service runs as {current}. The daemon reads ~/.atsign/keys and adds session keys to ~/.ssh/authorized_keys as the account it runs as, and the keys this app enrolls or imports belong to {me}. Switching also moves the npt tunnels, atsc and their state to {me}, as sudo /usr/lib/noports/set-services-user.sh would.'**
+  String adoptAskBody(String service, String current, String me);
+
+  /// No description provided for @adoptKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep {current}'**
+  String adoptKeep(String current);
+
+  /// No description provided for @adoptSwitch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to {me}'**
+  String adoptSwitch(String me);
+
   /// No description provided for @deviceSummary.
   ///
   /// In en, this message translates to:

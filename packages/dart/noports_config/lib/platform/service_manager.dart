@@ -69,28 +69,39 @@ abstract class ServiceManager {
   String get logSourceDescription;
 
   Future<ServiceStatus> status();
-  Future<void> start();
+
+  /// [adoptUser] carries the user's answer to the question [adoptedUser]
+  /// poses; without it the daemon's account is never touched.
+  Future<void> start({bool adoptUser = false});
   Future<void> stop();
 
-  Future<void> restart() async {
+  Future<void> restart({bool adoptUser = false}) async {
     final current = await status();
     if (current.isRunning || current.isTransitioning) {
       await stop();
     }
-    await start();
+    await start(adoptUser: adoptUser);
   }
 
   /// A shell line that restarts (or starts) the service, for platforms
   /// where that needs the same administrator prompt as writing the config
   /// so both can go in one privileged call. Null where [restart] needs no
-  /// prompt, or where the two cannot be combined.
-  String? get privilegedRestartScript => null;
+  /// prompt, or where the two cannot be combined. [adoptUser] as on
+  /// [start].
+  String? privilegedRestartScript({bool adoptUser = false}) => null;
 
-  /// The account the daemon will be switched to by the next start or
-  /// restart, where the platform ties the daemon to a login account that
-  /// is not yet this user (Linux systemd `User=`). Null when nothing will
-  /// change.
+  /// The account the daemon would be switched to by a start or restart
+  /// given `adoptUser: true`, where the platform ties the daemon to a
+  /// login account that is not this user (Linux systemd `User=`). Null
+  /// when there is nothing to change. Non-null means the person must be
+  /// asked before any start or restart: the daemon's account is theirs to
+  /// choose, never changed on the quiet.
   String? get adoptedUser => null;
+
+  /// The name of the account the service runs as now, where the platform
+  /// can say (Linux): for the question [adoptedUser] poses. Null elsewhere
+  /// or when it cannot be worked out.
+  String? get serviceAccountName => null;
 
   /// Most recent log lines, oldest first.
   Future<String> recentLogs({int lines = 200});
