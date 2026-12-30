@@ -312,6 +312,9 @@ class SrvdImpl
       atClient,
       program: 'relay',
       publishes: servedNamespaces,
+      publishesIfAble: [
+        if (telemetry != null) AtTelemetryNotificationExporter.namespace,
+      ],
     );
 
     if (bind443) {
