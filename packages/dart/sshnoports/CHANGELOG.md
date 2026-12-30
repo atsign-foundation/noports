@@ -21,6 +21,9 @@
 * fix: srvd started with `--telemetry-collector-atsign` publishes a
   post-quantum key for `at_telemetry`, so its collector no longer falls back
   to legacy encryption
+* feat: a run of `atsc services apply` stays by default, watching for changes
+  for ten minutes; `stay: false` under `services:` in the settings file makes it
+  end after one pass
 
 ## v6.2.0
 

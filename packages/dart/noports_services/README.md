@@ -91,8 +91,8 @@ whether a text is a well-formed status id, which is its value.
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
 `/etc/noports/sshnpd.yaml`: the key `config-atsign` under `services:`.
-`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`
-or `false`, the default.
+`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`,
+the default, or `false`.
 
 What `atsc services` does with the settings, and everything the endpoint's
 enrollment must and must not hold, are in the
@@ -280,7 +280,7 @@ saved; it starts `sshnpd`, if it is down, only when the config Atsign has shared
 no configuration record for the device (a record that is turned down is one). To
 keep `sshnpd` stopped on an endpoint, store a configuration for it with `sshnpd`
 off, or stop `atsc services apply` from running, for example by disabling
-`atsc-apply.timer`; stopping `sshnpd` by hand lasts only until the next run, or,
+`atsc-apply.timer` and stopping `atsc-apply.service`; stopping `sshnpd` by hand lasts only until the next run, or,
 while a run stays, a few seconds, or until its next heartbeat when that run
 started `sshnpd` itself.
 
