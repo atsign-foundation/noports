@@ -91,8 +91,8 @@ whether a text is a well-formed status id, which is its value.
 `configAtsignSetting`, `/services/config-atsign`, is the JSON Pointer
 (RFC 6901) at which `atsc services` reads the config Atsign in an endpoint's
 `/etc/noports/sshnpd.yaml`: the key `config-atsign` under `services:`.
-`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`
-or `false`, the default.
+`staySetting`, `/services/stay`, is where it reads whether a run stays: `true`,
+the default, or `false`.
 
 What `atsc services` does with the settings, and everything the endpoint's
 enrollment must and must not hold, are in the

@@ -1,5 +1,5 @@
 [Unit]
-Description=NoPorts: run atsc services apply shortly after boot and every 5 minutes
+Description=NoPorts: run atsc services apply shortly after boot, and again after each run
 
 [Timer]
 OnBootSec=30s
