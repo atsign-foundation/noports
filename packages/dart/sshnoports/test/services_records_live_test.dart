@@ -317,6 +317,7 @@ final class Run {
         rootServer: rootServer,
         allowLegacyEncryption: PostQuantumOptions.defaultAllowLegacyEncryption,
         kems: _kems,
+        stay: false,
       );
 
   /// The preference a device opens with: the daemon's at pqActive, or the
@@ -629,7 +630,7 @@ final class Host {
         '${policy == null ? '' : '  policy: "$policy"\n'}'
         '${kems == null ? '' : 'runtime:\n  kems: $kems\n'}'
         'services:\n  config-atsign: "$configAtsign"\n'
-        '${stay ? '  stay: true\n' : ''}');
+        '  stay: $stay\n');
   }
 
   String get settings => '$dir/sshnpd.yaml';

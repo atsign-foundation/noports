@@ -8,17 +8,18 @@ Feature: An endpoint runs the tunnels its configuration lists
   accepted status the endpoint keeps, or when the accepted one is four hours
   old. Last, it sends its config Atsign a heartbeat, which says that the
   endpoint is alive and which status it keeps; what is running is said only by
-  the status. It runs by itself every 5 minutes and shortly after the endpoint
-  boots, and anyone can run it by hand.
+  the status. It runs by itself shortly after the endpoint boots and again as
+  each run ends, and anyone can run it by hand.
 
-  A run ends as soon as it has done that, unless the settings file says
-  services: stay: true. A run that stays then watches for a change of the
-  configuration and of the services, and acts on each within seconds; a service
-  that goes down again after the run started it waits for the run's next
-  heartbeat, or its next read of the configuration. It ends 10 minutes after its
-  start, or when the settings file changes, and the timer starts the next. After
-  a change of the settings file that can be up to about 6 minutes later. A run
-  keeps in memory nothing that the next one needs.
+  A run then stays: it watches for a change of the configuration and of the
+  services, and acts on each within seconds; a service that goes down again
+  after the run started it waits for the run's next heartbeat, or its next read
+  of the configuration. It ends 10 minutes after its start, or when the settings
+  file changes, and the timer starts the next. After a change of the settings
+  file that can be up to about 6 minutes later. A run keeps in memory nothing
+  that the next one needs. When the settings file says services: stay: false, a
+  run ends as soon as it has applied the configuration, written its status if
+  due and sent its heartbeat, and one runs every 5 to 6 minutes.
 
   In these scenarios the endpoint is @endpoint_1, with device name
   "endpoint_1". It needs to reach an MQTT broker on port 1883 of another
@@ -502,21 +503,32 @@ Feature: An endpoint runs the tunnels its configuration lists
 
   # Runs that stay
 
-  Scenario: By default a run does not stay
+  Scenario: By default a run stays
     Given the settings file sets no services: stay
+    When atsc services apply runs
+    Then it applies the configuration, writes its status if due and sends its heartbeat
+    And it watches until 10 minutes after its start, and exits 0
+
+  Scenario: stay: false makes a run one-shot
+    Given the settings file says services: stay: false
     When atsc services apply runs
     Then the run ends as soon as it has applied the configuration, written its status if due and sent its heartbeat
     And it watches for nothing
 
-  Scenario: A run that stays ends by itself after ten minutes
+  Scenario: stay: true is the same as saying nothing, and any other value but false is refused
     Given the settings file says services: stay: true
+    When atsc services apply runs
+    Then the run stays as it does when the file says nothing there
+    And with a value that is neither true nor false, atsc services apply starts and stops nothing, says /services/stay must be true or false, and exits 1
+
+  Scenario: A run that stays ends by itself after ten minutes
+    Given a run is staying
     When atsc services apply has applied the configuration, written its status if due and sent its heartbeat
     Then it watches until 10 minutes after its start, whatever the endpoint's clock is set to meanwhile
     And it closes its connection to @endpoint_1's atServer and exits 0
 
   Scenario: A run whose connection never opened does not stay
-    Given the settings file says services: stay: true
-    And the run cannot open its connection to @endpoint_1's atServer, or cannot watch the configuration
+    Given the run cannot open its connection to @endpoint_1's atServer, or cannot watch the configuration
     When it has started and stopped services as the last configuration it kept asks
     Then the journal says why it does not stay, and it exits 0
     And the timer starts the next run when it would after a run that does not stay

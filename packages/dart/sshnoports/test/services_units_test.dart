@@ -55,6 +55,7 @@ const DaemonSettings _vault2 = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 void main() {
@@ -101,6 +102,7 @@ void main() {
         rootServer: 'vip.ve.atsign.zone',
         allowLegacyEncryption: true,
         kems: ['ml-kem-1024'],
+        stay: false,
       );
 
       expect(nptArgs(_tunnel(), withPassPhrase).sublist(9), [
@@ -1085,10 +1087,10 @@ void main() {
       }
     });
 
-    test('reads whether a run stays, which it does not by default', () {
+    test('reads whether a run stays, which it does by default', () {
       for (final (String line, bool stay) in [
-        ('', false),
-        ('  stay:\n', false),
+        ('', true),
+        ('  stay:\n', true),
         ('  stay: false\n', false),
         ('  stay: true\n', true),
       ]) {
@@ -1108,10 +1110,10 @@ void main() {
       final String file = write(
         'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/e.atKeys\n'
         'device:\n  name: endpoint_1\n',
-        services: '$section:\n  config-atsign: "@vault"\n  $name: true\n',
+        services: '$section:\n  config-atsign: "@vault"\n  $name: false\n',
       );
 
-      expect(readDaemonSettings(file).stay, isTrue);
+      expect(readDaemonSettings(file).stay, isFalse);
     });
 
     test('refuses a stay that is neither true nor false', () {
@@ -1657,6 +1659,7 @@ void main() {
       rootServer: 'root.atsign.org',
       allowLegacyEncryption: false,
       kems: [],
+      stay: false,
     );
 
     final StoredRecordsClient client = StoredRecordsClient();
@@ -2121,6 +2124,7 @@ void main() {
           rootServer: 'vip.ve.atsign.zone',
           allowLegacyEncryption: true,
           kems: ['x-wing', 'ml-kem-1024'],
+          stay: false,
         )),
         same(client),
       );
@@ -2170,6 +2174,7 @@ void main() {
           rootServer: 'vip.ve.atsign.zone',
           allowLegacyEncryption: allowed,
           kems: const ['ml-kem-1024', 'x-wing'],
+          stay: false,
         ));
       }
 
@@ -2227,6 +2232,7 @@ void main() {
           rootServer: 'vip.ve.atsign.zone',
           allowLegacyEncryption: legacy,
           kems: kems,
+          stay: false,
         );
         opened.clear();
 
@@ -2741,6 +2747,7 @@ void main() {
           rootServer: 'root.atsign.org',
           allowLegacyEncryption: false,
           kems: [],
+          stay: false,
         ));
         final RegExp regex =
             RegExp(notifications.subscribed.single.regex!);
@@ -3133,6 +3140,7 @@ void main() {
             rootServer: 'root.atsign.org',
             allowLegacyEncryption: false,
             kems: ['ml-kem-1024', 'x-wing'],
+            stay: false,
           );
       endpoint.records.fetch = const NoConfigRecord();
 
@@ -3222,6 +3230,7 @@ void main() {
             rootServer: endpoint1.rootServer,
             allowLegacyEncryption: endpoint1.allowLegacyEncryption,
             kems: endpoint1.kems,
+            stay: false,
           );
       endpoint.records.fetch = ConfigText(version4());
 
@@ -3380,6 +3389,7 @@ void main() {
             rootServer: 'vip.ve.atsign.zone',
             allowLegacyEncryption: false,
             kems: ['ml-kem-1024', 'x-wing'],
+            stay: false,
           );
 
       await endpoint.apply();

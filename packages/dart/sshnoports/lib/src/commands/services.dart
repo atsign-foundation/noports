@@ -198,10 +198,10 @@ final class _Apply extends _ServicesCommand {
       ' when the last one shared is four hours old. A run then sends the config'
       ' Atsign a heartbeat. A run exits 1 at the first of its own files it'
       ' cannot write, so it may already have shared its status or sent its'
-      ' heartbeat. With "stay: true"'
-      ' under "services:" in the settings file, a run goes on doing all of this'
-      ' as things change, until ten minutes after its start or until the'
-      ' settings file changes. Run it as the user sshnpd runs as.';
+      ' heartbeat. A run goes on doing all of this as things change, until ten'
+      ' minutes after its start or until the settings file changes, unless the'
+      ' settings file says "stay: false" under "services:". Run it as the user'
+      ' sshnpd runs as.';
 
   @override
   Future<int> run() async {

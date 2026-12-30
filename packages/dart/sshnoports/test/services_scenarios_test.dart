@@ -37,6 +37,7 @@ const DaemonSettings vault2 = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 const DaemonSettings pump = DaemonSettings(
@@ -48,6 +49,7 @@ const DaemonSettings pump = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 const DaemonSettings valve = DaemonSettings(
@@ -59,6 +61,7 @@ const DaemonSettings valve = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 /// [pump]'s device name, enrolled on another Atsign.
@@ -71,6 +74,7 @@ const DaemonSettings pumpElsewhere = DaemonSettings(
   rootServer: 'root.atsign.org',
   allowLegacyEncryption: false,
   kems: ['ml-kem-1024', 'x-wing'],
+  stay: false,
 );
 
 /// The text of the package's file [name].
@@ -386,7 +390,7 @@ void main() {
           'atsign:\n  atsign: "@endpoint_1"\n  keys: /k/endpoint_1.atKeys\n'
           'device:\n  name: endpoint_1\n'
           'access:\n  policy: "@policy"\n'
-          'services:\n  config-atsign: "@vault"\n',
+          'services:\n  config-atsign: "@vault"\n  stay: false\n',
         );
       endpoint.settings = () => readDaemonSettings(settings.path);
       useAtServer();
@@ -1214,10 +1218,36 @@ void main() {
 
     setUp(() => endpoint.settings = () => staying1);
 
-    test('By default a run does not stay', () async {
+    /// Has [endpoint] read a settings file whose `services: stay` is [stay],
+    /// which it leaves out when null.
+    void settingsFileSays(Object? stay) {
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: stay);
+      endpoint.settings = () => readDaemonSettings(disk.settings);
+    }
+
+    test('By default a run stays', () async {
       useAtServer();
       atServer.stored[_configKey] = version4();
-      endpoint.settings = () => endpoint1;
+      settingsFileSays(null);
+
+      expect(await endpoint.apply(), isNull);
+
+      expect(endpoint.services.actions,
+          ['start sshnpd.service', 'start npt@mqtt.service']);
+      expect(atServer.putAsked, [_statusKey]);
+      expect(atServer.notificationService.sent, hasLength(2),
+          reason: 'after the first pass, and 5 minutes on');
+      expect(atServer.notificationService.subscribed, hasLength(1));
+      expect(endpoint.elapsed, stayTime);
+      expect(atServer.events, ['stop']);
+      expect(endpoint.state.held, isFalse);
+    });
+
+    test('stay: false makes a run one-shot', () async {
+      useAtServer();
+      atServer.stored[_configKey] = version4();
+      settingsFileSays(false);
 
       expect(await endpoint.apply(), isNull);
 
@@ -1230,9 +1260,41 @@ void main() {
       expect(endpoint.state.held, isFalse);
     });
 
+    test(
+        'stay: true is the same as saying nothing, and any other value but '
+        'false is refused', () async {
+      for (final bool? stay in [null, true]) {
+        final DiskEndpoint disk = DiskEndpoint()
+          ..writeSettings(null, stay: stay)
+          ..active = true;
+        disk.records.fetch = ConfigText(version4());
+        final FakeClock clock = FakeClock();
+
+        expect(await runServices(['apply'], disk.host(clock: clock)), 0,
+            reason: 'stay: $stay, ${disk.err}');
+
+        expect(clock.elapsed, stayTime, reason: 'stay: $stay');
+        expect(disk.records.watches, 1, reason: 'stay: $stay');
+      }
+
+      final DiskEndpoint disk = DiskEndpoint()
+        ..writeSettings(null, stay: 'yes');
+      disk.records.fetch = ConfigText(version4());
+
+      expect(await runServices(['apply'], disk.host()), 1);
+
+      expect(
+          '${disk.err}',
+          '${disk.settings}: /services/stay must be true or false; nothing was '
+              'started or stopped\n');
+      expect(disk.systemctl, isEmpty);
+      expect(disk.records.reads, 0);
+      expect(disk.records.written, isEmpty);
+    });
+
     test('A run that stays ends by itself after ten minutes', () async {
       final DiskEndpoint disk = DiskEndpoint()
-        ..writeSettings(null, stay: true)
+        ..writeSettings(null, stay: null)
         ..active = true;
       disk.records.fetch = ConfigText(version4());
       final FakeClock clock = FakeClock();
@@ -2830,6 +2892,7 @@ void main() {
         rootServer: endpoint1.rootServer,
         allowLegacyEncryption: true,
         kems: endpoint1.kems,
+        stay: false,
       );
       final List<PostQuantumOptions> opened = [];
       atServer
