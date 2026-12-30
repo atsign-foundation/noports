@@ -165,9 +165,7 @@ class _ServiceCard extends StatelessWidget {
 
     // A start or restart may change the daemon's account (Linux User=);
     // that is the user's call, so ask first and do nothing on dismiss.
-    Future<void> run(
-      Future<bool> Function({bool adoptUser}) action,
-    ) async {
+    Future<void> run(Future<bool> Function({bool adoptUser}) action) async {
       final adopt = await confirmAdoptUser(context, cubit.manager);
       if (adopt == null) return;
       await action(adoptUser: adopt);

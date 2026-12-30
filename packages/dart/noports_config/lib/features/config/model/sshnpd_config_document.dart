@@ -245,10 +245,7 @@ class SshnpdConfigDocument {
             ? ' of at most $max'
             : '';
         problems.add(
-          ConfigProblem(
-            f.option,
-            '${f.label} must be a whole number$bounds.',
-          ),
+          ConfigProblem(f.option, '${f.label} must be a whole number$bounds.'),
         );
       }
     }

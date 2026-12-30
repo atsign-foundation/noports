@@ -110,55 +110,59 @@ void main() {
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  test('a cancelled enrollment leaves nothing behind and can be retried', () async {
-    final paths = DaemonPaths.forTest(
-      configDir: Directory('${tmp.path}/etc'),
-      binDir: Directory('${tmp.path}/bin'),
-      userHomeDir: Directory('${tmp.path}/home'),
-    );
-    final cubit = EnrollmentCubit(
-      rootDomain: 'root.atsign.org',
-      paths: paths,
-      flows: const _FakeFlows(),
-    );
-    final dest = paths.keysFileFor('@alice');
+  test(
+    'a cancelled enrollment leaves nothing behind and can be retried',
+    () async {
+      final paths = DaemonPaths.forTest(
+        configDir: Directory('${tmp.path}/etc'),
+        binDir: Directory('${tmp.path}/bin'),
+        userHomeDir: Directory('${tmp.path}/home'),
+      );
+      final cubit = EnrollmentCubit(
+        rootDomain: 'root.atsign.org',
+        paths: paths,
+        flows: const _FakeFlows(),
+      );
+      final dest = paths.keysFileFor('@alice');
 
-    Future<void> awaitStep(EnrollmentStep step) async {
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (cubit.state.step != step) {
-        expect(DateTime.now().isBefore(deadline), isTrue, reason: '$step');
-        await Future<void>.delayed(const Duration(milliseconds: 5));
+      Future<void> awaitStep(EnrollmentStep step) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (cubit.state.step != step) {
+          expect(DateTime.now().isBefore(deadline), isTrue, reason: '$step');
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
       }
-    }
 
-    // Submit, wait, change of mind.
-    final first = cubit.enroll(
-      rawAtsign: 'alice',
-      deviceName: 'pc',
-      passcode: '1111',
-    );
-    await awaitStep(EnrollmentStep.awaitingApproval);
-    expect(dest.existsSync(), isTrue, reason: 'the submission filed keys');
-    await cubit.cancel();
-    await first;
-    expect(
-      dest.existsSync(),
-      isFalse,
-      reason: 'the husk the abandonment leaves would stop every retry at '
-          '"keys already exist" and show the atsign as enrolled',
-    );
+      // Submit, wait, change of mind.
+      final first = cubit.enroll(
+        rawAtsign: 'alice',
+        deviceName: 'pc',
+        passcode: '1111',
+      );
+      await awaitStep(EnrollmentStep.awaitingApproval);
+      expect(dest.existsSync(), isTrue, reason: 'the submission filed keys');
+      await cubit.cancel();
+      await first;
+      expect(
+        dest.existsSync(),
+        isFalse,
+        reason:
+            'the husk the abandonment leaves would stop every retry at '
+            '"keys already exist" and show the atsign as enrolled',
+      );
 
-    // The retry reaches a fresh submission rather than "already exist".
-    final second = cubit.enroll(
-      rawAtsign: 'alice',
-      deviceName: 'pc',
-      passcode: '2222',
-    );
-    await awaitStep(EnrollmentStep.awaitingApproval);
-    expect(cubit.state.error, isNull);
-    expect(_FakeFlows.enrolls, ['1111', '2222']);
-    await cubit.cancel();
-    await second;
-    await cubit.close();
-  });
+      // The retry reaches a fresh submission rather than "already exist".
+      final second = cubit.enroll(
+        rawAtsign: 'alice',
+        deviceName: 'pc',
+        passcode: '2222',
+      );
+      await awaitStep(EnrollmentStep.awaitingApproval);
+      expect(cubit.state.error, isNull);
+      expect(_FakeFlows.enrolls, ['1111', '2222']);
+      await cubit.cancel();
+      await second;
+      await cubit.close();
+    },
+  );
 }

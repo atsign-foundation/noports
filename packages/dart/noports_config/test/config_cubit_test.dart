@@ -55,15 +55,14 @@ void main() {
         '"aesPkamPublicKey":"QUFBQQ==","aesPkamPrivateKey":"QUFBQQ==",'
         '"aesEncryptPublicKey":"QUFBQQ==","aesEncryptPrivateKey":"QUFBQQ==",'
         '"selfEncryptionKey":"QUFBQQ==","apkamSymmetricKey":"QUFBQQ=="}';
-    DaemonPaths pathsWith({required String serviceHome}) =>
-        DaemonPaths.forTest(
-          // One config dir each: the first save writes `keys:` into its
-          // file, which must not leak into the second load.
-          configDir: Directory('${tmp.path}/etc-$serviceHome'),
-          binDir: Directory('${tmp.path}/bin'),
-          userHomeDir: Directory('${tmp.path}/home'),
-          serviceHomeDir: Directory('${tmp.path}/$serviceHome'),
-        );
+    DaemonPaths pathsWith({required String serviceHome}) => DaemonPaths.forTest(
+      // One config dir each: the first save writes `keys:` into its
+      // file, which must not leak into the second load.
+      configDir: Directory('${tmp.path}/etc-$serviceHome'),
+      binDir: Directory('${tmp.path}/bin'),
+      userHomeDir: Directory('${tmp.path}/home'),
+      serviceHomeDir: Directory('${tmp.path}/$serviceHome'),
+    );
 
     final far = pathsWith(serviceHome: 'systemprofile');
     File(far.keysFileFor('@dev').path)

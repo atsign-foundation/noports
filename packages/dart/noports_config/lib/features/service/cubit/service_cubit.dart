@@ -105,10 +105,8 @@ class ServiceCubit extends Cubit<ServiceCubitState> {
   Future<bool> start({bool adoptUser = false}) =>
       _run(ServiceAction.start, () => _manager.start(adoptUser: adoptUser));
   Future<bool> stop() => _run(ServiceAction.stop, _manager.stop);
-  Future<bool> restart({bool adoptUser = false}) => _run(
-    ServiceAction.restart,
-    () => _manager.restart(adoptUser: adoptUser),
-  );
+  Future<bool> restart({bool adoptUser = false}) =>
+      _run(ServiceAction.restart, () => _manager.restart(adoptUser: adoptUser));
 
   /// Write the service definition and load it, where the platform's manager
   /// supports it ([ServiceManager.canInstall]): macOS, whose LaunchAgent the
