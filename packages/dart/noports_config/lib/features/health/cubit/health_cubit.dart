@@ -112,9 +112,8 @@ class HealthCubit extends Cubit<HealthState> {
   }
 
   /// Runs `sshnpd --doctor --config <sshnpd.yaml>` and captures its report.
-  /// The path goes on the command line: the daemon does not read the
-  /// SSHNPD_CONFIG variable reliably (5.18.2 on macOS reads its default
-  /// file instead), but `--config` is always honoured.
+  /// The path goes on the command line: `--config` is the daemon's only way
+  /// to take a settings file that is not at its default path.
   Future<void> runDoctor() async {
     emit(state.copyWith(doctorRunning: true, clearError: true));
     final bin = paths.sshnpdBinary;

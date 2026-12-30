@@ -1,5 +1,5 @@
 # Debian and RPM packaging for the NoPorts Configuration app, built by
-# multibuild.yaml next to the `noports` package and published to
+# the release pipeline next to the `noports` package and published to
 # apt.noports.com / rpm.noports.com by the noports-apt and noports-rpm repos.
 #
 # Environment expected: VERSION (x.y.z), ARCH (amd64|arm64 for nfpm),

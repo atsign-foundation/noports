@@ -3,7 +3,7 @@ import 'package:noports_config/platform/atsigns.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
 import 'package:noports_core/sshnpd.dart';
-import 'package:noports_core/utils.dart' show PostQuantumOptions;
+import 'package:noports_core/utils.dart' show PostQuantumOptions, UnixSocket;
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
@@ -221,14 +221,9 @@ class SshnpdConfigDocument {
       );
     }
     for (final po in permitOpen) {
-      if (!isValidPermitOpen(po)) {
-        problems.add(
-          ConfigProblem(
-            SshnpdOption.permitOpen,
-            '"$po" must be host:port, *:* for everything, or '
-            'unix:<absolute path> for a unix socket.',
-          ),
-        );
+      final problem = permitOpenProblem(po);
+      if (problem != null) {
+        problems.add(ConfigProblem(SshnpdOption.permitOpen, problem));
       }
     }
     final port = getOption(SshnpdOption.localSshdPort);
@@ -259,8 +254,9 @@ class SshnpdConfigDocument {
     }
     final root = _string(SshnpdOption.rootServer);
     if (root != null) {
-      // As the daemon does: no whitespace inside, and the domain must parse
-      // as host or host:port.
+      // The value must parse as the daemon parses it (AtRootDomain: domain,
+      // host:port or proxy:host:port). The whitespace rule is this app's
+      // early warning: a domain holding a space could never resolve.
       if (root.trim().contains(RegExp(r'\s'))) {
         problems.add(
           ConfigProblem(
@@ -287,22 +283,37 @@ class SshnpdConfigDocument {
 
   static bool isValidAtsign(String s) => Atsigns.isValid(s);
 
-  static bool isValidPermitOpen(String s) {
+  static bool isValidPermitOpen(String s) => permitOpenProblem(s) == null;
+
+  /// Why the daemon would refuse [s] as a permit-open entry, or why it could
+  /// never match a session, or null for a usable `host:port` (the port may
+  /// be `*`) or `unix:<absolute path>`. The unix rules are the daemon's own
+  /// ([UnixSocket.ruleProblem], which it runs at startup), in its wording;
+  /// the whitespace and port rules are this app's early warnings, since the
+  /// daemon takes any text for a network entry.
+  static String? permitOpenProblem(String s) {
     final t = s.trim();
-    // As the daemon does: an entry holds no spaces.
-    if (t.contains(RegExp(r'\s'))) return false;
-    if (t == '*:*') return true;
-    // A unix socket, permitted by its exact absolute path (Linux and macOS).
-    if (t.startsWith('unix:')) {
-      final p = t.substring('unix:'.length);
-      return p.startsWith('/') && p.length > 1;
+    // No host holds a space, so the entry could never match a session.
+    if (t.contains(RegExp(r'\s'))) {
+      return '"$s" holds a space.';
     }
+    final socketProblem = UnixSocket.ruleProblem(t);
+    if (socketProblem != null) return socketProblem;
+    if (UnixSocket.isUnixHost(t)) return null;
+    // A network entry: host:port. The daemon takes any text here; the port
+    // rule is this app's early warning, since a session could never match.
     final i = t.lastIndexOf(':');
-    if (i <= 0 || i == t.length - 1) return false;
+    if (i <= 0 || i == t.length - 1) {
+      return '"$s" must be host:port, *:* for everything, or '
+          'unix:<absolute path> for a unix socket.';
+    }
     final port = t.substring(i + 1);
-    if (port == '*') return true;
+    if (port == '*') return null;
     final n = int.tryParse(port);
-    return n != null && n >= 1 && n <= 65535;
+    if (n == null || n < 1 || n > 65535) {
+      return '"$s": the port must be 1-65535, or *.';
+    }
+    return null;
   }
 }
 

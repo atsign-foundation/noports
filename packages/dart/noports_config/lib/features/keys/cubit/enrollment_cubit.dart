@@ -1,8 +1,14 @@
 import 'dart:io';
 
+import 'package:at_auth/at_auth.dart' show AtEnrollmentApprovalTimeoutException;
 import 'package:at_client/at_client_io.dart'
-    show AtClientPreference, FileAtKeysIo, PendingEnrollment;
-import 'package:at_commons/at_commons.dart' show AtRootDomain, Atsign;
+    show
+        AtClientPreference,
+        AtEnrollmentCancelledException,
+        FileAtKeysIo,
+        PendingEnrollment;
+import 'package:at_commons/at_commons.dart'
+    show AtEnrollmentException, AtRootDomain, Atsign;
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -239,14 +245,19 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   /// The SDK records a submitted request in the keys file so it can be
   /// resumed. After a final outcome (denied, expired, rejected) that record
   /// is only a dead end: the next attempt would resume it and fail again
-  /// at once. Remove it, unless the file holds real keys. A timeout while
-  /// the request is still pending keeps the record, so the wait can be
-  /// resumed.
+  /// at once. Remove it, unless the file holds real keys.
+  ///
+  /// Only an [AtEnrollmentException] carries such an outcome, and the
+  /// timeout and cancellation kinds do not: after those, and after any
+  /// other error (the wait rethrows a network failure as itself), the
+  /// request may still be pending on the atServer, and the record is what
+  /// lets the next attempt resume it. Keep it then.
   static Future<void> _dropStubAfter(Object error, File dest) async {
-    final text = error.toString();
-    if (text.contains('timed out') || text.contains('TimeoutException')) {
-      return;
-    }
+    final decided =
+        error is AtEnrollmentException &&
+        error is! AtEnrollmentApprovalTimeoutException &&
+        error is! AtEnrollmentCancelledException;
+    if (!decided) return;
     try {
       if (!await dest.exists()) return;
       if (KeysRepository.inspectSync(dest).status == KeysFileStatus.readable) {
@@ -275,6 +286,10 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   }
 
   static String describeError(Object e) => _describe(e);
+
+  /// [_dropStubAfter], reachable from tests.
+  static Future<void> dropStubAfter(Object error, File dest) =>
+      _dropStubAfter(error, dest);
 
   static String _describe(Object e) {
     var s = e.toString().replaceFirst(

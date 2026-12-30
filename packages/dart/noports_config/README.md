@@ -24,9 +24,9 @@ this one on the machine you connect *to*.
 When `sshnpd.yaml` has no device atsign the app opens on a four step
 wizard (Device, Keys, Access, Finish) that saves the config, starts the
 service and runs the checks. The Keys step is the APKAM enrollment above,
-mirroring `at_activate enroll -p noports -n "sshnp:rw,sshrvd:rw"` from the
-install docs; the device atsign itself is activated beforehand in NoPorts
-Desktop, never here.
+mirroring `at_activate enroll -p noports -n "sshnp:rw,sshrvd:rw,noports:rw"`
+(the namespaces noports_core enrolls by default); the device atsign itself
+is activated beforehand in NoPorts Desktop, never here.
 
 ## Platform notes
 
@@ -69,9 +69,9 @@ Desktop, never here.
   in `~/.local/bin`); the app looks in both. Config is
   `~/Library/Application Support/NoPorts/sshnpd.yaml`, the daemon is the
   `com.atsign.sshnpd` LaunchAgent in `~/Library/LaunchAgents`, log in
-  `~/.sshnpd/logs/sshnpd.log`. multibuild.yaml builds, signs and notarises
-  the app as `noports-config-macos-universal.zip` on each release so it can
-  be offered as a cask in the same tap. The app can install the LaunchAgent, or
+  `~/.sshnpd/logs/sshnpd.log`. The release pipeline builds, signs and
+  notarises the app as `noports-config-macos-universal.zip` on each release
+  so it can be offered as a cask in the same tap. The app can install the LaunchAgent, or
   rewrite a legacy one that passes settings as command line flags (those
   override the YAML), so the daemon runs with `--config <yaml>`. An
   existing system-wide `/Library/Application Support/NoPorts/sshnpd.yaml`
@@ -84,9 +84,9 @@ Desktop, never here.
   with `socketfilterfw --add`.
 * **Linux.** Installed from the package manager, never as loose binaries:
   `sudo apt install noports-config` or `sudo dnf install noports-config`
-  from apt.noports.com / rpm.noports.com. `nfpm.yaml` here builds the deb
-  and rpm in multibuild.yaml next to the `noports` package, which it
-  depends on; the Flutter bundle goes to `/usr/lib/noports-config` with a
+  from apt.noports.com / rpm.noports.com. `nfpm.yaml` here is what the
+  release pipeline builds the deb and rpm from, next to the `noports`
+  package, which it depends on; the Flutter bundle goes to `/usr/lib/noports-config` with a
   `noports-config` launcher on PATH, a desktop entry and an icon. Runtime
   dependencies (`libgtk-3-0`, `zenity` for the file picker, polkit for
   `pkexec`) are declared in the package. Config is `/etc/noports/sshnpd.yaml`,
@@ -227,6 +227,9 @@ Signed-Releases check depends on.
 
 ## Release
 
-Built by `.github/workflows/multibuild.yaml` on the Windows runner, signed
-with the other executables, and picked up by `tools/windows-msi/noports.wxs`
-from `tools/windows-msi/bin/noports_config/`.
+Built on the release pipeline's Windows runner, signed with the other
+executables, and picked up by `tools/windows-msi/noports.wxs` from
+`tools/windows-msi/bin/noports_config/`. The `multibuild.yaml` steps that
+do this are not part of this package's change: they land in the
+release-pipeline change that merges straight after it, and no `v*` tag is
+cut between the two.

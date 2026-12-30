@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 ///
 /// These mirror the defaults compiled into sshnpd (see
 /// `_defaultConfigFilePath` in noports_core's sshnpd_config.dart) and the
-/// install layouts produced by the MSI, the macOS pkg and universal.sh.
+/// install layouts produced by the MSI, the Homebrew cask and universal.sh.
 /// If those move, update here.
 class DaemonPaths {
   DaemonPaths._({

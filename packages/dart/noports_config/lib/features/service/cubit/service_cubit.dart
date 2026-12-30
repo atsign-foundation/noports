@@ -104,7 +104,9 @@ class ServiceCubit extends Cubit<ServiceCubitState> {
   Future<bool> stop() => _run(ServiceAction.stop, _manager.stop);
   Future<bool> restart() => _run(ServiceAction.restart, _manager.restart);
 
-  /// Write the service definition (and load it). macOS only for now.
+  /// Write the service definition and load it, where the platform's manager
+  /// supports it ([ServiceManager.canInstall]): macOS, whose LaunchAgent the
+  /// app owns. Elsewhere the MSI, deb or rpm installs the service.
   Future<bool> install() => _run(ServiceAction.install, _manager.install);
 
   /// After a restart issued outside this cubit (the config save's combined

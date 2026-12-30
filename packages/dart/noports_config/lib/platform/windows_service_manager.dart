@@ -37,7 +37,9 @@ class WindowsServiceManager extends ServiceManager {
       serviceName,
     ]);
     final out = result.stdout.toString();
-    if (result.exitCode == 1060 || out.contains('1060')) {
+    // 1060: the service does not exist. Match the failure text, not a bare
+    // substring, which a PID such as 21060 elsewhere in the output satisfies.
+    if (result.exitCode == 1060 || out.contains('FAILED 1060')) {
       return const ServiceStatus.notInstalled();
     }
     if (result.exitCode != 0) {
@@ -90,7 +92,7 @@ class WindowsServiceManager extends ServiceManager {
 
   @override
   Future<void> start() async {
-    await runChecked('sc', ['start', serviceName]);
+    await runChecked(windowsSystemExe('sc.exe'), ['start', serviceName]);
     final s = await waitFor((s) => !s.isTransitioning);
     if (!s.isRunning) {
       throw ServiceException(
@@ -108,7 +110,9 @@ class WindowsServiceManager extends ServiceManager {
       serviceName,
     ]);
     // 1062: service not started. Not an error for our purposes.
-    if (result.exitCode != 0 && !result.stdout.toString().contains('1062')) {
+    if (result.exitCode != 0 &&
+        result.exitCode != 1062 &&
+        !result.stdout.toString().contains('FAILED 1062')) {
       throw ServiceException(result.stdout.toString().trim());
     }
     await waitFor((s) => s.state == ServiceState.stopped);

@@ -19,7 +19,7 @@ import 'package:noports_config/widgets/section_card.dart';
 import 'package:noports_core/sshnpd.dart';
 
 /// First-run flow shown when sshnpd.yaml has no device atsign yet.
-/// Keys -> Access -> Device -> Finish (save, start, check).
+/// Device -> Keys -> Access -> Finish (save, start, check).
 class SetupWizardView extends StatefulWidget {
   const SetupWizardView({super.key});
 

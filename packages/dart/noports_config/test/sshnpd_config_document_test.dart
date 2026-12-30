@@ -151,6 +151,30 @@ void main() {
       expect(msgs, contains('"unix:"'));
     });
 
+    test('permitopen refuses the unix paths the daemon refuses at startup', () {
+      final doc = SshnpdConfigDocument.parse(template);
+      doc.atsign = '@dev';
+      doc.managers = ['@client'];
+      // Each of these passes an absolute-path check but crashes sshnpd at
+      // startup (UnixSocket.ruleProblem), so the app must refuse them too.
+      doc.permitOpen = ['unix:/run/user/*/app.sock'];
+      expect(
+        doc.validate().map((p) => p.message).join(),
+        contains('wildcards are not supported'),
+      );
+      doc.permitOpen = ['unix:/var/run//x.sock'];
+      expect(
+        doc.validate().map((p) => p.message).join(),
+        contains('exact path'),
+      );
+      doc.permitOpen = ['unix:/${'a' * 110}'];
+      expect(doc.validate().map((p) => p.message).join(), contains('bytes'));
+      // And what the daemon accepts, the app accepts: "unix" here is a host
+      // name, not a socket.
+      doc.permitOpen = ['unix:22'];
+      expect(doc.validate(), isEmpty);
+    });
+
     test('kems must parse and hold ml-kem-1024', () {
       final doc = SshnpdConfigDocument.parse(template);
       doc.atsign = '@dev';
@@ -163,18 +187,21 @@ void main() {
       expect(doc.validate().map((p) => p.message).join(), contains('rot13'));
     });
 
-    test('a permit-open entry holds no spaces, as the daemon refuses', () {
-      final doc = SshnpdConfigDocument.parse(template);
-      doc.atsign = '@dev';
-      doc.managers = ['@client'];
-      doc.permitOpen = ['local host:22'];
-      expect(
-        doc.validate().map((p) => p.option),
-        contains(SshnpdOption.permitOpen),
-      );
-      doc.permitOpen = ['localhost:22'];
-      expect(doc.validate(), isEmpty);
-    });
+    test(
+      'a permit-open entry holds no spaces (the app refuses them early)',
+      () {
+        final doc = SshnpdConfigDocument.parse(template);
+        doc.atsign = '@dev';
+        doc.managers = ['@client'];
+        doc.permitOpen = ['local host:22'];
+        expect(
+          doc.validate().map((p) => p.option),
+          contains(SshnpdOption.permitOpen),
+        );
+        doc.permitOpen = ['localhost:22'];
+        expect(doc.validate(), isEmpty);
+      },
+    );
 
     test('the root server must parse and hold no spaces', () {
       final doc = SshnpdConfigDocument.parse(template);

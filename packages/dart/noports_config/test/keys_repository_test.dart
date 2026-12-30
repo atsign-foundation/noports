@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:at_auth/at_auth.dart'
+    show AtEnrollmentApprovalTimeoutException, AtEnrollmentDeniedException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noports_config/features/keys/cubit/enrollment_cubit.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -148,6 +150,43 @@ void main() {
     expect(cubit.state.error, 'The passcode is required.');
     expect(paths.keysDir.existsSync(), isFalse, reason: 'nothing written');
     await cubit.close();
+  });
+
+  test('only a decided enrollment outcome drops the stub keyfile', () async {
+    final stub = write('@al_key.atKeys', '{"enrollments":[]}');
+
+    // Undecided ends keep the record: the next attempt resumes the request.
+    await EnrollmentCubit.dropStubAfter(
+      const SocketException('network unreachable'),
+      stub,
+    );
+    expect(stub.existsSync(), isTrue, reason: 'a network failure may resolve');
+    await EnrollmentCubit.dropStubAfter(Exception('something else'), stub);
+    expect(stub.existsSync(), isTrue);
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentApprovalTimeoutException(
+        '@al',
+        '0000',
+        const Duration(minutes: 1),
+      ),
+      stub,
+    );
+    expect(stub.existsSync(), isTrue, reason: 'still pending on the atServer');
+
+    // A denial is final: the record would only fail again at once.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentDeniedException('denied'),
+      stub,
+    );
+    expect(stub.existsSync(), isFalse);
+
+    // A file with real keys is never deleted, whatever the outcome.
+    final keys = write('@bo_key.atKeys', _keyfile);
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentDeniedException('denied'),
+      keys,
+    );
+    expect(keys.existsSync(), isTrue);
   });
 
   test('enrollment errors are explained', () {

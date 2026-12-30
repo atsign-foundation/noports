@@ -139,8 +139,8 @@
   <!-- Configuration app component group -->
   <Fragment>
     <ComponentGroup Id="configAppComponents">
-      <!-- Everything `flutter build windows` put in the Release folder. CI
-           copies it to bin\noports_config before building the MSI. -->
+      <!-- Everything `flutter build windows` put in the Release folder. The release
+           pipeline copies it to bin\noports_config before building the MSI. -->
       <Files Include="bin\noports_config\**" Directory="CONFIGAPPFOLDER" />
       <Component Id="configAppShortcut" Directory="ProgramMenuFolder" Guid="7c1d0a52-6b7e-4f0e-9b57-3c2f9d6a1e21">
         <Shortcut Id="configAppStartMenuShortcut"
