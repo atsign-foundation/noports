@@ -48,7 +48,9 @@ class KeysView extends StatelessWidget {
         final doc = state.doc;
         final atsign = doc?.atsign;
         final file = KeysRepository().resolve(atsign, doc?.keysFile);
-        final exists = file?.existsSync() ?? false;
+        // Usable keys, not any file: the husk a cancelled or denied
+        // enrollment leaves counts as missing, so Enroll stays open.
+        final exists = file != null && KeysRepository.looksLikeAtKeys(file);
         return ListView(
           padding: const EdgeInsets.all(Sizes.p32),
           children: [
@@ -133,7 +135,7 @@ class KeysView extends StatelessWidget {
                 ),
                 FilledButton.tonalIcon(
                   key: const Key('backup-keys'),
-                  onPressed: exists && file != null
+                  onPressed: exists
                       ? () => KeysActions.backupKeys(context, file)
                       : null,
                   icon: const Icon(Icons.save_alt_outlined, size: 16),

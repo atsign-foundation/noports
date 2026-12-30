@@ -119,6 +119,10 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
 
   /// The request in flight, so [cancel] can end its wait.
   PendingEnrollment? _pending;
+
+  /// Where the request in flight files its keys, so [cancel] can clear
+  /// away what its abandonment leaves there.
+  File? _dest;
   bool _cancelled = false;
 
   DaemonPaths get paths => _paths ?? DaemonPaths.instance;
@@ -165,6 +169,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
     );
 
     final dest = paths.keysFileFor(atsign);
+    _dest = dest;
     try {
       await dest.parent.create(recursive: true);
       final root = AtRootDomain.parse(rootDomain);
@@ -211,6 +216,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
       _pending = pending;
       if (_cancelled) {
         await pending.cancel();
+        await _dropIfHusk(dest);
         return;
       }
       emit(
@@ -258,9 +264,18 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
         error is! AtEnrollmentApprovalTimeoutException &&
         error is! AtEnrollmentCancelledException;
     if (!decided) return;
+    await _dropIfHusk(dest);
+  }
+
+  /// Deletes [dest] when it holds neither keys nor a pending request: the
+  /// husk a denial, an expiry or a cancel leaves behind, which would make
+  /// every later attempt stop at "keys already exist" and the Keys tab
+  /// call the device enrolled. A readable keyfile and a passphrase
+  /// protected one (which this app cannot read but the daemon, given the
+  /// passphrase, can) are never touched.
+  static Future<void> _dropIfHusk(File dest) async {
     try {
-      if (!await dest.exists()) return;
-      if (KeysRepository.inspectSync(dest).status == KeysFileStatus.readable) {
+      if (KeysRepository.inspectSync(dest).status != KeysFileStatus.invalid) {
         return;
       }
       await dest.delete();
@@ -270,17 +285,21 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   }
 
   /// Stop waiting and abandon the request: the wait ends, the pending keys
-  /// are dropped from the file, and a later approval in NoPorts Desktop
-  /// completes nothing here. The request itself stays on the atServer
-  /// until the manager denies it or it expires.
+  /// are dropped from the file, and the file itself goes when that leaves
+  /// it empty, so the next attempt starts clean. A later approval in
+  /// NoPorts Desktop completes nothing here. The request itself stays on
+  /// the atServer until the manager denies it or it expires.
   Future<void> cancel() async {
     _cancelled = true;
     final pending = _pending;
     if (pending != null) {
       try {
         await pending.cancel();
+        final dest = _dest;
+        if (dest != null) await _dropIfHusk(dest);
       } catch (_) {
-        // Already ended; nothing to withdraw.
+        // The pending keys could not be removed; keep the file, which
+        // still holds the request for the next attempt to resume.
       }
     }
   }

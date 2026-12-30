@@ -187,6 +187,19 @@ void main() {
       keys,
     );
     expect(keys.existsSync(), isTrue);
+
+    // Nor is a passphrase-protected one, which this app cannot read but
+    // the daemon, given the passphrase, can: it is somebody's real keys
+    // (Import puts such files here), not the stub an attempt wrote.
+    final protected = write(
+      '@cy_key.atKeys',
+      '{"iv":"AAAA","content":"BBBB","version":2}',
+    );
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentDeniedException('denied'),
+      protected,
+    );
+    expect(protected.existsSync(), isTrue);
   });
 
   test('enrollment errors are explained', () {
