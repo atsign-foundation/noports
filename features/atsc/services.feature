@@ -80,9 +80,9 @@ Feature: An endpoint runs the tunnels its configuration lists
   Replay: only @endpoint_1's atServer or @vault's could hand back an old
   configuration, and we do not design against that. @endpoint_1's atServer
   may answer from its copy of @vault's record for as long as the ttr @vault
-  sets on it, so a new configuration is picked up at the first run after that
-  copy expires. @vault's atServer keeps its copy of a status until the next
-  one reaches it. A status's time says when it was made, not when the
+  sets on it, so a run that does not stay picks a new configuration up at the
+  first run after that copy expires. @vault's atServer keeps its copy of a
+  status until the next one reaches it. A status's time says when it was made, not when the
   endpoint last ran: an unchanged status is written again only
   once it is four hours old, so a time some hours old does not say the
   endpoint has stopped, and a recent one does not say it is still running. A
@@ -456,7 +456,7 @@ Feature: An endpoint runs the tunnels its configuration lists
   # Runs
 
   Scenario: Two runs at the same time take turns
-    Given atsc services apply is already running
+    Given atsc services apply is already running, and ends within a minute
     When it is started a second time
     Then the second run waits until the first has finished
 

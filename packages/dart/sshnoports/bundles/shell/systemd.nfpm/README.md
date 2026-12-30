@@ -199,8 +199,9 @@ reads. Only root on the endpoint can change `config-atsign`, and root already
 holds the endpoint's keys.
 
 How long the endpoint's atServer may answer a read from its copy of the config
-Atsign's record is the `ttr` the config Atsign sets on that record, so a change
-is picked up at the first run after that copy expires. A record shared with no
+Atsign's record is the `ttr` the config Atsign sets on that record, so a run
+that does not [stay](#a-run-that-stays) picks a change up at the first run after
+that copy expires. A record shared with no
 `ttr` is not copied, so each run reads it from the config Atsign's atServer. A
 `ttr` of -1 gives the copy no expiry.
 
@@ -338,13 +339,13 @@ runs do not [stay](#a-run-that-stays)):
 sudo systemctl enable --now atsc-apply.timer
 ```
 
-To run it once now, as the user sshnpd runs as:
+To run it now, as the user sshnpd runs as, when no run is there:
 
 ```sh
-sudo systemctl start atsc-apply.service
+sudo systemctl start --no-block atsc-apply.service
 ```
 
-That waits until the run has ended, which for a run that
+Without `--no-block` that waits until the run has ended, which for a run that
 [stays](#a-run-that-stays) is 10 minutes after its start. systemd ends a run
 that has not ended 15 minutes after its start, and the timer starts the next.
 
@@ -396,8 +397,8 @@ journalctl -u atsc-apply
 
 By default each run stays, whether the timer started it or someone did by hand,
 so that a change of the configuration is applied, and a service that stopped is
-started again, within seconds. A run started by hand prints the status when it
-ends. To end each run after one pass, so that both wait for the next run, set
+started again, within seconds. `atsc services apply` typed at a terminal prints
+the status when it ends, and Ctrl-C ends it. To end each run after one pass, so that both wait for the next run, set
 `stay` to `false` in `/etc/noports/sshnpd.yaml`:
 
 ```yaml
@@ -427,6 +428,10 @@ after its start:
 Then it exits 0 and the timer starts the next run within seconds. So while the
 timer is enabled a run is nearly always there, and the endpoint keeps one more
 process, and two connections to its atServer, for 10 minutes at a time.
+
+`atsc services apply` typed at a terminal holds the lock for as long as it
+stays. Each run the timer starts meanwhile gives up after a minute and exits 1,
+so `atsc-apply.service` shows `failed` until a run of its own has ended.
 
 `stay` is `true`, the default, or `false`; with any other value a command cannot
 use the settings file. A run that stays ends within seconds of a change to the
