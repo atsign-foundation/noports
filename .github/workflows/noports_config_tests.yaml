@@ -63,7 +63,8 @@ jobs:
   # with a bare atsign (OTP issued and approved with at_activate), save
   # sshnpd.yaml, run the checks and the doctor, start sshnpd from that file
   # and list the device from the manager atsign. The daemon, client and
-  # relay come from the latest NoPorts release.
+  # relay come from a pinned NoPorts release, checksummed; the ephemeral
+  # atServer image is pinned by digest. Bump both deliberately.
   ee:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -73,11 +74,16 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - run: flutter pub get --enforce-lockfile
-      - name: NoPorts binaries from the latest release
+      - name: NoPorts binaries from the pinned release
+        env:
+          NP_RELEASE: v6.1.1
+          NP_SHA256: 8a84b9fe93b85a3d24ff201e9c332878f6a2ebfb27e6a7f17a04d1745ffdc84a
         run: |
           mkdir -p "$RUNNER_TEMP/np"
-          curl -fsSL https://github.com/atsign-foundation/noports/releases/latest/download/sshnp-linux-x64.tgz \
-            | tar -xz -C "$RUNNER_TEMP/np"
+          curl -fsSL -o "$RUNNER_TEMP/sshnp.tgz" \
+            "https://github.com/atsign-foundation/noports/releases/download/$NP_RELEASE/sshnp-linux-x64.tgz"
+          echo "$NP_SHA256  $RUNNER_TEMP/sshnp.tgz" | sha256sum -c -
+          tar -xz -C "$RUNNER_TEMP/np" -f "$RUNNER_TEMP/sshnp.tgz"
           "$RUNNER_TEMP/np/sshnp/sshnpd" --version
       - name: Start the ephemeral environment
         run: |
@@ -89,7 +95,7 @@ jobs:
             --add-host vip.ve.atsign.zone:127.0.0.1 \
             -e EPHEMERAL_BASE_PORT=2500 -e DNS_FQDN=vip.ve.atsign.zone \
             -v "$RUNNER_TEMP/ee/atsigns:/tmp/setup/atsigns:ro" \
-            atsigncompany/ephemeral:latest
+            atsigncompany/ephemeral@sha256:83914744a5933f60549338ff58dc10b077b06751a3308a26078d83f72956036d # latest, 2026-12
           for _ in $(seq 1 90); do
             have=$(docker exec ee sh -c 'cat /tmp/CRAM_Keys 2>/dev/null' | grep -cE '^[a-z0-9]+\s+[0-9a-f]{64}' || true)
             [ "$have" -ge 3 ] && break
