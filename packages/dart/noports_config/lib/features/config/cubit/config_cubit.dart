@@ -312,8 +312,11 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// not checked.
   Future<bool> changedOnDisk() async {
     final baseline = state.savedSource;
-    if (baseline == null) return false;
     final onDisk = await _repo.currentText();
+    // No baseline means the load found no file. A file on disk now was
+    // created behind the app (a package install, say) and is as much an
+    // outside change as an edit to one the app had read.
+    if (baseline == null) return onDisk != null;
     return onDisk != null && onDisk != baseline;
   }
 

@@ -423,6 +423,23 @@ ssh:
     expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
   });
 
+  test('a file created behind the app is an outside change too', () async {
+    final cubit = ConfigCubit(repo);
+    await cubit.load();
+    expect(cubit.state.savedSource, isNull, reason: 'no file was loaded');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    // A package install writes the file while the app sits on the wizard:
+    // no baseline, but writing over it unasked still loses somebody's work.
+    repo.file.parent.createSync(recursive: true);
+    repo.file.writeAsStringSync('atsign:\n  atsign: "@theirs"\n');
+    expect(await cubit.save(), isFalse);
+    expect(cubit.state.error, contains(ConfigCubit.changedOnDiskError));
+    expect(repo.file.readAsStringSync(), contains('@theirs'));
+    expect(await cubit.save(overwrite: true), isTrue);
+    expect(repo.file.readAsStringSync(), contains('@dev'));
+  });
+
   test('a second save during the first is refused, not run twice', () async {
     final cubit = ConfigCubit(repo);
     await cubit.load();
