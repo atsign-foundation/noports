@@ -156,92 +156,27 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       break;
     }
     case '3': { // getAllClients
-      final Set<Client> allClients = await nppClient.getAllClients();
-      print(chalk.green('\n✓ Obtained ${allClients.length} clients:'));
-      for(int i = 0; i < allClients.length; i++) {
-        final Client client = allClients.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(client.id ?? 'N/A')} | atSign: ${client.atSign} | name: ${client.name}');
-      }
+      await _listClients(nppClient);
       break;
     }
     case '4': { // getAllClientGroups
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      print(chalk.green('\n✓ Obtained ${allClientGroups.length} client groups:'));
-      for(int i = 0; i < allClientGroups.length; i++) {
-        final ClientGroup clientGroup = allClientGroups.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(clientGroup.id ?? 'N/A')} | name: ${clientGroup.name}');
-      }
+      await _listClientGroups(nppClient);
       break;
     }
     case '5': { // getAllClientGroupMembers
-      // Fetch all data for lookups
-      final Set<Client> allClients = await nppClient.getAllClients();
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      final Set<ClientGroupMember> allClientGroupMembers = await nppClient.getAllClientGroupMembers();
-
-      // Build lookup maps
-      final Map<String, Client> clientsById = {for (var c in allClients) if (c.id != null) c.id!: c};
-      final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
-
-      print(chalk.green('\n✓ Obtained ${allClientGroupMembers.length} client group members:'));
-      for(int i = 0; i < allClientGroupMembers.length; i++) {
-        final ClientGroupMember cgm = allClientGroupMembers.elementAt(i);
-        final Client? client = clientsById[cgm.clientId];
-        final ClientGroup? group = groupsById[cgm.clientGroupId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(cgm.id ?? 'N/A')} | '
-          'clientId: ${cgm.clientId} (${client?.atSign ?? '?'}) | '
-          'clientGroupId: ${cgm.clientGroupId} (${group?.name ?? '?'})');
-      }
+      await _listClientGroupMembers(nppClient);
       break;
     }
     case '6': { // getAllDaemons
-      final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
-      print(chalk.green('\n✓ Obtained ${allDaemons.length} daemons:'));
-      for(int i = 0; i < allDaemons.length; i++) {
-        final Daemon daemon = allDaemons.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(daemon.id ?? 'N/A')} | atSign: ${daemon.atSign}');
-      }
+      await _listDaemons(nppClient);
       break;
     }
     case '7': { // getAllServices
-      // Fetch all data for lookups
-      final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
-      final Set<Service> allServices = await nppClient.getAllServices();
-
-      // Build lookup map
-      final Map<String, Daemon> daemonsById = {for (var d in allDaemons) if (d.id != null) d.id!: d};
-
-      print(chalk.green('\n✓ Obtained ${allServices.length} services:'));
-      for(int i = 0; i < allServices.length; i++) {
-        final Service service = allServices.elementAt(i);
-        final Daemon? daemon = daemonsById[service.daemonId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(service.id ?? 'N/A')} | '
-          'deviceName: ${service.deviceName} | '
-          'deviceGroupName: ${service.deviceGroupName} | '
-          'daemonId: ${service.daemonId} (${daemon?.atSign ?? '?'})');
-      }
+      await _listServices(nppClient);
       break;
     }
     case '8': { // getAllServiceACLs
-      // Fetch all data for lookups
-      final Set<Service> allServices = await nppClient.getAllServices();
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      final Set<ServiceACL> allServiceACLs = await nppClient.getAllServiceACLs();
-
-      // Build lookup maps
-      final Map<String, Service> servicesById = {for (var s in allServices) if (s.id != null) s.id!: s};
-      final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
-
-      print(chalk.green('\n✓ Obtained ${allServiceACLs.length} service ACLs:'));
-      for(int i = 0; i < allServiceACLs.length; i++) {
-        final ServiceACL acl = allServiceACLs.elementAt(i);
-        final Service? service = servicesById[acl.serviceId];
-        final ClientGroup? group = groupsById[acl.clientGroupId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(acl.id ?? 'N/A')} | '
-          'serviceId: ${acl.serviceId} (${service?.deviceName ?? '?'}) | '
-          'clientGroupId: ${acl.clientGroupId} (${group?.name ?? '?'}) | '
-          'permitOpen: ${acl.permitOpen}');
-      }
+      await _listServiceACLs(nppClient);
       break;
     }
     case '9': { // putClient
@@ -736,6 +671,121 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       break;
     }
   }
+}
+
+/// The tags, ref and label [entry] carries, as the end of its listing line.
+String _entrySuffix(PolicyEntry entry) {
+  final String? ref = switch(entry) {
+    ClientGroup() => entry.ref,
+    ServiceACL() => entry.ref,
+    _ => null,
+  };
+  return [
+    if(entry.tags != null) ' | tags: ${entry.tags!.join(', ')}',
+    if(ref != null) ' | ref: $ref',
+    if(entry.label != null) ' | label: ${entry.label}',
+  ].join();
+}
+
+/// Prints the clients and returns them in the order printed.
+Future<List<Client>> _listClients(NppClient nppClient) async {
+  final Set<Client> allClients = await nppClient.getAllClients();
+  print(chalk.green('\n✓ Obtained ${allClients.length} clients:'));
+  for(int i = 0; i < allClients.length; i++) {
+    final Client client = allClients.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(client.id ?? 'N/A')} | atSign: ${client.atSign} | name: ${client.name}${_entrySuffix(client)}');
+  }
+  return allClients.toList();
+}
+
+/// Prints the client groups and returns them in the order printed.
+Future<List<ClientGroup>> _listClientGroups(NppClient nppClient) async {
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  print(chalk.green('\n✓ Obtained ${allClientGroups.length} client groups:'));
+  for(int i = 0; i < allClientGroups.length; i++) {
+    final ClientGroup clientGroup = allClientGroups.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(clientGroup.id ?? 'N/A')} | name: ${clientGroup.name}${_entrySuffix(clientGroup)}');
+  }
+  return allClientGroups.toList();
+}
+
+/// Prints the client group members and returns them in the order printed.
+Future<List<ClientGroupMember>> _listClientGroupMembers(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Client> allClients = await nppClient.getAllClients();
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  final Set<ClientGroupMember> allClientGroupMembers = await nppClient.getAllClientGroupMembers();
+
+  // Build lookup maps
+  final Map<String, Client> clientsById = {for (var c in allClients) if (c.id != null) c.id!: c};
+  final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
+
+  print(chalk.green('\n✓ Obtained ${allClientGroupMembers.length} client group members:'));
+  for(int i = 0; i < allClientGroupMembers.length; i++) {
+    final ClientGroupMember cgm = allClientGroupMembers.elementAt(i);
+    final Client? client = clientsById[cgm.clientId];
+    final ClientGroup? group = groupsById[cgm.clientGroupId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(cgm.id ?? 'N/A')} | '
+      'clientId: ${cgm.clientId} (${client?.atSign ?? '?'}) | '
+      'clientGroupId: ${cgm.clientGroupId} (${group?.name ?? '?'})${_entrySuffix(cgm)}');
+  }
+  return allClientGroupMembers.toList();
+}
+
+/// Prints the daemons and returns them in the order printed.
+Future<List<Daemon>> _listDaemons(NppClient nppClient) async {
+  final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
+  print(chalk.green('\n✓ Obtained ${allDaemons.length} daemons:'));
+  for(int i = 0; i < allDaemons.length; i++) {
+    final Daemon daemon = allDaemons.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(daemon.id ?? 'N/A')} | atSign: ${daemon.atSign}${_entrySuffix(daemon)}');
+  }
+  return allDaemons.toList();
+}
+
+/// Prints the services and returns them in the order printed.
+Future<List<Service>> _listServices(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
+  final Set<Service> allServices = await nppClient.getAllServices();
+
+  // Build lookup map
+  final Map<String, Daemon> daemonsById = {for (var d in allDaemons) if (d.id != null) d.id!: d};
+
+  print(chalk.green('\n✓ Obtained ${allServices.length} services:'));
+  for(int i = 0; i < allServices.length; i++) {
+    final Service service = allServices.elementAt(i);
+    final Daemon? daemon = daemonsById[service.daemonId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(service.id ?? 'N/A')} | '
+      'deviceName: ${service.deviceName} | '
+      'deviceGroupName: ${service.deviceGroupName} | '
+      'daemonId: ${service.daemonId} (${daemon?.atSign ?? '?'})${_entrySuffix(service)}');
+  }
+  return allServices.toList();
+}
+
+/// Prints the service ACLs and returns them in the order printed.
+Future<List<ServiceACL>> _listServiceACLs(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Service> allServices = await nppClient.getAllServices();
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  final Set<ServiceACL> allServiceACLs = await nppClient.getAllServiceACLs();
+
+  // Build lookup maps
+  final Map<String, Service> servicesById = {for (var s in allServices) if (s.id != null) s.id!: s};
+  final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
+
+  print(chalk.green('\n✓ Obtained ${allServiceACLs.length} service ACLs:'));
+  for(int i = 0; i < allServiceACLs.length; i++) {
+    final ServiceACL acl = allServiceACLs.elementAt(i);
+    final Service? service = servicesById[acl.serviceId];
+    final ClientGroup? group = groupsById[acl.clientGroupId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(acl.id ?? 'N/A')} | '
+      'serviceId: ${acl.serviceId} (${service?.deviceName ?? '?'}) | '
+      'clientGroupId: ${acl.clientGroupId} (${group?.name ?? '?'}) | '
+      'permitOpen: ${acl.permitOpen}${_entrySuffix(acl)}');
+  }
+  return allServiceACLs.toList();
 }
 
 String showMenuAndGetSelection() {
