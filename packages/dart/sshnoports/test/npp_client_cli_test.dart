@@ -99,6 +99,33 @@ class RecordingNppClient extends Fake implements NppClient {
     return 'new';
   }
 
+  /// The arguments of each edit sent.
+  final List<Map<String, Object?>> edits = [];
+
+  /// What the policy service says to refuse an edit, when it does.
+  String? refusal;
+
+  @override
+  Future<bool> edit({
+    required String target,
+    required String id,
+    String? label,
+    bool clearLabel = false,
+    List<String>? tags,
+  }) async {
+    if (refusal != null) {
+      throw Exception(refusal);
+    }
+    edits.add({
+      'target': target,
+      'id': id,
+      'label': label,
+      'clearLabel': clearLabel,
+      'tags': tags,
+    });
+    return true;
+  }
+
   @override
   Future<Set<Client>> getAllClients() async => clients;
 
@@ -204,6 +231,36 @@ String? _refOf(PolicyEntry entry) => switch (entry) {
 };
 
 bool _hasRef(String type) => type == 'client group' || type == 'service ACL';
+
+/// What a person picks at the choice of type.
+const String _editClient = '1';
+const String _editDaemon = '4';
+
+/// A client holding one client with the [label] and [tags].
+RecordingNppClient _editable({String? label, List<String>? tags}) =>
+    RecordingNppClient()
+      ..clients = {
+        Client(
+          id: 'c1',
+          name: 'Alice',
+          atSign: '@alice',
+          label: label,
+          tags: tags,
+        ),
+      };
+
+/// The edit sent for the client [_editable] holds.
+Map<String, Object?> _clientEdit({
+  String? label,
+  bool clearLabel = false,
+  List<String>? tags,
+}) => {
+  'target': 'Client',
+  'id': 'c1',
+  'label': label,
+  'clearLabel': clearLabel,
+  'tags': tags,
+};
 
 void main() {
   group('Given the npp_client CLI connected to a policy service', () {
@@ -482,6 +539,250 @@ void main() {
       await _create('client', client, ['Finance laptops', '', _no]);
 
       expect(client.put, isEmpty);
+    });
+  });
+
+  group('Editing changes only what the person changed', () {
+    test('Editing an entry\'s label and leaving its tags', () async {
+      final client = _editable(label: 'old', tags: ['a']);
+
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        'new',
+        '',
+        _yes,
+      ]);
+
+      expect(session.printed, contains('  label: old -> new'));
+      expect(session.printed.where((l) => l.startsWith('  tags:')), isEmpty);
+      expect(client.edits, [_clientEdit(label: 'new')]);
+    });
+
+    test('Editing an entry\'s tags and leaving its label', () async {
+      final client = _editable(label: 'old', tags: ['a']);
+
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        '',
+        'a, b',
+        _yes,
+      ]);
+
+      expect(session.printed, contains('  tags: a -> a, b'));
+      expect(session.printed.where((l) => l.startsWith('  label:')), isEmpty);
+      expect(client.edits, [
+        _clientEdit(tags: ['a', 'b']),
+      ]);
+    });
+
+    test('Typing "-" at the label prompt clears the label', () async {
+      final client = _editable(label: 'old');
+
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        '-',
+        '',
+        _yes,
+      ]);
+
+      expect(session.printed, contains('  label: old -> (none)'));
+      expect(client.edits, [_clientEdit(clearLabel: true)]);
+    });
+
+    test('Typing "-" at the tags prompt clears the tags', () async {
+      final client = _editable(tags: ['a']);
+
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        '',
+        '-',
+        _yes,
+      ]);
+
+      expect(session.printed, contains('  tags: a -> (none)'));
+      expect(client.edits, [_clientEdit(tags: [])]);
+    });
+
+    test('Pressing Enter at both prompts sends nothing', () async {
+      final client = _editable(label: 'old', tags: ['a']);
+
+      final session = await _run('21', client, [_editClient, '0', '', '']);
+
+      expect(session.printed, contains('Nothing was changed'));
+      expect(client.edits, isEmpty);
+    });
+
+    final secondOfEach = <String, String>{
+      'Client': 'c2',
+      'ClientGroup': 'g2',
+      'ClientGroupMember': 'm2',
+      'Daemon': 'd2',
+      'Service': 's2',
+      'ServiceACL': 'a2',
+    };
+
+    for (final (index, MapEntry(key: target, value: id))
+        in secondOfEach.entries.indexed) {
+      test('An edit can be made to any type of entry ($target)', () async {
+        final client = RecordingNppClient()
+          ..clients = {
+            Client(id: 'c1', name: 'Alice', atSign: '@alice'),
+            Client(id: 'c2', name: 'Bob', atSign: '@bob'),
+          }
+          ..clientGroups = {
+            ClientGroup(id: 'g1', name: 'Finance'),
+            ClientGroup(id: 'g2', name: 'Sales'),
+          }
+          ..clientGroupMembers = {
+            ClientGroupMember(id: 'm1', clientId: 'c1', clientGroupId: 'g1'),
+            ClientGroupMember(id: 'm2', clientId: 'c2', clientGroupId: 'g2'),
+          }
+          ..daemons = {
+            Daemon(id: 'd1', atSign: '@daemon'),
+            Daemon(id: 'd2', atSign: '@other'),
+          }
+          ..services = {
+            Service(
+              id: 's1',
+              daemonId: 'd1',
+              deviceName: 'one',
+              deviceGroupName: '__none__',
+            ),
+            Service(
+              id: 's2',
+              daemonId: 'd2',
+              deviceName: 'two',
+              deviceGroupName: '__none__',
+            ),
+          }
+          ..serviceACLs = {
+            ServiceACL(
+              id: 'a1',
+              serviceId: 's1',
+              clientGroupId: 'g1',
+              permitOpen: 'localhost:22',
+            ),
+            ServiceACL(
+              id: 'a2',
+              serviceId: 's2',
+              clientGroupId: 'g2',
+              permitOpen: 'localhost:80',
+            ),
+          };
+
+        await _run('21', client, ['${index + 1}', '1', 'new', '', _yes]);
+
+        expect(client.edits, [
+          {
+            'target': target,
+            'id': id,
+            'label': 'new',
+            'clearLabel': false,
+            'tags': null,
+          },
+        ]);
+      });
+    }
+
+    test('Typing "-" with spaces around it at the tags prompt clears the tags',
+        () async {
+      final client = _editable(tags: ['a']);
+
+      await _run('21', client, [_editClient, '0', '', ' - ', _yes]);
+
+      expect(client.edits, [_clientEdit(tags: [])]);
+    });
+
+    test('A value the policy service would refuse is asked for again in an edit',
+        () async {
+      final client = _editable(label: 'old', tags: ['a']);
+
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        ' padded',
+        'new',
+        'Finance',
+        'b',
+        _yes,
+      ]);
+
+      expect(session.printed, contains(labelProblem(' padded')));
+      expect(session.printed, contains(tagsProblem(['Finance'])));
+      expect(client.edits, [
+        _clientEdit(label: 'new', tags: ['b']),
+      ]);
+    });
+
+    final leavings = <String, List<String>>{
+      'Cancel at the type': ['7'],
+      'Enter at the entry': [_editClient, ''],
+    };
+
+    for (final typed in ['1', '-1', 'x']) {
+      test('A number that is not a listed entry sends nothing ($typed)',
+          () async {
+        final client = _editable(label: 'old');
+
+        final session = await _run('21', client, [_editClient, typed]);
+
+        expect(
+          session.printed,
+          contains('No entry is numbered "$typed", so nothing is changed'),
+        );
+        expect(client.edits, isEmpty);
+      });
+    }
+
+    for (final MapEntry(key: how, value: typed) in leavings.entries) {
+      test('Leaving the choice of type or of entry sends nothing ($how)',
+          () async {
+        final client = _editable(label: 'old');
+
+        final session = await _run('21', client, typed);
+
+        expect(session.printed, contains('Cancelled edit'));
+        expect(client.edits, isEmpty);
+      });
+    }
+
+    test('A type with no entries has nothing to edit', () async {
+      final client = RecordingNppClient();
+
+      final session = await _run('21', client, [_editDaemon]);
+
+      expect(session.printed, contains('No Daemon entries found.'));
+      expect(client.edits, isEmpty);
+    });
+
+    test('Declining the confirmation sends nothing', () async {
+      final client = _editable(label: 'old');
+
+      await _run('21', client, [_editClient, '0', 'new', '', _no]);
+
+      expect(client.edits, isEmpty);
+    });
+
+    test('An edit the policy service refuses is reported', () async {
+      final client = _editable(label: 'old')..refusal = 'no such entry';
+
+      // _run completing is the menu returning.
+      final session = await _run('21', client, [
+        _editClient,
+        '0',
+        'new',
+        '',
+        _yes,
+      ]);
+
+      expect(
+        session.printed,
+        contains('\n✗ Request failed: Exception: no such entry'),
+      );
     });
   });
 }

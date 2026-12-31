@@ -701,6 +701,10 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
       break;
     }
+    case '21': { // editLabelAndTags
+      await _editLabelAndTags(nppClient);
+      break;
+    }
     default: {
       print(chalk.red('✗ Invalid option: $option'));
       break;
@@ -869,6 +873,87 @@ void _printLabelTagsAndRef(String? label, List<String>? tags, [String? ref]) {
   }
 }
 
+/// Asks which entry to edit and for its new label and tags, and sends what
+/// changed once it is confirmed.
+Future<void> _editLabelAndTags(NppClient nppClient) async {
+  final Map<String, Future<List<PolicyEntry>> Function(NppClient)> listings = {
+    'Client': _listClients,
+    'ClientGroup': _listClientGroups,
+    'ClientGroupMember': _listClientGroupMembers,
+    'Daemon': _listDaemons,
+    'Service': _listServices,
+    'ServiceACL': _listServiceACLs,
+  };
+  print(chalk.white('\nSelect the type of entry to edit:'));
+  final int type = Menu([...listings.keys, chalk.red('✗ Cancel')]).choose().index;
+  if(type == listings.length) {
+    print(chalk.yellow('Cancelled edit'));
+    return;
+  }
+  final String target = listings.keys.elementAt(type);
+  final List<PolicyEntry> entries = await listings[target]!(nppClient);
+  if(entries.isEmpty) {
+    print(chalk.red('No $target entries found.'));
+    return;
+  }
+
+  stdout.write(chalk.white('\nEnter the number of the entry to edit (press Enter to cancel): '));
+  final String typedNumber = stdin.readLineSync() ?? '';
+  if(typedNumber.isEmpty) {
+    print(chalk.yellow('Cancelled edit'));
+    return;
+  }
+  final int? number = int.tryParse(typedNumber);
+  if(number == null || number < 0 || number >= entries.length) {
+    print(chalk.red('No entry is numbered "$typedNumber", so nothing is changed'));
+    return;
+  }
+  final PolicyEntry entry = entries[number];
+
+  final String oldLabel = entry.label ?? '(none)';
+  final String oldTags = entry.tags?.join(', ') ?? '(none)';
+  final String? newLabel = _ask('Label is $oldLabel. Enter a new one (Enter keeps it, - clears it): ',
+    (answer) => answer == '-' ? null : labelProblem(answer));
+  final String? newTags = _ask('Tags are $oldTags. Enter new ones, comma-separated (Enter keeps them, - clears them): ',
+    (answer) => answer.trim() == '-' ? null : tagsProblem(_parseTags(answer)));
+  if(newLabel == null && newTags == null) {
+    print(chalk.yellow('Nothing was changed'));
+    return;
+  }
+
+  final bool clearLabel = newLabel == '-';
+  final List<String>? tags = newTags == null
+    ? null
+    : newTags.trim() == '-' ? [] : _parseTags(newTags);
+
+  print(chalk.bold.white('\nConfirm edit of $target:'));
+  print('  ${chalk.cyan('id')}: ${entry.id}');
+  if(newLabel != null) {
+    print('  ${chalk.cyan('label')}: $oldLabel -> ${clearLabel ? '(none)' : newLabel}');
+  }
+  if(tags != null) {
+    print('  ${chalk.cyan('tags')}: $oldTags -> ${tags.isEmpty ? '(none)' : tags.join(', ')}');
+  }
+
+  final bool confirmed = CliMenuHelper.confirm('Edit this $target?');
+  if(!confirmed) {
+    print(chalk.yellow('Cancelled edit of $target'));
+    return;
+  }
+
+  final bool success = await nppClient.edit(
+    target: target,
+    id: entry.id!,
+    label: clearLabel ? null : newLabel,
+    clearLabel: clearLabel,
+    tags: tags);
+  if(success) {
+    print(chalk.green('✓ Edited $target with id: ${entry.id}'));
+  } else {
+    print(chalk.red('✗ Failed to edit $target with id: ${entry.id}'));
+  }
+}
+
 String showMenuAndGetSelection() {
   print(chalk.bold.blue('\n╔════════════════════════════════════════╗'));
   print(chalk.bold.blue('║          Policy CLI Menu               ║'));
@@ -895,6 +980,7 @@ String showMenuAndGetSelection() {
     '${chalk.red('18. ')}deleteDaemon',
     '${chalk.red('19. ')}deleteService',
     '${chalk.red('20. ')}deleteServiceACL',
+    '${chalk.yellow('21. ')}editLabelAndTags',
   ];
 
   print(chalk.white('\nSelect an option (use arrow keys):'));
