@@ -15,6 +15,9 @@
   enrolled, as universal.sh does, asking before it changes the unit's
   account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable
   through the group of the account the unit runs as
+* feat: npp accepts an optional label and tags on every policy entry and a ref
+  on client groups and service ACLs, and an edit request changes an entry's
+  label and tags
 
 ## v6.2.1
 

@@ -21,6 +21,10 @@
 - feat: `PostQuantumOptions` sets the post-quantum key types and whether a
   program works with programs not yet upgraded
 - feat: new libraries `commands.dart`, `npp.dart` and `events.dart`
+- feat: an npp policy entry carries an optional `label` and `tags`, and a
+  client group or service ACL an optional `ref`; `NppClient.edit` changes the
+  label and tags of an existing entry; `labelProblem`, `tagsProblem` and
+  `refProblem` say why a value would be refused
 - feat: `commands.dart` exports the enrollment constants (`defaultAppName`,
   `defaultEnrollmentNamespaces`) so other front ends request the same grants
   as `noports activate`
