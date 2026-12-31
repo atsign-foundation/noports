@@ -17,6 +17,8 @@ on:
       - ".github/workflows/noports_config_tests.yaml"
       - "packages/dart/noports_config/**"
       - "packages/dart/noports_core/**"
+      # template_sync_test compares the app's template against this file.
+      - "packages/dart/sshnoports/bundles/core/config/sshnpd.yaml"
   pull_request:
     branches:
       - trunk
@@ -24,6 +26,8 @@ on:
       - ".github/workflows/noports_config_tests.yaml"
       - "packages/dart/noports_config/**"
       - "packages/dart/noports_core/**"
+      # template_sync_test compares the app's template against this file.
+      - "packages/dart/sshnoports/bundles/core/config/sshnpd.yaml"
 
 env:
   # One Flutter for every job, so a stable-channel release cannot change a
