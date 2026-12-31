@@ -124,9 +124,27 @@ void main() {
           '  atsign: "@alice"\n'
           '  keys: /home/frodo/.atsign/keys/@alice_key.atKeys\n'
           'access:\n'
-          '  policy-manager: "@policy"\n',
+          // The daemon's key: access/policy. policy-manager is only the
+          // command-line flag.
+          '  policy: "@policy"\n',
         ),
         '@alice, @policy',
+      );
+      // The untouched template: a map with nothing filled in. No fallback
+      // to the token scan, which would return the comments' example
+      // atsigns as if they were configured.
+      expect(
+        extractAtsigns(
+          '# Example: `atsign: "@foobar"`\n'
+          '# `keys: /home/frodo/.atsign/keys/@foobar_np_key.atKeys`\n'
+          'atsign:\n'
+          '  atsign:\n'
+          '  keys:\n'
+          'access:\n'
+          '  managers:\n'
+          '  policy:\n',
+        ),
+        '',
       );
     });
   });

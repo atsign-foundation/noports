@@ -95,9 +95,11 @@ String extractAtsigns(String content) {
     found.add(t.startsWith('@') ? t : '@$t');
   }
 
+  var parsedAsMap = false;
   try {
     final doc = loadYaml(content);
     if (doc is YamlMap) {
+      parsedAsMap = true;
       final atsign = doc['atsign'];
       // Nested, as sshnpd.yaml nests it, or flat.
       add(atsign is YamlMap ? atsign['atsign'] : atsign);
@@ -106,13 +108,19 @@ String extractAtsigns(String content) {
         final managers = access['managers'];
         if (managers is YamlList) managers.forEach(add);
         if (managers is String) managers.split(',').forEach(add);
-        add(access['policy-manager']);
+        // The daemon's key is access/policy; policy-manager is only the
+        // command-line flag's name.
+        add(access['policy']);
       }
     }
   } catch (_) {
     // Not YAML: a plist or a unit file. The tokens below cover those.
   }
-  if (found.isEmpty) {
+  // The token scan is only for content that is not a config map (a plist,
+  // a unit file). A parsed map with nothing filled in — the untouched
+  // template — stays empty: scanning it would return its comments'
+  // example atsigns and the keys path as if they were configured.
+  if (!parsedAsMap) {
     final token = RegExp(r"""@[^\s"'<>,]+""");
     found.addAll(token.allMatches(content).map((m) => m.group(0)!));
   }
