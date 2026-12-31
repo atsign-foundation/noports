@@ -322,6 +322,20 @@ jobs:
           pwsh ./tools/bundle_msvc_runtime.ps1 -Destination "build\windows\${{ matrix.winarch }}\runner\Release"
           mkdir -p ../../../tools/windows-msi/bin/noports_config
           cp -r build/windows/${{ matrix.winarch }}/runner/Release/* ../../../tools/windows-msi/bin/noports_config/
+      # The signing action runs the x64 signtool, whose Azure dlib is an
+      # x64 .NET library; the vs2026 arm64 image ships only arm64 .NET,
+      # and signtool then dies at startup with exit code 3. The earlier
+      # arm64 image carried an x64 runtime, and signing worked there.
+      - name: Install the x64 .NET runtime signtool needs (Windows arm64 only)
+        if: ${{ matrix.platform == 'windows' && matrix.winarch == 'arm64' }}
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:ProgramFiles 'dotnet\x64'
+          Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' `
+            -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 8.0 `
+            -Runtime dotnet -Architecture x64 -InstallDir $dir
+          "DOTNET_ROOT_X64=$dir" >> $env:GITHUB_ENV
       # Signed in only now, after every build step has run: the Azure
       # session is not available to pub packages, dotnet or WiX.
       - name: Azure Login (Windows only)
