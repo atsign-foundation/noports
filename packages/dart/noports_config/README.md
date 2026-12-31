@@ -30,6 +30,34 @@ mirroring `at_activate enroll -p noports -n "sshnp:rw,sshrvd:rw,noports:rw"`
 (the namespaces noports_core enrolls by default); the device atsign itself
 is activated beforehand in NoPorts Desktop, never here.
 
+The app never installs binaries: those arrive through the platform's
+installer (the diagram under [Release](#release)). What the app writes,
+and the mechanism each write rides on per platform:
+
+```mermaid
+flowchart TD
+  app["NoPorts Configuration<br/>runs as the signed-in user"]
+
+  app -->|"edit, validate, save"| cfg["sshnpd.yaml"]
+  app -->|"APKAM enrollment or import"| keys["the user's ~/.atsign/keys"]
+  app -->|"start / stop / restart"| svc["the sshnpd service"]
+  app -->|"log panel, diagnostics"| logs["the platform's log"]
+
+  cfg --> wcfg["Windows<br/>%ProgramData%\\NoPorts\\sshnpd.yaml<br/>the whole app runs elevated:<br/>one UAC prompt at launch"]
+  cfg --> lcfg["Linux<br/>/etc/noports/sshnpd.yaml<br/>written via pkexec, owned root,<br/>readable by the unit account's group"]
+  cfg --> mcfg["macOS<br/>~/Library/Application Support/<br/>NoPorts/sshnpd.yaml<br/>the user's own file, no prompt"]
+
+  keys --> kpath["keys never move or change owner;<br/>a save writes their absolute path into keys:<br/>so LocalSystem (Windows) or the unit's<br/>User= (Linux) can find them.<br/>On macOS the daemon is the user already"]
+
+  svc --> wsvc["Windows<br/>sc.exe against the MSI's<br/>LocalSystem service"]
+  svc --> lsvc["Linux<br/>systemctl via pkexec;<br/>offers, never assumes, to point the<br/>unit's User= at the signed-in account"]
+  svc --> msvc["macOS<br/>launchctl on a per-user LaunchAgent<br/>the app itself installs<br/>(the one thing it does install)"]
+
+  logs --> wlog["Windows: Application Event Log"]
+  logs --> llog["Linux: journald"]
+  logs --> mlog["macOS: ~/.sshnpd/logs/sshnpd.log"]
+```
+
 ## Platform notes
 
 * **Privileges.** Installing NoPorts and this app needs root or
