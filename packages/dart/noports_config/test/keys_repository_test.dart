@@ -190,10 +190,27 @@ void main() {
     );
     expect(stub.existsSync(), isTrue, reason: 'the outcome is not decided');
 
-    // The same type from the approval wait is the atServer refusing in a
-    // way more polling cannot resolve — an enrollment revoked mid-wait
-    // arrives exactly like this (at_auth throws no Revoke type there).
-    // Resuming the record can never succeed, so it goes.
+    // The same type also comes from AFTER the approval, when at_auth
+    // fails to read the encryption keys back ("Unable to lookup...",
+    // "No conveyed apkamSymmetricKey decrypts..."): the file then holds
+    // the approved enrollment's only keypair. It must survive.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException(
+        'Unable to lookup encryption privateKey key. '
+        'Server response is null/empty',
+      ),
+      stub,
+      waiting: true,
+    );
+    expect(
+      stub.existsSync(),
+      isTrue,
+      reason: 'the approved enrollment lives in this file',
+    );
+
+    // Only the wait's own unresolvable-refusal sentence drops the record —
+    // an enrollment revoked mid-wait arrives exactly like this (at_auth
+    // throws no Revoke type there). Resuming it can never succeed.
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentException(
         'Enrollment 0000 was refused for a reason this wait cannot resolve',

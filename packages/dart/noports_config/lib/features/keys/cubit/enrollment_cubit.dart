@@ -76,13 +76,14 @@ class EnrollmentState extends Equatable {
     String? warning,
     File? keysFile,
     bool clearError = false,
+    bool clearWarning = false,
   }) => EnrollmentState(
     step: step ?? this.step,
     atsign: atsign ?? this.atsign,
     deviceName: deviceName ?? this.deviceName,
     enrollmentId: enrollmentId ?? this.enrollmentId,
     error: clearError ? null : error ?? this.error,
-    warning: warning ?? this.warning,
+    warning: clearWarning ? null : warning ?? this.warning,
     keysFile: keysFile ?? this.keysFile,
   );
 
@@ -181,6 +182,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
         atsign: atsign,
         deviceName: device,
         clearError: true,
+        clearWarning: true,
       ),
     );
 
@@ -292,26 +294,34 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   /// at once. Remove it, unless the file holds real keys.
   ///
   /// The typed outcomes name themselves. A plain [AtEnrollmentException]
-  /// is read by the phase that threw it, [waiting]: from the approval wait
-  /// it is the atServer refusing in a way more polling cannot resolve (an
-  /// enrollment revoked mid-wait; keys the atServer will not verify), so
-  /// resuming the record can never succeed — drop it. From filing the
-  /// request the outcome is still open, and the record is what lets the
-  /// next attempt resume it — keep it, as after a timeout, a failed
-  /// cancellation, or a network error (the wait rethrows those raw).
+  /// from the approval wait ([waiting]) is two very different things: the
+  /// atServer refusing in a way more polling cannot resolve (an enrollment
+  /// revoked mid-wait), where the record is a dead end — and a failure
+  /// AFTER the approval (reading the encryption keys back), where the file
+  /// holds the approved enrollment's only keypair and deleting it orphans
+  /// the enrollment. at_auth gives them no distinct types, so only the
+  /// refusal's own sentence may drop the record, and anything unrecognised
+  /// is kept: a kept dead stub costs a retry, a deleted live one costs the
+  /// keys. From filing the request ([waiting] false) the outcome is still
+  /// open — keep, as after a timeout, a failed cancellation, or a network
+  /// error (the wait rethrows those raw).
   static Future<void> _dropStubAfter(
     Object error,
     File dest, {
     required bool waiting,
   }) async {
-    final stillPending =
-        error is AtEnrollmentApprovalTimeoutException ||
-        error is AtEnrollmentCancelledException;
     final decided =
         error is AtEnrollmentDeniedException ||
         error is AtEnrollmentExpiredException ||
         error is AtEnrollmentRevokeException ||
-        (waiting && !stillPending && error is AtEnrollmentException);
+        (waiting &&
+            error is AtEnrollmentException &&
+            error is! AtEnrollmentApprovalTimeoutException &&
+            error is! AtEnrollmentCancelledException &&
+            // at_auth 4.2.1 enrollment_handshake.dart; no type exists yet.
+            error.message.toString().contains(
+              'refused for a reason this wait cannot resolve',
+            ));
     if (!decided) return;
     await _dropIfHusk(dest);
   }
