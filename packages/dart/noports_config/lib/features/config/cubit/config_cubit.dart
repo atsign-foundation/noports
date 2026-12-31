@@ -188,11 +188,44 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// (the installed daemon may be older or newer than this app's rules).
   static const daemonRefusalPrefix = 'sshnpd would refuse this configuration';
 
+  /// Set before [_save]'s first await and cleared when it returns.
+  /// [ConfigState.saving] cannot stand in for it: that is only emitted
+  /// after the gates, and the gates themselves await the disk.
+  var _saveInFlight = false;
+
+  /// Whether a [save] is running right now. Callers that would report a
+  /// refused save to the user check this first: the attempt already
+  /// running reports for itself.
+  bool get saveInFlight => _saveInFlight;
+
   Future<bool> save({
     bool force = false,
     bool overwrite = false,
     String? andThen,
     String? ownerGroup,
+  }) async {
+    // A second call while one runs (a double-click) would pass every
+    // gate and write — and prompt for a password — twice. The attempt
+    // already running reports for both.
+    if (_saveInFlight) return false;
+    _saveInFlight = true;
+    try {
+      return await _save(
+        force: force,
+        overwrite: overwrite,
+        andThen: andThen,
+        ownerGroup: ownerGroup,
+      );
+    } finally {
+      _saveInFlight = false;
+    }
+  }
+
+  Future<bool> _save({
+    required bool force,
+    required bool overwrite,
+    required String? andThen,
+    required String? ownerGroup,
   }) async {
     final doc = state.doc;
     if (doc == null) return false;

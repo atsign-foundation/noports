@@ -25,6 +25,9 @@ Future<SaveRecovery> saveWithRecovery(
   String? andThen,
   String? ownerGroup,
 }) async {
+  // A save already running (a double-click, say) reports for itself:
+  // swallow the second press rather than show its refusal as a failure.
+  if (cubit.saveInFlight) return SaveRecovery.answered;
   var overwrite = false;
   var force = false;
   // One attempt plus one retry per answered dialog.

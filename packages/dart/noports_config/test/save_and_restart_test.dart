@@ -413,6 +413,22 @@ ssh:
     expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
   });
 
+  test('a second save during the first is refused, not run twice', () async {
+    final cubit = ConfigCubit(repo);
+    await cubit.load();
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    // The gates await the disk before anything is written: without the
+    // in-flight guard a double-click passed every gate twice and wrote
+    // (and, installed, prompted for a password) twice.
+    final first = cubit.save(andThen: 'true');
+    final second = cubit.save(andThen: 'true');
+    expect(await second, isFalse);
+    expect(await first, isTrue);
+    expect(runner.scripts, hasLength(1), reason: 'one write, one prompt');
+    expect(cubit.saveInFlight, isFalse);
+  });
+
   test('a failed attempt does not leave its error for the next one', () async {
     final cubit = ConfigCubit(repo);
     await cubit.load();
