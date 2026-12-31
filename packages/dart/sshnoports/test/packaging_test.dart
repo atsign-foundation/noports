@@ -37,6 +37,12 @@ void main() {
       "\${{ matrix.platform != 'windows' }}": true,
       "\${{ matrix.platform == 'linux' }}": true,
       "\${{ matrix.platform == 'windows' }}": false,
+      // The NoPorts Configuration app's steps: not part of the sshnoports
+      // deb/rpm fileset this test replays (the app ships in its own
+      // package), and the replay stands for the amd64 leg.
+      "\${{ matrix.platform == 'linux' && matrix.arch == 'arm64' }}": false,
+      "\${{ matrix.platform == 'linux' && (matrix.arch == 'amd64' || matrix.arch == 'arm64') }}":
+          false,
     };
     final List<String> runs = [];
     bool started = false;
