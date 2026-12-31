@@ -197,7 +197,7 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     _adoptedUser = adopt ? service.manager.adoptedUser : null;
     // The config must be readable through the group of the account the
     // daemon runs as: after an adoption in this same call, this user's.
-    final saved = await saveWithRecovery(
+    final outcome = await saveWithRecovery(
       context,
       config,
       andThen: combined,
@@ -206,7 +206,12 @@ class _SetupWizardViewState extends State<SetupWizardView> {
           : LinuxServiceManager.currentUser().group,
     );
     if (!mounted) return;
-    if (!saved) {
+    if (outcome == SaveRecovery.answered) {
+      // The user settled it through the dialog; the wizard just steps back.
+      setState(() => _phase = _Phase.idle);
+      return;
+    }
+    if (outcome == SaveRecovery.failed) {
       setState(() {
         _failure = config.state.error ?? config.state.problems.join('\n');
         _phase = _Phase.idle;

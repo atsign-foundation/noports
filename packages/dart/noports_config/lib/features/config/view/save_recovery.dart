@@ -12,10 +12,14 @@ import 'package:noports_config/l10n/app_localizations.dart';
 /// the two refusals can stack: a forced save can still find the file
 /// changed on disk.
 ///
-/// Returns true when the save went through. False means the user backed
-/// out, chose Reload, or the save failed for a reason with no dialog;
-/// the cubit's error says which.
-Future<bool> saveWithRecovery(
+/// [SaveRecovery.saved] means the file is written. [SaveRecovery.answered]
+/// means the user settled it through a dialog (backed out, or chose
+/// Reload): the dialog was the report, so the caller shows nothing more.
+/// [SaveRecovery.failed] is a refusal with no dialog; the cubit's error
+/// says why, and the caller reports it.
+enum SaveRecovery { saved, answered, failed }
+
+Future<SaveRecovery> saveWithRecovery(
   BuildContext context,
   ConfigCubit cubit, {
   String? andThen,
@@ -31,8 +35,8 @@ Future<bool> saveWithRecovery(
       andThen: andThen,
       ownerGroup: ownerGroup,
     );
-    if (ok) return true;
-    if (!context.mounted) return false;
+    if (ok) return SaveRecovery.saved;
+    if (!context.mounted) return SaveRecovery.failed;
     final strings = AppLocalizations.of(context);
     final error = cubit.state.error ?? '';
     if (!overwrite && error.contains(ConfigCubit.changedOnDiskError)) {
@@ -56,12 +60,12 @@ Future<bool> saveWithRecovery(
           ],
         ),
       );
-      if (!context.mounted) return false;
+      if (!context.mounted) return SaveRecovery.answered;
       if (choice == 'reload') {
         await cubit.load();
-        return false;
+        return SaveRecovery.answered;
       }
-      if (choice != 'overwrite') return false;
+      if (choice != 'overwrite') return SaveRecovery.answered;
       overwrite = true;
       continue;
     }
@@ -82,12 +86,12 @@ Future<bool> saveWithRecovery(
           ],
         ),
       );
-      if (!context.mounted) return false;
-      if (anyway != true) return false;
+      if (!context.mounted) return SaveRecovery.answered;
+      if (anyway != true) return SaveRecovery.answered;
       force = true;
       continue;
     }
-    return false;
+    return SaveRecovery.failed;
   }
-  return false;
+  return SaveRecovery.failed;
 }

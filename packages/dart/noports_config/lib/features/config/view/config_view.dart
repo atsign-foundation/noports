@@ -314,22 +314,19 @@ class _ActionBar extends StatelessWidget {
         : LinuxServiceManager.currentUser().group;
     // The user answers the save's refusals (outside change on disk, the
     // daemon's own refusal) through saveWithRecovery's dialogs.
-    final ok = await saveWithRecovery(
+    final outcome = await saveWithRecovery(
       context,
       cubit,
       andThen: combined,
       ownerGroup: ownerGroup,
     );
     if (!context.mounted) return;
-    if (!ok) {
-      final error = cubit.state.error;
-      // The user answered a dialog, or chose Reload: nothing to add.
-      if (error == null ||
-          error.contains(ConfigCubit.changedOnDiskError) ||
-          error.startsWith(ConfigCubit.daemonRefusalPrefix)) {
-        return;
-      }
-      CustomSnackBar.error(context, strings.configSaveFailed(error));
+    if (outcome == SaveRecovery.answered) return;
+    if (outcome == SaveRecovery.failed) {
+      CustomSnackBar.error(
+        context,
+        strings.configSaveFailed(cubit.state.error ?? ''),
+      );
       return;
     }
     // Saved, but what ran after the write in the same privileged call (the

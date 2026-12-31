@@ -29,15 +29,19 @@ class KeysView extends StatelessWidget {
       );
       return;
     }
-    final ok = await saveWithRecovery(context, config);
+    final outcome = await saveWithRecovery(context, config);
     if (!context.mounted) return;
-    if (ok) {
-      CustomSnackBar.info(context, strings.configSaved);
-    } else {
-      CustomSnackBar.error(
-        context,
-        strings.configSaveFailed(config.state.error ?? ''),
-      );
+    switch (outcome) {
+      case SaveRecovery.saved:
+        CustomSnackBar.info(context, strings.configSaved);
+      case SaveRecovery.answered:
+        // The user settled it through the dialog; nothing to add.
+        break;
+      case SaveRecovery.failed:
+        CustomSnackBar.error(
+          context,
+          strings.configSaveFailed(config.state.error ?? ''),
+        );
     }
   }
 
