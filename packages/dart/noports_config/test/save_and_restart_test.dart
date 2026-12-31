@@ -204,6 +204,12 @@ void main() {
       expect(m.adoptUserScript(), isNot(contains('Al Ice')));
     });
 
+    test('dots and capitals are legal account names, taken as-is', () {
+      final m = managerFor(unitUid: 1000, name: 'John.Smith', uid: 4321);
+      expect(m.adoptUserScript(), contains('John.Smith'));
+      expect(m.adoptUserScript(), isNot(contains('4321')));
+    });
+
     test("on the real unit path the package's set-services-user.sh is "
         'preferred, with the by-hand edit as the fallback', () {
       // No dropInDir override: the real /etc path, where the script works.

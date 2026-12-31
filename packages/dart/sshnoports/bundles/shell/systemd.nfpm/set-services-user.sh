@@ -20,7 +20,11 @@ if ! name=$(id -nu "$1" 2>/dev/null) || ! group=$(id -gn "$1" 2>/dev/null); then
   echo "$0: there is no user $1" >&2
   exit 1
 fi
-if ! printf '%s\n' "$name" | grep -Eqx '[a-z_][a-z0-9_-]*[$]?'; then
+# Dots and capitals are legal in account names and safe everywhere this
+# name goes (a User= line, a sed replacement, a polkit rule's string);
+# what must stay out is anything that would break those: whitespace,
+# quotes, slashes, '&' and '\'.
+if ! printf '%s\n' "$name" | grep -Eqx '[a-zA-Z0-9_.][a-zA-Z0-9_.-]*[$]?'; then
   echo "$0: the user name $name cannot be written into a unit or a polkit rule" >&2
   exit 1
 fi

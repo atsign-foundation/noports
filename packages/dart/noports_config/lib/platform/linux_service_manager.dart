@@ -172,9 +172,11 @@ class LinuxServiceManager extends ServiceManager {
     return '$adopt && systemctl daemon-reload && $command';
   }
 
-  /// A name systemd and the shell both take as-is; otherwise the uid.
+  /// A name systemd and the shell both take as-is (dots and capitals are
+  /// legal in account names and fine there; see set-services-user.sh for
+  /// what is not); otherwise the uid.
   static String _systemdUser(PosixUser u) =>
-      RegExp(r'^[a-z_][a-z0-9_-]{0,31}$').hasMatch(u.name)
+      RegExp(r'^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(u.name)
       ? u.name
       : '${u.uid}';
 
