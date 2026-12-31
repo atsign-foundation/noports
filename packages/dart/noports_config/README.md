@@ -7,10 +7,12 @@ runs on. It edits `sshnpd.yaml`, gets the device atsign's keys in place,
 starts, stops and restarts the system service, shows its log, and runs
 diagnostics. On a fresh install it walks the user through setup.
 
-It is a Flutter desktop app, built for Windows (shipped inside the NoPorts
-MSI), and buildable for macOS and Linux. It is not the NoPorts Desktop
-client (`npt_flutter`); that app runs on the machine you connect *from*,
-this one on the machine you connect *to*.
+It is a Flutter desktop app, shipped for all three desktop platforms:
+inside the NoPorts MSI on Windows, as the `noports-config` deb and rpm on
+Linux, and as a signed universal zip for Homebrew on macOS (see
+[Release](#release) for the full path from tag to machine). It is not the
+NoPorts Desktop client (`npt_flutter`); that app runs on the machine you
+connect *from*, this one on the machine you connect *to*.
 
 ## What it does
 
@@ -240,9 +242,44 @@ Signed-Releases check depends on.
 
 ## Release
 
-Built on the release pipeline's Windows runner, signed with the other
-executables, and picked up by `tools/windows-msi/noports.wxs` from
-`tools/windows-msi/bin/noports_config/`. The `multibuild.yaml` steps that
-do this are not part of this package's change: they land in the
-release-pipeline change that merges straight after it, and no `v*` tag is
-cut between the two.
+Everything ships from one pipeline: a `v*` tag on trunk runs
+`.github/workflows/multibuild.yaml`, which builds the daemon binaries and
+this app together, signs them, and publishes one GitHub Release that the
+per-platform channels pick up. Nothing is released from branches; a branch
+dispatch of the same workflow keeps its output as run artifacts only.
+
+```mermaid
+flowchart TD
+  tag["v* tag on trunk"] --> mb["multibuild.yaml"]
+
+  mb --> win["Windows runners: x64 and arm64<br/>dart compile + C# launchers + this app"]
+  win --> sign["Azure Trusted Signing<br/>every exe and dll, then the MSI"]
+  sign --> msi["NoPorts-&lt;v&gt;-x64.msi<br/>NoPorts-&lt;v&gt;-arm64.msi"]
+
+  mb --> lin["Linux runners: x64, arm64, armv7, riscv64<br/>dart compile; this app on x64 and arm64"]
+  lin --> pkg["nfpm: noports and noports-config<br/>deb + rpm, x64 and arm64"]
+  lin --> tgz["sshnp tgz per arch"]
+
+  mb --> mac["macOS runners: universal binaries<br/>Developer ID codesign + notarise"]
+  mac --> zip["sshnp tgz +<br/>noports-config-macos-universal.zip"]
+
+  msi --> rel["GitHub Release<br/>SBOM, checksums, attestation, SLSA provenance"]
+  pkg --> rel
+  tgz --> rel
+  zip --> rel
+
+  rel --> repos["noports-apt / noports-rpm ingest the deb and rpm<br/>apt.noports.com and rpm.noports.com"]
+  repos --> aptuser["sudo apt or dnf install<br/>noports, noports-config"]
+  rel --> brew["atsign-foundation/homebrew-tap"]
+  brew --> brewuser["brew install noports<br/>(app cask from the universal zip)"]
+  rel --> msiuser["download and run the MSI<br/>(CLI, service and this app in one)"]
+  rel --> ush["universal.sh<br/>Linux/macOS without a package manager,<br/>binaries to ~/.local/bin"]
+```
+
+On the Windows legs the app is built after the C# services, signed with
+the other executables, and picked up by `tools/windows-msi/noports.wxs`
+from `tools/windows-msi/bin/noports_config/`. The Windows arm64 leg is
+experimental: its failure cannot fail a release, and the pipeline warns
+when a bundle ships without the arm64 MSI. The `multibuild.yaml` steps
+land in the release-pipeline PR #3106; no `v*` tag is cut before it
+merges, because trunk's `noports.wxs` already expects the app.
