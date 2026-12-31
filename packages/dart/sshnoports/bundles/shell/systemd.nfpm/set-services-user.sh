@@ -21,8 +21,7 @@ if ! name=$(id -nu "$1" 2>/dev/null) || ! group=$(id -gn "$1" 2>/dev/null); then
   exit 1
 fi
 uid=$(id -u "$1")
-gid=$(id -g "$1")
-# User= lines and chown take the numeric uid/gid: every systemd version
+# User= lines take the numeric uid: every systemd version
 # accepts a uid (a dotted name is refused before v245), and numbers carry
 # no ambiguity (an account NAMED "1000" is not uid 1000). Only the polkit
 # rule needs the account's name, because polkit compares subject.user; the
