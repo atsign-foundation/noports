@@ -52,8 +52,15 @@ for unit in npt@ atsc-apply; do
   printf '# Written by %s\n[Service]\nUser=%s\n' "$0" "$uid" >"$dir/override.conf"
 done
 
+# Read User= as systemd does: all digits is a uid, anything else is a
+# name to resolve. (id reads digits as a NAME first, the opposite, so an
+# account named like a number would make it misread a uid line.)
 current=$(sed -n "s/$user_line[[:space:]]*\([^[:space:]]*\).*/\1/p" "$daemon" | tail -n 1)
-if [ "$(id -u "$current" 2>/dev/null)" != "$uid" ]; then
+case "$current" in
+'' | *[!0-9]*) current_uid=$(id -u "$current" 2>/dev/null) ;;
+*) current_uid=$current ;;
+esac
+if [ "$current_uid" != "$uid" ]; then
   cp -p "$daemon" "$daemon.tmp"
   sed "s/$user_line.*/User=$uid/" "$daemon" >"$daemon.tmp"
   mv "$daemon.tmp" "$daemon"
@@ -68,9 +75,12 @@ mv "$rules.tmp" "$rules"
 
 state="$root/var/lib/noports/services"
 mkdir -p "$state"
-chown "$uid:$gid" "$state"
+# chown takes the NAME: unlike systemd, chown reads a numeric operand as
+# a name first, so handing it the uid would pick the wrong account
+# exactly when one is named like a number.
+chown "$name:$group" "$state"
 # NOTE only directories and files with one link change owner, and no link is followed
-find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$uid:$gid" {} +
+find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$name:$group" {} +
 chmod 755 "$state"
 
 if [ -z "$root" ] && [ -d /run/systemd/system ]; then
