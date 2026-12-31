@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:at_auth/at_auth.dart'
     show AtEnrollmentApprovalTimeoutException, AtEnrollmentDeniedException;
+import 'package:at_commons/at_commons.dart' show AtEnrollmentException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noports_config/features/keys/cubit/enrollment_cubit.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -173,6 +174,15 @@ void main() {
     );
     expect(stub.existsSync(), isTrue, reason: 'still pending on the atServer');
 
+    // A plain AtEnrollmentException names no outcome: a submit that went
+    // wrong leaves the request undecided, and the record is what lets the
+    // next attempt resume it instead of filing a duplicate.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException('something went wrong talking to the server'),
+      stub,
+    );
+    expect(stub.existsSync(), isTrue, reason: 'the outcome is not decided');
+
     // A denial is final: the record would only fail again at once.
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
@@ -224,8 +234,15 @@ void main() {
       contains('ca-certificates'),
     );
     expect(
-      EnrollmentCubit.describeError(Exception('enrollment request denied')),
-      contains('denied'),
+      EnrollmentCubit.describeError(AtEnrollmentDeniedException('no')),
+      contains('denied in NoPorts Desktop'),
+    );
+    // "denied" alone is not a decision somebody made in NoPorts Desktop.
+    expect(
+      EnrollmentCubit.describeError(
+        const FileSystemException('Permission denied', '/etc/noports'),
+      ),
+      isNot(contains('NoPorts Desktop')),
     );
   });
 }
