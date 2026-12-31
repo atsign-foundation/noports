@@ -749,7 +749,9 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: "tarballs/**"
-      - name: Upload the release bundle
+      # A run artifact, not a release: on a branch dispatch this is the
+      # only place the bundle goes. The tag-only job below publishes it.
+      - name: Keep the bundle as a run artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: noports-release-bundle-${{needs.verify_tags.outputs.safe_ref}}-${{github.run_number}}-${{github.run_attempt}}
