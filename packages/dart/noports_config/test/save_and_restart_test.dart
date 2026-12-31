@@ -17,7 +17,9 @@ class RecordingRunner extends PrivilegedRunner {
   @override
   Future<String> runShell(String script) async {
     scripts.add(script);
-    final r = await Process.run('sh', ['-c', script]);
+    // -e is stricter than the real runner's plain `sh -c`: a script that
+    // passes here cannot be broken by a shell that exits on first error.
+    final r = await Process.run('sh', ['-e', '-c', script]);
     if (r.exitCode != 0) throw Exception(r.stderr.toString());
     return r.stdout.toString();
   }
@@ -409,6 +411,30 @@ ssh:
       contains('does not expand "~"'),
     );
     expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
+  });
+
+  test('a failed attempt does not leave its error for the next one', () async {
+    final cubit = ConfigCubit(repo);
+    await cubit.load();
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    expect(await cubit.save(), isTrue);
+    repo.file.writeAsStringSync(
+      '${repo.file.readAsStringSync()}\n# edited outside\n',
+    );
+    expect(await cubit.save(), isFalse);
+    expect(cubit.state.error, contains(ConfigCubit.changedOnDiskError));
+    // The next attempt fails at an earlier gate. That gate used to return
+    // false without emitting, so a recovery loop reading [state.error]
+    // saw the changed-on-disk text again and popped the wrong dialog.
+    cubit.update((d) => d.keysFile = '~/.atsign/keys/@dev_key.atKeys');
+    expect(await cubit.save(overwrite: true), isFalse);
+    expect(
+      cubit.state.error,
+      isNot(contains(ConfigCubit.changedOnDiskError)),
+      reason: 'each attempt speaks for itself',
+    );
+    expect(cubit.state.error, contains('problems'));
   });
 
   test('the YAML tab holding unparseable text blocks a save', () async {

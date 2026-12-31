@@ -178,14 +178,16 @@ class ConfigRepository {
         // [andThen] runs in the same privileged call (one password prompt),
         // but its failure is marked rather than failing the call: by then
         // the file is on disk, and "could not save" would be a lie. The
-        // marker and everything after it come back on stdout.
+        // marker and everything after it come back on stdout. The
+        // assignment sits in the `if` condition so the chain survives a
+        // shell running with -e: PrivilegedRunner uses plain `sh -c`
+        // today, but a bare assignment from a failing substitution would
+        // kill an -e shell before the marker prints.
         final post = andThen == null
             ? ''
-            : ' && { noports_post_out=\$({ $andThen ; } 2>&1); '
-                  'noports_post_rc=\$?; '
-                  'if [ \$noports_post_rc -ne 0 ]; then '
-                  'printf "%s\\n%s\\n" "$_postSaveMarker" '
-                  '"\$noports_post_out"; fi; true; }';
+            : ' && { if noports_post_out=\$({ $andThen ; } 2>&1); then :; '
+                  'else printf "%s\\n%s\\n" "$_postSaveMarker" '
+                  '"\$noports_post_out"; fi; }';
         final out = await runner.runShell(
           'mkdir -p $dir && '
           'if [ -f $dest ]; then cp -p $dest $dest.bak && cat $src > $dest; '
