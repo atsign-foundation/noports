@@ -272,9 +272,11 @@ jobs:
           nfpm pkg --packager rpm -t tarball
           if [ -d ../noports_config/build/pkg/bundle ]; then
             ( cd ../noports_config && nfpm pkg --packager deb -t ../sshnoports/tarball && nfpm pkg --packager rpm -t ../sshnoports/tarball )
-            # What the app package ships, and that the launcher link is in it.
+            # What the app package ships, and that the launcher link is in
+            # it. grep without -q: -q quits on the match, dpkg-deb's tar
+            # dies on the broken pipe, and the step fails on success.
             dpkg -c tarball/noports-config_*.deb
-            dpkg -c tarball/noports-config_*.deb | grep -q 'usr/bin/noports-config'
+            dpkg -c tarball/noports-config_*.deb | grep 'usr/bin/noports-config'
           fi
           ls -l tarball
       - name: Build Windows Services (Windows only)
