@@ -251,9 +251,11 @@ class ConfigCubit extends Cubit<ConfigState> {
     if (!force && doc.validate().isNotEmpty) {
       emit(
         state.copyWith(
+          // "the form": the Configuration tab's or the wizard's, whichever
+          // the user is looking at.
           error:
               'The configuration has problems; fix the fields the '
-              'Configuration tab marks before saving.',
+              'form marks before saving.',
         ),
       );
       return false;
