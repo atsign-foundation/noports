@@ -169,8 +169,12 @@ class LinuxServiceManager extends ServiceManager {
     // the script existed).
     if (!ruleSafeName(appUser.name)) return byHand;
     final script = PrivilegedRunner.q(setServicesUserScript);
+    // The script takes the NAME and resolves the uid itself: `id` reads a
+    // numeric argument as a name first, so handing it the uid would pick
+    // the wrong account exactly when one is named like a number.
+    final scriptArg = PrivilegedRunner.q(appUser.name);
     return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
-        "then $script '$user'; else $byHand; fi";
+        'then $script $scriptArg; else $byHand; fi';
   }
 
   String _withAdoption(String command, bool adoptUser) {

@@ -258,7 +258,17 @@ void main() {
       );
       final script = m.adoptUserScript();
       expect(script, contains(LinuxServiceManager.setServicesUserScript));
-      expect(script, contains("'1234'"), reason: 'the script takes the uid');
+      // The script takes the NAME and resolves the uid itself: `id` reads
+      // a numeric argument as a name first, so handing it a uid would pick
+      // the wrong account exactly when one is named like a number.
+      expect(
+        script,
+        contains(
+          '${PrivilegedRunner.q(LinuxServiceManager.setServicesUserScript)} '
+          "'alice'",
+        ),
+        reason: 'the script takes the name',
+      );
       expect(script, contains('User=1234'), reason: 'fallback stays');
       // A test directory never reaches the script, which only knows /etc.
       expect(
