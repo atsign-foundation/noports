@@ -101,12 +101,33 @@ void main() {
         extractAtsigns('<string>--atsign</string><string>@alice</string>'),
         '@alice',
       );
-      // Managers come too, once each.
+      // Managers come too, once each, as sshnpd.yaml nests them.
       expect(
-        extractAtsigns('atsign: "@alice"\nmanagers:\n  - "@bob"\n  - @bob\n'),
+        extractAtsigns(
+          'atsign:\n  atsign: "@alice"\n'
+          'access:\n  managers:\n    - "@bob"\n    - "@bob"\n',
+        ),
         '@alice, @bob',
       );
       expect(extractAtsigns('nothing here'), '');
+    });
+
+    test('parsed YAML is read exactly, not scanned for tokens', () {
+      // The daemon accepts an atsign written without its @.
+      expect(extractAtsigns('atsign:\n  atsign: alice\n'), '@alice');
+      // Template comments and the keys path hold @ tokens that name no
+      // account; a parsed config keeps them out of the answer.
+      expect(
+        extractAtsigns(
+          '# `keys: /home/frodo/.atsign/keys/@foobar_np_key.atKeys`\n'
+          'atsign:\n'
+          '  atsign: "@alice"\n'
+          '  keys: /home/frodo/.atsign/keys/@alice_key.atKeys\n'
+          'access:\n'
+          '  policy-manager: "@policy"\n',
+        ),
+        '@alice, @policy',
+      );
     });
   });
 }

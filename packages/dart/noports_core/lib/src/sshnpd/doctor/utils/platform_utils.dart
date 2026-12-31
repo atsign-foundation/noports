@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:yaml/yaml.dart';
+
 import 'daemon_processes.dart';
 
 class ServiceExitInfo {
@@ -77,15 +79,44 @@ abstract class PlatformUtils {
   Future<ServiceExitInfo> getServiceExitInfo(String serviceName);
 }
 
-/// The atsigns named in a config, whatever its shape: sshnpd.yaml quotes
-/// the value (`atsign: "@x"`, `'@x'`) or leaves it bare, and the macOS
-/// LaunchAgent plist wraps it in `<string>` tags. Each platform used to
-/// guess one quoting style, so a config another platform's tool wrote (the
-/// NoPorts Configuration app writes `atsign: "@x"` everywhere) read as
-/// nothing on Windows and macOS. Pull the tokens themselves instead.
+/// The atsigns named in a config, whatever its shape. [content] that
+/// parses as sshnpd.yaml is read exactly, through the parsed keys: that
+/// takes every quoting style, an atsign written without its `@`
+/// (`atsign: alice`, which the daemon accepts), and keeps template
+/// comments and the keys path (`@x_key.atKeys`) out of the answer. A
+/// macOS LaunchAgent plist or a systemd unit does not parse as that map,
+/// and falls back to pulling `@` tokens from the text.
 String extractAtsigns(String content) {
-  final token = RegExp(r"""@[^\s"'<>,]+""");
-  return token.allMatches(content).map((m) => m.group(0)!).toSet().join(', ');
+  final found = <String>{};
+  void add(Object? v) {
+    if (v is! String) return;
+    final t = v.trim();
+    if (t.isEmpty) return;
+    found.add(t.startsWith('@') ? t : '@$t');
+  }
+
+  try {
+    final doc = loadYaml(content);
+    if (doc is YamlMap) {
+      final atsign = doc['atsign'];
+      // Nested, as sshnpd.yaml nests it, or flat.
+      add(atsign is YamlMap ? atsign['atsign'] : atsign);
+      final access = doc['access'];
+      if (access is YamlMap) {
+        final managers = access['managers'];
+        if (managers is YamlList) managers.forEach(add);
+        if (managers is String) managers.split(',').forEach(add);
+        add(access['policy-manager']);
+      }
+    }
+  } catch (_) {
+    // Not YAML: a plist or a unit file. The tokens below cover those.
+  }
+  if (found.isEmpty) {
+    final token = RegExp(r"""@[^\s"'<>,]+""");
+    found.addAll(token.allMatches(content).map((m) => m.group(0)!));
+  }
+  return found.join(', ');
 }
 
 /// MacOS Implementation
