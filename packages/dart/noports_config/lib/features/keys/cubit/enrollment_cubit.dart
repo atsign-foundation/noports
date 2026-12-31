@@ -40,6 +40,7 @@ class EnrollmentState extends Equatable {
     this.deviceName = '',
     this.enrollmentId,
     this.error,
+    this.warning,
     this.keysFile,
   });
 
@@ -48,6 +49,10 @@ class EnrollmentState extends Equatable {
   final String deviceName;
   final String? enrollmentId;
   final String? error;
+
+  /// Something worth telling the user about an enrollment that still
+  /// succeeded (the keys are on disk and usable).
+  final String? warning;
   final File? keysFile;
 
   bool get busy =>
@@ -61,6 +66,7 @@ class EnrollmentState extends Equatable {
     String? deviceName,
     String? enrollmentId,
     String? error,
+    String? warning,
     File? keysFile,
     bool clearError = false,
   }) => EnrollmentState(
@@ -69,6 +75,7 @@ class EnrollmentState extends Equatable {
     deviceName: deviceName ?? this.deviceName,
     enrollmentId: enrollmentId ?? this.enrollmentId,
     error: clearError ? null : error ?? this.error,
+    warning: warning ?? this.warning,
     keysFile: keysFile ?? this.keysFile,
   );
 
@@ -79,6 +86,7 @@ class EnrollmentState extends Equatable {
     deviceName,
     enrollmentId,
     error,
+    warning,
     keysFile?.path,
   ];
 }
@@ -236,8 +244,26 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
       if (_cancelled) return;
 
       emit(state.copyWith(step: EnrollmentStep.creatingKeys));
-      await KeysRepository.restrictPermissions(dest);
-      emit(state.copyWith(step: EnrollmentStep.done, keysFile: dest));
+      // The enrollment is complete and the keys are usable. A failure to
+      // tighten the file's permissions must not read as a failed
+      // enrollment: the keys are on disk, so a retry would only stop at
+      // "keys already exist".
+      String? warning;
+      try {
+        await KeysRepository.restrictPermissions(dest);
+      } catch (e) {
+        warning =
+            'The keys are enrolled and ready to use, but restricting who '
+            'can read ${dest.path} failed ($e). Tighten its permissions by '
+            'hand.';
+      }
+      emit(
+        state.copyWith(
+          step: EnrollmentStep.done,
+          keysFile: dest,
+          warning: warning,
+        ),
+      );
     } catch (e) {
       if (_cancelled) return;
       await _dropStubAfter(e, dest);

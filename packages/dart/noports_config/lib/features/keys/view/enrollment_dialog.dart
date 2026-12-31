@@ -11,10 +11,19 @@ import 'package:noports_config/widgets/atsign_text_field.dart';
 import 'package:noports_config/widgets/section_card.dart';
 
 class EnrollmentOutcome {
-  const EnrollmentOutcome(this.atsign, this.deviceName, this.keysFile);
+  const EnrollmentOutcome(
+    this.atsign,
+    this.deviceName,
+    this.keysFile, {
+    this.warning,
+  });
   final String atsign;
   final String deviceName;
   final File keysFile;
+
+  /// Set when the enrollment succeeded but something is worth telling the
+  /// user (the file's permissions could not be tightened, for example).
+  final String? warning;
 }
 
 /// Modal APKAM enrollment: atsign + device name + passcode, then wait for
@@ -96,7 +105,12 @@ class _BodyState extends State<_Body> {
       listener: (context, state) {
         if (state.step == EnrollmentStep.done && state.keysFile != null) {
           Navigator.of(context).pop(
-            EnrollmentOutcome(state.atsign, state.deviceName, state.keysFile!),
+            EnrollmentOutcome(
+              state.atsign,
+              state.deviceName,
+              state.keysFile!,
+              warning: state.warning,
+            ),
           );
         }
       },
