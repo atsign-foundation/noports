@@ -16,7 +16,7 @@
 # Python 3.14: the pioarduino platform supports 3.10 - 3.14 and its installer
 # fails on 3.15 ("Failed to install Python dependencies into penv").
 # .github/dependabot.yml holds this image back from minor bumps.
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder
 
 # System dependencies needed by PlatformIO / esptool
 RUN apt-get update && apt-get install -y --no-install-recommends \
