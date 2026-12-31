@@ -199,7 +199,17 @@ class MacosServiceManager extends ServiceManager {
         '-k',
         '${await _domain()}/$label',
       ]);
-      await waitFor((s) => s.isRunning, timeout: const Duration(seconds: 15));
+      final s = await waitFor(
+        (s) => s.isRunning,
+        timeout: const Duration(seconds: 15),
+      );
+      if (!s.isRunning) {
+        throw ServiceException(
+          'The daemon did not come back after the restart'
+          '${s.exitCode != null ? ' (exit code ${s.exitCode})' : ''}. '
+          'Check the log below.',
+        );
+      }
     } else {
       await start();
     }
