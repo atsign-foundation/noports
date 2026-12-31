@@ -21,11 +21,22 @@ class HomePage extends StatelessWidget {
     final config = context.watch<ConfigCubit>().state;
 
     // Decide once, when the config has loaded, whether to start in the
-    // wizard. Afterwards only explicit navigation changes it.
+    // wizard. Afterwards only explicit navigation changes it. A load that
+    // failed (unreadable YAML, a dismissed password prompt) decides too:
+    // the Configuration tab shows the error with a Retry button, where a
+    // spinner would sit forever with every tab unreachable.
     if (!nav.decided && config.status == ConfigStatus.ready) {
       final navCubit = context.read<NavCubit>();
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => navCubit.decideInitial(unconfigured: config.isUnconfigured),
+      );
+    } else if (!nav.decided && config.status == ConfigStatus.error) {
+      final navCubit = context.read<NavCubit>();
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => navCubit.decideInitial(
+          unconfigured: false,
+          goTo: HomeTab.configuration,
+        ),
       );
     }
     final showWizard = nav.wizard;
