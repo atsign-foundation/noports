@@ -21,6 +21,9 @@
 * feat: npp accepts an optional label and tags on every policy entry and a ref
   on client groups and service ACLs, and an edit request changes an entry's
   label and tags
+* feat: npp_client lists each policy entry's label, tags and ref, asks for
+  them when creating an entry, and has a menu option that edits an entry's
+  label and tags
 
 ## v6.2.1
 
