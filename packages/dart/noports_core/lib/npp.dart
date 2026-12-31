@@ -1,5 +1,6 @@
 library noports_core_npp;
 
+export 'src/npp/entry_description.dart';
 export 'src/npp/manager_rpc_callbacks.dart';
 export 'src/npp/models.dart';
 export 'src/npp/npp_cache.dart' hide newPolicyEntryId;

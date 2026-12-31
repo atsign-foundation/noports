@@ -78,7 +78,7 @@ class NppService {
   // mandatory
   final AtClient atClient;
   final NppCache nppCache;
-  final Set<String> managerAllowList; // set of atSigns who can talk to policy manager api rpc (put/get policy rules)
+  final Set<String> managerAllowList; // set of atSigns who can talk to policy manager api rpc (put/get/edit/delete policy rules)
   final String binariesVersion;
 
   // optional
@@ -92,7 +92,7 @@ class NppService {
 
   // instantiated from init()
   late NPA npa; // responds to policy requests
-  late AtRpc managerRpcListener; // policy api (put/get/delete/ping)
+  late AtRpc managerRpcListener; // policy api (put/get/edit/delete/ping)
   Timer? _heartbeat;
   late ManagerRpcCallbacks _managerCallbacks;
   DateTime? _startedAt;

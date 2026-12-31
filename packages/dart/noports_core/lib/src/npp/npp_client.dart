@@ -220,6 +220,29 @@ class NppClient {
     return serviceACLId;
   }
 
+  /// Changes only what it is given of the [target] entry [id], where [target]
+  /// is a kind of entry such as `ClientGroup`: a null [label] or [tags] leaves
+  /// that field as it is, [clearLabel] clears the label and an empty [tags]
+  /// clears the tags. Throws [ArgumentError] when given [label] with
+  /// [clearLabel], and throws when the policy service refuses.
+  Future<bool> edit({
+    required String target,
+    required String id,
+    String? label,
+    bool clearLabel = false,
+    List<String>? tags,
+  }) async {
+    final NppDataOperation nppDataOperation = NppDataOperation.edit(
+      target: target,
+      id: id,
+      label: label,
+      clearLabel: clearLabel,
+      tags: tags,
+    );
+    final Map<String, dynamic> response = await executeNppDataOperation(nppDataOperation);
+    return response['success'] ?? false;
+  }
+
   Future<bool> deleteClient(String clientId) async {
     final NppDataOperation nppDataOperation = NppDataOperation.deleteClient(clientId);
     final Map<String, dynamic> response = await executeNppDataOperation(nppDataOperation);
