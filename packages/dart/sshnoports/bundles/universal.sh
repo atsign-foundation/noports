@@ -1293,12 +1293,16 @@ EOF
 }
 
 customize_systemd_user() {
+  # User= carries the numeric uid, never the name: every systemd version
+  # accepts a uid, a dotted name is refused before v245, and this matches
+  # what set-services-user.sh writes, so the units never end up mixed.
+  uid=$(id -u "$user" 2>/dev/null) || uid="$user"
   # This covers both sshnpd and srvd as they both have overrides in nfpm
   for service in "sshnpd" "srvd"; do
     override_file="/etc/systemd/system/${service}.service.d/override.conf"
     if [ -f "$override_file" ]; then
       echo "Customizing systemd user for ${service} in $override_file..."
-      sedi "s/^User=1000$/User=$user/" "$override_file"
+      sedi "s/^User=1000$/User=$uid/" "$override_file"
     fi
   done
   # The npt@ tunnels, atsc-apply and their polkit rule run as sshnpd's user

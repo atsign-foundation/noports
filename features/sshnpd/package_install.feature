@@ -156,9 +156,9 @@ Feature: The NoPorts package retries a daemon that cannot run every five minutes
   Scenario: Naming the services user names the daemon's user too
     Given sshnpd.service.d/override.conf says "User=1000"
     When root runs "/usr/lib/noports/set-services-user.sh npsvc"
-    Then sshnpd.service.d/override.conf says "User=npsvc"
+    Then sshnpd.service.d/override.conf says "User=" and npsvc's uid
     And every other line of it is unchanged
-    And the npt@ and atsc-apply overrides and the polkit rule name npsvc
+    And the npt@ and atsc-apply overrides say the same, and the polkit rule names npsvc
     And sshnpd keeps running as the user it started as until it is restarted
 
   Scenario Outline: Naming the services user refuses a daemon override it cannot change

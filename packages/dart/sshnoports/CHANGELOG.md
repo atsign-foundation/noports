@@ -15,6 +15,9 @@
   enrolled, as universal.sh does, asking before it changes the unit's
   account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable
   through the group of the account the unit runs as
+* fix: `set-services-user.sh` and universal.sh write the account's uid into
+  `User=`, so an account name with a dot or a capital works
+* fix: `sshnpd --doctor` reads the Atsigns from a YAML config
 
 ## v6.2.1
 

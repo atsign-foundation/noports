@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/config_repository.dart';
@@ -176,15 +178,109 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// the same privileged call where the write itself needs one, so the
   /// user sees a single prompt for "save and restart" (Linux: pkexec).
   /// [ownerGroup] as on [ConfigRepository.save].
+  /// What [save] reports when the file changed on disk and [save] was not
+  /// told to overwrite it; callers match on it to offer the choice.
+  static const changedOnDiskError =
+      'sshnpd.yaml changed on disk since the app loaded it.';
+
+  /// The start of the error [save] reports when sshnpd's own resolution
+  /// refuses the staged text; callers match on it to offer "save anyway"
+  /// (the installed daemon may be older or newer than this app's rules).
+  static const daemonRefusalPrefix = 'sshnpd would refuse this configuration';
+
+  /// Set before [_save]'s first await and cleared when it returns.
+  /// [ConfigState.saving] cannot stand in for it: that is only emitted
+  /// after the gates, and the gates themselves await the disk.
+  var _saveInFlight = false;
+
+  /// Whether a [save] is running right now. Callers that would report a
+  /// refused save to the user check this first: the attempt already
+  /// running reports for itself.
+  bool get saveInFlight => _saveInFlight;
+
   Future<bool> save({
     bool force = false,
+    bool overwrite = false,
     String? andThen,
     String? ownerGroup,
   }) async {
+    // A second call while one runs (a double-click) would pass every
+    // gate and write — and prompt for a password — twice. The attempt
+    // already running reports for both.
+    if (_saveInFlight) return false;
+    _saveInFlight = true;
+    try {
+      return await _save(
+        force: force,
+        overwrite: overwrite,
+        andThen: andThen,
+        ownerGroup: ownerGroup,
+      );
+    } finally {
+      _saveInFlight = false;
+    }
+  }
+
+  Future<bool> _save({
+    required bool force,
+    required bool overwrite,
+    required String? andThen,
+    required String? ownerGroup,
+  }) async {
     final doc = state.doc;
     if (doc == null) return false;
+    // Each attempt speaks for itself: every gate below either emits its
+    // own error or leaves none, so a caller that reads [state.error]
+    // after a false return never acts on a leftover from an earlier
+    // attempt.
+    emit(state.copyWith(clearError: true));
+    // The raw YAML editor holds text that does not parse: the document is
+    // whatever last parsed, and writing that while saying "saved" would
+    // silently discard what the user typed.
+    if (state.yamlError != null) {
+      emit(
+        state.copyWith(
+          error:
+              'The YAML tab holds text that does not parse '
+              '(${state.yamlError}). Fix it, or revert, before saving.',
+        ),
+      );
+      return false;
+    }
     _nameKeysForService(doc);
-    if (!force && doc.validate().isNotEmpty) return false;
+    if (!force && doc.validate().isNotEmpty) {
+      emit(
+        state.copyWith(
+          // "the form": the Configuration tab's or the wizard's, whichever
+          // the user is looking at.
+          error:
+              'The configuration has problems; fix the fields the '
+              'form marks before saving.',
+        ),
+      );
+      return false;
+    }
+    if (!force) {
+      final refusal = await daemonRefusal(doc);
+      if (refusal != null) {
+        emit(state.copyWith(error: refusal));
+        return false;
+      }
+    }
+    // Every caller, not only the Configuration tab: an editor or a
+    // package upgrade touched the file behind the app, and writing over
+    // that unasked loses somebody's work. [force] does not skip this;
+    // it answers a different question.
+    if (!overwrite && await changedOnDisk()) {
+      emit(
+        state.copyWith(
+          error:
+              '$changedOnDiskError Reload to pick up those changes, '
+              'or overwrite them.',
+        ),
+      );
+      return false;
+    }
     emit(state.copyWith(saving: true, clearError: true));
     try {
       await _repo.save(doc, andThen: andThen, ownerGroup: ownerGroup);
@@ -192,9 +288,75 @@ class ConfigCubit extends Cubit<ConfigState> {
         state.copyWith(saving: false, savedSource: doc.source, existed: true),
       );
       return true;
+    } on PostSaveException catch (e) {
+      // The file is on disk: the save succeeded. Only what was asked to
+      // run after it failed; the caller reads it from [ConfigState.error].
+      emit(
+        state.copyWith(
+          saving: false,
+          savedSource: doc.source,
+          existed: true,
+          error: e.detail,
+        ),
+      );
+      return true;
     } catch (e) {
       emit(state.copyWith(saving: false, error: e.toString()));
       return false;
+    }
+  }
+
+  /// Whether the file changed on disk (another program, an editor) since
+  /// it was loaded or last saved by this app. Callers ask before saving
+  /// over it; a file this user cannot read without a privilege prompt is
+  /// not checked.
+  Future<bool> changedOnDisk() async {
+    final baseline = state.savedSource;
+    final onDisk = await _repo.currentText();
+    // No baseline means the load found no file. A file on disk now was
+    // created behind the app (a package install, say) and is as much an
+    // outside change as an edit to one the app had read.
+    if (baseline == null) return onDisk != null;
+    return onDisk != null && onDisk != baseline;
+  }
+
+  /// Why the daemon would refuse to start on [doc], or null when it would
+  /// not. This is sshnpd's own configuration resolution
+  /// ([SshnpdConfigBroker.resolve]), run on the staged text before it
+  /// reaches disk, so a value the daemon's parser refuses never gets
+  /// saved with that refusal left for the next restart to discover.
+  /// [SshnpdConfigDocument.validate] stays as the form's early, per-field
+  /// warnings; this is the daemon's last word. Visible for tests.
+  Future<String?> daemonRefusal(SshnpdConfigDocument doc) async {
+    final Directory dir;
+    try {
+      dir = await Directory.systemTemp.createTemp('noports_config');
+    } on FileSystemException {
+      // Nowhere to stage the check. The gate not running is not the
+      // daemon refusing: let the save proceed.
+      return null;
+    }
+    final staged = File('${dir.path}${Platform.pathSeparator}sshnpd.yaml');
+    try {
+      await staged.writeAsString(doc.source);
+      SshnpdConfigBroker().resolve(
+        SshnpdOption.parseArgs(['--config', staged.path]),
+      );
+      return null;
+    } on SshnpdConfigurationError catch (e) {
+      // The message may name the staged file; the user knows it as their
+      // sshnpd.yaml.
+      return 'sshnpd would refuse this configuration: '
+          '${e.message.toString().replaceAll(staged.path, 'sshnpd.yaml')}';
+    } catch (_) {
+      // The check itself broke (not the configuration): see above.
+      return null;
+    } finally {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {
+        // A staging directory left behind in the system temp is harmless.
+      }
     }
   }
 

@@ -7,10 +7,12 @@ runs on. It edits `sshnpd.yaml`, gets the device atsign's keys in place,
 starts, stops and restarts the system service, shows its log, and runs
 diagnostics. On a fresh install it walks the user through setup.
 
-It is a Flutter desktop app, built for Windows (shipped inside the NoPorts
-MSI), and buildable for macOS and Linux. It is not the NoPorts Desktop
-client (`npt_flutter`); that app runs on the machine you connect *from*,
-this one on the machine you connect *to*.
+It is a Flutter desktop app, shipped for all three desktop platforms:
+inside the NoPorts MSI on Windows, as the `noports-config` deb and rpm on
+Linux, and as a signed universal zip for Homebrew on macOS (see
+[Release](#release) for the full path from tag to machine). It is not the
+NoPorts Desktop client (`npt_flutter`); that app runs on the machine you
+connect *from*, this one on the machine you connect *to*.
 
 ## What it does
 
@@ -27,6 +29,34 @@ service and runs the checks. The Keys step is the APKAM enrollment above,
 mirroring `at_activate enroll -p noports -n "sshnp:rw,sshrvd:rw,noports:rw"`
 (the namespaces noports_core enrolls by default); the device atsign itself
 is activated beforehand in NoPorts Desktop, never here.
+
+The app never installs binaries: those arrive through the platform's
+installer (the diagram under [Release](#release)). What the app writes,
+and the mechanism each write rides on per platform:
+
+```mermaid
+flowchart TD
+  app["NoPorts Configuration<br/>runs as the signed-in user"]
+
+  app -->|"edit, validate, save"| cfg["sshnpd.yaml"]
+  app -->|"APKAM enrollment or import"| keys["the user's ~/.atsign/keys"]
+  app -->|"start / stop / restart"| svc["the sshnpd service"]
+  app -->|"log panel, diagnostics"| logs["the platform's log"]
+
+  cfg --> wcfg["Windows<br/>%ProgramData%\\NoPorts\\sshnpd.yaml<br/>the whole app runs elevated:<br/>one UAC prompt at launch"]
+  cfg --> lcfg["Linux<br/>/etc/noports/sshnpd.yaml<br/>written via pkexec, owned root,<br/>readable by the unit account's group"]
+  cfg --> mcfg["macOS<br/>~/Library/Application Support/<br/>NoPorts/sshnpd.yaml<br/>the user's own file, no prompt"]
+
+  keys --> kpath["keys never move or change owner;<br/>a save writes their absolute path into keys:<br/>so LocalSystem (Windows) or the unit's<br/>User= (Linux) can find them.<br/>On macOS the daemon is the user already"]
+
+  svc --> wsvc["Windows<br/>sc.exe against the MSI's<br/>LocalSystem service"]
+  svc --> lsvc["Linux<br/>systemctl via pkexec;<br/>offers, never assumes, to point the<br/>unit's User= at the signed-in account"]
+  svc --> msvc["macOS<br/>launchctl on a per-user LaunchAgent<br/>the app itself installs<br/>(the one thing it does install)"]
+
+  logs --> wlog["Windows: Application Event Log"]
+  logs --> llog["Linux: journald"]
+  logs --> mlog["macOS: ~/.sshnpd/logs/sshnpd.log"]
+```
 
 ## Platform notes
 
@@ -240,9 +270,44 @@ Signed-Releases check depends on.
 
 ## Release
 
-Built on the release pipeline's Windows runner, signed with the other
-executables, and picked up by `tools/windows-msi/noports.wxs` from
-`tools/windows-msi/bin/noports_config/`. The `multibuild.yaml` steps that
-do this are not part of this package's change: they land in the
-release-pipeline change that merges straight after it, and no `v*` tag is
-cut between the two.
+Everything ships from one pipeline: a `v*` tag on trunk runs
+`.github/workflows/multibuild.yaml`, which builds the daemon binaries and
+this app together, signs them, and publishes one GitHub Release that the
+per-platform channels pick up. Nothing is released from branches; a branch
+dispatch of the same workflow keeps its output as run artifacts only.
+
+```mermaid
+flowchart TD
+  tag["v* tag on trunk"] --> mb["multibuild.yaml"]
+
+  mb --> win["Windows runners: x64 and arm64<br/>dart compile + C# launchers + this app"]
+  win --> sign["Azure Trusted Signing<br/>every exe and dll, then the MSI"]
+  sign --> msi["NoPorts-&lt;v&gt;-x64.msi<br/>NoPorts-&lt;v&gt;-arm64.msi"]
+
+  mb --> lin["Linux runners: x64, arm64, armv7, riscv64<br/>dart compile; this app on x64 and arm64"]
+  lin --> pkg["nfpm: noports and noports-config<br/>deb + rpm, x64 and arm64"]
+  lin --> tgz["sshnp tgz per arch"]
+
+  mb --> mac["macOS runners: universal binaries<br/>Developer ID codesign + notarise"]
+  mac --> zip["sshnp tgz +<br/>noports-config-macos-universal.zip"]
+
+  msi --> rel["GitHub Release<br/>SBOM, checksums, attestation, SLSA provenance"]
+  pkg --> rel
+  tgz --> rel
+  zip --> rel
+
+  rel --> repos["noports-apt / noports-rpm ingest the deb and rpm<br/>apt.noports.com and rpm.noports.com"]
+  repos --> aptuser["sudo apt or dnf install<br/>noports, noports-config"]
+  rel --> brew["atsign-foundation/homebrew-tap"]
+  brew --> brewuser["brew install noports<br/>(app cask from the universal zip)"]
+  rel --> msiuser["download and run the MSI<br/>(CLI, service and this app in one)"]
+  rel --> ush["universal.sh<br/>Linux/macOS without a package manager,<br/>binaries to ~/.local/bin"]
+```
+
+On the Windows legs the app is built after the C# services, signed with
+the other executables, and picked up by `tools/windows-msi/noports.wxs`
+from `tools/windows-msi/bin/noports_config/`. The Windows arm64 leg is
+experimental: its failure cannot fail a release, and the pipeline warns
+when a bundle ships without the arm64 MSI. The `multibuild.yaml` steps
+land in the release-pipeline PR #3106; no `v*` tag is cut before it
+merges, because trunk's `noports.wxs` already expects the app.

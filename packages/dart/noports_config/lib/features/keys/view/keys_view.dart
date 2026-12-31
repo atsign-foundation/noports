@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:noports_config/features/config/view/save_recovery.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/keys/keys_actions.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -28,15 +29,19 @@ class KeysView extends StatelessWidget {
       );
       return;
     }
-    final ok = await config.save();
+    final outcome = await saveWithRecovery(context, config);
     if (!context.mounted) return;
-    if (ok) {
-      CustomSnackBar.info(context, strings.configSaved);
-    } else {
-      CustomSnackBar.error(
-        context,
-        strings.configSaveFailed(config.state.error ?? ''),
-      );
+    switch (outcome) {
+      case SaveRecovery.saved:
+        CustomSnackBar.info(context, strings.configSaved);
+      case SaveRecovery.answered:
+        // The user settled it through the dialog; nothing to add.
+        break;
+      case SaveRecovery.failed:
+        CustomSnackBar.error(
+          context,
+          strings.configSaveFailed(config.state.error ?? ''),
+        );
     }
   }
 

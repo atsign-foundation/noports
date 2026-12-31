@@ -302,9 +302,13 @@ replace each other's keys at every start.
   `universal.sh` arranges for the user it installs for. The install runs it
   with the `User=` of `sshnpd.service` when that user exists; the package
   ships `User=1000`, so on a host with a uid 1000 that account is the user,
-  and `sshnpd`'s `override.conf` keeps `User=1000`. It refuses a user name
-  that is not of letters, digits, `_` and `-`, and refuses, changing no file,
-  when sshnpd's `override.conf` does not exist or has no `User=` line.
+  and `sshnpd`'s `override.conf` keeps `User=1000`. It writes the account's
+  numeric uid into every `User=` line (each systemd version accepts a uid;
+  names with a dot are refused before v245, and a fully numeric name would
+  be read as a uid); the account's name appears only in the polkit rule,
+  and a name holding whitespace, quotes, slashes, `&` or `\` is refused
+  there, changing no file. It also refuses, changing no file, when sshnpd's
+  `override.conf` does not exist or has no `User=` line.
 - `/usr/lib/noports/install-note.sh`, which the package's scripts run, writes
   the time the package was last installed, upgraded or reinstalled (a
   `dpkg-reconfigure` also moves it), in UTC, to
