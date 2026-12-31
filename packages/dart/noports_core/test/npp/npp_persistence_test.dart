@@ -142,6 +142,66 @@ void main() {
     Map<String, String> ids,
   ) => value.map((k, v) => MapEntry(k, ids[v] ?? v));
 
+  Future<AtRpcResp> editLabel(
+    ManagerRpcCallbacks c,
+    String target,
+    String id,
+  ) => c.handleRequest(
+    AtRpcReq(
+      reqId: 2,
+      payload: {
+        'operation': 'edit',
+        'target': target,
+        'value': {'id': id, 'label': 'New label'},
+      },
+    ),
+    policy,
+  );
+
+  for (final (target, suffix, first, _) in kinds) {
+    test('An edit whose file write fails leaves the stored file as it was:'
+        ' $target', () async {
+      final c = await callbacks();
+      final value = naming(first, await putNamedRules(c));
+      final id = idIn(
+        await put(c, target, {...value, 'label': 'Old label'}),
+      );
+      final file = File('${directory.path}/${id}_$suffix.json');
+      final String before = await file.readAsString();
+      expect(jsonDecode(before), {'id': id, 'label': 'Old label', ...value});
+      // A directory in the way makes the write fail before the file changes.
+      final blocker = Directory('${file.path}.incoming');
+      await blocker.create();
+
+      final failed = await editLabel(c, target, id);
+
+      expect(failed.respType, AtRpcRespType.error);
+      expect(await file.readAsString(), before);
+
+      await blocker.delete();
+      final edited = await editLabel(c, target, id);
+
+      expect(edited.respType, AtRpcRespType.success, reason: edited.message);
+      expect(jsonDecode(await file.readAsString()),
+          {'id': id, 'label': 'New label', ...value});
+      expect(savedFiles().where((f) => f.endsWith('.incoming')), isEmpty);
+    });
+  }
+
+  test('An edit whose rename fails leaves no incoming file behind', () async {
+    final c = await callbacks();
+    final id = idIn(await put(c, 'ClientGroup', {'name': 'Engineers'}));
+    final path = '${directory.path}/${id}_client_group.json';
+    // A directory with something in it, where the file was, fails the rename.
+    await File(path).delete();
+    await Directory('$path/in-the-way').create(recursive: true);
+
+    final failed = await editLabel(c, 'ClientGroup', id);
+
+    expect(failed.respType, AtRpcRespType.error);
+    expect(savedFiles().where((f) => f.endsWith('.incoming')), isEmpty);
+  });
+
   group('Given a rule saved in a file', () {
     for (final (target, suffix, first, second) in kinds) {
       test('when a duplicate $target is put, then it is rejected and no second'
@@ -344,6 +404,291 @@ void main() {
     }
     return warnings;
   }
+
+  /// The ref a put of a [target] entry can name, if it can name one.
+  Map<String, dynamic> refOf(String target) => {
+    if (const {'ClientGroup', 'ServiceACL'}.contains(target))
+      'ref': 'cc:@ep:dev1:web',
+  };
+
+  group(
+      'Every entry type carries a label and tags; a client group and a service'
+      ' ACL also carry a ref', () {
+    /// The entries a get of all [target] entries answers with.
+    Future<List<dynamic>> getAll(ManagerRpcCallbacks c, String target) async =>
+        (await c.handleRequest(
+              AtRpcReq(
+                reqId: 3,
+                payload: {'operation': 'get', 'target': 'all${target}s'},
+              ),
+              policy,
+            )).payload['list']
+            as List<dynamic>;
+
+    for (final (target, kind, first, _) in kinds) {
+      test('A put stores and returns its label, tags and any ref: $target',
+          () async {
+        for (final store in await newStores()) {
+          final c = await start(store);
+          final value = naming(first, await putNamedRules(c));
+          final description = <String, dynamic>{
+            'label': 'Build farm, rack 4',
+            'tags': ['prod', 'eu-west'],
+            ...refOf(target),
+          };
+
+          final id = await putRule(c, target, {...value, ...description});
+
+          final expected = {'id': id, ...value, ...description};
+          expect(await getAll(c, target), contains(equals(expected)),
+              reason: store.name);
+          expect(jsonDecode(await store.savedText(kind, id)), expected,
+              reason: store.name);
+          expect(await getAll(await start(store), target),
+              contains(equals(expected)),
+              reason: '${store.name}: after a restart');
+        }
+      });
+    }
+
+    test('An entry put without a label, tags or ref is stored as it is today',
+        () async {
+      for (final store in await newStores()) {
+        final c = await start(store);
+
+        final alice = await putRule(c, 'Client', {
+          'name': 'Alice',
+          'atSign': '@alice',
+        });
+        final bob = await putRule(c, 'Client', {
+          'name': 'Bob',
+          'atSign': '@bob',
+          'tags': <String>[],
+        });
+
+        expect(await store.savedText('client', alice),
+            '{"id":"$alice","name":"Alice","atSign":"@alice"}',
+            reason: store.name);
+        expect(await store.savedText('client', bob),
+            '{"id":"$bob","name":"Bob","atSign":"@bob"}',
+            reason: store.name);
+        expect(
+          await getAll(c, 'Client'),
+          unorderedEquals([
+            {'id': alice, 'name': 'Alice', 'atSign': '@alice'},
+            {'id': bob, 'name': 'Bob', 'atSign': '@bob'},
+          ]),
+          reason: store.name,
+        );
+      }
+    });
+
+    test('An entry stored before labels existed loads with none', () async {
+      for (final store in await newStores()) {
+        // NOTE: not the key order npp writes, so a rewrite would show
+        const stored = '{"atSign":"@alice","name":"Alice","id":"c1"}';
+        await store.saveText('client', 'c1', stored);
+
+        final cache = await store.load();
+
+        final client = cache.clients.single;
+        expect(client.label, isNull, reason: store.name);
+        expect(client.tags, isNull, reason: store.name);
+        expect(await store.savedText('client', 'c1'), stored,
+            reason: '${store.name}: not rewritten');
+      }
+    });
+  });
+
+  group('A manager can change the label and tags of an existing entry', () {
+    Future<AtRpcResp> edit(
+      ManagerRpcCallbacks c,
+      String target,
+      Map<String, dynamic> value,
+    ) => c.handleRequest(
+      AtRpcReq(
+        reqId: 4,
+        payload: {'operation': 'edit', 'target': target, 'value': value},
+      ),
+      policy,
+    );
+
+    /// Every entry a get answers with, by kind.
+    Future<Map<String, List<dynamic>>> getEverything(
+      ManagerRpcCallbacks c,
+    ) async => {
+      for (final target in idKeys.keys)
+        target:
+            (await c.handleRequest(
+                  AtRpcReq(
+                    reqId: 3,
+                    payload: {'operation': 'get', 'target': 'all${target}s'},
+                  ),
+                  policy,
+                )).payload['list']
+                as List<dynamic>,
+    };
+
+    /// Puts one described entry of each kind, each naming the others it can,
+    /// and returns their ids by kind.
+    Future<Map<String, String>> putDescribed(ManagerRpcCallbacks c) async {
+      final ids = <String, String>{};
+      Future<void> add(String target, Map<String, dynamic> value) async =>
+          ids[target] = await putRule(c, target, {
+            ...value,
+            'label': 'Build farm, rack 4',
+            'tags': ['prod', 'eu-west'],
+            ...refOf(target),
+          });
+      await add('Client', {'name': 'Alice', 'atSign': '@alice'});
+      await add('ClientGroup', {'name': 'admins'});
+      await add('ClientGroupMember', {
+        'clientId': ids['Client'],
+        'clientGroupId': ids['ClientGroup'],
+      });
+      await add('Daemon', {'atSign': '@daemon'});
+      await add('Service', {
+        'daemonId': ids['Daemon'],
+        'deviceName': 'dev',
+        'deviceGroupName': 'grp',
+      });
+      await add('ServiceACL', {
+        'serviceId': ids['Service'],
+        'clientGroupId': ids['ClientGroup'],
+        'permitOpen': 'localhost:22',
+      });
+      return ids;
+    }
+
+    /// The stored text of the [target] entry [putDescribed] puts, with
+    /// [description] between its id and its own fields.
+    String storedEntry(
+      String target,
+      Map<String, String> ids,
+      String description,
+    ) {
+      final own = switch (target) {
+        'Client' => '"name":"Alice","atSign":"@alice"',
+        'ClientGroup' => '"name":"admins"',
+        'ClientGroupMember' =>
+          '"clientId":"${ids['Client']}",'
+              '"clientGroupId":"${ids['ClientGroup']}"',
+        'Daemon' => '"atSign":"@daemon"',
+        'Service' =>
+          '"daemonId":"${ids['Daemon']}",'
+              '"deviceName":"dev","deviceGroupName":"grp"',
+        _ =>
+          '"serviceId":"${ids['Service']}",'
+              '"clientGroupId":"${ids['ClientGroup']}",'
+              '"permitOpen":"localhost:22"',
+      };
+      final ref = refOf(target)['ref'];
+      final refText = ref == null ? '' : '"ref":"$ref",';
+      return '{"id":"${ids[target]}",$description$refText$own}';
+    }
+
+    /// The label and tags [putDescribed] puts.
+    const putLabel = 'Build farm, rack 4';
+    const putTags = ['prod', 'eu-west'];
+
+    /// Edits the [target] entry in [store] with [value], and expects the get
+    /// answers, the stored entry and a restart to show it holding [described]
+    /// as its label and tags, with every other field and entry as it was.
+    Future<void> expectEdited(
+      _Store store,
+      ManagerRpcCallbacks c,
+      Map<String, String> ids,
+      String target,
+      Map<String, dynamic> value,
+      Map<String, dynamic> described,
+    ) async {
+      final (_, kind, _, _) = kinds.firstWhere((k) => k.$1 == target);
+      final before = await getEverything(c);
+      final expected = {
+        ...before,
+        target: [
+          {
+            ...(before[target]!.single as Map<String, dynamic>)
+              ..remove('label')
+              ..remove('tags'),
+            ...described,
+          },
+        ],
+      };
+
+      final response = await edit(c, target, {'id': ids[target], ...value});
+
+      final reason = '${store.name} $target $value';
+      expect(response.respType, AtRpcRespType.success,
+          reason: '$reason: ${response.message}');
+      expect(response.payload, {'success': true}, reason: reason);
+      expect(await getEverything(c), expected, reason: reason);
+      final text = jsonEncode(described);
+      expect(
+        await store.savedText(kind, ids[target]!),
+        storedEntry(target, ids, '${text.substring(1, text.length - 1)},'),
+        reason: reason,
+      );
+      expect(await store.savedNames(kind), [ids[target]], reason: reason);
+      expect(await getEverything(await start(store)), expected,
+          reason: '$reason: after a restart');
+    }
+
+    for (final (target, _, _, _) in kinds) {
+      test("An edit of a $target's label leaves its tags, id and other fields"
+          ' unchanged', () async {
+        for (final store in await newStores()) {
+          final c = await start(store);
+          final ids = await putDescribed(c);
+
+          await expectEdited(
+            store,
+            c,
+            ids,
+            target,
+            {'label': 'New label'},
+            {'label': 'New label', 'tags': putTags},
+          );
+        }
+      });
+    }
+
+    /// Edits an entry of each kind with [value] in each store, expecting each
+    /// to then hold [described] as its label and tags.
+    Future<void> expectEachEdited(
+      Map<String, dynamic> value,
+      Map<String, dynamic> described,
+    ) async {
+      for (final store in await newStores()) {
+        final c = await start(store);
+        final ids = await putDescribed(c);
+        for (final (target, _, _, _) in kinds) {
+          await expectEdited(store, c, ids, target, value, described);
+        }
+      }
+    }
+
+    test('An edit of tags leaves the label unchanged', () async {
+      await expectEachEdited(
+        {
+          'tags': ['new', 'edited'],
+        },
+        {
+          'label': putLabel,
+          'tags': ['new', 'edited'],
+        },
+      );
+    });
+
+    test('An edit that sends a null label clears it', () async {
+      await expectEachEdited({'label': null}, {'tags': putTags});
+    });
+
+    test('An edit that sends empty tags clears them', () async {
+      await expectEachEdited({'tags': <String>[]}, {'label': putLabel});
+      await expectEachEdited({'tags': null}, {'label': putLabel});
+    });
+  });
 
   group('Given each persistence method and a client with memberships', () {
     test('when the client is deleted and npp loads its rules again, then'
@@ -1550,6 +1895,11 @@ abstract class _Store {
   /// The names of the [kind] rules the store holds, read from the store
   /// itself rather than through npp's loader.
   Future<List<String>> savedNames(String kind);
+
+  /// The value of the [kind] rule stored under [name], read from the store
+  /// itself rather than through npp's loader.
+  Future<String> savedText(String kind, String name);
+
   /// The end of npp's load warning for the [kind] rule stored under [name]:
   /// where it is stored and how to remove it.
   Matcher storedAt(String kind, String name);
@@ -1627,6 +1977,10 @@ class _FileStore implements _Store {
     " delete it through npp's manager RPC, or delete that file, to stop this"
     ' warning.',
   );
+
+  @override
+  Future<String> savedText(String kind, String name) =>
+      File(storedName(kind, name)).readAsString();
 
   @override
   Future<List<String>> savedNames(String kind) async => directory
@@ -1767,6 +2121,18 @@ class _AtServerStore implements _Store {
       ' this warning.',
     ),
   );
+
+  @override
+  Future<String> savedText(String kind, String name) async {
+    final AtValue stored = await atClient.get(
+      AtKey()
+        ..key = name
+        ..namespace = '$kind.npp.sshnp'
+        ..sharedBy = atClient.getCurrentAtSign(),
+      getRequestOptions: GetRequestOptions()..useRemoteAtServer = true,
+    );
+    return stored.value as String;
+  }
 
   @override
   Future<List<String>> savedNames(String kind) async => [
