@@ -315,6 +315,52 @@ void main() {
     expect(await cubit.changedOnDisk(), isTrue);
   });
 
+  test(
+    'a value the daemon would refuse blocks the save, in its words',
+    () async {
+      final cubit = ConfigCubit(repo);
+      await cubit.load();
+      // The form has no rule against a newline in an ssh permissions entry;
+      // the daemon does (each entry becomes one authorized_keys line). The
+      // save must fail with the daemon's refusal, not write the file.
+      cubit.replaceYaml(r'''
+atsign:
+  atsign: "@dev"
+access:
+  managers:
+    - "@client"
+ssh:
+  publickey-permissions:
+    - "pty\npermitopen=\"host:22\""
+''');
+      expect(cubit.state.yamlError, isNull);
+      expect(cubit.state.problems, isEmpty, reason: 'the form sees nothing');
+      expect(await cubit.save(), isFalse);
+      expect(cubit.state.error, contains('sshnpd would refuse'));
+      expect(
+        cubit.state.error,
+        isNot(contains(Directory.systemTemp.path)),
+        reason: 'the staged copy is nameless to the user',
+      );
+      expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
+    },
+  );
+
+  test('a "~" keys path is refused before it reaches the daemon', () async {
+    final cubit = ConfigCubit(repo);
+    await cubit.load();
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    // The shell expands "~"; the daemon opens the path as written.
+    cubit.update((d) => d.keysFile = '~/.atsign/keys/@dev_key.atKeys');
+    expect(await cubit.save(), isFalse);
+    expect(
+      cubit.state.problems.map((p) => p.message).join('\n'),
+      contains('does not expand "~"'),
+    );
+    expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
+  });
+
   test('the YAML tab holding unparseable text blocks a save', () async {
     final cubit = ConfigCubit(repo);
     await cubit.load();

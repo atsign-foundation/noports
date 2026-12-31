@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/config_repository.dart';
@@ -198,6 +200,13 @@ class ConfigCubit extends Cubit<ConfigState> {
     }
     _nameKeysForService(doc);
     if (!force && doc.validate().isNotEmpty) return false;
+    if (!force) {
+      final refusal = await daemonRefusal(doc);
+      if (refusal != null) {
+        emit(state.copyWith(error: refusal));
+        return false;
+      }
+    }
     emit(state.copyWith(saving: true, clearError: true));
     try {
       await _repo.save(doc, andThen: andThen, ownerGroup: ownerGroup);
@@ -232,6 +241,46 @@ class ConfigCubit extends Cubit<ConfigState> {
     if (baseline == null) return false;
     final onDisk = await _repo.currentText();
     return onDisk != null && onDisk != baseline;
+  }
+
+  /// Why the daemon would refuse to start on [doc], or null when it would
+  /// not. This is sshnpd's own configuration resolution
+  /// ([SshnpdConfigBroker.resolve]), run on the staged text before it
+  /// reaches disk, so a value the daemon's parser refuses never gets
+  /// saved with that refusal left for the next restart to discover.
+  /// [SshnpdConfigDocument.validate] stays as the form's early, per-field
+  /// warnings; this is the daemon's last word. Visible for tests.
+  Future<String?> daemonRefusal(SshnpdConfigDocument doc) async {
+    final Directory dir;
+    try {
+      dir = await Directory.systemTemp.createTemp('noports_config');
+    } on FileSystemException {
+      // Nowhere to stage the check. The gate not running is not the
+      // daemon refusing: let the save proceed.
+      return null;
+    }
+    final staged = File('${dir.path}${Platform.pathSeparator}sshnpd.yaml');
+    try {
+      await staged.writeAsString(doc.source);
+      SshnpdConfigBroker().resolve(
+        SshnpdOption.parseArgs(['--config', staged.path]),
+      );
+      return null;
+    } on SshnpdConfigurationError catch (e) {
+      // The message may name the staged file; the user knows it as their
+      // sshnpd.yaml.
+      return 'sshnpd would refuse this configuration: '
+          '${e.message.toString().replaceAll(staged.path, 'sshnpd.yaml')}';
+    } catch (_) {
+      // The check itself broke (not the configuration): see above.
+      return null;
+    } finally {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {
+        // A staging directory left behind in the system temp is harmless.
+      }
+    }
   }
 
   /// The daemon resolves `~/.atsign/keys` in its own account's home. Where
