@@ -79,6 +79,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - run: flutter pub get --enforce-lockfile
       - name: NoPorts binaries from the pinned release
+        # The newest release marked Latest (production); a pre-release
+        # (v6.2.0 at the time of pinning) is not what users install.
+        # Bump the pin and the sha256 together when a release goes Latest.
         env:
           NP_RELEASE: v6.1.1
           NP_SHA256: 8a84b9fe93b85a3d24ff201e9c332878f6a2ebfb27e6a7f17a04d1745ffdc84a
