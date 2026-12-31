@@ -192,10 +192,13 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid client atSign: $clientAtSign'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Client:'));
       print('  ${chalk.cyan('name')}: $clientName');
       print('  ${chalk.cyan('atSign')}: $clientAtSign');
+      _printLabelTagsAndRef(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Client?');
       if(!confirmed) {
@@ -205,7 +208,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final String clientId = await nppClient.putClient(Client(
           name: clientName,
-          atSign: clientAtSign));
+          atSign: clientAtSign,
+          label: label,
+          tags: tags));
       print(chalk.green('✓ Put client with generated id: $clientId'));
       break;
     }
@@ -216,9 +221,13 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid client group name: $clientGroupName'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
+      final String? ref = _askRef();
 
       print(chalk.bold.white('\nConfirm creation of ClientGroup:'));
       print('  ${chalk.cyan('name')}: $clientGroupName');
+      _printLabelTagsAndRef(label, tags, ref);
 
       final bool confirmed = CliMenuHelper.confirm('Create this ClientGroup?');
       if(!confirmed) {
@@ -227,7 +236,10 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
 
       final String clientGroupId = await nppClient.putClientGroup(ClientGroup(
-        name: clientGroupName));
+        name: clientGroupName,
+        label: label,
+        tags: tags,
+        ref: ref));
       print(chalk.green('✓ Put client group with generated id: $clientGroupId'));
       break;
     }
@@ -264,9 +276,13 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final ClientGroup selectedClientGroup = clientGroupsList.firstWhere((cg) => cg.id == clientGroupId);
 
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
+
       print(chalk.bold.white('\nConfirm creation of ClientGroupMember:'));
       print('  ${chalk.cyan('clientId')}: $clientId (${selectedClient.atSign})');
       print('  ${chalk.cyan('clientGroupId')}: $clientGroupId (${selectedClientGroup.name})');
+      _printLabelTagsAndRef(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Add ${selectedClient.atSign} to ${selectedClientGroup.name}?');
       if(!confirmed) {
@@ -276,7 +292,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final String clientGroupMemberId = await nppClient.putClientGroupMember(ClientGroupMember(
         clientGroupId: clientGroupId,
-        clientId: clientId));
+        clientId: clientId,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put client group member with generated id: $clientGroupMemberId'));
       break;
     }
@@ -287,9 +305,12 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid daemon atSign: $daemonAtSign'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Daemon:'));
       print('  ${chalk.cyan('atSign')}: $daemonAtSign');
+      _printLabelTagsAndRef(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Daemon?');
       if(!confirmed) {
@@ -298,7 +319,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
 
       final String daemonId = await nppClient.putDaemon(Daemon(
-        atSign: daemonAtSign));
+        atSign: daemonAtSign,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put daemon with generated id: $daemonId'));
       break;
     }
@@ -338,11 +361,14 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       if(deviceGroupName.isEmpty) {
         deviceGroupName = '__none__';
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Service:'));
       print('  ${chalk.cyan('daemonId')}: $daemonId (${selectedDaemon.atSign})');
       print('  ${chalk.cyan('deviceName')}: $deviceName');
       print('  ${chalk.cyan('deviceGroupName')}: $deviceGroupName');
+      _printLabelTagsAndRef(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Service?');
       if(!confirmed) {
@@ -353,7 +379,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       final String serviceId = await nppClient.putService(Service(
         daemonId: daemonId,
         deviceName: deviceName,
-        deviceGroupName: deviceGroupName));
+        deviceGroupName: deviceGroupName,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put service with generated id: $serviceId'));
       break;
     }
@@ -396,11 +424,15 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid permit open: $permitOpen'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
+      final String? ref = _askRef();
 
       print(chalk.bold.white('\nConfirm creation of ServiceACL:'));
       print('  ${chalk.cyan('serviceId')}: $serviceId (${selectedService.deviceName})');
       print('  ${chalk.cyan('clientGroupId')}: $clientGroupId (${selectedClientGroup.name})');
       print('  ${chalk.cyan('permitOpen')}: $permitOpen');
+      _printLabelTagsAndRef(label, tags, ref);
 
       final bool confirmed = CliMenuHelper.confirm('Grant ${selectedClientGroup.name} access to ${selectedService.deviceName} at $permitOpen?');
       if(!confirmed) {
@@ -411,7 +443,10 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       final String serviceACLId = await nppClient.putServiceACL(ServiceACL(
         serviceId: serviceId,
         clientGroupId: clientGroupId,
-        permitOpen: permitOpen));
+        permitOpen: permitOpen,
+        label: label,
+        tags: tags,
+        ref: ref));
       print(chalk.green('✓ Put service ACL with generated id: $serviceACLId'));
       break;
     }
@@ -786,6 +821,52 @@ Future<List<ServiceACL>> _listServiceACLs(NppClient nppClient) async {
       'permitOpen: ${acl.permitOpen}${_entrySuffix(acl)}');
   }
   return allServiceACLs.toList();
+}
+
+/// Writes [prompt] until the answer is empty, giving null, or [problem] finds
+/// nothing wrong with it.
+String? _ask(String prompt, String? Function(String) problem) {
+  while(true) {
+    stdout.write(chalk.white(prompt));
+    final String? answer = stdin.readLineSync();
+    if(answer == null || answer.isEmpty) {
+      return null;
+    }
+    final String? found = problem(answer);
+    if(found == null) {
+      return answer;
+    }
+    print(chalk.red(found));
+  }
+}
+
+/// The comma-separated tags in [line], empty ones included.
+List<String> _parseTags(String line) => [for(final tag in line.split(',')) tag.trim()];
+
+/// Asks for a new entry's label, giving null when it is skipped.
+String? _askLabel() => _ask('Enter label (press Enter to skip): ', labelProblem);
+
+/// Asks for a new entry's tags, giving null when they are skipped.
+List<String>? _askTags() {
+  final String? answer = _ask('Enter tags, comma-separated (press Enter to skip): ',
+    (line) => tagsProblem(_parseTags(line)));
+  return answer == null ? null : _parseTags(answer);
+}
+
+/// Asks for a new entry's ref, giving null when it is skipped.
+String? _askRef() => _ask('Enter ref (press Enter to skip): ', refProblem);
+
+/// Prints whichever of a new entry's label, tags and ref were given.
+void _printLabelTagsAndRef(String? label, List<String>? tags, [String? ref]) {
+  if(label != null) {
+    print('  ${chalk.cyan('label')}: $label');
+  }
+  if(tags != null) {
+    print('  ${chalk.cyan('tags')}: ${tags.join(', ')}');
+  }
+  if(ref != null) {
+    print('  ${chalk.cyan('ref')}: $ref');
+  }
 }
 
 String showMenuAndGetSelection() {

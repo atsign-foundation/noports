@@ -61,7 +61,7 @@ class _Written extends Fake implements Stdout {
   bool get supportsAnsiEscapes => false;
 }
 
-/// Returns the entries it holds.
+/// Returns the entries it holds, and records what it is asked to change.
 class RecordingNppClient extends Fake implements NppClient {
   Set<Client> clients = {};
   Set<ClientGroup> clientGroups = {};
@@ -69,6 +69,35 @@ class RecordingNppClient extends Fake implements NppClient {
   Set<Daemon> daemons = {};
   Set<Service> services = {};
   Set<ServiceACL> serviceACLs = {};
+
+  /// What has been sent to be put.
+  final List<PolicyEntry> put = [];
+
+  @override
+  Future<String> putClient(Client client) async => _put(client);
+
+  @override
+  Future<String> putClientGroup(ClientGroup clientGroup) async =>
+      _put(clientGroup);
+
+  @override
+  Future<String> putClientGroupMember(
+    ClientGroupMember clientGroupMember,
+  ) async => _put(clientGroupMember);
+
+  @override
+  Future<String> putDaemon(Daemon daemon) async => _put(daemon);
+
+  @override
+  Future<String> putService(Service service) async => _put(service);
+
+  @override
+  Future<String> putServiceACL(ServiceACL serviceACL) async => _put(serviceACL);
+
+  String _put(PolicyEntry entry) {
+    put.add(entry);
+    return 'new';
+  }
 
   @override
   Future<Set<Client>> getAllClients() async => clients;
@@ -129,6 +158,52 @@ Future<_Session> _run(
   );
   return _Session(printed, output.text.toString().replaceAll(_ansi, ''));
 }
+
+/// The create option of each type, with what a person types and picks before
+/// its label prompt.
+const Map<String, (String, List<String>)> _creations = {
+  'client': ('9', ['Alice', '@alice']),
+  'client group': ('10', ['Finance']),
+  'client group member': ('11', ['1', '1']),
+  'daemon': ('12', ['@daemon']),
+  'service': ('13', ['1', 'laptop', 'group']),
+  'service ACL': ('14', ['1', '1', 'localhost:22']),
+};
+
+const String _yes = '1';
+const String _no = '2';
+
+/// A client holding what the create options offer to pick from.
+RecordingNppClient _pickable() => RecordingNppClient()
+  ..clients = {Client(id: 'c1', name: 'Alice', atSign: '@alice')}
+  ..clientGroups = {ClientGroup(id: 'g1', name: 'Finance')}
+  ..daemons = {Daemon(id: 'd1', atSign: '@daemon')}
+  ..services = {
+    Service(
+      id: 's1',
+      daemonId: 'd1',
+      deviceName: 'default',
+      deviceGroupName: '__none__',
+    ),
+  };
+
+/// Creates a [type], typing [typed] from its label prompt on.
+Future<_Session> _create(
+  String type,
+  RecordingNppClient client,
+  List<String> typed,
+) {
+  final (option, before) = _creations[type]!;
+  return _run(option, client, [...before, ...typed]);
+}
+
+String? _refOf(PolicyEntry entry) => switch (entry) {
+  ClientGroup() => entry.ref,
+  ServiceACL() => entry.ref,
+  _ => null,
+};
+
+bool _hasRef(String type) => type == 'client group' || type == 'service ACL';
 
 void main() {
   group('Given the npp_client CLI connected to a policy service', () {
@@ -288,6 +363,125 @@ void main() {
         session.printed.singleWhere((l) => l.contains('[0]')),
         '  [0]: id: 1 | atSign: @alice | name: Alice',
       );
+    });
+  });
+
+  group('Creating an entry asks for a label and tags, and each may be skipped',
+      () {
+    for (final type in _creations.keys) {
+      test('Creating an entry with a label and tags ($type)', () async {
+        final client = _pickable();
+
+        final session = await _create(type, client, [
+          'Finance laptops',
+          'finance, emea',
+          if (_hasRef(type)) '',
+          _yes,
+        ]);
+
+        expect(
+          session.printed,
+          containsAllInOrder([
+            '  label: Finance laptops',
+            '  tags: finance, emea',
+          ]),
+        );
+        expect(client.put.single.label, 'Finance laptops');
+        expect(client.put.single.tags, ['finance', 'emea']);
+        expect(_refOf(client.put.single), isNull);
+      });
+    }
+
+    test('Pressing Enter at the label and tags prompts sends neither', () async {
+      final client = _pickable();
+
+      final session = await _create('client', client, ['', '', _yes]);
+
+      expect(client.put.single.label, isNull);
+      expect(client.put.single.tags, isNull);
+      expect(
+        session.printed.where(
+          (l) => l.startsWith('  label:') || l.startsWith('  tags:'),
+        ),
+        isEmpty,
+      );
+    });
+
+    for (final type in _creations.keys.where(_hasRef)) {
+      test('Creating a client group or a service ACL with a ref ($type)',
+          () async {
+        final client = _pickable();
+
+        final session = await _create(type, client, ['', '', 'cc:g-17', _yes]);
+
+        expect(session.printed, contains('  ref: cc:g-17'));
+        expect(_refOf(client.put.single), 'cc:g-17');
+      });
+    }
+
+    for (final type in _creations.keys.where((type) => !_hasRef(type))) {
+      test('Only a client group and a service ACL are asked for a ref ($type)',
+          () async {
+        final client = _pickable();
+
+        final session = await _create(type, client, ['', '', _yes]);
+
+        expect(session.written, contains('Enter tags'));
+        expect(session.written, isNot(contains('Enter ref')));
+        expect(client.put, hasLength(1));
+      });
+    }
+
+    final refused = <String, (String, String)>{
+      'a label of 501 characters': ('label', 'a' * 501),
+      '"Finance"': ('tags', 'Finance'),
+      '","': ('tags', ','),
+      '"has space"': ('ref', 'has space'),
+    };
+    const prompts = ['label', 'tags', 'ref'];
+    const accepted = ['Finance laptops', 'finance', 'cc:g-17'];
+
+    for (final MapEntry(key: value, value: (field, typed))
+        in refused.entries) {
+      test('A value the policy service would refuse is asked for again '
+          '($field, $value)', () async {
+        final problem = switch (field) {
+          'label' => labelProblem(typed),
+          'tags' => tagsProblem(typed.split(',')),
+          _ => refProblem(typed),
+        }!;
+        final at = prompts.indexOf(field);
+
+        for (final last in ['', accepted[at]]) {
+          final answers = ['', '', ''];
+          answers[at] = last;
+          final client = _pickable();
+
+          final session = await _create('client group', client, [
+            ...answers.take(at),
+            typed,
+            typed,
+            ...answers.skip(at),
+            _yes,
+          ]);
+
+          expect(session.printed.where((l) => l == problem), hasLength(2));
+          expect('Enter $field'.allMatches(session.written), hasLength(3));
+          final sent = client.put.single;
+          expect(
+            [sent.label, sent.tags?.join(), _refOf(sent)],
+            [for (final answer in answers) answer.isEmpty ? null : answer],
+          );
+        }
+      });
+    }
+
+    test('Declining the confirmation sends nothing', () async {
+      final client = _pickable();
+
+      await _create('client', client, ['Finance laptops', '', _no]);
+
+      expect(client.put, isEmpty);
     });
   });
 }
