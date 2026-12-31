@@ -15,10 +15,10 @@
   account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable
   through the group of the account the unit runs as
 * build: releases carry a native Windows arm64 MSI (`NoPorts-<v>-arm64.msi`,
-  experimental: a failure there cannot fail a release); the SBOM, checksums
-  and attestation are produced on every multibuild (attestation and the
-  release upload stay tag-only), and a branch dispatch no longer fails on a
-  `/` in the artifact name
+  experimental: a failure there cannot fail a release, and the bundle warns
+  when the MSI is missing); the SBOM and checksums are produced on every
+  multibuild, attestation and the release upload stay tag-only, and a
+  branch dispatch no longer fails on a `/` in the artifact name
 * build: the release ships the NoPorts Configuration app: inside the Windows
   MSIs (its Flutter engine and plugin DLLs signed with the rest), as
   `noports-config` deb and rpm for x64 and arm64 picked up by
