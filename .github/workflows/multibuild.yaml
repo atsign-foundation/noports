@@ -337,9 +337,11 @@ jobs:
             -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
           # The one download in a job where everything else is pinned:
           # refuse it unless Microsoft's Authenticode signature is intact.
+          # The exact CN, not a substring: any trusted certificate with
+          # "Microsoft" somewhere in its subject must not pass.
           $sig = Get-AuthenticodeSignature "$env:RUNNER_TEMP\dotnet-install.ps1"
           if ($sig.Status -ne 'Valid' -or
-              $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
+              $sig.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Corporation(,|$)') {
             throw "dotnet-install.ps1: $($sig.Status) $($sig.SignerCertificate.Subject)"
           }
           & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 8.0 `
@@ -607,6 +609,20 @@ jobs:
           $s = Get-AuthenticodeSignature $exe
           if ($s.Status -ne 'Valid') { throw "signature: $($s.Status)" }
           '{0} signed by {1}' -f $exe, $s.SignerCertificate.Subject
+      # This leg is continue-on-error, so the sbom job cannot read its
+      # result. Reaching here means every check above passed; the marker
+      # tells the sbom job, which drops an arm64 MSI that has no marker.
+      # x64 needs none: its failure fails the run.
+      - name: Leave the arm64 install-passed marker (arm64 only)
+        if: ${{ matrix.winarch == 'arm64' }}
+        run: echo "run ${{github.run_id}}" > windows-arm64-install-ok
+      - name: Upload the arm64 install-passed marker (arm64 only)
+        if: ${{ matrix.winarch == 'arm64' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64-install-ok-${{needs.verify_tags.outputs.safe_ref}}-${{github.run_number}}-${{github.run_attempt}}
+          path: ./packages/dart/sshnoports/windows-arm64-install-ok
+          if-no-files-found: error
 
   web_build:
     needs: verify_tags
@@ -726,13 +742,22 @@ jobs:
           ls -l
       # The arm64 build and install legs are experimental
       # (continue-on-error): their failure must not block a release, but
-      # a bundle quietly missing the arm64 MSI must not pass unseen.
-      - name: Warn when the Windows arm64 MSI is missing
+      # it must not pass unseen either. A missing MSI gets a warning; an
+      # MSI whose install test left no passed-marker is dropped from the
+      # bundle, so a release never ships an installer that failed to
+      # install. The marker itself never ships.
+      - name: An arm64 MSI ships only with a passed install test
         working-directory: tarballs
         run: |
-          if ! ls NoPorts-*-arm64.msi >/dev/null 2>&1; then
+          if ls NoPorts-*arm64.msi >/dev/null 2>&1; then
+            if [ ! -f windows-arm64-install-ok ]; then
+              echo "::warning title=Windows arm64 MSI dropped::The arm64 MSI was built but its install test did not pass; the bundle ships without it."
+              rm -f NoPorts-*arm64.msi
+            fi
+          else
             echo "::warning title=No Windows arm64 MSI::The experimental arm64 leg produced no MSI; this bundle ships without one."
           fi
+          rm -f windows-arm64-install-ok
       - name: Generate SHA256 checksums
         working-directory: tarballs
         run: sha256sum * > checksums.txt
