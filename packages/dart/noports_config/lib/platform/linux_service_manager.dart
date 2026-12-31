@@ -173,8 +173,11 @@ class LinuxServiceManager extends ServiceManager {
     // numeric argument as a name first, so handing it the uid would pick
     // the wrong account exactly when one is named like a number.
     final scriptArg = PrivilegedRunner.q(appUser.name);
+    // `|| byHand`: an installed script can be older than this app and
+    // refuse a name the new rules accept (dots, capitals); it changes no
+    // file before refusing, so the by-hand uid edit still adopts then.
     return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
-        'then $script $scriptArg; else $byHand; fi';
+        'then $script $scriptArg || { $byHand; }; else $byHand; fi';
   }
 
   String _withAdoption(String command, bool adoptUser) {

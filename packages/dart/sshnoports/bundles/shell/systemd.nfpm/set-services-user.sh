@@ -57,7 +57,9 @@ done
 # account named like a number would make it misread a uid line.)
 current=$(sed -n "s/$user_line[[:space:]]*\([^[:space:]]*\).*/\1/p" "$daemon" | tail -n 1)
 case "$current" in
-'' | *[!0-9]*) current_uid=$(id -u "$current" 2>/dev/null) ;;
+# The || keeps a dead account's name (id fails) from killing this set -e
+# shell half-way: an unresolvable current user just means "rewrite it".
+'' | *[!0-9]*) current_uid=$(id -u "$current" 2>/dev/null) || current_uid='' ;;
 *) current_uid=$current ;;
 esac
 if [ "$current_uid" != "$uid" ]; then

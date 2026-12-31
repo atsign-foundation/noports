@@ -270,6 +270,13 @@ void main() {
         reason: 'the script takes the name',
       );
       expect(script, contains('User=1234'), reason: 'fallback stays');
+      // An installed script can be older than this app and refuse a name
+      // the new rules accept; its refusal falls back to the by-hand edit.
+      expect(
+        script,
+        contains("'alice' || { mkdir"),
+        reason: 'a script refusal still adopts, by hand',
+      );
       // A test directory never reaches the script, which only knows /etc.
       expect(
         managerFor(unitUid: 1000).adoptUserScript(),
