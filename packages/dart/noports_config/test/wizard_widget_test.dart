@@ -59,8 +59,12 @@ void main() {
         ),
       ),
       BlocProvider(
-        create: (_) =>
-            HealthCubit(paths: paths, services: FakeServiceManager()),
+        create: (_) => HealthCubit(
+          // No real checks: a finish here must not dial the network.
+          checks: const [],
+          paths: paths,
+          services: FakeServiceManager(),
+        ),
       ),
     ],
     child: MaterialApp(
