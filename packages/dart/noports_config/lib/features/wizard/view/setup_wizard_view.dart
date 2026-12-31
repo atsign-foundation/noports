@@ -14,6 +14,7 @@ import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/pages/nav_cubit.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
+import 'package:noports_config/platform/daemon_paths.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_config/platform/install_hints.dart';
 import 'package:noports_config/widgets/hostname_button.dart';
@@ -219,6 +220,10 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       if (!installed) _failure = service.state.error;
     }
     if (combined != null) {
+      // The adoption riding in the same privileged call may have succeeded
+      // even when the restart after it failed, and settleAfterRestart is
+      // skipped then: re-read the daemon's account for the health run.
+      DaemonPaths.refresh();
       _startedOk = postSave == null && await service.settleAfterRestart();
       if (!_startedOk) _failure = postSave ?? service.state.error;
     } else if (installed) {

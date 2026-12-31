@@ -252,7 +252,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get configChangedOnDisk =>
-      'sshnpd.yaml changed on disk since the app loaded it. Reload to pick up those changes, or overwrite them.';
+      'sshnpd.yaml changed on disk since the app loaded it. Reload to pick up those changes (discarding the edits in this app), or overwrite them.';
+
+  @override
+  String get saveAnyway => 'Save anyway';
 
   @override
   String get reloadFromDisk => 'Reload';

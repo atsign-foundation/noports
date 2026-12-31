@@ -178,8 +178,19 @@ class ConfigCubit extends Cubit<ConfigState> {
   /// the same privileged call where the write itself needs one, so the
   /// user sees a single prompt for "save and restart" (Linux: pkexec).
   /// [ownerGroup] as on [ConfigRepository.save].
+  /// What [save] reports when the file changed on disk and [save] was not
+  /// told to overwrite it; callers match on it to offer the choice.
+  static const changedOnDiskError =
+      'sshnpd.yaml changed on disk since the app loaded it.';
+
+  /// The start of the error [save] reports when sshnpd's own resolution
+  /// refuses the staged text; callers match on it to offer "save anyway"
+  /// (the installed daemon may be older or newer than this app's rules).
+  static const daemonRefusalPrefix = 'sshnpd would refuse this configuration';
+
   Future<bool> save({
     bool force = false,
+    bool overwrite = false,
     String? andThen,
     String? ownerGroup,
   }) async {
@@ -206,6 +217,20 @@ class ConfigCubit extends Cubit<ConfigState> {
         emit(state.copyWith(error: refusal));
         return false;
       }
+    }
+    // Every caller, not only the Configuration tab: an editor or a
+    // package upgrade touched the file behind the app, and writing over
+    // that unasked loses somebody's work. [force] does not skip this;
+    // it answers a different question.
+    if (!overwrite && await changedOnDisk()) {
+      emit(
+        state.copyWith(
+          error:
+              '$changedOnDiskError Reload to pick up those changes, '
+              'or overwrite them.',
+        ),
+      );
+      return false;
     }
     emit(state.copyWith(saving: true, clearError: true));
     try {

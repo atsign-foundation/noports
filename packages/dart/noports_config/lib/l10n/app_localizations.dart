@@ -532,8 +532,14 @@ abstract class AppLocalizations {
   /// No description provided for @configChangedOnDisk.
   ///
   /// In en, this message translates to:
-  /// **'sshnpd.yaml changed on disk since the app loaded it. Reload to pick up those changes, or overwrite them.'**
+  /// **'sshnpd.yaml changed on disk since the app loaded it. Reload to pick up those changes (discarding the edits in this app), or overwrite them.'**
   String get configChangedOnDisk;
+
+  /// No description provided for @saveAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Save anyway'**
+  String get saveAnyway;
 
   /// No description provided for @reloadFromDisk.
   ///

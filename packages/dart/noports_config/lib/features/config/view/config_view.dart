@@ -8,6 +8,7 @@ import 'package:noports_config/features/config/widgets/config_field_widget.dart'
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
 import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
 import 'package:noports_config/l10n/app_localizations.dart';
+import 'package:noports_config/platform/daemon_paths.dart';
 import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
@@ -290,33 +291,6 @@ class _ActionBar extends StatelessWidget {
       CustomSnackBar.error(context, strings.fixProblemsBeforeSaving);
       return;
     }
-    // Another program (an editor, a package upgrade) may have changed the
-    // file since it was loaded; ask before writing over that.
-    if (await cubit.changedOnDisk()) {
-      if (!context.mounted) return;
-      final overwrite = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(strings.configChangedOnDisk),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(strings.reloadFromDisk),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(strings.overwriteOnDisk),
-            ),
-          ],
-        ),
-      );
-      if (!context.mounted) return;
-      if (overwrite != true) {
-        if (overwrite == false) await cubit.load();
-        return;
-      }
-    }
-    if (!context.mounted) return;
     final service = context.read<ServiceCubit>();
     // A restart may change the daemon's account (Linux User=); that is the
     // user's call, so ask first and stop here if they back out.
@@ -334,12 +308,83 @@ class _ActionBar extends StatelessWidget {
     final adopted = adopt ? service.manager.adoptedUser : null;
     // The config must be readable through the group of the account the
     // daemon runs as: after an adoption in this same call, this user's.
-    final ok = await cubit.save(
-      andThen: combined,
-      ownerGroup: adopted == null
-          ? null
-          : LinuxServiceManager.currentUser().group,
-    );
+    final ownerGroup = adopted == null
+        ? null
+        : LinuxServiceManager.currentUser().group;
+    var ok = await cubit.save(andThen: combined, ownerGroup: ownerGroup);
+
+    // The file changed on disk behind the app (an editor, a package
+    // upgrade): the user chooses. Asked after the save's own refusals, so
+    // unparseable YAML is reported before this question.
+    if (!ok &&
+        (cubit.state.error?.contains(ConfigCubit.changedOnDiskError) ??
+            false)) {
+      if (!context.mounted) return;
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(strings.configChangedOnDisk),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: Text(strings.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('reload'),
+              child: Text(strings.reloadFromDisk),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('overwrite'),
+              child: Text(strings.overwriteOnDisk),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return;
+      if (choice == 'reload') {
+        await cubit.load();
+        return;
+      }
+      if (choice != 'overwrite') return;
+      ok = await cubit.save(
+        overwrite: true,
+        andThen: combined,
+        ownerGroup: ownerGroup,
+      );
+    }
+
+    // sshnpd's own resolution refused the staged text. The installed
+    // daemon may be older or newer than this app's bundled rules, so the
+    // user may overrule — with the daemon's message in front of them.
+    if (!ok &&
+        (cubit.state.error?.startsWith(ConfigCubit.daemonRefusalPrefix) ??
+            false)) {
+      if (!context.mounted) return;
+      final anyway = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(cubit.state.error ?? ''),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(strings.saveAnyway),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return;
+      if (anyway != true) return;
+      ok = await cubit.save(
+        force: true,
+        andThen: combined,
+        ownerGroup: ownerGroup,
+      );
+    }
+
     if (!context.mounted) return;
     if (!ok) {
       CustomSnackBar.error(
@@ -353,6 +398,9 @@ class _ActionBar extends StatelessWidget {
     final postSaveError = cubit.state.error;
     if (postSaveError != null) {
       CustomSnackBar.error(context, strings.serviceActionFailed(postSaveError));
+      // An adoption in the same call may have gone through before the
+      // restart failed: re-read the daemon's account too.
+      DaemonPaths.refresh();
       unawaited(service.refresh());
       return;
     }
