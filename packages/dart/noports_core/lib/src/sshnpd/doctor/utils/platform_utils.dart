@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'daemon_processes.dart';
+import 'package:yaml/yaml.dart';
 
+import 'daemon_processes.dart';
 
 class ServiceExitInfo {
   final int exitCode;
@@ -18,7 +19,6 @@ class ServiceExitInfo {
 
   bool get hasFailed => exitCode > 0 || activeState == 'failed';
 }
-
 
 /// Abstract class defining platform-specific operations
 abstract class PlatformUtils {
@@ -48,7 +48,6 @@ abstract class PlatformUtils {
   /// User Home Directory
   String get homeDirectory;
 
-
   /// Check if a command is available (e.g. 'curl', 'ssh')
   Future<bool> isCommandAvailable(String command);
 
@@ -60,7 +59,7 @@ abstract class PlatformUtils {
 
   /// Get list of potential config file paths
   List<String> getPotentialConfigPaths();
-  
+
   /// Check if the service is installed/registered
   Future<bool> isServiceInstalled(String serviceName);
 
@@ -78,6 +77,54 @@ abstract class PlatformUtils {
   /// Get structured exit info for the service (exit code, result, states).
   /// Returns defaults if not applicable on this platform.
   Future<ServiceExitInfo> getServiceExitInfo(String serviceName);
+}
+
+/// The atsigns named in a config, whatever its shape. [content] that
+/// parses as sshnpd.yaml is read exactly, through the parsed keys: that
+/// takes every quoting style, an atsign written without its `@`
+/// (`atsign: alice`, which the daemon accepts), and keeps template
+/// comments and the keys path (`@x_key.atKeys`) out of the answer. A
+/// macOS LaunchAgent plist or a systemd unit does not parse as that map,
+/// and falls back to pulling `@` tokens from the text.
+String extractAtsigns(String content) {
+  final found = <String>{};
+  void add(Object? v) {
+    if (v is! String) return;
+    final t = v.trim();
+    if (t.isEmpty) return;
+    found.add(t.startsWith('@') ? t : '@$t');
+  }
+
+  var parsedAsMap = false;
+  try {
+    final doc = loadYaml(content);
+    if (doc is YamlMap) {
+      parsedAsMap = true;
+      final atsign = doc['atsign'];
+      // Nested, as sshnpd.yaml nests it, or flat.
+      add(atsign is YamlMap ? atsign['atsign'] : atsign);
+      final access = doc['access'];
+      if (access is YamlMap) {
+        final managers = access['managers'];
+        if (managers is YamlList) managers.forEach(add);
+        if (managers is String) managers.split(',').forEach(add);
+        // The daemon's key is access/policy; policy-manager is only the
+        // command-line flag's name.
+        add(access['policy']);
+      }
+    }
+  } catch (_) {
+    // Not YAML: a plist or a unit file. The tokens below cover those.
+  }
+  // The token scan is only for content that is not a config map (a plist,
+  // a unit file). A parsed map with nothing filled in — the untouched
+  // template — stays empty: scanning it would return its comments'
+  // example atsigns and the keys path as if they were configured.
+  if (!parsedAsMap) {
+    final token = RegExp(r"""@[^\s"'<>,]+""");
+    found.addAll(token.allMatches(content).map((m) => m.group(0)!));
+  }
+  return found.join(', ');
 }
 
 /// MacOS Implementation
@@ -126,10 +173,10 @@ class MacOSUtils implements PlatformUtils {
   @override
   List<String> getPotentialConfigPaths() {
     return [
-        // Where universal.sh and the NoPorts Configuration app put the
-        // config the LaunchAgent's --config flag names.
-        '$homeDirectory/Library/Application Support/NoPorts/sshnpd.yaml',
-        '$homeDirectory/Library/LaunchAgents/com.atsign.sshnpd.plist'
+      // Where universal.sh and the NoPorts Configuration app put the
+      // config the LaunchAgent's --config flag names.
+      '$homeDirectory/Library/Application Support/NoPorts/sshnpd.yaml',
+      '$homeDirectory/Library/LaunchAgents/com.atsign.sshnpd.plist',
     ];
   }
 
@@ -169,13 +216,15 @@ class MacOSUtils implements PlatformUtils {
 
   @override
   Future<String> getServiceLogs(String serviceName, {int lines = 50}) async {
-
     try {
       final result = await Process.run('log', [
         'show',
-        '--predicate', logPredicate(serviceName),
-        '--last', '10m',
-        '--style', 'syslog'
+        '--predicate',
+        logPredicate(serviceName),
+        '--last',
+        '10m',
+        '--style',
+        'syslog',
       ]);
       if (result.exitCode != 0) {
         return 'Error fetching logs: ${result.stderr}';
@@ -196,15 +245,7 @@ class MacOSUtils implements PlatformUtils {
   }
 
   @override
-  Future<String> getAtKeys(String content) async {
-    var atkeys = content
-              .split('\n')
-              .where((line) => line.contains('@'))
-              .map((l) => l.trim())
-              .join(', ');
-    atkeys = atkeys.replaceAll('<string>', '').replaceAll('</string>', '');
-    return atkeys;
-  }
+  Future<String> getAtKeys(String content) async => extractAtsigns(content);
 
   @override
   Future<ServiceExitInfo> getServiceExitInfo(String serviceName) async {
@@ -212,7 +253,7 @@ class MacOSUtils implements PlatformUtils {
       final listResult = await Process.run('launchctl', ['list']);
       final lines = listResult.stdout.toString().split('\n');
       String? actualLabel;
-      
+
       for (var line in lines) {
         if (line.contains(serviceName)) {
           final parts = line.trim().split(RegExp(r'\s+'));
@@ -227,8 +268,10 @@ class MacOSUtils implements PlatformUtils {
 
       final result = await Process.run('launchctl', ['list', actualLabel]);
       final output = result.stdout.toString();
-      
-      final exitMatch = RegExp(r'"LastExitStatus"\s*=\s*(\d+);').firstMatch(output);
+
+      final exitMatch = RegExp(
+        r'"LastExitStatus"\s*=\s*(\d+);',
+      ).firstMatch(output);
       int exitCode = -1;
       if (exitMatch != null) {
         exitCode = int.tryParse(exitMatch.group(1)!) ?? -1;
@@ -298,14 +341,17 @@ class LinuxUtils implements PlatformUtils {
     return [
       // Where the deb and rpm packages, and universal.sh, put the config.
       '/etc/noports/sshnpd.yaml',
-      '/etc/systemd/system/sshnpd.service.d/override.conf'
+      '/etc/systemd/system/sshnpd.service.d/override.conf',
     ];
   }
 
   @override
   Future<bool> isServiceInstalled(String serviceName) async {
     // systemctl list-unit-files | grep serviceName
-    final result = await Process.run('systemctl', ['list-unit-files', '$serviceName.service']);
+    final result = await Process.run('systemctl', [
+      'list-unit-files',
+      '$serviceName.service',
+    ]);
     return result.stdout.toString().contains('$serviceName.service');
   }
 
@@ -325,7 +371,7 @@ class LinuxUtils implements PlatformUtils {
         '$serviceName.service',
         '-n',
         '$lines',
-        '--no-pager'
+        '--no-pager',
       ]);
       if (result.exitCode != 0) {
         return 'Error fetching logs: ${result.stderr}';
@@ -345,19 +391,9 @@ class LinuxUtils implements PlatformUtils {
     if (arch.startsWith('arm')) return 'arm';
     return arch;
   }
+
   @override
-  Future<String> getAtKeys(String content) async {
-    final quoteRegex = RegExp(r'"([^"]*)"');
-    var atkeys = content
-        .split('\n')
-        .where((line) => line.contains('@'))
-        .map((line) {
-          final match = quoteRegex.firstMatch(line);
-          return match != null ? match.group(1)!.trim() : line.trim();
-        })
-        .join(', ');
-    return atkeys;
-  }
+  Future<String> getAtKeys(String content) async => extractAtsigns(content);
 
   @override
   Future<ServiceExitInfo> getServiceExitInfo(String serviceName) async {
@@ -428,9 +464,7 @@ class WindowsUtils implements PlatformUtils {
 
   @override
   List<String> getPotentialConfigPaths() {
-    return [
-      r'C:\ProgramData\NoPorts\sshnpd.yaml',
-    ];
+    return [r'C:\ProgramData\NoPorts\sshnpd.yaml'];
   }
 
   @override
@@ -481,19 +515,9 @@ class WindowsUtils implements PlatformUtils {
     if (arch == 'ARM64') return 'arm64';
     return arch;
   }
+
   @override
-  Future<String> getAtKeys(String content) async {
-    final quoteRegex = RegExp(r"'([^']*)'");
-    var atkeys = content
-        .split('\n')
-        .where((line) => line.contains('@'))
-        .map((line) {
-          final match = quoteRegex.firstMatch(line);
-          return match != null ? match.group(1)!.trim() : line.trim();
-        })
-        .join(', ');
-    return atkeys;
-  }
+  Future<String> getAtKeys(String content) async => extractAtsigns(content);
 
   @override
   Future<ServiceExitInfo> getServiceExitInfo(String serviceName) async {
@@ -502,14 +526,18 @@ class WindowsUtils implements PlatformUtils {
       final output = result.stdout.toString();
 
       int exitCode = -1;
-      
-      final win32Match = RegExp(r'WIN32_EXIT_CODE\s*:\s*(\d+)').firstMatch(output);
-      final serviceMatch = RegExp(r'SERVICE_EXIT_CODE\s*:\s*(\d+)').firstMatch(output);
-      
+
+      final win32Match = RegExp(
+        r'WIN32_EXIT_CODE\s*:\s*(\d+)',
+      ).firstMatch(output);
+      final serviceMatch = RegExp(
+        r'SERVICE_EXIT_CODE\s*:\s*(\d+)',
+      ).firstMatch(output);
+
       if (win32Match != null) {
         exitCode = int.tryParse(win32Match.group(1)!) ?? -1;
       }
-      if (exitCode == 1066 && serviceMatch != null) { 
+      if (exitCode == 1066 && serviceMatch != null) {
         exitCode = int.tryParse(serviceMatch.group(1)!) ?? exitCode;
       }
 
@@ -531,4 +559,3 @@ class WindowsUtils implements PlatformUtils {
     }
   }
 }
-

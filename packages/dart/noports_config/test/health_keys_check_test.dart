@@ -67,6 +67,39 @@ void main() {
     expect(r.message, contains('Save the configuration'));
   });
 
+  test(
+    'a keyfile every account can read is flagged; a private one passes',
+    () async {
+      final f = File('${tmp.path}/k/@dev_key.atKeys')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(usableKeys);
+      final paths = DaemonPaths.forTest(
+        configDir: Directory('${tmp.path}/etc'),
+        binDir: Directory('${tmp.path}/bin'),
+        userHomeDir: Directory('${tmp.path}/home'),
+      );
+      final c = HealthContext(
+        doc: SshnpdConfigDocument.parse(
+          'atsign:\n  atsign: "@dev"\n  keys: ${f.path}\n',
+        ),
+        paths: paths,
+        services: _NoService(),
+        keys: KeysRepository(paths: paths),
+        configExists: true,
+      );
+      Process.runSync('chmod', ['644', f.path]);
+      var r = await KeysFileCheck().run(c);
+      expect(r.level, CheckLevel.warn, reason: r.message);
+      expect(r.message, contains('every account'));
+      Process.runSync('chmod', ['600', f.path]);
+      r = await KeysFileCheck().run(c);
+      expect(r.level, CheckLevel.pass);
+    },
+    skip: Platform.isWindows
+        ? 'POSIX mode semantics: covered on the Linux and macOS runners'
+        : false,
+  );
+
   group(
     'a unit on another POSIX account',
     () {

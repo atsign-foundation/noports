@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:at_auth/at_auth.dart'
     show AtEnrollmentApprovalTimeoutException, AtEnrollmentDeniedException;
+import 'package:at_commons/at_commons.dart' show AtEnrollmentException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noports_config/features/keys/cubit/enrollment_cubit.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -159,9 +160,14 @@ void main() {
     await EnrollmentCubit.dropStubAfter(
       const SocketException('network unreachable'),
       stub,
+      waiting: true,
     );
     expect(stub.existsSync(), isTrue, reason: 'a network failure may resolve');
-    await EnrollmentCubit.dropStubAfter(Exception('something else'), stub);
+    await EnrollmentCubit.dropStubAfter(
+      Exception('something else'),
+      stub,
+      waiting: true,
+    );
     expect(stub.existsSync(), isTrue);
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentApprovalTimeoutException(
@@ -170,21 +176,65 @@ void main() {
         const Duration(minutes: 1),
       ),
       stub,
+      waiting: true,
     );
     expect(stub.existsSync(), isTrue, reason: 'still pending on the atServer');
 
+    // A plain AtEnrollmentException from filing the request names no
+    // outcome: the request may be pending, and the record is what lets the
+    // next attempt resume it instead of filing a duplicate.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException('something went wrong talking to the server'),
+      stub,
+      waiting: false,
+    );
+    expect(stub.existsSync(), isTrue, reason: 'the outcome is not decided');
+
+    // The same type also comes from AFTER the approval, when at_auth
+    // fails to read the encryption keys back ("Unable to lookup...",
+    // "No conveyed apkamSymmetricKey decrypts..."): the file then holds
+    // the approved enrollment's only keypair. It must survive.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException(
+        'Unable to lookup encryption privateKey key. '
+        'Server response is null/empty',
+      ),
+      stub,
+      waiting: true,
+    );
+    expect(
+      stub.existsSync(),
+      isTrue,
+      reason: 'the approved enrollment lives in this file',
+    );
+
+    // Only the wait's own unresolvable-refusal sentence drops the record —
+    // an enrollment revoked mid-wait arrives exactly like this (at_auth
+    // throws no Revoke type there). Resuming it can never succeed.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException(
+        'Enrollment 0000 was refused for a reason this wait cannot resolve',
+      ),
+      stub,
+      waiting: true,
+    );
+    expect(stub.existsSync(), isFalse, reason: 'revoked mid-wait is final');
+
     // A denial is final: the record would only fail again at once.
+    final stub2 = write('@al_key.atKeys', '{"enrollments":[]}');
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
-      stub,
+      stub2,
+      waiting: true,
     );
-    expect(stub.existsSync(), isFalse);
+    expect(stub2.existsSync(), isFalse);
 
     // A file with real keys is never deleted, whatever the outcome.
     final keys = write('@bo_key.atKeys', _keyfile);
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
       keys,
+      waiting: true,
     );
     expect(keys.existsSync(), isTrue);
 
@@ -198,6 +248,7 @@ void main() {
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
       protected,
+      waiting: true,
     );
     expect(protected.existsSync(), isTrue);
   });
@@ -224,8 +275,15 @@ void main() {
       contains('ca-certificates'),
     );
     expect(
-      EnrollmentCubit.describeError(Exception('enrollment request denied')),
-      contains('denied'),
+      EnrollmentCubit.describeError(AtEnrollmentDeniedException('no')),
+      contains('denied in NoPorts Desktop'),
+    );
+    // "denied" alone is not a decision somebody made in NoPorts Desktop.
+    expect(
+      EnrollmentCubit.describeError(
+        const FileSystemException('Permission denied', '/etc/noports'),
+      ),
+      isNot(contains('NoPorts Desktop')),
     );
   });
 }

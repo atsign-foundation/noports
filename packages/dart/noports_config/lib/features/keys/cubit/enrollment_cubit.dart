@@ -1,6 +1,10 @@
 import 'dart:io';
 
-import 'package:at_auth/at_auth.dart' show AtEnrollmentApprovalTimeoutException;
+import 'package:at_auth/at_auth.dart'
+    show
+        AtEnrollmentApprovalTimeoutException,
+        AtEnrollmentDeniedException,
+        AtEnrollmentExpiredException;
 import 'package:at_client/at_client_io.dart'
     show
         AtClientPreference,
@@ -8,7 +12,11 @@ import 'package:at_client/at_client_io.dart'
         FileAtKeysIo,
         PendingEnrollment;
 import 'package:at_commons/at_commons.dart'
-    show AtEnrollmentException, AtRootDomain, Atsign;
+    show
+        AtEnrollmentException,
+        AtEnrollmentRevokeException,
+        AtRootDomain,
+        Atsign;
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/keys/keys_repository.dart';
@@ -39,6 +47,7 @@ class EnrollmentState extends Equatable {
     this.deviceName = '',
     this.enrollmentId,
     this.error,
+    this.warning,
     this.keysFile,
   });
 
@@ -47,6 +56,10 @@ class EnrollmentState extends Equatable {
   final String deviceName;
   final String? enrollmentId;
   final String? error;
+
+  /// Something worth telling the user about an enrollment that still
+  /// succeeded (the keys are on disk and usable).
+  final String? warning;
   final File? keysFile;
 
   bool get busy =>
@@ -60,14 +73,17 @@ class EnrollmentState extends Equatable {
     String? deviceName,
     String? enrollmentId,
     String? error,
+    String? warning,
     File? keysFile,
     bool clearError = false,
+    bool clearWarning = false,
   }) => EnrollmentState(
     step: step ?? this.step,
     atsign: atsign ?? this.atsign,
     deviceName: deviceName ?? this.deviceName,
     enrollmentId: enrollmentId ?? this.enrollmentId,
     error: clearError ? null : error ?? this.error,
+    warning: clearWarning ? null : warning ?? this.warning,
     keysFile: keysFile ?? this.keysFile,
   );
 
@@ -78,6 +94,7 @@ class EnrollmentState extends Equatable {
     deviceName,
     enrollmentId,
     error,
+    warning,
     keysFile?.path,
   ];
 }
@@ -165,11 +182,15 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
         atsign: atsign,
         deviceName: device,
         clearError: true,
+        clearWarning: true,
       ),
     );
 
     final dest = paths.keysFileFor(atsign);
     _dest = dest;
+    // Which phase threw: filing the request, or waiting on its approval.
+    // _dropStubAfter reads a plain AtEnrollmentException by this.
+    var waiting = false;
     try {
       await dest.parent.create(recursive: true);
       final root = AtRootDomain.parse(rootDomain);
@@ -228,6 +249,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
 
       // Approval completes the keys in the file; no client is opened since
       // the daemon, not this app, is what will use them.
+      waiting = true;
       await pending.awaitApproval(
         retryInterval: retryInterval,
         maxRetries: maxRetries,
@@ -235,11 +257,29 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
       if (_cancelled) return;
 
       emit(state.copyWith(step: EnrollmentStep.creatingKeys));
-      await KeysRepository.restrictPermissions(dest);
-      emit(state.copyWith(step: EnrollmentStep.done, keysFile: dest));
+      // The enrollment is complete and the keys are usable. A failure to
+      // tighten the file's permissions must not read as a failed
+      // enrollment: the keys are on disk, so a retry would only stop at
+      // "keys already exist".
+      String? warning;
+      try {
+        await KeysRepository.restrictPermissions(dest);
+      } catch (e) {
+        warning =
+            'The keys are enrolled and ready to use, but restricting who '
+            'can read ${dest.path} failed ($e). Tighten its permissions by '
+            'hand.';
+      }
+      emit(
+        state.copyWith(
+          step: EnrollmentStep.done,
+          keysFile: dest,
+          warning: warning,
+        ),
+      );
     } catch (e) {
       if (_cancelled) return;
-      await _dropStubAfter(e, dest);
+      await _dropStubAfter(e, dest, waiting: waiting);
       emit(
         state.copyWith(step: EnrollmentStep.enterDetails, error: _describe(e)),
       );
@@ -249,20 +289,39 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   }
 
   /// The SDK records a submitted request in the keys file so it can be
-  /// resumed. After a final outcome (denied, expired, rejected) that record
+  /// resumed. After a final outcome (denied, expired, revoked) that record
   /// is only a dead end: the next attempt would resume it and fail again
   /// at once. Remove it, unless the file holds real keys.
   ///
-  /// Only an [AtEnrollmentException] carries such an outcome, and the
-  /// timeout and cancellation kinds do not: after those, and after any
-  /// other error (the wait rethrows a network failure as itself), the
-  /// request may still be pending on the atServer, and the record is what
-  /// lets the next attempt resume it. Keep it then.
-  static Future<void> _dropStubAfter(Object error, File dest) async {
+  /// The typed outcomes name themselves. A plain [AtEnrollmentException]
+  /// from the approval wait ([waiting]) is two very different things: the
+  /// atServer refusing in a way more polling cannot resolve (an enrollment
+  /// revoked mid-wait), where the record is a dead end — and a failure
+  /// AFTER the approval (reading the encryption keys back), where the file
+  /// holds the approved enrollment's only keypair and deleting it orphans
+  /// the enrollment. at_auth gives them no distinct types, so only the
+  /// refusal's own sentence may drop the record, and anything unrecognised
+  /// is kept: a kept dead stub costs a retry, a deleted live one costs the
+  /// keys. From filing the request ([waiting] false) the outcome is still
+  /// open — keep, as after a timeout, a failed cancellation, or a network
+  /// error (the wait rethrows those raw).
+  static Future<void> _dropStubAfter(
+    Object error,
+    File dest, {
+    required bool waiting,
+  }) async {
     final decided =
-        error is AtEnrollmentException &&
-        error is! AtEnrollmentApprovalTimeoutException &&
-        error is! AtEnrollmentCancelledException;
+        error is AtEnrollmentDeniedException ||
+        error is AtEnrollmentExpiredException ||
+        error is AtEnrollmentRevokeException ||
+        (waiting &&
+            error is AtEnrollmentException &&
+            error is! AtEnrollmentApprovalTimeoutException &&
+            error is! AtEnrollmentCancelledException &&
+            // at_auth 4.2.1 enrollment_handshake.dart; no type exists yet.
+            error.message.toString().contains(
+              'refused for a reason this wait cannot resolve',
+            ));
     if (!decided) return;
     await _dropIfHusk(dest);
   }
@@ -307,10 +366,18 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   static String describeError(Object e) => _describe(e);
 
   /// [_dropStubAfter], reachable from tests.
-  static Future<void> dropStubAfter(Object error, File dest) =>
-      _dropStubAfter(error, dest);
+  static Future<void> dropStubAfter(
+    Object error,
+    File dest, {
+    required bool waiting,
+  }) => _dropStubAfter(error, dest, waiting: waiting);
 
   static String _describe(Object e) {
+    // By type, not by words: "Permission denied" from the filesystem must
+    // not read as a decision somebody made in NoPorts Desktop.
+    if (e is AtEnrollmentDeniedException) {
+      return 'The enrollment request was denied in NoPorts Desktop.';
+    }
     var s = e.toString().replaceFirst(
       RegExp(r'^(\w*Exception|Bad state): '),
       '',
@@ -332,7 +399,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
           'device name, or revoke the old enrollment from NoPorts Desktop\'s '
           'Authenticator tab and try again.';
     }
-    if (s.contains('denied')) {
+    if (s.contains('enrollment denied') || s.contains('enrollment_denied')) {
       return 'The enrollment request was denied in NoPorts Desktop.';
     }
     if (s.contains('otp') ||

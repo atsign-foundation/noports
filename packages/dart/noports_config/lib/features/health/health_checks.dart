@@ -239,6 +239,18 @@ class KeysFileCheck extends HealthCheck {
         fix: HealthFix.keys,
       );
     }
+    // A snackbar at enrollment is the only other trace of a keyfile left
+    // open; this check is where somebody looks later. Only the world bits
+    // (0o007): a group bit can be the very channel a daemon on another
+    // account reads through, and Windows ACLs are not readable through
+    // File.statSync.
+    if (!Platform.isWindows && file.statSync().mode & 0x7 != 0) {
+      return warn(
+        'Keys for ${doc.atsign} at ${file.path}, but the file is readable '
+        'by every account on this machine. Tighten it: chmod o-rwx on the '
+        'file.',
+      );
+    }
     return pass('Keys for ${doc.atsign} at ${file.path}');
   }
 }

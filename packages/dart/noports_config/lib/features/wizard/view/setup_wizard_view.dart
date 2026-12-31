@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
+import 'package:noports_config/features/config/view/save_recovery.dart';
 import 'package:noports_config/features/config/widgets/config_field_widget.dart';
 import 'package:noports_config/features/health/cubit/health_cubit.dart';
 import 'package:noports_config/features/health/view/health_view.dart';
@@ -14,6 +15,7 @@ import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/pages/nav_cubit.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
+import 'package:noports_config/platform/daemon_paths.dart';
 import 'package:noports_config/platform/device_names.dart';
 import 'package:noports_config/platform/install_hints.dart';
 import 'package:noports_config/widgets/hostname_button.dart';
@@ -195,19 +197,31 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     _adoptedUser = adopt ? service.manager.adoptedUser : null;
     // The config must be readable through the group of the account the
     // daemon runs as: after an adoption in this same call, this user's.
-    final saved = await config.save(
+    final outcome = await saveWithRecovery(
+      context,
+      config,
       andThen: combined,
       ownerGroup: _adoptedUser == null
           ? null
           : LinuxServiceManager.currentUser().group,
     );
-    if (!saved) {
+    if (!mounted) return;
+    if (outcome == SaveRecovery.answered) {
+      // The user settled it through the dialog; the wizard just steps back.
+      setState(() => _phase = _Phase.idle);
+      return;
+    }
+    if (outcome == SaveRecovery.failed) {
       setState(() {
         _failure = config.state.error ?? config.state.problems.join('\n');
         _phase = _Phase.idle;
       });
       return;
     }
+    // Saved, but the restart riding in the same privileged call failed:
+    // the daemon that may still be running runs on the old configuration,
+    // so this is not a success even if the unit looks alive.
+    final postSave = config.state.error;
     if (!mounted) return;
     setState(() => _phase = _Phase.starting);
     if ((!installed || legacy) && service.manager.canInstall) {
@@ -215,8 +229,12 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       if (!installed) _failure = service.state.error;
     }
     if (combined != null) {
-      _startedOk = await service.settleAfterRestart();
-      if (!_startedOk) _failure = service.state.error;
+      // The adoption riding in the same privileged call may have succeeded
+      // even when the restart after it failed, and settleAfterRestart is
+      // skipped then: re-read the daemon's account for the health run.
+      DaemonPaths.refresh();
+      _startedOk = postSave == null && await service.settleAfterRestart();
+      if (!_startedOk) _failure = postSave ?? service.state.error;
     } else if (installed) {
       final running = service.state.status?.isRunning ?? false;
       _startedOk = running

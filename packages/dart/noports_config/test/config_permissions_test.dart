@@ -127,7 +127,13 @@ void main() {
 
   test('the config check says the file cannot be read, not bad YAML', () async {
     lockOut();
-    final health = HealthCubit(paths: paths, services: NoService());
+    // Only the check under test: the full suite would dial the atDirectory
+    // (root.atsign.org) from a unit test.
+    final health = HealthCubit(
+      checks: [ConfigFileCheck()],
+      paths: paths,
+      services: NoService(),
+    );
     final result = (await health.run()).firstWhere(
       (r) => r.title == 'Configuration file',
     );
@@ -165,6 +171,7 @@ void main() {
         paths.configFile.writeAsStringSync(onDisk);
         Process.runSync('chmod', ['640', paths.configFile.path]);
         final health = HealthCubit(
+          checks: [ConfigFileCheck()],
           paths: DaemonPaths.forTest(
             configDir: paths.configDir,
             binDir: paths.binDir,

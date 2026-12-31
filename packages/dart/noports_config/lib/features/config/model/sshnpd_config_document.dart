@@ -226,6 +226,19 @@ class SshnpdConfigDocument {
         problems.add(ConfigProblem(SshnpdOption.permitOpen, problem));
       }
     }
+    final kf = keysFile?.trim();
+    // "~" is the shell's shorthand, not the daemon's: sshnpd opens the
+    // path as written, so a keys path starting with it is never found.
+    if (kf != null &&
+        (kf == '~' || kf.startsWith('~/') || kf.startsWith(r'~\'))) {
+      problems.add(
+        ConfigProblem(
+          SshnpdOption.keyfile,
+          'The daemon does not expand "~": give the full path to the keys '
+          'file.',
+        ),
+      );
+    }
     // Whole numbers inside the daemon's own bounds ([ConfigField.min] and
     // [ConfigField.max], read from its option definitions): outside them
     // its config parser refuses to start.

@@ -1,11 +1,15 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
+import 'package:noports_config/features/config/view/save_recovery.dart';
 import 'package:noports_config/features/config/widgets/config_field_widget.dart';
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
 import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
 import 'package:noports_config/l10n/app_localizations.dart';
+import 'package:noports_config/platform/daemon_paths.dart';
 import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/styles/app_color.dart';
 import 'package:noports_config/styles/sizes.dart';
@@ -305,18 +309,35 @@ class _ActionBar extends StatelessWidget {
     final adopted = adopt ? service.manager.adoptedUser : null;
     // The config must be readable through the group of the account the
     // daemon runs as: after an adoption in this same call, this user's.
-    final ok = await cubit.save(
+    final ownerGroup = adopted == null
+        ? null
+        : LinuxServiceManager.currentUser().group;
+    // The user answers the save's refusals (outside change on disk, the
+    // daemon's own refusal) through saveWithRecovery's dialogs.
+    final outcome = await saveWithRecovery(
+      context,
+      cubit,
       andThen: combined,
-      ownerGroup: adopted == null
-          ? null
-          : LinuxServiceManager.currentUser().group,
+      ownerGroup: ownerGroup,
     );
     if (!context.mounted) return;
-    if (!ok) {
+    if (outcome == SaveRecovery.answered) return;
+    if (outcome == SaveRecovery.failed) {
       CustomSnackBar.error(
         context,
         strings.configSaveFailed(cubit.state.error ?? ''),
       );
+      return;
+    }
+    // Saved, but what ran after the write in the same privileged call (the
+    // restart) failed: that is a service problem, not a failed save.
+    final postSaveError = cubit.state.error;
+    if (postSaveError != null) {
+      CustomSnackBar.error(context, strings.serviceActionFailed(postSaveError));
+      // An adoption in the same call may have gone through before the
+      // restart failed: re-read the daemon's account too.
+      DaemonPaths.refresh();
+      unawaited(service.refresh());
       return;
     }
     if (!restart) {

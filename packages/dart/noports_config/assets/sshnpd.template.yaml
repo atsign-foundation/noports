@@ -12,8 +12,9 @@ atsign:
   # The path to the .atKeys file for the atsign, only needed if not
   # located at the default path.
   # The default value is dependent on the home directory and the atsign.
-  # Default for the 'atsign' example above:
-  # `keys: ~/.atsign/keys/@foobar_np_key.atKeys`
+  # Default for the 'atsign' example above, with a home of /home/frodo:
+  # `keys: /home/frodo/.atsign/keys/@foobar_np_key.atKeys`
+  # A value set here must be the full path: sshnpd does not expand `~`.
   keys: 
 
   # The passpharase for the atKeys files ("keys" field above) if the file has

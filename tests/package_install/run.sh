@@ -455,8 +455,10 @@ s10() {
   local o=/etc/systemd/system/sshnpd.service.d/override.conf f
   want "sshnpd's override, by sha256" "$(x sha256sum "$o" | cut -c1-64)" "${SHIPPED_OVERRIDES%% *}"
   want "the account sshnpd's override names" "$(x id -nu "$(xs "sed -n 's/^User=//p' $o")")" npone
+  # The drop-ins carry the uid (npone is created with -u 1000): every
+  # systemd accepts a uid, a dotted name is refused before v245.
   for f in /etc/systemd/system/npt@.service.d/override.conf /etc/systemd/system/atsc-apply.service.d/override.conf; do
-    want "${f#/etc/systemd/system/}" "$(xs "grep '^User=' $f")" User=npone
+    want "${f#/etc/systemd/system/}" "$(xs "grep '^User=' $f")" User=1000
   done
   want_cmd "the polkit rule names npone" x grep -q 'subject.user !== "npone"' /etc/polkit-1/rules.d/50-noports-services.rules
 }
@@ -506,18 +508,21 @@ s14() {
   want "given: sshnpd's User=" "$(xs "grep '^User=' $o")" User=1000
   want "given: runs as" "$(probe mainuser)" npone
   x useradd -m npsvc
-  local before pid
+  local before pid svcuid
+  svcuid=$(x id -u npsvc)
   before=$(x cat "$o")
   pid=$(prop sshnpd.service MainPID)
   x /usr/lib/noports/set-services-user.sh npsvc >"$JOBDIR/ssu.out" 2>&1
   want "set-services-user.sh exit status" $? 0
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" User=npsvc
+  # The script writes the uid into every User= line; only the polkit rule
+  # carries the name (polkit compares subject.user by name).
+  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$svcuid"
   local after
   after=$(x cat "$o")
   want "lines" "$(echo "$after" | wc -l | tr -d ' ')" "$(echo "$before" | wc -l | tr -d ' ')"
   want_cmd "every other line unchanged" test "$(echo "$before" | grep -v '^User=')" = "$(echo "$after" | grep -v '^User=')"
-  want "npt@" "$(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")" User=npsvc
-  want "atsc-apply" "$(xs "grep '^User=' /etc/systemd/system/atsc-apply.service.d/override.conf")" User=npsvc
+  want "npt@" "$(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")" "User=$svcuid"
+  want "atsc-apply" "$(xs "grep '^User=' /etc/systemd/system/atsc-apply.service.d/override.conf")" "User=$svcuid"
   want_cmd "the polkit rule names npsvc" x grep -q 'subject.user !== "npsvc"' /etc/polkit-1/rules.d/50-noports-services.rules
   sleep 3
   want "same process" "$(prop sshnpd.service MainPID)" "$pid"
@@ -668,6 +673,8 @@ s16() {
   probe wait-state sshnpd.service SubState running 10
   want "given: runs as, and its settings" "$(probe mainuser) $(probe settings)" "npone readable"
   x useradd -m npsvc || fail "given: useradd"
+  local svcuid
+  svcuid=$(x id -u npsvc)
   want_cmd "given: npsvc cannot read the file" not x runuser -u npsvc -- test -r "$y"
   before=$(x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
   out=$(x "$script" npone 2>&1)
@@ -680,15 +687,15 @@ s16() {
   echo "$out" >"$JOBDIR/ssu.out"
   want "exit status" "$rc" 0
   want "lines printed" "$(echo "$out" | grep -c .)" 1
-  want "the line" "$out" "$script: restart sshnpd to run it as npsvc, then check it with: systemctl status sshnpd"
+  want "the line" "$out" "$script: restart sshnpd to run it as npsvc ($svcuid), then check it with: systemctl status sshnpd"
   for f in $OVERRIDES; do
-    want "User= in $f" "$(xs "grep '^User=' $f")" User=npsvc
+    want "User= in $f" "$(xs "grep '^User=' $f")" "User=$svcuid"
   done
   after=$(x sh -c "sha256sum $y; stat -c '%U:%G %a %i %y' $y")
   want_cmd "the settings file keeps its content, owner, group, mode, inode and times ($(echo "$before" | wc -l | tr -d ' ') lines compared)" test "$before" = "$after"
   want_cmd "the script ran to its end: systemd reloaded" test "$(($(daemon_reloads) - reloads))" -ge 1
   out=$(x "$script" npsvc 2>&1)
-  want "exit status when the override already names npsvc, by name" $? 0
+  want "exit status when the override already names npsvc, by uid" $? 0
   want "lines printed for it" "$(echo "$out" | grep -c .)" 0
   x systemctl restart sshnpd.service
   probe wait-state sshnpd.service SubState running 10
@@ -702,10 +709,14 @@ s17() {
   local y=/etc/noports/sshnpd.yaml o=/etc/systemd/system/sshnpd.service.d/override.conf
   local real=/usr/lib/noports/set-services-user.real calls=/var/lib/np-pkgtest/ssu-calls
   x useradd -m npalice && x useradd -m npcarol || fail "given: useradd"
+  local aliceuid caroluid
+  aliceuid=$(x id -u npalice)
+  caroluid=$(x id -u npcarol)
   customize npalice
   want "given: customize_systemd_user for npalice, exit status" $? 0
   want "given: the settings file" "$(x stat -c '%U:%G %a' "$y")" "root:npalice 640"
-  want "given: sshnpd's User=" "$(xs "grep '^User=' $o")" User=npalice
+  # universal.sh writes the uid into User=, matching the script.
+  want "given: sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$aliceuid"
   x systemctl restart sshnpd.service
   probe wait-state sshnpd.service SubState running 10
   want "given: runs as, and its settings" "$(probe mainuser) $(probe settings)" "npalice readable"
@@ -721,7 +732,7 @@ s17() {
   want "customize_systemd_user for npcarol, exit status" $? 0
   want "the settings file's group when the script was called, and its arguments" "$(x cat "$calls" 2>&1)" "group=npcarol args=npcarol"
   want "the settings file" "$(x stat -c '%U:%G %a' "$y")" "root:npcarol 640"
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" User=npcarol
+  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$caroluid"
   x systemctl restart sshnpd.service
   probe wait-state sshnpd.service SubState running 10
   want "after a restart, runs as, and its settings" "$(probe mainuser) $(probe settings)" "npcarol readable"
@@ -781,11 +792,13 @@ customize() {
 apath() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   x useradd -m "$1" || fail "given: useradd $1"
-  local o=/etc/systemd/system/sshnpd.service.d/override.conf
+  local o=/etc/systemd/system/sshnpd.service.d/override.conf uuid
+  uuid=$(x id -u "$1")
   meas "after the package install: $(xs "grep '^User=' $o")"
   customize "$1"
   want "customize_systemd_user exit status" $? 0
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$1"
+  # universal.sh and the script both write the uid into User=.
+  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$uuid"
   meas "npt@: $(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")"
 }
 

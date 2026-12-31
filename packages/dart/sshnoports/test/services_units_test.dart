@@ -4020,6 +4020,9 @@ void main() {
       'set-services-user.sh names one user in all three units and the rule, '
       'and gives that user the state directory', () {
     final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    // User= lines take the numeric uid (old systemd refuses dotted names,
+    // and a number is unambiguous); only the polkit rule takes the name.
+    final String uid = '${Process.runSync('id', ['-u']).stdout}'.trim();
     final String root = path.join(scratch.path, 'root');
     final String units = path.join('bundles', 'shell', 'systemd.nfpm');
     final String script = path.join(units, 'set-services-user.sh');
@@ -4042,14 +4045,14 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(
       daemon.readAsStringSync().trimRight(),
-      shipped.replaceFirst('\nUser=1000', '\nUser=$me').trimRight(),
+      shipped.replaceFirst('\nUser=1000', '\nUser=$uid').trimRight(),
     );
     for (final String unit in ['npt@', 'atsc-apply']) {
       expect(
         File(path.join(
                 root, 'etc/systemd/system/$unit.service.d/override.conf'))
             .readAsStringSync(),
-        contains('\n[Service]\nUser=$me\n'),
+        contains('\n[Service]\nUser=$uid\n'),
         reason: unit,
       );
     }
@@ -4112,7 +4115,7 @@ void main() {
         File(path.join(
                 root, 'etc/systemd/system/$unit.service.d/override.conf'))
             .readAsStringSync(),
-        contains('\n[Service]\nUser=$me\n'),
+        contains('\n[Service]\nUser=$uid\n'),
         reason: unit,
       );
     }
@@ -4122,6 +4125,7 @@ void main() {
       'Naming a services user leaves the daemon\'s settings file alone and '
       'says how to check the daemon', () {
     final String me = '${Process.runSync('id', ['-un']).stdout}'.trim();
+    final String uid = '${Process.runSync('id', ['-u']).stdout}'.trim();
     final String script =
         path.join('bundles', 'shell', 'systemd.nfpm', 'set-services-user.sh');
     final String root = path.join(scratch.path, 'root');
@@ -4150,13 +4154,13 @@ void main() {
     final ProcessResult named = run();
 
     expect(named.exitCode, 0, reason: '${named.stderr}');
-    expect(daemon.readAsStringSync(), '[Service]\nUser=$me\n');
+    expect(daemon.readAsStringSync(), '[Service]\nUser=$uid\n');
     for (final String unit in ['npt@', 'atsc-apply']) {
       expect(
         File(path.join(
                 root, 'etc/systemd/system/$unit.service.d/override.conf'))
             .readAsStringSync(),
-        contains('\n[Service]\nUser=$me\n'),
+        contains('\n[Service]\nUser=$uid\n'),
         reason: unit,
       );
     }
@@ -4165,7 +4169,7 @@ void main() {
     expect(
       '${named.stdout}'.trimRight().split('\n'),
       [
-        '$script: restart sshnpd to run it as $me, '
+        '$script: restart sshnpd to run it as $me ($uid), '
             'then check it with: systemctl status sshnpd',
       ],
     );
