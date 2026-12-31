@@ -157,6 +157,22 @@ void main() {
         );
       }
 
+      testWidgets('a device-named report whose value cannot be read shows its'
+          ' device\'s name', (tester) async {
+        await _pumpAppLog(tester);
+
+        final entry = PolicyLogEntry.fromNotification(
+          AtNotification.empty()
+            ..from = '@lab'
+            ..to = '@policy'
+            ..key = '@policy:report.lab01.devices.policy.sshnp@lab'
+            ..value = 'not json',
+        );
+
+        expect(entry.deviceName, 'lab01');
+        expect(entry.allowedServices, startsWith('Parse error'));
+      });
+
       testWidgets('P3: a heartbeat shows with its sender', (tester) async {
         await _pumpAppLog(tester);
         await start(service);
@@ -169,5 +185,91 @@ void main() {
         expect(service.logs.single.deviceName, 'lab01');
       });
     });
+  });
+
+  AtNotification heartbeat(
+    String key,
+    String devicename, {
+    String from = '@d',
+  }) => AtNotification.empty()
+    ..from = from
+    ..to = '@policy'
+    ..key = '@policy:$key$from'
+    ..value = jsonEncode({
+      'devicename': devicename,
+      'deviceGroupName': 'labs',
+      'allowedServices': ['localhost:22'],
+    });
+
+  const report = 'report.pump.devices.policy.sshnp';
+
+  group('Given NoPorts Desktop watching the policy logs of all devices', () {
+    testWidgets("26 NoPorts Desktop names a heartbeat's device from its key", (
+      tester,
+    ) async {
+      await _pumpAppLog(tester);
+      await service.startGlobalMonitoring();
+
+      for (final n in [
+        heartbeat(report, 'Pump'),
+        heartbeat(report, 'valve'),
+        heartbeat('Pump.devices.policy.sshnp', 'valve'),
+        heartbeat(report, 'valve')..value = '{',
+        heartbeat('report.valve.devices.policy.sshnp', 'pump'),
+        heartbeat(report, 'valve', from: '@e'),
+      ]) {
+        expect(notifications.deliver(n), isTrue, reason: n.key);
+      }
+      expect(
+        notifications.deliver(
+          heartbeat('pump.devices.policy.sshnp.valve.sshnp', 'pump'),
+        ),
+        isFalse,
+        reason: 'a key with labels after devices.policy.sshnp is no heartbeat',
+      );
+
+      expect(
+        service.logs.map((e) => e.deviceName),
+        ['pump', 'valve', 'pump', 'pump', 'pump', 'pump'],
+        reason: 'newest first',
+      );
+    });
+
+    testWidgets(
+      "when a heartbeat's key names no device, then its log entry names none,"
+      ' whatever its payload says',
+      (tester) async {
+        await _pumpAppLog(tester);
+        await service.startGlobalMonitoring();
+
+        expect(
+          notifications.deliver(heartbeat('.devices.policy.sshnp', 'valve')),
+          isTrue,
+          reason: 'the subscription takes the key',
+        );
+
+        expect(service.logs.single.deviceName, '');
+      },
+    );
+
+    testWidgets(
+      "when a heartbeat's payload cannot be read and its key names no valid"
+      ' device, then its log entry names none',
+      (tester) async {
+        await _pumpAppLog(tester);
+        await service.startGlobalMonitoring();
+
+        expect(
+          notifications.deliver(
+            heartbeat('report.x.devices.policy.sshnp', 'valve')..value = '{',
+          ),
+          isTrue,
+          reason: 'the subscription takes the key',
+        );
+
+        expect(service.logs.single.allowedServices, startsWith('Parse error'));
+        expect(service.logs.single.deviceName, '');
+      },
+    );
   });
 }

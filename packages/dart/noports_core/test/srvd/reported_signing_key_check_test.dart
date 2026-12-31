@@ -11,10 +11,9 @@ import 'package:at_utils/at_logger.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:noports_core/src/common/post_quantum.dart';
 import 'package:noports_core/src/common/public_lookup.dart';
 import 'package:noports_core/src/srvd/isolates/types.dart';
-import 'package:noports_core/src/srvd/relay_auth_verifiers.dart'
-    show defaultRelayAuthDetectWindowMs;
 import 'package:noports_core/src/srvd/session_info.dart';
 import 'package:noports_core/src/srvd/srvd.dart';
 import 'package:noports_core/src/srvd/srvd_impl.dart';
@@ -180,6 +179,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     final notificationService = MockNotificationService();
     when(() => atClient.notificationService).thenReturn(notificationService);
     when(() => atClient.getCurrentAtSign()).thenReturn('@relay');
@@ -232,7 +232,6 @@ void main() {
     verbose: false,
     bind443: false,
     localBindPort443: 0,
-    relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
     signingKeyCheckInterval: every,
     reportedSigningKeyCheckInterval: reportedEvery,
     reportedSigningKeyCheckDeadline: deadline,
@@ -1444,9 +1443,9 @@ void main() {
         perSessionStorage: true,
         bind443: false,
         localBindPort443: 443,
-        relayAuthDetectWindowMs: defaultRelayAuthDetectWindowMs,
         signingKeyCheckSecs: 300,
         debug: false,
+        postQuantum: PostQuantumOptions(allowLegacyEncryption: false),
       );
 
       expect(params.reportedSigningKeyCheckSecs, 3);

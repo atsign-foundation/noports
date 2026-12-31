@@ -25,6 +25,7 @@ void main() {
 
   setUp(() {
     atClient = MockAtClient();
+    when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
     notificationService = MockNotificationService();
     subscriptions = [];
     listenerStates = StreamController<NotificationListenerState>.broadcast();

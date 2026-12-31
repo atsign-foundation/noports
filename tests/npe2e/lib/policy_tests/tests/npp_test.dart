@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:npe2e/docker_image.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/policy_tests/policy_server.dart';
 import 'package:npe2e/policy_tests/policy_test_case.dart';
@@ -129,6 +130,9 @@ _generateVersionPermutations({
         if (!_hasCurrentVersion(clientVersion, daemonVersion, nppVersion)) {
           continue;
         }
+        if (!clientReachesDaemon(clientVersion, daemonVersion)) {
+          continue;
+        }
         permutations.add((clientVersion, daemonVersion, nppVersion));
       }
     }
@@ -161,7 +165,10 @@ Future<PolicyTestResult> _runNppTest({
   );
   printTestStart(testName: nppTestName, extra: extra);
 
-  final File policyApkamKeysFile = context.apkamKeys[context.nppAtsign]!;
+  final File policyApkamKeysFile = context.keysFor(
+    context.nppAtsign,
+    policyVersion,
+  );
   if (!(await policyApkamKeysFile.exists())) {
     final String reason =
         'APKAM keys for ${context.nppAtsign} do not exist at '

@@ -1,5 +1,5 @@
 # Dockerfile.base-runtime
-FROM debian:stable-20261104-slim@sha256:fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
+FROM debian:stable-20261218-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
 
 ENV USER=atsign
 ENV HOMEDIR=/${USER}

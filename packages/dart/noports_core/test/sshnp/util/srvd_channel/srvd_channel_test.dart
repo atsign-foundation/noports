@@ -54,6 +54,9 @@ void main() {
     setUp(() {
       srvGeneratorStub = SrvGeneratorStub();
       mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       notificationStreamController = StreamController();
       notifyStub = NotifyStub();
       subscribeStub = SubscribeStub();
@@ -173,7 +176,7 @@ void main() {
             that: predicate(
               // Predicate matching specifically the srvdIdKey format
               (AtKey key) =>
-                  key.key == 'mydevice.request_ports.${Srvd.namespace}' &&
+                  '$key' == '@srvd:mydevice.request_ports.sshrvd@client' &&
                   key.sharedBy == '@client' &&
                   key.sharedWith == '@srvd' &&
                   key.metadata.namespaceAware == false &&
@@ -254,6 +257,9 @@ void main() {
         registerFallbackValue(FakeNotificationParams());
         String sessionId = 'dummy-session-id';
         MockAtClient mockAtClient = MockAtClient();
+        when(
+          () => mockAtClient.getPreferences(),
+        ).thenReturn(AtClientPreference());
         when(() => mockAtClient.getCurrentAtSign()).thenReturn('@sshnp');
         MockNotificationService mockNotificationService =
             MockNotificationService();
@@ -337,6 +343,9 @@ void main() {
         registerFallbackValue(FakeNotificationParams());
         String sessionId = 'dummy-session-id';
         MockAtClient mockAtClient = MockAtClient();
+        when(
+          () => mockAtClient.getPreferences(),
+        ).thenReturn(AtClientPreference());
         when(() => mockAtClient.getCurrentAtSign()).thenReturn('@sshnp');
         MockNotificationService mockNotificationService =
             MockNotificationService();
@@ -426,6 +435,9 @@ void main() {
       registerFallbackValue(FakeNotificationParams());
       String sessionId = 'dummy-session-id';
       MockAtClient mockAtClient = MockAtClient();
+      when(
+        () => mockAtClient.getPreferences(),
+      ).thenReturn(AtClientPreference());
       when(() => mockAtClient.getCurrentAtSign()).thenReturn('@sshnp');
       MockNotificationService mockNotificationService =
           MockNotificationService();
@@ -547,6 +559,9 @@ void main() {
 
         String sessionId = 'dummy-session-id';
         MockAtClient mockAtClient = MockAtClient();
+        when(
+          () => mockAtClient.getPreferences(),
+        ).thenReturn(AtClientPreference());
         when(() => mockAtClient.getCurrentAtSign()).thenReturn('@sshnp');
         MockNotificationService mockNotificationService =
             MockNotificationService();
@@ -865,6 +880,7 @@ void main() {
     SrvdDartBindPortChannel relayChannel() {
       registerFallbackValue(FakeNotificationParams());
       final atClient = MockAtClient();
+      when(() => atClient.getPreferences()).thenReturn(AtClientPreference());
       when(() => atClient.getCurrentAtSign()).thenReturn('@sshnp');
       final notificationService = MockNotificationService();
       when(() => atClient.notificationService)

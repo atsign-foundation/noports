@@ -1,0 +1,8 @@
+[Unit]
+Description=NoPorts: start sshnpd again 5 minutes after it fails
+PartOf=sshnpd.service
+
+[Timer]
+OnActiveSec=5min
+RemainAfterElapse=no
+Unit=sshnpd.service

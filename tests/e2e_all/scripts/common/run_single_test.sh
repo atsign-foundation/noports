@@ -32,7 +32,12 @@ exitStatus=1
 maxAttempts=5
 attempts=0
 
-while ((exitStatus != 0 && exitStatus != 50 && attempts < maxAttempts)); do
+if runsNoPortsV6 "$clientVersion" && [[ "$daemonVersion" == c:* ]] && [[ $(versionIsLessThan "$daemonVersion" "c:1.2.2") == "true" ]]; then
+  logInfo "    N/A  because a v6 client signs with ML-DSA-65, which a C daemon before c1.2.2 refuses" | tee -a "$singleTestOutputLog"
+  exitStatus=50
+fi
+
+while ((exitStatus != 0 && exitStatus != 50 && exitStatus != 52 && attempts < maxAttempts)); do
   rm -f "$daemonLogFragmentName"
   touch "$daemonLogFragmentName"
   if ((attempts > 0)); then

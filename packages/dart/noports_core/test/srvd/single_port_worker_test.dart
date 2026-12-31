@@ -28,6 +28,7 @@ void main() {
     setUp(() async {
       toMain = ReceivePort();
       worker = SinglePortWorker(
+        halfCloseTimeout: tunnelHalfCloseTimeout,
         toMain: toMain.sendPort,
         logTraffic: false,
         verbose: false,
@@ -72,6 +73,7 @@ void main() {
           rvdNonce: 'rvd nonce',
           relayAuthMode: RelayAuthMode.escr,
           relayAuthAesKey: relayAuthAesKey,
+          relayAuthModes: null,
           only443: true,
           multipleAcksOk: true,
           preFetch: [],

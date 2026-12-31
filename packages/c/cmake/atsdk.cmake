@@ -12,9 +12,13 @@ if(NOT atsdk_FOUND)
     FetchContent_Declare(
       atsdk
       GIT_REPOSITORY https://github.com/atsign-foundation/at_c.git
-      # at_c v0.4.1 (this is the tag commit): atauth and onboarding
-      # code-review fixes (at_c#715) on top of v0.4.0
-      GIT_TAG 60ba6ec38c5cfa78929f709291dcd9f2ad9ddbac
+      # commit for v0.4.7 release: whether a connection's hooks can run is
+      # re-evaluated at every hook site, so a hook that disables or replaces
+      # its connection's hooks mid-call no longer leaves the rest of that
+      # call using the freed hooks (at_c#758), and a corrected parenthesis
+      # in atkey to_string's shared_by check, no behaviour change
+      # (at_c#756), on top of v0.4.6
+      GIT_TAG 81620c99f38f71b05ae5471d7616f38fc050b400
     )
   endif()
   FetchContent_MakeAvailable(atsdk)

@@ -1,9 +1,10 @@
 import 'package:args/args.dart';
 
 // Default version strings
-const String defaultClientVersions = 'd:v5.9.4,d:v5.11.2,d:v5.13.0,d:current';
+const String defaultClientVersions =
+    'd:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current';
 const String defaultDaemonVersions =
-    'd:v5.9.4,d:v5.11.2,d:v5.13.0,d:current,c:current';
+    'd:v5.9.4,d:v5.13.0,d:v5.18.2,d:v5.20.0,d:v6.0.1,d:current,c:current';
 
 // Usage
 // E2EAllV2Params params = E2EAllV2Params.fromArgs(args);
@@ -34,6 +35,7 @@ class CoreTestsParams {
   late int batchSize;
   late int maxRetries;
   late int testTimeoutSeconds;
+  late bool primeSharedKeys;
 
   // Case 2b - run-time defaults
   late String? testRunId;
@@ -59,6 +61,7 @@ class CoreTestsParams {
     e2eAllV2Params.testTimeoutSeconds = int.parse(
       argResults['test-timeout-seconds'],
     );
+    e2eAllV2Params.primeSharedKeys = argResults['prime-shared-keys'];
     e2eAllV2Params.testRunId = argResults['test-run-id'];
     return e2eAllV2Params;
   }
@@ -93,9 +96,8 @@ class CoreTestsParams {
     );
     argParser.addOption(
       'root-domain',
-      mandatory: false,
-      defaultsTo: 'root.atsign.org:64', // TODO make into a constant somewhere
-      help: 'Host and port of atDirectory server',
+      mandatory: true,
+      help: 'atDirectory host[:port], e.g. vip.ve.atsign.zone for the VE',
     );
     argParser.addFlag('verbose', defaultsTo: false, help: 'More logging');
     argParser.addOption(
@@ -136,6 +138,12 @@ class CoreTestsParams {
       defaultsTo: '300',
       help:
           'Timeout in seconds for each individual test before it is failed and retried',
+    );
+    argParser.addFlag(
+      'prime-shared-keys',
+      defaultsTo: true,
+      help:
+          'Create every shared key among the atSigns, one at a time, before the pack starts any daemon; needs every atSign\'s keyfile in ~/.atsign/keys',
     );
     argParser.addOption(
       'test-run-id',

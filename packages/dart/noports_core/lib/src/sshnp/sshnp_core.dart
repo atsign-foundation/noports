@@ -8,7 +8,13 @@ import 'package:noports_core/src/common/mixins/async_completion.dart';
 import 'package:noports_core/src/common/mixins/async_initialization.dart';
 import 'package:noports_core/src/common/validation_utils.dart';
 import 'package:noports_core/src/common/default_args.dart';
+import 'package:noports_core/src/common/post_quantum.dart'
+    show daemonSendRouting, deviceSendMetadata, whyNotSent;
+import 'package:noports_core/src/common/enrollment_signature.dart'
+    show signAndWrapRequest;
+import 'package:noports_core/src/sshnp/impl/notification_request_message.dart';
 import 'package:noports_core/src/sshnp/util/sshnp_ssh_key_handler/sshnp_ssh_key_handler.dart';
+import 'package:noports_core/src/sshnp/util/sshnpd_channel/daemon_ping_record.dart';
 import 'package:noports_core/src/sshnp/util/sshnpd_channel/sshnpd_channel.dart';
 import 'package:noports_core/src/sshnp/util/srvd_channel/srvd_channel.dart';
 import 'package:noports_core/sshnp.dart';
@@ -66,6 +72,65 @@ abstract class SshnpCore
   @protected
   SshnpdChannel get sshnpdChannel;
 
+  /// Signs this session's ssh_request, naming the relay and the port it
+  /// assigned the daemon, and sends it to the daemon.
+  @visibleForTesting
+  @protected
+  Future<void> sendSshRequestToSshnpd() async {
+    final sessionRequest = SshnpSessionRequest(
+      direct: true,
+      sessionId: sessionId,
+      host: srvdChannel.rvdHost,
+      port: srvdChannel.daemonPort,
+      authenticateToRvd: params.authenticateDeviceToRvd,
+      relayAuthMode: srvdChannel.daemonRelayAuthMode(
+        daemonSupportsEscr: sshnpdChannel.daemonSupportsRelayAuthEscr,
+      ),
+      relayAuthAesKey: srvdChannel.relayAuthAesKey,
+      clientNonce: srvdChannel.clientNonce,
+      rvdNonce: srvdChannel.rvdNonce,
+      encryptRvdTraffic: params.encryptRvdTraffic,
+      clientEphemeralPK: params.sessionKP.atPublicKey.publicKey,
+      clientEphemeralPKType: params.sessionKPType.name,
+      twinKeys: sshnpdChannel.twinKeys,
+      relayAtsign: srvdChannel.supportsEventLogging
+          ? params.srvdAtSign.toAtsign()
+          : null,
+    );
+    final notifyPayload = await signAndWrapRequest(
+      atClient,
+      this,
+      sessionRequest.toJson(),
+    );
+    logger.info(
+      'Sending ssh_request for session $sessionId to ${params.sshnpdAtSign}',
+    );
+
+    final routing = daemonSendRouting(atClient, device: params.device);
+    final NotificationResult sent = await notify(
+      AtKey()
+        ..key = 'ssh_request'
+        ..namespace = namespace
+        ..sharedBy = params.clientAtSign
+        ..sharedWith = params.sshnpdAtSign
+        ..metadata = deviceSendMetadata(ttl: 10000),
+      notifyPayload,
+      checkForFinalDeliveryStatus: false,
+      waitForFinalDeliveryStatus: false,
+      ttln: Duration(minutes: 1),
+      sealToNamespace: routing.sealToNamespace,
+      cryptoProviderId: routing.cryptoProviderId,
+    );
+    final String? why = whyNotSent(
+      atClient,
+      sent,
+      what: 'its session request',
+      peer: 'Device "${params.device}" on ${params.sshnpdAtSign}',
+      device: params.device,
+    );
+    if (why != null) throw SshnpError(why);
+  }
+
   final StreamController<String> _progressStreamController =
       StreamController<String>.broadcast();
 
@@ -93,12 +158,6 @@ abstract class SshnpCore
       namespace = '${params.device}.${DefaultArgs.namespace}',
       localPort = params.localPort {
     logger.level = params.verbose ? 'info' : 'shout';
-
-    /// Set the namespace to the device's namespace
-    AtClientPreference preference =
-        atClient.getPreferences() ?? AtClientPreference();
-    preference.namespace = namespace;
-    atClient.setPreferences(preference);
   }
 
   @override
@@ -117,10 +176,6 @@ abstract class SshnpCore
     /// Start the sshnpd payload handler
     await sshnpdChannel.callInitialization();
 
-    /// Send ping to the daemon to discover its supported features. Note that
-    /// we only wait for the ping response **after** we have completed our
-    /// interaction with the srvd; as a result the ping causes no increase in
-    /// overall time-to-session-started
     List<DaemonFeature> requiredFeatures = [];
     if (params.authenticateDeviceToRvd) {
       requiredFeatures.add(DaemonFeature.srAuth);
@@ -131,14 +186,8 @@ abstract class SshnpCore
     if (params.sendSshPublicKey) {
       requiredFeatures.add(DaemonFeature.acceptsPublicKeys);
     }
-    // We deliberately do NOT require DaemonFeature.supportsRamEscr here: relay
-    // auth is negotiated per-socket by an auto-detecting relay, so a daemon that
-    // cannot do ESCR simply uses legacy on its own side and the relay reconciles
-    // it — no ping-gated wait, no abort. Even an explicit --relay-auth-mode escr
-    // degrades the daemon side to legacy rather than failing. The single case
-    // that genuinely cannot be reconciled (explicit ESCR + a non-auto-detecting
-    // relay + a non-ESCR daemon) is rejected below, once both the relay response
-    // and the ping have resolved.
+    // NOTE: not DaemonFeature.supportsRamEscr: a daemon that cannot do ESCR
+    // uses legacy on its own side
     sendProgress('Sending daemon feature check request');
 
     Future<List<(DaemonFeature feature, bool supported, String reason)>>
@@ -146,10 +195,12 @@ abstract class SshnpCore
       requiredFeatures,
       timeout: params.daemonPingTimeout,
     );
-    // NOTE: awaited only after the relay step. A failure before then, or one
-    // never awaited because an earlier step threw, must not go unhandled; the
-    // await below still sees it.
+    // NOTE: it can fail before the first await below reaches it, or never be
+    // awaited when an earlier step throws, so its error must not go
+    // unhandled; the awaits below still see it.
     featureCheckFuture.ignore();
+    final Future<DaemonRelayAuthSupport?> knownFuture =
+        sshnpdChannel.knownRelayAuthSupport();
 
     /// Set the remote username to use for the ssh session
     sendProgress('Resolving remote username for user session');
@@ -167,19 +218,28 @@ abstract class SshnpCore
     }
     await sshnpdChannel.sharePublicKeyIfRequired(identityKeyPair);
 
-    if (sshnpdChannel.cachedPingResponse != null) {
-      srvdChannel.cachedDaemonPublicSigningKeyUri =
-          sshnpdChannel.cachedPingResponse!['publicSigningKeyUri'];
+    final DaemonRelayAuthSupport? known = await knownFuture;
+    if (known == null) {
+      sendProgress('Waiting for daemon feature check response');
+      await featureCheckFuture;
+    } else {
+      await sshnpdChannel.pingSent;
     }
+    srvdChannel.daemonRelayAuthSupport =
+        known ?? sshnpdChannel.liveRelayAuthSupport;
 
     /// Retrieve the srvd host and port pair
     sendProgress('Fetching host and port from srvd');
     await srvdChannel.callInitialization();
     sendProgress('Received host and port from srvd');
 
-    sendProgress('Waiting for daemon feature check response');
+    if (known != null) {
+      sendProgress('Waiting for daemon feature check response');
+    }
     List<(DaemonFeature, bool, String)> features = await featureCheckFuture;
     sendProgress('Received daemon feature check response');
+
+    final bool recordCurrent = await sshnpdChannel.refreshPingRecord();
 
     await Future.delayed(Duration(milliseconds: 1));
     for (final (DaemonFeature _, bool supported, String reason) in features) {
@@ -187,13 +247,11 @@ abstract class SshnpCore
     }
     sendProgress('Required daemon features are supported');
 
-    // Reject an explicit --relay-auth-mode escr that this session genuinely
-    // cannot honour: a non-auto-detecting relay applies one mode to both sockets
-    // (and ignores the definitive-auth-modes hint), so if the daemon also cannot
-    // do ESCR the two ends can never agree. Fail fast with a clear message
-    // rather than a mid-connect handshake failure. Every other explicit-ESCR
-    // case degrades gracefully (side A ESCR, daemon side legacy, relay
-    // reconciles per socket).
+    srvdChannel.failIfDaemonContradictsRequest(
+      sshnpdChannel.liveRelayAuthSupport,
+      recordCurrent: recordCurrent,
+    );
+
     if (SrvdChannel.escrRequestedButUnreconcilable(
       explicitEscr: params.relayAuthModeExplicit &&
           params.relayAuthMode == RelayAuthMode.escr,
@@ -210,11 +268,6 @@ abstract class SshnpCore
       );
     }
 
-    // The daemon ping has now resolved, so we know which relay-auth mode each
-    // side will use. Tell the relay definitively (before the daemon session
-    // request is sent, below) so it can skip the auto-detect window; if this
-    // loses the race to the daemon's socket, the relay just auto-detects. No-op
-    // against a relay that doesn't auto-detect.
     await srvdChannel.sendDefinitiveAuthModes(
       daemonSupportsEscr: sshnpdChannel.daemonSupportsRelayAuthEscr,
     );

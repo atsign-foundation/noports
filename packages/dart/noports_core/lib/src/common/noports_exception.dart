@@ -1,3 +1,9 @@
+/// A program's refusal to start, which it has already logged; whoever
+/// catches it exits without saying it again.
+class StartRefusedException extends SshnpException {
+  StartRefusedException(super.message);
+}
+
 class SshnpException implements Exception {
   final Object message;
   final Object? error;

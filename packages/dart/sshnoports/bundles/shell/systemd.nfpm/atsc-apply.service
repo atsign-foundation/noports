@@ -1,0 +1,16 @@
+[Unit]
+Description=NoPorts: run the services this endpoint's configuration lists
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=noports/services
+StateDirectoryMode=0755
+TimeoutStartSec=900
+NoNewPrivileges=yes
+PrivateTmp=yes
+# The line below reads the configuration the endpoint's config Atsign shares
+# with it, with the endpoint's settings and config Atsign from
+# /etc/noports/sshnpd.yaml
+ExecStart=/usr/bin/atsc services apply

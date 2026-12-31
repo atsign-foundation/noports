@@ -35,7 +35,7 @@ int parse_permitopen(char *input, char ***permitopen_hosts, uint16_t **permitope
         if (is_logger_available) {
           atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Argument error, each permitopen entry must be host:port\n");
         } else {
-          printf("Argument error, each permitopen entry must be host:port\n");
+          fprintf(stderr, "Argument error, each permitopen entry must be host:port\n");
         }
         return 1;
       }
@@ -64,7 +64,7 @@ int parse_permitopen(char *input, char ***permitopen_hosts, uint16_t **permitope
     if (is_logger_available) {
       atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Argument error, no permitopen entries found\n");
     } else {
-      printf("Argument error, no permitopen entries found\n");
+      fprintf(stderr, "Argument error, no permitopen entries found\n");
     }
     return 1;
   }
@@ -76,7 +76,7 @@ int parse_permitopen(char *input, char ***permitopen_hosts, uint16_t **permitope
     if (is_logger_available) {
       atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to allocate memory for permitopen\n");
     } else {
-      printf("Failed to allocate memory for permitopen\n");
+      fprintf(stderr, "Failed to allocate memory for permitopen\n");
     }
     free(*permitopen_hosts);
     free(*permitopen_ports);
@@ -95,9 +95,9 @@ int parse_permitopen(char *input, char ***permitopen_hosts, uint16_t **permitope
         // error received a string other than '*' for port
         if (is_logger_available) {
           atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
-                       "Argument error, received %s for port, must be a number 1-65535 or '*'", input + pos);
+                       "Argument error, received %s for port, must be a number 1-65535 or '*'\n", input + pos);
         } else {
-          printf("Argument error, received %s for port, must be a number 1-65535 or '*'", input + pos);
+          fprintf(stderr, "Argument error, received %s for port, must be a number 1-65535 or '*'\n", input + pos);
         }
         free(*permitopen_hosts);
         free(*permitopen_ports);
@@ -112,9 +112,9 @@ int parse_permitopen(char *input, char ***permitopen_hosts, uint16_t **permitope
       if (end == input + pos || *end != '\0' || errno == ERANGE || num < 1 || num > 65535) {
         if (is_logger_available) {
           atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
-                       "Argument error, received %s for port, must be a number 1-65535 or '*'", input + pos);
+                       "Argument error, received %s for port, must be a number 1-65535 or '*'\n", input + pos);
         } else {
-          printf("Argument error, received %s for port, must be a number 1-65535 or '*'", input + pos);
+          fprintf(stderr, "Argument error, received %s for port, must be a number 1-65535 or '*'\n", input + pos);
         }
         free(*permitopen_hosts);
         free(*permitopen_ports);

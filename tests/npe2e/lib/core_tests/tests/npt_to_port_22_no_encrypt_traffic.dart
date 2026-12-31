@@ -6,6 +6,7 @@ import 'package:npe2e/core_tests/core_tests_test_result.dart';
 import 'package:npe2e/core_tests/core_tests_docker_utils.dart';
 import 'package:npe2e/docker_instance.dart';
 import 'package:npe2e/language.dart';
+import 'package:npe2e/noports_v6.dart';
 import 'package:npe2e/log_fragment.dart';
 import 'package:npe2e/noports_version.dart';
 import 'package:npe2e/print_test_utils.dart';
@@ -79,6 +80,7 @@ Future<CoreTestResult> _runNptToPort22NoEncryptTrafficTest({
   );
   final List<String> nptArgs = _buildNptArgs(
     context: context,
+    clientVersion: clientVersion,
     deviceName: deviceName,
   );
 
@@ -215,6 +217,7 @@ Future<CoreTestResult> _runNptToPort22NoEncryptTrafficTest({
 
 List<String> _buildNptArgs({
   required CoreTestsContext context,
+  required NoPortsVersion clientVersion,
   required String deviceName,
 }) {
   final List<String> args = [
@@ -233,8 +236,7 @@ List<String> _buildNptArgs({
     '--exit-when-connected',
     '--no-encrypt-rvd-traffic',
     '--verbose',
-    '-k',
-    context.apkamKeys[context.clientAtsign]!.path,
+    ...context.clientKeysArgs(clientVersion),
   ];
 
   return args;
@@ -249,6 +251,9 @@ List<(NoPortsVersion, NoPortsVersion)> _generateVersionPermutations({
     for (final daemonVersion in daemonVersions) {
       if (clientVersion.version != 'current' ||
           daemonVersion.version != 'current') {
+        continue;
+      }
+      if (!clientReachesDaemon(clientVersion, daemonVersion)) {
         continue;
       }
       permutations.add((clientVersion, daemonVersion));

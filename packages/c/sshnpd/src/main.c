@@ -27,6 +27,7 @@
 #include <sshnpd/file_utils.h>
 #include <sshnpd/handler_commons.h>
 #include <sshnpd/client_sessions.h>
+#include <sshnpd/policy.h>
 #include <sshnpd/public_lookup.h>
 #include <sshnpd/run_srv_process.h>
 #include <srv/params.h>
@@ -146,6 +147,7 @@ int main(int argc, char **argv) {
   res += atcommons_memlist_add(&memlist, params.permitopen_hosts, true, free_if_not_null);
   res += atcommons_memlist_add(&memlist, params.permitopen_ports, true, free_if_not_null);
   res += atcommons_memlist_add(&memlist, params.permitopen_str, true, free_if_not_null);
+  res += atcommons_memlist_add(&memlist, params.sshpublickey_permissions, true, free_if_not_null);
   res += atcommons_memlist_add(&memlist, NULL, true, mbedtls_psa_crypto_free);
   if (res > 0) {
     free(params.manager_list);
@@ -154,6 +156,7 @@ int main(int argc, char **argv) {
     free(params.permitopen_hosts);
     free(params.permitopen_ports);
     free(params.permitopen_str);
+    free(params.sshpublickey_permissions);
     mbedtls_psa_crypto_free();
     exit(1);
   }
@@ -234,75 +237,12 @@ int main(int argc, char **argv) {
     return res;
   }
 
-  // 6. Get root host and port
-  const size_t host_name_max_length = 253;
-  const size_t root_host_size = host_name_max_length + 1; // 253 is the max length of a hostname, +1 for null terminator
-  char *root_host = malloc(sizeof(char) * root_host_size); 
-  if(root_host == NULL) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to allocate memory for root_host\n");
-    atcommons_memlist_failure_free(&memlist);
-    res = 1;
-    return res;
-  }
-  res = atcommons_memlist_add(&memlist, root_host, true, free_if_not_null);
-  if (res != 0) {
-    free(root_host);
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
-  memset(root_host, 0, sizeof(char) * root_host_size);
-  uint16_t root_port = 0;
-
-  // A 'proxy:' prefix on --root-domain (e.g. "proxy:proxy0001.atsign.org:443")
-  // means there is no atDirectory: every atServer connection goes to the given
-  // reverse proxy host and port instead. This matches the convention of the
-  // Dart at_lookup package, and lets a daemon run where only port 443 egress
-  // is allowed.
-  bool via_atserver_proxy = false;
-  const char *root_domain_str = params.root_domain;
-  if (root_domain_str != NULL && strncmp(root_domain_str, "proxy:", strlen("proxy:")) == 0) {
-    via_atserver_proxy = true;
-    root_domain_str += strlen("proxy:");
-    if (root_domain_str[0] == '\0') {
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "No host given after 'proxy:' in --root-domain\n");
-      atcommons_memlist_failure_free(&memlist);
-      return 1;
-    }
-  }
-
-  if (root_domain_str != NULL) {
-    // root_domain is something like 'root.atsign.wtf:64'
-    // get the host and port and set them
-    const char *colon_pos = strchr(root_domain_str, ':');
-    if (colon_pos != NULL) {
-      size_t host_len = colon_pos - root_domain_str;
-      if (host_len >= host_name_max_length) {
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Root domain host name is too long (it is >= %lu\n", host_name_max_length);
-        atcommons_memlist_failure_free(&memlist);
-        res = 1;
-        return res;
-      }
-      snprintf(root_host, root_host_size, "%.*s", (int)host_len, root_domain_str);
-      const char *port_str = colon_pos + 1;
-      char *port_end = NULL;
-      long port_val = strtol(port_str, &port_end, 10);
-      if (port_end == port_str || *port_end != '\0' || port_val < 1 || port_val > UINT16_MAX) {
-        atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Root domain port is not a valid number: %s\n", port_str);
-        atcommons_memlist_failure_free(&memlist);
-        res = 1;
-        return res;
-      }
-      root_port = (uint16_t)port_val;
-    } else {
-      // no port specified, use the default port
-      snprintf(root_host, root_host_size, "%s", root_domain_str);
-      root_port = DEFAULT_ROOT_PORT;
-      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Using root_host: \"%s\" and root_port: %d\n", root_host, root_port);
-    }
-  } else {
-    // use the default root domain
-    snprintf(root_host, root_host_size, "%s", DEFAULT_ROOT_HOST);
-    root_port = DEFAULT_ROOT_PORT;
+  // 6. Root host and port
+  char *root_host = params.root_host;
+  uint16_t root_port = params.root_port;
+  bool via_atserver_proxy = params.via_atserver_proxy;
+  if (params.root_port_defaulted) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Using root_host: \"%s\" and root_port: %d\n", root_host, root_port);
   }
   if (via_atserver_proxy) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO,
@@ -403,6 +343,7 @@ int main(int argc, char **argv) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Policy Manager: NULL\n");
   } else {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Policy Manager: %s\n", params.policy);
+    policy_log_key_names(&params);
   }
 
   if (!should_run) {
@@ -591,38 +532,15 @@ int main(int argc, char **argv) {
     return res;
   }
 
-  // 11. Get a pointer to the authorized_keys file
-  authkeys_filename = malloc(sizeof(char) + (strlen(home_dir) + 22));
-  if (authkeys_filename == NULL) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to allocate memory for authkeys_filename\n");
+  // 11. The authorized_keys file's path
+  res = sshnpd_prepare_authorized_keys(home_dir, &authkeys_filename);
+  if (res != 0) {
     atcommons_memlist_failure_free(&memlist);
-    return 1;
+    return res;
   }
   res = atcommons_memlist_add(&memlist, authkeys_filename, true, NULL);
   if (res != 0) {
     free(authkeys_filename);
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
-  sprintf(authkeys_filename, "%s/.ssh/authorized_keys", home_dir);
-
-  atlogger_log("AUTH SSH KEY", ATLOGGER_LOGGING_LEVEL_DEBUG, "Using authorized_keys file: %s\n", authkeys_filename);
-  authkeys_file = fopen(authkeys_filename, "r"); // readonly for now, we will freopen this file later
-
-  if (authkeys_file == NULL) {
-    atlogger_log("AUTH SSH KEY", ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to open authorized_keys file: %s\n",
-                 strerror(errno));
-    if (errno != 0) {
-      res = errno;
-    } else {
-      res = 1;
-    }
-    atcommons_memlist_failure_free(&memlist);
-    return res;
-  }
-
-  res = atcommons_memlist_add(&memlist, authkeys_file, true, fclose);
-  if (res != 0) {
     atcommons_memlist_failure_free(&memlist);
     return res;
   }

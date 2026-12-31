@@ -8,6 +8,7 @@ import 'package:noports_core/src/sshnpd/sshnpd_impl.dart';
 import 'package:test/test.dart';
 
 import '../sshnp/sshnp_mocks.dart';
+import 'default_settings_file.dart';
 
 void main() {
   const aliceKey = 'public:_apsk.alice-enrollment.a.__e@alice';
@@ -96,13 +97,16 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final keys = File('${home.path}/device_key.atKeys')..writeAsStringSync('{}');
 
-    final built = await SshnpdImpl.fromCommandLineArgs(
-      [
-        ...['-a', '@device', '-m', '@manager', '-k', keys.path],
-        ...['--client-key-check-secs', '3', '--require-enrollment-signature'],
-      ],
-      atClient: atClient,
-      version: '1.0.0',
+    final built = await withDefaultSettingsFile(
+      noSettingsFile,
+      () => SshnpdImpl.fromCommandLineArgs(
+        [
+          ...['-a', '@device', '-m', '@manager', '-k', keys.path],
+          ...['--client-key-check-secs', '3', '--require-enrollment-signature'],
+        ],
+        atClient: atClient,
+        version: '1.0.0',
+      ),
     );
 
     expect(built.clientKeyCheckInterval, const Duration(seconds: 3));

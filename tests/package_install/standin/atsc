@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stand-in atsc: logs the user it runs as; "services tunnel" runs until
+# stopped, and so does "services apply" while /var/lib/np-pkgtest/stay exists,
+# which then logs that it was, and whether the install time was noted by then.
+echo "$(date +%s.%N) atsc $* user=$(id -un) pid=$$" >>/var/lib/np-pkgtest/log
+if [ "$1 $2" = "services apply" ] && [ -e /var/lib/np-pkgtest/stay ]; then
+  # NOTE a stop sends TERM to the commands the trap runs too
+  trap 'trap "" TERM; echo "$(date +%s.%N) atsc-term installed=$(cat /var/lib/noports/installed)" >>/var/lib/np-pkgtest/log; exit 0' TERM
+  while :; do
+    sleep 1 &
+    wait $!
+  done
+fi
+if [ "$1 $2" = "services tunnel" ]; then
+  trap 'exit 0' TERM
+  while :; do
+    sleep 1 &
+    wait $!
+  done
+fi
+exit 0

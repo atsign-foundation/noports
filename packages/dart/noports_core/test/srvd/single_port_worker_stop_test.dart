@@ -11,6 +11,7 @@ void main() {
       () async {
     final toMain = ReceivePort();
     final worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,
@@ -35,6 +36,7 @@ void main() {
           rvdNonce: 'rvd nonce',
           relayAuthMode: RelayAuthMode.escr,
           relayAuthAesKey: 'relay auth key',
+          relayAuthModes: null,
           only443: true,
           multipleAcksOk: true,
           preFetch: [],
@@ -56,6 +58,7 @@ void main() {
   test('A second stop while the first is waiting finishes with it', () async {
     final toMain = ReceivePort();
     final worker = SinglePortWorker(
+      halfCloseTimeout: tunnelHalfCloseTimeout,
       toMain: toMain.sendPort,
       logTraffic: false,
       verbose: false,
@@ -79,6 +82,7 @@ void main() {
         rvdNonce: 'rvd nonce',
         relayAuthMode: RelayAuthMode.escr,
         relayAuthAesKey: 'relay auth key',
+        relayAuthModes: null,
         only443: true,
         multipleAcksOk: true,
         preFetch: [],
