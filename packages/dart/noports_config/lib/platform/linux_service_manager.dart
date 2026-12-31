@@ -146,7 +146,11 @@ class LinuxServiceManager extends ServiceManager {
     if (adoptedUser == null) return '';
     final dir = PrivilegedRunner.q(dropInDir);
     final file = PrivilegedRunner.q('$dropInDir/override.conf');
-    final user = _systemdUser(appUser);
+    // The uid, never the name: every systemd version accepts a uid in
+    // User= (a dotted name is refused before v245), and a number carries
+    // no ambiguity (an account NAMED "1000" is not uid 1000). The
+    // package's script does the same; only its polkit rule takes the name.
+    final user = '${appUser.uid}';
     // By-hand edit of the unit's override.conf. No `sed -i`: GNU and BSD
     // differ, and writing through `cat >` keeps the file's owner and mode.
     final byHand =
@@ -160,10 +164,10 @@ class LinuxServiceManager extends ServiceManager {
     // override.conf with a User= line, as the package installs it; the
     // by-hand branch covers a test directory and everything else.
     if (_dropInDir != null) return byHand;
-    // The package's script resolves whatever it is given back to the
-    // account's name, so when the name itself is what cannot be written
-    // (and [user] is the uid), only the by-hand uid edit can do the job.
-    if (user != appUser.name) return byHand;
+    // The script refuses a name its polkit rule cannot carry; the by-hand
+    // uid edit still adopts the account then (without the rule, as before
+    // the script existed).
+    if (!ruleSafeName(appUser.name)) return byHand;
     final script = PrivilegedRunner.q(setServicesUserScript);
     return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
         "then $script '$user'; else $byHand; fi";
@@ -176,16 +180,12 @@ class LinuxServiceManager extends ServiceManager {
     return '$adopt && systemctl daemon-reload && $command';
   }
 
-  /// A name systemd and the shell both take as-is (dots and capitals are
-  /// legal in account names and fine there; see set-services-user.sh for
-  /// what is not); otherwise the uid. No leading digit: systemd reads a
-  /// fully numeric User= as a uid, so an account named "1000" would run
-  /// the daemon as whoever has uid 1000, and systemd refuses other names
-  /// that start with a digit.
-  static String _systemdUser(PosixUser u) =>
-      RegExp(r'^[a-zA-Z_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(u.name)
-      ? u.name
-      : '${u.uid}';
+  /// Whether set-services-user.sh will take [name] (its polkit rule
+  /// carries the name through sed inside double quotes, so whitespace,
+  /// quotes, slashes, `&` and `\` are out; dots, capitals and digits are
+  /// fine). Kept in step with the script's own check. Visible for tests.
+  static bool ruleSafeName(String name) =>
+      RegExp(r'^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(name);
 
   /// The account running this process, or the one behind sudo.
   static PosixUser currentUser() {

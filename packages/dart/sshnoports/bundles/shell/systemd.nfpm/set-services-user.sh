@@ -20,15 +20,17 @@ if ! name=$(id -nu "$1" 2>/dev/null) || ! group=$(id -gn "$1" 2>/dev/null); then
   echo "$0: there is no user $1" >&2
   exit 1
 fi
-# Dots and capitals are legal in account names and safe everywhere this
-# name goes (a User= line, a sed replacement, a polkit rule's string);
-# what must stay out is anything that would break those: whitespace,
-# quotes, slashes, '&' and '\'. No leading digit: systemd reads a fully
-# numeric User= as a uid, so an account named "1000" would hand the
-# services to whoever has uid 1000 (and chown reads it the same way);
-# systemd refuses other names starting with a digit.
-if ! printf '%s\n' "$name" | grep -Eqx '[a-zA-Z_.][a-zA-Z0-9_.-]*[$]?'; then
-  echo "$0: the user name $name cannot be written into a unit or a polkit rule" >&2
+uid=$(id -u "$1")
+gid=$(id -g "$1")
+# User= lines and chown take the numeric uid/gid: every systemd version
+# accepts a uid (a dotted name is refused before v245), and numbers carry
+# no ambiguity (an account NAMED "1000" is not uid 1000). Only the polkit
+# rule needs the account's name, because polkit compares subject.user; the
+# name goes into that rule through sed, inside double quotes, so what must
+# stay out is anything that would break either: whitespace, quotes,
+# slashes, '&' and '\'. Dots, capitals and digits are fine there.
+if ! printf '%s\n' "$name" | grep -Eqx '[a-zA-Z0-9_.][a-zA-Z0-9_.-]*[$]?'; then
+  echo "$0: the user name $name cannot be written into a polkit rule" >&2
   exit 1
 fi
 root="${NOPORTS_ROOT:-}"
@@ -47,15 +49,15 @@ fi
 for unit in npt@ atsc-apply; do
   dir="$root/etc/systemd/system/$unit.service.d"
   mkdir -p "$dir"
-  printf '# Written by %s\n[Service]\nUser=%s\n' "$0" "$name" >"$dir/override.conf"
+  printf '# Written by %s\n[Service]\nUser=%s\n' "$0" "$uid" >"$dir/override.conf"
 done
 
 current=$(sed -n "s/$user_line[[:space:]]*\([^[:space:]]*\).*/\1/p" "$daemon" | tail -n 1)
-if [ "$(id -u "$current" 2>/dev/null)" != "$(id -u "$name")" ]; then
+if [ "$(id -u "$current" 2>/dev/null)" != "$uid" ]; then
   cp -p "$daemon" "$daemon.tmp"
-  sed "s/$user_line.*/User=$name/" "$daemon" >"$daemon.tmp"
+  sed "s/$user_line.*/User=$uid/" "$daemon" >"$daemon.tmp"
   mv "$daemon.tmp" "$daemon"
-  echo "$0: restart sshnpd to run it as $name, then check it with: systemctl status sshnpd"
+  echo "$0: restart sshnpd to run it as $name ($uid), then check it with: systemctl status sshnpd"
 fi
 
 rules="$root/etc/polkit-1/rules.d/50-noports-services.rules"
@@ -66,9 +68,9 @@ mv "$rules.tmp" "$rules"
 
 state="$root/var/lib/noports/services"
 mkdir -p "$state"
-chown "$name:$group" "$state"
+chown "$uid:$gid" "$state"
 # NOTE only directories and files with one link change owner, and no link is followed
-find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$name:$group" {} +
+find "$state" -xdev -mindepth 1 \( -type d -o -links 1 \) -exec chown -h "$uid:$gid" {} +
 chmod 755 "$state"
 
 if [ -z "$root" ] && [ -d /run/systemd/system ]; then
