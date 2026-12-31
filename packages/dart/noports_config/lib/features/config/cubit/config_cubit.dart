@@ -196,6 +196,11 @@ class ConfigCubit extends Cubit<ConfigState> {
   }) async {
     final doc = state.doc;
     if (doc == null) return false;
+    // Each attempt speaks for itself: every gate below either emits its
+    // own error or leaves none, so a caller that reads [state.error]
+    // after a false return never acts on a leftover from an earlier
+    // attempt.
+    emit(state.copyWith(clearError: true));
     // The raw YAML editor holds text that does not parse: the document is
     // whatever last parsed, and writing that while saying "saved" would
     // silently discard what the user typed.
@@ -210,7 +215,16 @@ class ConfigCubit extends Cubit<ConfigState> {
       return false;
     }
     _nameKeysForService(doc);
-    if (!force && doc.validate().isNotEmpty) return false;
+    if (!force && doc.validate().isNotEmpty) {
+      emit(
+        state.copyWith(
+          error:
+              'The configuration has problems; fix the fields the '
+              'Configuration tab marks before saving.',
+        ),
+      );
+      return false;
+    }
     if (!force) {
       final refusal = await daemonRefusal(doc);
       if (refusal != null) {
