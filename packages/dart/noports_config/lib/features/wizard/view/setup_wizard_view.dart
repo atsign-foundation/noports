@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
+import 'package:noports_config/features/config/view/save_recovery.dart';
 import 'package:noports_config/features/config/widgets/config_field_widget.dart';
 import 'package:noports_config/features/health/cubit/health_cubit.dart';
 import 'package:noports_config/features/health/view/health_view.dart';
@@ -196,12 +197,15 @@ class _SetupWizardViewState extends State<SetupWizardView> {
     _adoptedUser = adopt ? service.manager.adoptedUser : null;
     // The config must be readable through the group of the account the
     // daemon runs as: after an adoption in this same call, this user's.
-    final saved = await config.save(
+    final saved = await saveWithRecovery(
+      context,
+      config,
       andThen: combined,
       ownerGroup: _adoptedUser == null
           ? null
           : LinuxServiceManager.currentUser().group,
     );
+    if (!mounted) return;
     if (!saved) {
       setState(() {
         _failure = config.state.error ?? config.state.problems.join('\n');

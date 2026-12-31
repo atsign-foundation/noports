@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
 import 'package:noports_config/features/config/model/config_schema.dart';
+import 'package:noports_config/features/config/view/save_recovery.dart';
 import 'package:noports_config/features/config/widgets/config_field_widget.dart';
 import 'package:noports_config/features/service/cubit/service_cubit.dart';
 import 'package:noports_config/features/service/view/adopt_user_dialog.dart';
@@ -311,86 +312,24 @@ class _ActionBar extends StatelessWidget {
     final ownerGroup = adopted == null
         ? null
         : LinuxServiceManager.currentUser().group;
-    var ok = await cubit.save(andThen: combined, ownerGroup: ownerGroup);
-
-    // The file changed on disk behind the app (an editor, a package
-    // upgrade): the user chooses. Asked after the save's own refusals, so
-    // unparseable YAML is reported before this question.
-    if (!ok &&
-        (cubit.state.error?.contains(ConfigCubit.changedOnDiskError) ??
-            false)) {
-      if (!context.mounted) return;
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(strings.configChangedOnDisk),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('cancel'),
-              child: Text(strings.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('reload'),
-              child: Text(strings.reloadFromDisk),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop('overwrite'),
-              child: Text(strings.overwriteOnDisk),
-            ),
-          ],
-        ),
-      );
-      if (!context.mounted) return;
-      if (choice == 'reload') {
-        await cubit.load();
-        return;
-      }
-      if (choice != 'overwrite') return;
-      ok = await cubit.save(
-        overwrite: true,
-        andThen: combined,
-        ownerGroup: ownerGroup,
-      );
-    }
-
-    // sshnpd's own resolution refused the staged text. The installed
-    // daemon may be older or newer than this app's bundled rules, so the
-    // user may overrule — with the daemon's message in front of them.
-    if (!ok &&
-        (cubit.state.error?.startsWith(ConfigCubit.daemonRefusalPrefix) ??
-            false)) {
-      if (!context.mounted) return;
-      final anyway = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(cubit.state.error ?? ''),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(strings.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(strings.saveAnyway),
-            ),
-          ],
-        ),
-      );
-      if (!context.mounted) return;
-      if (anyway != true) return;
-      ok = await cubit.save(
-        force: true,
-        andThen: combined,
-        ownerGroup: ownerGroup,
-      );
-    }
-
+    // The user answers the save's refusals (outside change on disk, the
+    // daemon's own refusal) through saveWithRecovery's dialogs.
+    final ok = await saveWithRecovery(
+      context,
+      cubit,
+      andThen: combined,
+      ownerGroup: ownerGroup,
+    );
     if (!context.mounted) return;
     if (!ok) {
-      CustomSnackBar.error(
-        context,
-        strings.configSaveFailed(cubit.state.error ?? ''),
-      );
+      final error = cubit.state.error;
+      // The user answered a dialog, or chose Reload: nothing to add.
+      if (error == null ||
+          error.contains(ConfigCubit.changedOnDiskError) ||
+          error.startsWith(ConfigCubit.daemonRefusalPrefix)) {
+        return;
+      }
+      CustomSnackBar.error(context, strings.configSaveFailed(error));
       return;
     }
     // Saved, but what ran after the write in the same privileged call (the
