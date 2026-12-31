@@ -9,8 +9,7 @@
   watch the sshnpd service, enroll the device's keys through APKAM (approved
   from NoPorts Desktop) or import a key file, and run diagnostics. The MSI
   installs it with a Start Menu shortcut and an offer to open it when the
-  install finishes; the release build that ships it on Windows, Linux and
-  macOS is a separate change
+  install finishes; the build bullet below is what ships it
 * chore: on Linux the app offers to make the sshnpd unit run as the user who
   enrolled, as universal.sh does, asking before it changes the unit's
   account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable

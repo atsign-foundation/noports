@@ -12,6 +12,9 @@ permissions: # added using https://github.com/step-security/secure-repo
 env:
   # One Flutter for every job (see noports_config_tests.yaml).
   FLUTTER_VERSION: "3.50.3"
+  # The commit that tag points to, checked wherever Flutter comes from git,
+  # so the git installs are as pinned as the SHA-pinned setup action.
+  FLUTTER_REVISION: "493b58a7f990b9f69491a0116208c713946ece77"
 
 jobs:
   verify_tags:
@@ -188,11 +191,11 @@ jobs:
         if: ${{ matrix.platform == 'windows' }}
         working-directory: ./packages/csharp/AtscLauncher
         run: |
-          dotnet publish src/AtscLauncher.csproj --configuration Release
+          dotnet publish src/AtscLauncher.csproj --configuration Release -r win-${{ matrix.winarch }}
           # NOTE: the Windows release has no srvd.exe; atsc.exe srvd runs the relay.
           for LAUNCHER in ../../dart/sshnoports/launchers/*; do
             if [ -f "$LAUNCHER" ] && [ "${LAUNCHER##*/}" != srvd ]; then
-              cp src/bin/Release/net*/win-x64/publish/AtscLauncher.exe \
+              cp src/bin/Release/net*/win-${{ matrix.winarch }}/publish/AtscLauncher.exe \
                 "../../dart/sshnoports/sshnp/${LAUNCHER##*/}.exe"
             fi
           done
@@ -232,7 +235,7 @@ jobs:
       # It is built here, before any signing key lands on the runner.
       - name: Install Flutter (Linux x64 only)
         if: ${{ matrix.platform == 'linux' && matrix.arch == 'amd64' }}
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: false
@@ -241,6 +244,10 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git
+          [ "$(git -C flutter rev-parse HEAD)" = "$FLUTTER_REVISION" ] || {
+            echo "tag $FLUTTER_VERSION is at $(git -C flutter rev-parse HEAD), expected $FLUTTER_REVISION"
+            exit 1
+          }
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter/bin/flutter" --version
       - name: Build NoPorts Configuration (Linux x64 and arm64 only)
@@ -251,7 +258,7 @@ jobs:
         run: |
           sudo apt-get install -y ninja-build libgtk-3-dev
           flutter pub get --enforce-lockfile
-          flutter build linux --release
+          flutter build linux --release --build-name "$VERSION"
           rm -rf build/pkg && mkdir -p build/pkg && cp -r "build/linux/${FLUTTER_ARCH}/release/bundle" build/pkg/bundle
       - name: Install nfpm and create packages (Linux only)
         if: ${{ matrix.platform == 'linux' }}
@@ -265,6 +272,9 @@ jobs:
           nfpm pkg --packager rpm -t tarball
           if [ -d ../noports_config/build/pkg/bundle ]; then
             ( cd ../noports_config && nfpm pkg --packager deb -t ../sshnoports/tarball && nfpm pkg --packager rpm -t ../sshnoports/tarball )
+            # What the app package ships, and that the launcher link is in it.
+            dpkg -c tarball/noports-config_*.deb
+            dpkg -c tarball/noports-config_*.deb | grep -q 'usr/bin/noports-config'
           fi
           ls -l tarball
       - name: Build Windows Services (Windows only)
@@ -286,7 +296,7 @@ jobs:
           bash tools/check_launchers.sh sshnp .exe "${names[@]}"
       - name: Install Flutter (Windows x64 only)
         if: ${{ matrix.platform == 'windows' && matrix.winarch == 'x64' }}
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: false
@@ -295,6 +305,10 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git
+          [ "$(git -C flutter rev-parse HEAD)" = "$FLUTTER_REVISION" ] || {
+            echo "tag $FLUTTER_VERSION is at $(git -C flutter rev-parse HEAD), expected $FLUTTER_REVISION"
+            exit 1
+          }
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter/bin/flutter" --version
       - name: Build NoPorts Configuration app (Windows only)
@@ -302,7 +316,7 @@ jobs:
         working-directory: ./packages/dart/noports_config
         run: |
           flutter pub get --enforce-lockfile
-          flutter build windows --release
+          flutter build windows --release --build-name "$VERSION"
           pwsh ./tools/bundle_msvc_runtime.ps1 -Destination "build\windows\${{ matrix.winarch }}\runner\Release"
           mkdir -p ../../../tools/windows-msi/bin/noports_config
           cp -r build/windows/${{ matrix.winarch }}/runner/Release/* ../../../tools/windows-msi/bin/noports_config/
@@ -336,6 +350,22 @@ jobs:
           file-digest: 'SHA256'
           timestamp-rfc3161: 'http://timestamp.acs.microsoft.com'
           timestamp-digest: 'SHA256'
+      - name: Shipped app binaries carry signatures (Windows only)
+        if: ${{ matrix.platform == 'windows' }}
+        shell: pwsh
+        working-directory: ./tools/windows-msi/bin/noports_config
+        run: |
+          foreach ($f in 'noports_config.exe', 'flutter_windows.dll') {
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne 'Valid') { throw "${f}: $($s.Status)" }
+          }
+          # Show what the signing pass left on everything shipped in the
+          # app folder, the Microsoft-signed runtime DLLs included, so a
+          # change in the signing scope is visible in the log.
+          Get-ChildItem -Recurse -Include *.dll, *.exe | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            '{0}  {1}  {2}' -f $s.Status, $_.Name, $s.SignerCertificate.Subject
+          }
       - name: Build Windows Installer (Windows only)
         if: ${{ matrix.platform == 'windows' }}
         working-directory: ./tools/windows-msi
@@ -375,6 +405,25 @@ jobs:
           cp -r bundles/core/* sshnp/
           cp -r bundles/${{ matrix.bundle }}/* sshnp/
           cp LICENSE sshnp
+      # The configuration app for macOS is a universal (arm64 + x86_64)
+      # Flutter build, so one job is enough. Built before any signing
+      # credential lands on the runner; the Codesign step then sets up the
+      # keychain, and the app is signed, notarised, stapled and shipped as its own
+      # release asset for a Homebrew cask in atsign-foundation/homebrew-tap.
+      - name: Install Flutter (macOS arm64 only)
+        if: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' }}
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+      # Built first with no credentials in its environment; signing and
+      # notarisation are a separate step.
+      - name: Build NoPorts Configuration (macOS arm64 only)
+        if: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' }}
+        working-directory: ./packages/dart/noports_config
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build macos --release --build-name "$VERSION"
       - name: Codesign MacOS Bundle (MacOS only)
         if: ${{ matrix.platform == 'macos' }}
         env:
@@ -406,24 +455,6 @@ jobs:
               -v \
               sshnp/${BINARY};
           done
-      # The configuration app for macOS is a universal (arm64 + x86_64)
-      # Flutter build, so one job is enough. Signed with the keychain the
-      # previous step set up, notarised and stapled, then shipped as its own
-      # release asset for a Homebrew cask in atsign-foundation/homebrew-tap.
-      - name: Install Flutter (macOS arm64 only)
-        if: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' }}
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: false
-      # Built first with no credentials in its environment; signing and
-      # notarisation are a separate step.
-      - name: Build NoPorts Configuration (macOS arm64 only)
-        if: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' }}
-        working-directory: ./packages/dart/noports_config
-        run: |
-          flutter pub get --enforce-lockfile
-          flutter build macos --release
       - name: Sign and notarize NoPorts Configuration (macOS arm64 only)
         if: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' }}
         working-directory: ./packages/dart/noports_config
@@ -524,6 +555,15 @@ jobs:
       - name: srv.exe runs from its installed path
         timeout-minutes: 5
         run: "'C:/Program Files/NoPorts/srv.exe' --version"
+      - name: The configuration app is installed and signed
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $exe = 'C:/Program Files/NoPorts/NoPortsConfig/noports_config.exe'
+          if (!(Test-Path $exe)) { throw "not installed: $exe" }
+          $s = Get-AuthenticodeSignature $exe
+          if ($s.Status -ne 'Valid') { throw "signature: $($s.Status)" }
+          '{0} signed by {1}' -f $exe, $s.SignerCertificate.Subject
 
   web_build:
     needs: verify_tags
@@ -606,7 +646,9 @@ jobs:
       - name: Checkout pubspec.lock
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: packages/dart/sshnoports/pubspec.lock
+          sparse-checkout: |
+            packages/dart/sshnoports/pubspec.lock
+            packages/dart/noports_config/pubspec.lock
           sparse-checkout-cone-mode: false
       - name: Download all the tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -625,6 +667,14 @@ jobs:
           # Only releases go to the sbomify component; branch builds are
           # generated and attested but not uploaded.
           UPLOAD: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      # The configuration app has its own lockfile. Until it has a sbomify
+      # component of its own, the lockfile itself goes into the bundle, so
+      # the app's exact dependency set is checksummed and attested with the
+      # release.
+      - name: Include the configuration app's lockfile
+        run: >-
+          cp packages/dart/noports_config/pubspec.lock
+          tarballs/noports_config-${{needs.verify_tags.outputs.safe_ref}}-pubspec.lock
       - name: Flatten the downloaded artifacts
         working-directory: tarballs
         run: |
