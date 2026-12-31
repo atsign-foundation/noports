@@ -535,7 +535,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name:
-            sshnp-windows-x64-${{github.ref_name}}-${{github.run_number}}-${{github.run_attempt}}
+            sshnp-windows-x64-${{needs.verify_tags.outputs.safe_ref}}-${{github.run_number}}-${{github.run_attempt}}
           path: ./packages/dart/sshnoports/tarball
       - name: Install the MSI
         timeout-minutes: 10
