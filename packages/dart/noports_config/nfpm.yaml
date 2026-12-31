@@ -45,8 +45,10 @@ overrides:
       - libglib2.0-0
       # file_picker shells out to one of these for the import dialog
       - zenity | kdialog | qarma
-      # pkexec prompts for config writes and systemctl
-      - polkitd | policykit-1
+      # pkexec prompts for config writes and systemctl. On Debian 12 and
+      # later pkexec is its own package (polkitd alone has no pkexec);
+      # before the split it comes from policykit-1, the transitional name.
+      - pkexec | policykit-1
   rpm:
     depends:
       - noports

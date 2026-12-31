@@ -88,4 +88,64 @@ void main() {
       },
     );
   });
+
+  group('Given a config naming atsigns', () {
+    test('every quoting style any platform writes is read', () {
+      // sshnpd.yaml as the NoPorts Configuration app writes it.
+      expect(extractAtsigns('atsign:\n  atsign: "@alice"\n'), '@alice');
+      // Hand-written single quotes and a bare value.
+      expect(extractAtsigns("atsign: '@alice'"), '@alice');
+      expect(extractAtsigns('atsign: @alice'), '@alice');
+      // The macOS LaunchAgent plist.
+      expect(
+        extractAtsigns('<string>--atsign</string><string>@alice</string>'),
+        '@alice',
+      );
+      // Managers come too, once each, as sshnpd.yaml nests them.
+      expect(
+        extractAtsigns(
+          'atsign:\n  atsign: "@alice"\n'
+          'access:\n  managers:\n    - "@bob"\n    - "@bob"\n',
+        ),
+        '@alice, @bob',
+      );
+      expect(extractAtsigns('nothing here'), '');
+    });
+
+    test('parsed YAML is read exactly, not scanned for tokens', () {
+      // The daemon accepts an atsign written without its @.
+      expect(extractAtsigns('atsign:\n  atsign: alice\n'), '@alice');
+      // Template comments and the keys path hold @ tokens that name no
+      // account; a parsed config keeps them out of the answer.
+      expect(
+        extractAtsigns(
+          '# `keys: /home/frodo/.atsign/keys/@foobar_np_key.atKeys`\n'
+          'atsign:\n'
+          '  atsign: "@alice"\n'
+          '  keys: /home/frodo/.atsign/keys/@alice_key.atKeys\n'
+          'access:\n'
+          // The daemon's key: access/policy. policy-manager is only the
+          // command-line flag.
+          '  policy: "@policy"\n',
+        ),
+        '@alice, @policy',
+      );
+      // The untouched template: a map with nothing filled in. No fallback
+      // to the token scan, which would return the comments' example
+      // atsigns as if they were configured.
+      expect(
+        extractAtsigns(
+          '# Example: `atsign: "@foobar"`\n'
+          '# `keys: /home/frodo/.atsign/keys/@foobar_np_key.atKeys`\n'
+          'atsign:\n'
+          '  atsign:\n'
+          '  keys:\n'
+          'access:\n'
+          '  managers:\n'
+          '  policy:\n',
+        ),
+        '',
+      );
+    });
+  });
 }

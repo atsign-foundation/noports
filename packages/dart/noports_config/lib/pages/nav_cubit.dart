@@ -32,10 +32,10 @@ class NavState extends Equatable {
 class NavCubit extends Cubit<NavState> {
   NavCubit() : super(const NavState());
 
-  /// Called once when the configuration has loaded.
-  void decideInitial({required bool unconfigured}) {
+  /// Called once when the configuration has loaded, or failed to load.
+  void decideInitial({required bool unconfigured, HomeTab? goTo}) {
     if (state.decided) return;
-    emit(state.copyWith(wizard: unconfigured, decided: true));
+    emit(state.copyWith(wizard: unconfigured, decided: true, tab: goTo));
   }
 
   void select(HomeTab tab) => emit(state.copyWith(tab: tab, wizard: false));

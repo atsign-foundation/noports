@@ -32,7 +32,16 @@ class KeysActions {
       d.deviceName = outcome.deviceName;
       d.keysFile = outcome.keysFile.path;
     });
-    CustomSnackBar.success(context, strings.enrollSuccess(outcome.atsign));
+    // The success message stands either way; a warning rides along with
+    // it rather than replacing it.
+    if (outcome.warning != null) {
+      CustomSnackBar.info(
+        context,
+        '${strings.enrollSuccess(outcome.atsign)} ${outcome.warning!}',
+      );
+    } else {
+      CustomSnackBar.success(context, strings.enrollSuccess(outcome.atsign));
+    }
     return outcome.atsign;
   }
 
@@ -121,18 +130,28 @@ class KeysActions {
       if (useAnyway != true || !context.mounted) return null;
     }
     try {
-      final dest = await KeysRepository().import(source, atsign);
+      String? warning;
+      final dest = await KeysRepository().import(
+        source,
+        atsign,
+        onWarning: (w) => warning = w,
+      );
       config.update((doc) {
         doc.atsign = atsign;
         doc.keysFile = dest.path;
       });
       if (context.mounted) {
-        CustomSnackBar.success(
-          context,
-          seen.status == KeysFileStatus.passphraseNeeded
-              ? strings.keysImportedProtected(atsign)
-              : strings.keysImported(atsign),
-        );
+        // keysImportedProtected carries the passphrase instruction: it
+        // must survive a permissions warning, which rides along instead
+        // of replacing it.
+        final imported = seen.status == KeysFileStatus.passphraseNeeded
+            ? strings.keysImportedProtected(atsign)
+            : strings.keysImported(atsign);
+        if (warning != null) {
+          CustomSnackBar.info(context, '$imported $warning');
+        } else {
+          CustomSnackBar.success(context, imported);
+        }
       }
       return atsign;
     } catch (e) {

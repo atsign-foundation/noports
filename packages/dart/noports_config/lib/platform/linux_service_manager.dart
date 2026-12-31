@@ -146,7 +146,11 @@ class LinuxServiceManager extends ServiceManager {
     if (adoptedUser == null) return '';
     final dir = PrivilegedRunner.q(dropInDir);
     final file = PrivilegedRunner.q('$dropInDir/override.conf');
-    final user = _systemdUser(appUser);
+    // The uid, never the name: every systemd version accepts a uid in
+    // User= (a dotted name is refused before v245), and a number carries
+    // no ambiguity (an account NAMED "1000" is not uid 1000). The
+    // package's script does the same; only its polkit rule takes the name.
+    final user = '${appUser.uid}';
     // By-hand edit of the unit's override.conf. No `sed -i`: GNU and BSD
     // differ, and writing through `cat >` keeps the file's owner and mode.
     final byHand =
@@ -160,9 +164,20 @@ class LinuxServiceManager extends ServiceManager {
     // override.conf with a User= line, as the package installs it; the
     // by-hand branch covers a test directory and everything else.
     if (_dropInDir != null) return byHand;
+    // The script refuses a name its polkit rule cannot carry; the by-hand
+    // uid edit still adopts the account then (without the rule, as before
+    // the script existed).
+    if (!ruleSafeName(appUser.name)) return byHand;
     final script = PrivilegedRunner.q(setServicesUserScript);
+    // The script takes the NAME and resolves the uid itself: `id` reads a
+    // numeric argument as a name first, so handing it the uid would pick
+    // the wrong account exactly when one is named like a number.
+    final scriptArg = PrivilegedRunner.q(appUser.name);
+    // `|| byHand`: an installed script can be older than this app and
+    // refuse a name the new rules accept (dots, capitals); it changes no
+    // file before refusing, so the by-hand uid edit still adopts then.
     return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
-        "then $script '$user'; else $byHand; fi";
+        'then $script $scriptArg || { $byHand; }; else $byHand; fi';
   }
 
   String _withAdoption(String command, bool adoptUser) {
@@ -172,11 +187,12 @@ class LinuxServiceManager extends ServiceManager {
     return '$adopt && systemctl daemon-reload && $command';
   }
 
-  /// A name systemd and the shell both take as-is; otherwise the uid.
-  static String _systemdUser(PosixUser u) =>
-      RegExp(r'^[a-z_][a-z0-9_-]{0,31}$').hasMatch(u.name)
-      ? u.name
-      : '${u.uid}';
+  /// Whether set-services-user.sh will take [name] (its polkit rule
+  /// carries the name through sed inside double quotes, so whitespace,
+  /// quotes, slashes, `&` and `\` are out; dots, capitals and digits are
+  /// fine). Kept in step with the script's own check. Visible for tests.
+  static bool ruleSafeName(String name) =>
+      RegExp(r'^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(name);
 
   /// The account running this process, or the one behind sudo.
   static PosixUser currentUser() {

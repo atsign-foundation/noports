@@ -32,8 +32,9 @@ class WindowsServiceManager extends ServiceManager {
 
   @override
   Future<ServiceStatus> status() async {
+    // queryex, not query: only the extended form prints the PID.
     final result = await Process.run(windowsSystemExe('sc.exe'), [
-      'query',
+      'queryex',
       serviceName,
     ]);
     final out = result.stdout.toString();

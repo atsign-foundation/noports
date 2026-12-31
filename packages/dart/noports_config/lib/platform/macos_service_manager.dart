@@ -199,7 +199,17 @@ class MacosServiceManager extends ServiceManager {
         '-k',
         '${await _domain()}/$label',
       ]);
-      await waitFor((s) => s.isRunning, timeout: const Duration(seconds: 15));
+      final s = await waitFor(
+        (s) => s.isRunning,
+        timeout: const Duration(seconds: 15),
+      );
+      if (!s.isRunning) {
+        throw ServiceException(
+          'The daemon did not come back after the restart'
+          '${s.exitCode != null ? ' (exit code ${s.exitCode})' : ''}. '
+          'Check the log below.',
+        );
+      }
     } else {
       await start();
     }
@@ -217,7 +227,11 @@ class MacosServiceManager extends ServiceManager {
     }
     await logFile.parent.create(recursive: true);
     if (plistFile.existsSync()) {
-      await plistFile.copy('${plistFile.path}.bak');
+      final bak = File('${plistFile.path}.bak');
+      // The backup worth keeping is whatever ran before this app first
+      // took the definition over. Copying on every run would replace it
+      // with the app's own output on the second run.
+      if (!bak.existsSync()) await plistFile.copy(bak.path);
       if (await _loaded()) {
         await Process.run('launchctl', [
           'bootout',

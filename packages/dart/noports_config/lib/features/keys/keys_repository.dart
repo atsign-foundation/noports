@@ -146,7 +146,14 @@ class KeysRepository {
   /// Copies [source] to the user's keys directory. Returns the destination.
   /// If a different file for the same atsign is already there it is left
   /// alone and a [KeysException] is thrown; the user must move it first.
-  Future<File> import(File source, String atsign) async {
+  ///
+  /// A failure to tighten the copy's permissions does not fail the import
+  /// (the file is in place and usable): it is reported to [onWarning].
+  Future<File> import(
+    File source,
+    String atsign, {
+    void Function(String warning)? onWarning,
+  }) async {
     if (!await source.exists()) {
       throw KeysException('File not found: ${source.path}');
     }
@@ -169,7 +176,14 @@ class KeysRepository {
     }
     await dest.parent.create(recursive: true);
     await source.copy(dest.path);
-    await restrictPermissions(dest);
+    try {
+      await restrictPermissions(dest);
+    } catch (e) {
+      onWarning?.call(
+        'The keys are imported and ready to use, but restricting who can '
+        'read ${dest.path} failed ($e). Tighten its permissions by hand.',
+      );
+    }
     return dest;
   }
 
