@@ -183,7 +183,7 @@ void main() {
         );
         await runner.runShell(m.adoptUserScript());
         final text = override.readAsStringSync();
-        expect(text, contains('\nUser=alice\n'));
+        expect(text, contains('\nUser=1234\n'), reason: 'the uid, always');
         expect(text, isNot(contains('1000')));
         expect(text, contains('# MANDATORY'), reason: 'edited, not replaced');
       },
@@ -194,7 +194,7 @@ void main() {
       await runner.runShell(m.adoptUserScript());
       expect(
         File('${m.dropInDir}/override.conf').readAsStringSync(),
-        '[Service]\nUser=alice\n',
+        '[Service]\nUser=1234\n',
       );
     });
 
@@ -213,25 +213,37 @@ void main() {
       expect(m.adoptUserScript(), isNot(contains('User=1000')));
     });
 
-    test('a uid fallback stays out of set-services-user.sh', () {
-      // The script resolves whatever it is given back to the account's
-      // name; handing it the uid would bring the unwritable name back.
-      final m = LinuxServiceManager(
+    test('only a name the polkit rule cannot carry skips the script', () {
+      LinuxServiceManager real(String name) => LinuxServiceManager(
         runner: runner,
-        appUser: (uid: 4321, name: '1000', group: 'g1000'),
+        appUser: (uid: 4321, name: name, group: 'g'),
         unitUid: () => 1000,
       );
+      // The script writes uids into User= itself, and polkit compares the
+      // account's NAME, so "1000" is a fine rule string for an account
+      // named "1000".
       expect(
-        m.adoptUserScript(),
+        real('1000').adoptUserScript(),
+        contains(LinuxServiceManager.setServicesUserScript),
+      );
+      // A name sed or the rule's quotes could misread stays out; the
+      // by-hand uid edit still adopts the account, without the rule.
+      final hostile = real('Al Ice').adoptUserScript();
+      expect(
+        hostile,
         isNot(contains(LinuxServiceManager.setServicesUserScript)),
       );
-      expect(m.adoptUserScript(), contains('User=4321'));
+      expect(hostile, contains('User=4321'));
     });
 
-    test('dots and capitals are legal account names, taken as-is', () {
+    test('a dotted or capitalised account adopts through the uid', () {
+      // systemd before v245 refuses User=John.Smith outright, so the
+      // name never goes into a unit; the polkit rule is where it is
+      // legal, and the script takes it there.
       final m = managerFor(unitUid: 1000, name: 'John.Smith', uid: 4321);
-      expect(m.adoptUserScript(), contains('John.Smith'));
-      expect(m.adoptUserScript(), isNot(contains('4321')));
+      expect(m.adoptUserScript(), contains('User=4321'));
+      expect(m.adoptUserScript(), isNot(contains('John.Smith')));
+      expect(LinuxServiceManager.ruleSafeName('John.Smith'), isTrue);
     });
 
     test("on the real unit path the package's set-services-user.sh is "
@@ -244,8 +256,8 @@ void main() {
       );
       final script = m.adoptUserScript();
       expect(script, contains(LinuxServiceManager.setServicesUserScript));
-      expect(script, contains("'alice'"));
-      expect(script, contains('User=alice'), reason: 'fallback stays');
+      expect(script, contains("'1234'"), reason: 'the script takes the uid');
+      expect(script, contains('User=1234'), reason: 'fallback stays');
       // A test directory never reaches the script, which only knows /etc.
       expect(
         managerFor(unitUid: 1000).adoptUserScript(),
@@ -265,7 +277,7 @@ void main() {
       expect(runner.scripts, hasLength(1), reason: 'still one prompt');
       expect(
         File('${m.dropInDir}/override.conf').readAsStringSync(),
-        contains('User=alice'),
+        contains('User=1234'),
       );
     });
   });
@@ -332,11 +344,25 @@ void main() {
     cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
     expect(await cubit.save(), isTrue);
     expect(await cubit.changedOnDisk(), isFalse);
-    // An editor or a package upgrade touches the file behind the app.
+    // An editor or a package upgrade touches the file behind the app. The
+    // gate lives in save() itself, so the wizard and the Keys tab are
+    // covered too, not only the Configuration tab's button.
     repo.file.writeAsStringSync(
       '${repo.file.readAsStringSync()}\n# edited outside\n',
     );
     expect(await cubit.changedOnDisk(), isTrue);
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.device), 'pc2');
+    expect(await cubit.save(), isFalse);
+    expect(cubit.state.error, contains(ConfigCubit.changedOnDiskError));
+    expect(
+      repo.file.readAsStringSync(),
+      contains('# edited outside'),
+      reason: 'the outside edit is still there',
+    );
+    // Told to overwrite, it writes.
+    expect(await cubit.save(overwrite: true), isTrue);
+    expect(repo.file.readAsStringSync(), isNot(contains('# edited outside')));
+    expect(repo.file.readAsStringSync(), contains('name: pc2'));
   });
 
   test(
