@@ -7,6 +7,18 @@ import 'package:noports_config/platform/linux_service_manager.dart';
 import 'package:noports_config/platform/privileged_runner.dart';
 import 'package:path/path.dart' as p;
 
+/// The configuration was written, but what was asked to run after it (a
+/// service restart, say) failed. Callers must report the save as done and
+/// only the follow-up as failed.
+class PostSaveException implements Exception {
+  PostSaveException(this.detail);
+  final String detail;
+  @override
+  String toString() => detail;
+}
+
+const String _postSaveMarker = '__NOPORTS_POST_SAVE_FAILED__';
+
 /// Reads and writes the daemon's sshnpd.yaml on disk.
 ///
 /// Reading is done as the current user. Writing goes through
@@ -86,6 +98,19 @@ class ConfigRepository {
     }
   }
 
+  /// The file's text right now, or null when it does not exist or this
+  /// user cannot read it without a privilege prompt (a staleness check is
+  /// not worth one). For telling whether something else changed the file
+  /// since it was loaded.
+  Future<String?> currentText() async {
+    try {
+      if (!await file.exists()) return null;
+      return await file.readAsString();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Writes [doc], keeping one backup of the previous contents. The text is
   /// staged in a temp file the user owns and moved into place with admin
   /// rights.
@@ -126,7 +151,15 @@ class ConfigRepository {
         if (!existed && !Platform.isWindows) {
           await Process.run('chmod', ['600', file.path]);
         }
-        if (andThen != null) await runner.runShell(andThen);
+        if (andThen != null) {
+          // The file is on disk from here: a failure of what runs after it
+          // (a restart, say) must not read as a failed save.
+          try {
+            await runner.runShell(andThen);
+          } catch (e) {
+            throw PostSaveException('$e');
+          }
+        }
       } else {
         final q = PrivilegedRunner.q;
         final dir = q(paths.configDir.path);
@@ -142,13 +175,30 @@ class ConfigRepository {
             : ' && for f in $dest $dest.bak; do '
                   'if [ -f "\$f" ]; then chown root:${q(group)} "\$f" && '
                   'chmod 640 "\$f" || exit 1; fi; done';
-        await runner.runShell(
+        // [andThen] runs in the same privileged call (one password prompt),
+        // but its failure is marked rather than failing the call: by then
+        // the file is on disk, and "could not save" would be a lie. The
+        // marker and everything after it come back on stdout.
+        final post = andThen == null
+            ? ''
+            : ' && { noports_post_out=\$({ $andThen ; } 2>&1); '
+                  'noports_post_rc=\$?; '
+                  'if [ \$noports_post_rc -ne 0 ]; then '
+                  'printf "%s\\n%s\\n" "$_postSaveMarker" '
+                  '"\$noports_post_out"; fi; true; }';
+        final out = await runner.runShell(
           'mkdir -p $dir && '
           'if [ -f $dest ]; then cp -p $dest $dest.bak && cat $src > $dest; '
           'else install -m 640 $src $dest; fi'
           '$own'
-          '${andThen == null ? '' : ' && $andThen'}',
+          '$post',
         );
+        final marker = out.indexOf(_postSaveMarker);
+        if (marker >= 0) {
+          throw PostSaveException(
+            out.substring(marker + _postSaveMarker.length).trim(),
+          );
+        }
       }
     } finally {
       try {

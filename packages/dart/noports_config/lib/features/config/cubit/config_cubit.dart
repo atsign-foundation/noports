@@ -183,6 +183,19 @@ class ConfigCubit extends Cubit<ConfigState> {
   }) async {
     final doc = state.doc;
     if (doc == null) return false;
+    // The raw YAML editor holds text that does not parse: the document is
+    // whatever last parsed, and writing that while saying "saved" would
+    // silently discard what the user typed.
+    if (state.yamlError != null) {
+      emit(
+        state.copyWith(
+          error:
+              'The YAML tab holds text that does not parse '
+              '(${state.yamlError}). Fix it, or revert, before saving.',
+        ),
+      );
+      return false;
+    }
     _nameKeysForService(doc);
     if (!force && doc.validate().isNotEmpty) return false;
     emit(state.copyWith(saving: true, clearError: true));
@@ -192,10 +205,33 @@ class ConfigCubit extends Cubit<ConfigState> {
         state.copyWith(saving: false, savedSource: doc.source, existed: true),
       );
       return true;
+    } on PostSaveException catch (e) {
+      // The file is on disk: the save succeeded. Only what was asked to
+      // run after it failed; the caller reads it from [ConfigState.error].
+      emit(
+        state.copyWith(
+          saving: false,
+          savedSource: doc.source,
+          existed: true,
+          error: e.detail,
+        ),
+      );
+      return true;
     } catch (e) {
       emit(state.copyWith(saving: false, error: e.toString()));
       return false;
     }
+  }
+
+  /// Whether the file changed on disk (another program, an editor) since
+  /// it was loaded or last saved by this app. Callers ask before saving
+  /// over it; a file this user cannot read without a privilege prompt is
+  /// not checked.
+  Future<bool> changedOnDisk() async {
+    final baseline = state.savedSource;
+    if (baseline == null) return false;
+    final onDisk = await _repo.currentText();
+    return onDisk != null && onDisk != baseline;
   }
 
   /// The daemon resolves `~/.atsign/keys` in its own account's home. Where

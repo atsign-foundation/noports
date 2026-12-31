@@ -251,6 +251,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get configSaved => 'Configuration saved';
 
   @override
+  String get configChangedOnDisk =>
+      'sshnpd.yaml changed on disk since the app loaded it. Reload to pick up those changes, or overwrite them.';
+
+  @override
+  String get reloadFromDisk => 'Reload';
+
+  @override
+  String get overwriteOnDisk => 'Overwrite';
+
+  @override
   String configSaveFailed(String message) {
     return 'Could not save configuration: $message';
   }

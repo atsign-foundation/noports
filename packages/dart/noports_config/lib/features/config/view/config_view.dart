@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:noports_config/features/config/cubit/config_cubit.dart';
@@ -288,6 +290,33 @@ class _ActionBar extends StatelessWidget {
       CustomSnackBar.error(context, strings.fixProblemsBeforeSaving);
       return;
     }
+    // Another program (an editor, a package upgrade) may have changed the
+    // file since it was loaded; ask before writing over that.
+    if (await cubit.changedOnDisk()) {
+      if (!context.mounted) return;
+      final overwrite = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(strings.configChangedOnDisk),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(strings.reloadFromDisk),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(strings.overwriteOnDisk),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return;
+      if (overwrite != true) {
+        if (overwrite == false) await cubit.load();
+        return;
+      }
+    }
+    if (!context.mounted) return;
     final service = context.read<ServiceCubit>();
     // A restart may change the daemon's account (Linux User=); that is the
     // user's call, so ask first and stop here if they back out.
@@ -317,6 +346,14 @@ class _ActionBar extends StatelessWidget {
         context,
         strings.configSaveFailed(cubit.state.error ?? ''),
       );
+      return;
+    }
+    // Saved, but what ran after the write in the same privileged call (the
+    // restart) failed: that is a service problem, not a failed save.
+    final postSaveError = cubit.state.error;
+    if (postSaveError != null) {
+      CustomSnackBar.error(context, strings.serviceActionFailed(postSaveError));
+      unawaited(service.refresh());
       return;
     }
     if (!restart) {

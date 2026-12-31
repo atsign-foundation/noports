@@ -208,6 +208,10 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       });
       return;
     }
+    // Saved, but the restart riding in the same privileged call failed:
+    // the daemon that may still be running runs on the old configuration,
+    // so this is not a success even if the unit looks alive.
+    final postSave = config.state.error;
     if (!mounted) return;
     setState(() => _phase = _Phase.starting);
     if ((!installed || legacy) && service.manager.canInstall) {
@@ -215,8 +219,8 @@ class _SetupWizardViewState extends State<SetupWizardView> {
       if (!installed) _failure = service.state.error;
     }
     if (combined != null) {
-      _startedOk = await service.settleAfterRestart();
-      if (!_startedOk) _failure = service.state.error;
+      _startedOk = postSave == null && await service.settleAfterRestart();
+      if (!_startedOk) _failure = postSave ?? service.state.error;
     } else if (installed) {
       final running = service.state.status?.isRunning ?? false;
       _startedOk = running

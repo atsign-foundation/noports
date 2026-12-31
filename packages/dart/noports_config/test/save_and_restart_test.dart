@@ -74,7 +74,7 @@ void main() {
     expect(ok, isTrue);
     expect(runner.scripts, hasLength(1), reason: 'exactly one prompt');
     expect(runner.scripts.single, contains('install -m 640'));
-    expect(runner.scripts.single, contains('&& echo restarted > '));
+    expect(runner.scripts.single, contains('echo restarted > '));
     expect(repo.file.existsSync(), isTrue);
     expect(marker.existsSync(), isTrue);
   });
@@ -278,15 +278,46 @@ void main() {
     expect(runner.scripts.single, isNot(contains('&& systemctl')));
   });
 
-  test('a failed restart surfaces as a save error', () async {
+  test(
+    'a failed restart is reported apart from the save, which stands',
+    () async {
+      final cubit = ConfigCubit(repo);
+      await cubit.load();
+      cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+      cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+      final ok = await cubit.save(andThen: 'echo boom >&2; exit 3');
+      // The file was written before the restart failed: that is a saved
+      // configuration with a service problem, not "could not save".
+      expect(ok, isTrue);
+      expect(repo.file.existsSync(), isTrue);
+      expect(cubit.state.savedSource, cubit.state.doc!.source);
+      expect(cubit.state.error, contains('boom'));
+    },
+  );
+
+  test('a save refuses to write over an outside change unasked', () async {
     final cubit = ConfigCubit(repo);
     await cubit.load();
     cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
     cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
-    final ok = await cubit.save(andThen: 'echo boom >&2; exit 3');
-    expect(ok, isFalse);
-    expect(cubit.state.error, contains('boom'));
-    // The file was still written before the restart failed.
-    expect(repo.file.existsSync(), isTrue);
+    expect(await cubit.save(), isTrue);
+    expect(await cubit.changedOnDisk(), isFalse);
+    // An editor or a package upgrade touches the file behind the app.
+    repo.file.writeAsStringSync(
+      '${repo.file.readAsStringSync()}\n# edited outside\n',
+    );
+    expect(await cubit.changedOnDisk(), isTrue);
+  });
+
+  test('the YAML tab holding unparseable text blocks a save', () async {
+    final cubit = ConfigCubit(repo);
+    await cubit.load();
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.atsign), '@dev');
+    cubit.setField(ConfigSchema.byOption(SshnpdOption.managers), ['@client']);
+    cubit.replaceYaml('atsign: [unclosed');
+    expect(cubit.state.yamlError, isNotNull);
+    expect(await cubit.save(), isFalse);
+    expect(cubit.state.error, contains('does not parse'));
+    expect(repo.file.existsSync(), isFalse, reason: 'nothing was written');
   });
 }
