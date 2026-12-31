@@ -88,4 +88,25 @@ void main() {
       },
     );
   });
+
+  group('Given a config naming atsigns', () {
+    test('every quoting style any platform writes is read', () {
+      // sshnpd.yaml as the NoPorts Configuration app writes it.
+      expect(extractAtsigns('atsign:\n  atsign: "@alice"\n'), '@alice');
+      // Hand-written single quotes and a bare value.
+      expect(extractAtsigns("atsign: '@alice'"), '@alice');
+      expect(extractAtsigns('atsign: @alice'), '@alice');
+      // The macOS LaunchAgent plist.
+      expect(
+        extractAtsigns('<string>--atsign</string><string>@alice</string>'),
+        '@alice',
+      );
+      // Managers come too, once each.
+      expect(
+        extractAtsigns('atsign: "@alice"\nmanagers:\n  - "@bob"\n  - @bob\n'),
+        '@alice, @bob',
+      );
+      expect(extractAtsigns('nothing here'), '');
+    });
+  });
 }
