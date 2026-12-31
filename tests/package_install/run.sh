@@ -792,11 +792,13 @@ customize() {
 apath() {
   boot && user1000 && set_exit run && pm install "$BASE" || fail "given: install"
   x useradd -m "$1" || fail "given: useradd $1"
-  local o=/etc/systemd/system/sshnpd.service.d/override.conf
+  local o=/etc/systemd/system/sshnpd.service.d/override.conf uuid
+  uuid=$(x id -u "$1")
   meas "after the package install: $(xs "grep '^User=' $o")"
   customize "$1"
   want "customize_systemd_user exit status" $? 0
-  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$1"
+  # universal.sh and the script both write the uid into User=.
+  want "sshnpd's User=" "$(xs "grep '^User=' $o")" "User=$uuid"
   meas "npt@: $(xs "grep '^User=' /etc/systemd/system/npt@.service.d/override.conf")"
 }
 
