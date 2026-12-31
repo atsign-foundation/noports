@@ -4,6 +4,7 @@ import './models.dart';
 /// This is typically a good time to persist the entity into a database.
 /// If the persistence is successful, the hook should complete normally and no exceptions should be thrown.
 /// If the persistence fails, the hook should throw an exception to prevent the entity from being cached into the policy service's NppCache.
+/// A pre-put hook is also called with an edited entity, to save it over the stored one.
 typedef PrePutClientHook = Future<void> Function(Client client);
 typedef PrePutClientGroupHook = Future<void> Function(ClientGroup clientGroup);
 typedef PrePutClientGroupMemberHook = Future<void> Function(ClientGroupMember clientGroupMember);

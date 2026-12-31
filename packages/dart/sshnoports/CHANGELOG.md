@@ -17,6 +17,9 @@
 * fix: `set-services-user.sh` and universal.sh write the account's uid into
   `User=`, so an account name with a dot or a capital works
 * fix: `sshnpd --doctor` reads the Atsigns from a YAML config
+* feat: npp accepts an optional label and tags on every policy entry and a ref
+  on client groups and service ACLs, and an edit request changes an entry's
+  label and tags
 * build: releases carry a native Windows arm64 MSI (`NoPorts-<v>-arm64.msi`,
   experimental: a failure there cannot fail a release, and the bundle warns
   when the MSI is missing); the SBOM and checksums are produced on every

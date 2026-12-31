@@ -1246,4 +1246,794 @@ void main() {
       expect(await permitOpenFor('@alice'), isEmpty);
     });
   });
+
+  const description = <String, dynamic>{
+    'label': 'Build farm, rack 4',
+    'tags': ['prod', 'eu-west'],
+  };
+
+  /// The kinds of entry that can have a ref.
+  const refTargets = {'ClientGroup', 'ServiceACL'};
+
+  /// [description], with a ref when a [target] can have one.
+  Map<String, dynamic> described(String target) => {
+    ...description,
+    if (refTargets.contains(target)) 'ref': 'cc:@ep:dev1:web',
+  };
+
+  /// A put value of each kind of rule, naming the rules [putNamedEntries]
+  /// puts.
+  const entryValues = <String, Map<String, dynamic>>{
+    'Client': {'name': 'Alice', 'atSign': '@alice'},
+    'ClientGroup': {'name': 'g1'},
+    'ClientGroupMember': {'clientId': '1', 'clientGroupId': '2'},
+    'Daemon': {'atSign': '@daemon'},
+    'Service': {'daemonId': '1', 'deviceName': 'dev', 'deviceGroupName': 'grp'},
+    'ServiceACL': {
+      'serviceId': '1',
+      'clientGroupId': '2',
+      'permitOpen': 'localhost:22',
+    },
+  };
+
+  void putNamedEntries() => cache
+    ..putClient(Client(id: '1', name: 'Carol', atSign: '@carol'))
+    ..putClientGroup(ClientGroup(id: '2', name: 'g0'))
+    ..putDaemon(Daemon(id: '1', atSign: '@named'))
+    ..putService(
+      Service(
+        id: '1',
+        daemonId: '1',
+        deviceName: 'named',
+        deviceGroupName: 'grp',
+      ),
+    );
+
+  List<String?> heldIds() => idsOf([
+    ...cache.clients,
+    ...cache.clientGroups,
+    ...cache.clientGroupMembers,
+    ...cache.daemons,
+    ...cache.services,
+    ...cache.serviceACLs,
+  ]).toList();
+
+  /// Puts a [target] described by [fields], and expects it refused with a
+  /// message starting [message], with nothing saved or cached.
+  Future<void> expectRefused(
+    Map<String, dynamic> fields,
+    String message, {
+    String target = 'Client',
+  }) async {
+    final saved = <String>{};
+    final before = heldIds();
+
+    final response = await putValue(callbacks(hooks: storing(saved)), target, {
+      ...entryValues[target]!,
+      ...fields,
+    });
+
+    final reason = '$target $fields';
+    expect(response.respType, AtRpcRespType.error, reason: reason);
+    expect(response.message, startsWith(message), reason: reason);
+    expect(saved, isEmpty, reason: reason);
+    expect(heldIds(), before, reason: reason);
+  }
+
+  group(
+      'Every entry type carries a label and tags; a client group and a service'
+      ' ACL also carry a ref', () {
+    for (final target in entryValues.keys) {
+      if (refTargets.contains(target)) continue;
+      test('A put of a $target with a ref is refused', () async {
+        putNamedEntries();
+        for (final ref in ['cc:@ep:dev1:web', null]) {
+          await expectRefused(
+            {...description, 'ref': ref},
+            'Invalid ref: only a ClientGroup or a ServiceACL can have one.',
+            target: target,
+          );
+        }
+      });
+    }
+  });
+
+  /// Expects a put of each kind of rule described by [fields] refused with
+  /// [message].
+  Future<void> expectEveryPutRefused(
+    Map<String, dynamic> fields,
+    String message,
+  ) async {
+    putNamedEntries();
+    for (final target in entryValues.keys) {
+      await expectRefused(fields, message, target: target);
+    }
+  }
+
+  group('A label is text for people', () {
+    test('A label that is not a string is refused', () async {
+      for (final label in <Object>[7, ['a'], {'a': 'b'}]) {
+        await expectEveryPutRefused(
+          {'label': label},
+          'Invalid label: it must be a string.',
+        );
+        cache = NppCache();
+      }
+    });
+
+    test('A label of 500 characters is accepted and one of 501 is refused',
+        () async {
+      final c = callbacks();
+      // NOTE: the second character is two UTF-16 units and one code point
+      for (final (i, character) in ['a', '\u{1F600}'].indexed) {
+        await putRule(c, 'Client', {
+          'name': 'Accepted',
+          'atSign': '@accepted$i',
+          'label': character * 500,
+        });
+
+        await expectRefused({'label': character * 501}, 'Invalid label:');
+      }
+    });
+
+    const refused = <String, List<String>>{
+      'a line break': ['a\nb', 'a\r\nb', 'a\u2028b', 'a\u2029b'],
+      'a tab': ['a\tb'],
+      'a control character': [
+        'a\u0000b',
+        'a\u001Fb',
+        'a\u007Fb',
+        'a\u0085b',
+        'a\u009Fb',
+      ],
+      'a zero-width space': [
+        'a\u200Bb',
+        'a\u00ADb',
+        'a\u180Eb',
+        'a\u2060b',
+        'a\u206Fb',
+        'a\uFEFFb',
+        'a\uFFF9b',
+        'a\u{E0001}b',
+      ],
+      'an unpaired surrogate': ['a\uD800b', 'a\uDFFFb', '\uD800', 'ab\uD83D'],
+      'a text-direction override': [
+        'a\u061Cb',
+        'a\u200Fb',
+        'a\u202Eb',
+        'a\u2066b',
+      ],
+      'a leading or trailing space': [' ab', 'ab ', ' '],
+      'nothing (an empty string)': [''],
+      'a space other than a plain one': [
+        'a\u00A0b',
+        'a\u1680b',
+        'a\u2000b',
+        'a\u202Fb',
+        'a\u205Fb',
+        'a\u3000b',
+      ],
+    };
+
+    refused.forEach((what, labels) {
+      test('A label holding $what is refused', () async {
+        for (final label in labels) {
+          await expectRefused({'label': label}, 'Invalid label:');
+        }
+      });
+    });
+
+    test(
+      'A label in a non-Latin script with ordinary punctuation is accepted',
+      () async {
+        const label = 'Сервер №4, «ферма»: 東京。(rack 4) - ok!';
+
+        await putRule(callbacks(), 'Client', {
+          'name': 'Alice',
+          'atSign': '@alice',
+          'label': label,
+        });
+
+        expect(cache.clients.single.label, label);
+      },
+    );
+
+    /// Puts a client with [label], and expects it stored as it is.
+    Future<void> expectAccepted(String label) async {
+      await putRule(callbacks(), 'Client', {
+        'name': 'Alice',
+        'atSign': '@alice',
+        'label': label,
+      });
+
+      expect(cache.clients.single.label, label);
+    }
+
+    test('A label in Persian with a zero-width non-joiner is accepted',
+        () async {
+      await expectAccepted('سرور می\u200Cسازد');
+    });
+
+    test('A label holding a joined emoji sequence is accepted', () async {
+      // a family, then a rainbow flag, which also holds a variation selector
+      await expectAccepted(
+        '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} '
+        '\u{1F3F3}\uFE0F\u200D\u{1F308}',
+      );
+    });
+  });
+
+  group('Tags are short words for filtering', () {
+    List<String> numbered(int count) => List.generate(count, (i) => 'tag-$i');
+
+    test('Tags that are not a list of strings are refused', () async {
+      for (final tags in <Object>['prod', 7, [7], ['prod', null]]) {
+        await expectEveryPutRefused(
+          {'tags': tags},
+          'Invalid tags: they must be a list of strings.',
+        );
+        cache = NppCache();
+      }
+    });
+
+    test('Ten tags are accepted and eleven are refused', () async {
+      await putRule(callbacks(), 'Client', {
+        'name': 'Accepted',
+        'atSign': '@accepted',
+        'tags': numbered(10),
+      });
+      expect(cache.clients.single.tags, numbered(10));
+
+      await expectRefused({'tags': numbered(11)}, 'Invalid tags:');
+    });
+
+    test('A tag of 20 characters is accepted and one of 21 is refused',
+        () async {
+      await putRule(callbacks(), 'Client', {
+        'name': 'Accepted',
+        'atSign': '@accepted',
+        'tags': ['abcdefghij_012345-89'],
+      });
+
+      await expectRefused({
+        'tags': ['abcdefghij_012345-890'],
+      }, 'Invalid tags:');
+    });
+
+    const refused = <String, List<List<String>>>{
+      'empty': [
+        [''],
+      ],
+      'upper case ("Prod")': [
+        ['Prod'],
+      ],
+      'holding a space': [
+        ['eu west'],
+        [' prod'],
+      ],
+      'holding a character outside a-z, 0-9, - and _': [
+        ['eu.west'],
+        ['eu/west'],
+        ['é'],
+        ['prod\n'],
+      ],
+      'a repeat of another tag in the same entry': [
+        ['prod', 'eu', 'prod'],
+      ],
+    };
+
+    refused.forEach((what, cases) {
+      test('A tag that is $what is refused', () async {
+        for (final tags in cases) {
+          await expectRefused({'tags': tags}, 'Invalid tags:');
+        }
+      });
+    });
+
+    test('A refused tag refuses the whole put and nothing is stored', () async {
+      putNamedEntries();
+      for (final target in entryValues.keys) {
+        await expectRefused(
+          {
+            ...described(target),
+            'tags': ['prod', 'Bad'],
+          },
+          'Invalid tags:',
+          target: target,
+        );
+      }
+    });
+  });
+
+  group('A ref is an opaque value for a program', () {
+    test('A ref of 200 characters is accepted and one of 201 is refused',
+        () async {
+      final c = callbacks();
+      for (final (i, character) in ['a', '\u{1F600}'].indexed) {
+        await putRule(c, 'ClientGroup', {
+          'name': 'accepted$i',
+          'ref': character * 200,
+        });
+
+        await expectRefused(
+          {'ref': character * 201},
+          'Invalid ref:',
+          target: 'ClientGroup',
+        );
+      }
+    });
+
+    test('A ref holding an Atsign with non-ASCII characters is accepted',
+        () async {
+      const ref = 'cc:@zoë🦄\u{1F468}\u200D\u{1F469}می\u200Cسازد:dev1:web';
+
+      await putRule(callbacks(), 'ClientGroup', {'name': 'g1', 'ref': ref});
+
+      expect(cache.clientGroups.single.ref, ref);
+    });
+
+    const refused = <String, List<String>>{
+      'a space': ['a b', ' a', 'a ', 'a\u00A0b', 'a\u3000b'],
+      'a line break': ['a\nb', 'a\u2028b'],
+      'a control character': ['a\tb', 'a\u0001b', 'a\u009Fb'],
+      'a zero-width space': [
+        'a\u200Bb',
+        'a\u202Eb',
+        'a\uFEFFb',
+      ],
+      'an unpaired surrogate': ['a\uD800b', 'a\uDC00b'],
+      'nothing (an empty string)': [''],
+    };
+
+    refused.forEach((what, refs) {
+      test('A ref holding $what is refused', () async {
+        for (final ref in refs) {
+          await expectRefused(
+            {'ref': ref},
+            'Invalid ref:',
+            target: 'ClientGroup',
+          );
+        }
+      });
+    });
+
+    test('A ref that is not a string is refused', () async {
+      for (final ref in <Object>[7, ['a']]) {
+        await expectRefused(
+          {'ref': ref},
+          'Invalid ref: it must be a string.',
+          target: 'ClientGroup',
+        );
+      }
+    });
+
+    test('Two entries of the same type may carry the same ref', () async {
+      final c = callbacks();
+      for (final name in ['g1', 'g2']) {
+        await putRule(c, 'ClientGroup', {'name': name, 'ref': 'cc:same'});
+      }
+
+      expect(cache.clientGroups.map((g) => g.ref), ['cc:same', 'cc:same']);
+    });
+  });
+
+  group('Label, tags and ref never change who may connect', () {
+    test(
+      'An authorisation check gives the same answer with and without labels, tags and refs on every entry it reads',
+      () async {
+        Future<List<Map<String, dynamic>>> answers(
+          Map<String, dynamic> Function(String target) fields,
+        ) async {
+          cache = NppCache();
+          final c = callbacks();
+          final client = await putRule(c, 'Client', {
+            'name': 'Alice',
+            'atSign': '@alice',
+            ...fields('Client'),
+          });
+          await putRule(c, 'Client', {
+            'name': 'Bob',
+            'atSign': '@bob',
+            ...fields('Client'),
+          });
+          final group = await putRule(c, 'ClientGroup', {
+            'name': 'admins',
+            ...fields('ClientGroup'),
+          });
+          await putRule(c, 'ClientGroupMember', {
+            'clientId': client,
+            'clientGroupId': group,
+            ...fields('ClientGroupMember'),
+          });
+          final daemon = await putRule(c, 'Daemon', {
+            'atSign': '@daemon',
+            ...fields('Daemon'),
+          });
+          final service = await putRule(c, 'Service', {
+            'daemonId': daemon,
+            'deviceName': 'dev',
+            'deviceGroupName': 'grp',
+            ...fields('Service'),
+          });
+          await putRule(c, 'ServiceACL', {
+            'serviceId': service,
+            'clientGroupId': group,
+            'permitOpen': 'localhost:22',
+            ...fields('ServiceACL'),
+          });
+          return [
+            for (final asking in ['@alice', '@bob'])
+              (await c.handleRequest(
+                req({
+                  'operation': 'simulate',
+                  'daemonAtsign': '@daemon',
+                  'daemonDeviceName': 'dev',
+                  'daemonDeviceGroupName': 'grp',
+                  'clientAtsign': asking,
+                }),
+                policy,
+              )).payload,
+          ];
+        }
+
+        final plain = await answers((_) => const {});
+        final withThem = await answers(described);
+
+        expect(plain.first['authorized'], isTrue);
+        expect(plain.first['permitOpen'], ['localhost:22']);
+        expect(plain.last['authorized'], isFalse);
+        expect(withThem, plain);
+      },
+    );
+
+    Map<String, dynamic> otherwise(String target) => {
+      'label': 'Another',
+      'tags': ['test'],
+      if (refTargets.contains(target)) 'ref': 'cc:other',
+    };
+
+    Future<void> expectDuplicate(String target) async {
+      final c = callbacks();
+      await putRule(c, target, {
+        ...entryValues[target]!,
+        ...described(target),
+      });
+      final before = heldIds();
+
+      await expectLater(
+        putValue(c, target, {
+          ...entryValues[target]!,
+          ...otherwise(target),
+        }),
+        throwsA(
+          isA<Exception>().having(
+            (e) => '$e',
+            'message',
+            contains('uplicate'),
+          ),
+        ),
+        reason: target,
+      );
+
+      expect(heldIds(), before, reason: target);
+    }
+
+    test('A client group name is still unique whatever its label, tags or ref',
+        () async {
+      await expectDuplicate('ClientGroup');
+    });
+
+    test(
+      'A client Atsign, a daemon Atsign, a service, a membership and a service ACL are still unique whatever their label, tags or ref',
+      () async {
+        putNamedEntries();
+        await expectLater(
+          () async {
+            final c = callbacks();
+            await putRule(c, 'Client', {
+              ...entryValues['Client']!,
+              ...described('Client'),
+            });
+            await putValue(c, 'Client', {
+              ...entryValues['Client']!,
+              ...otherwise('Client'),
+            });
+          }(),
+          throwsA(
+            isA<Exception>().having(
+              (e) => '$e',
+              'message',
+              contains('already exists'),
+            ),
+          ),
+        );
+        expect(cache.clients, hasLength(2));
+
+        for (final target in [
+          'Daemon',
+          'Service',
+          'ClientGroupMember',
+          'ServiceACL',
+        ]) {
+          await expectDuplicate(target);
+        }
+      },
+    );
+  });
+
+  Future<AtRpcResp> editRule(
+    ManagerRpcCallbacks c,
+    String target,
+    Object? value, {
+    int reqId = 1,
+    String from = policy,
+  }) => c.handleRequest(
+    req({'operation': 'edit', 'target': target, 'value': value}, reqId: reqId),
+    from,
+  );
+
+  group('A manager can change the label and tags of an existing entry', () {
+    late Set<String> saved;
+    late List<Map<String, dynamic>> edited;
+    late NppOperationHooks hooks;
+    late ManagerRpcCallbacks c;
+    late String id;
+    late Map<String, dynamic> before;
+
+    setUp(() async {
+      saved = {};
+      edited = [];
+      hooks = storing(saved);
+      final store = hooks.prePutClientGroup!;
+      hooks.prePutClientGroup = (group) async {
+        await store(group);
+        edited.add(group.toJson());
+      };
+      c = callbacks(hooks: hooks);
+      id = await putRule(c, 'ClientGroup', {
+        ...entryValues['ClientGroup']!,
+        ...described('ClientGroup'),
+      });
+      before = {
+        'id': id,
+        ...entryValues['ClientGroup']!,
+        ...described('ClientGroup'),
+      };
+      edited.clear();
+      events.clear();
+    });
+
+    /// Expects an edit with [value] refused with a message matching
+    /// [message], with nothing saved or changed.
+    Future<void> expectEditRefused(
+      Map<String, dynamic> value,
+      Object message, {
+      String target = 'ClientGroup',
+    }) async {
+      final response = await editRule(c, target, value);
+
+      final reason = '$target $value';
+      expect(response.respType, AtRpcRespType.error, reason: reason);
+      expect(response.message, message, reason: reason);
+      expect(response.payload, {'success': false}, reason: reason);
+      expect(edited, isEmpty, reason: reason);
+      expect(cache.clientGroups.single.toJson(), before, reason: reason);
+    }
+
+    test('An edit with a refused label or tag changes nothing', () async {
+      await expectEditRefused({
+        'id': id,
+        'label': 'a\nb',
+        'tags': ['fine'],
+      }, startsWith('Invalid label:'));
+      await expectEditRefused({
+        'id': id,
+        'label': 'fine',
+        'tags': ['fine', 'Bad'],
+      }, startsWith('Invalid tags:'));
+      await expectEditRefused(
+        {'id': id, 'label': 7},
+        'Invalid label: it must be a string.',
+      );
+      for (final tags in <Object>['prod', 7, [7], ['prod', null]]) {
+        await expectEditRefused(
+          {'id': id, 'tags': tags},
+          'Invalid tags: they must be a list of strings.',
+        );
+      }
+      expect(events.map((e) => e['event']), everyElement('ruleChangeFailed'));
+      expect(events, hasLength(7));
+    });
+
+    test('An edit that names a ref is refused: a ref is set when the entry is'
+        ' made', () async {
+      for (final ref in ['cc:other', before['ref'], null]) {
+        await expectEditRefused(
+          {'id': id, 'label': 'New', 'ref': ref},
+          'An edit changes only the label and tags, so it must not name ref.'
+          ' Nothing is changed.',
+        );
+      }
+    });
+
+    test('An edit that names any other field is refused', () async {
+      for (final field in ['name', 'atSign', 'clientId', 'permitOpen', 'Label']) {
+        await expectEditRefused(
+          {'id': id, 'label': 'New', field: 'x'},
+          'An edit changes only the label and tags, so it must not name $field.'
+          ' Nothing is changed.',
+        );
+      }
+    });
+
+    test('An edit for an id that does not exist is refused', () async {
+      for (final target in entryValues.keys) {
+        await expectEditRefused(
+          {'id': 'nobody', 'label': 'New'},
+          'No $target with id nobody, so nothing is changed.',
+          target: target,
+        );
+      }
+      // the id of an entry of another kind
+      await expectEditRefused(
+        {'id': id, 'label': 'New'},
+        'No Daemon with id $id, so nothing is changed.',
+        target: 'Daemon',
+      );
+      for (final value in <Map<String, dynamic>>[
+        {'label': 'New'},
+        {'id': 7, 'label': 'New'},
+      ]) {
+        await expectEditRefused(
+          value,
+          'An edit must name its id as a string, so nothing is changed.',
+        );
+      }
+      await expectEditRefused(
+        {'id': id, 'label': 'New'},
+        'Unknown target for edit operation: Foo',
+        target: 'Foo',
+      );
+      for (final value in <Object?>[null, 'id', 7, ['a']]) {
+        final response = await editRule(c, 'ClientGroup', value);
+        expect(response.respType, AtRpcRespType.error, reason: '$value');
+        expect(
+          response.message,
+          'value must be a JSON object, so nothing is changed.',
+          reason: '$value',
+        );
+      }
+      final missing = await c.handleRequest(
+        req({'operation': 'edit', 'target': 'ClientGroup'}),
+        policy,
+      );
+      expect(missing.respType, AtRpcRespType.error);
+      expect(
+        missing.message,
+        'target or value JSON keys was not found in the payload.',
+      );
+    });
+
+    test('An edit that names neither a label nor tags is refused', () async {
+      await expectEditRefused(
+        {'id': id},
+        'An edit that names neither a label nor tags has nothing to change.',
+      );
+      expect(events.single['event'], 'ruleChangeFailed');
+    });
+
+    test('An edit whose save fails leaves the old label and tags in the answer'
+        ' to the next get', () async {
+      hooks.prePutClientGroup = (_) async => throw Exception('disk full');
+
+      final response = await editRule(c, 'ClientGroup', {
+        'id': id,
+        'label': 'New',
+        'tags': ['new'],
+      });
+
+      expect(response.respType, AtRpcRespType.error);
+      expect(response.message, contains('disk full'));
+      final get = await c.handleRequest(
+        req({'operation': 'get', 'target': 'allClientGroups'}),
+        policy,
+      );
+      expect(get.payload['list'], [before]);
+      expect(events.single['event'], 'ruleChangeFailed');
+      expect(events.single['operation'], 'edit');
+      expect(events.single['error'], contains('disk full'));
+    });
+
+    test('Only a manager Atsign can edit, as for put and delete', () async {
+      final response = await editRule(c, 'ClientGroup', {
+        'id': id,
+        'label': 'New',
+      }, reqId: 3, from: '@mallory');
+
+      expect(response.respType, AtRpcRespType.error);
+      expect(response.message, 'Unauthorized atSign');
+      expect(edited, isEmpty);
+      expect(cache.clientGroups.single.toJson(), before);
+      expect(events.single['event'], 'managerRequestRefused');
+    });
+
+    test('when changes have been stopped, then an edit is refused', () async {
+      await c.stopChanges();
+
+      await expectEditRefused({'id': id, 'label': 'New'}, 'npp is stopping');
+
+      expect(events.single['event'], 'ruleChangeFailed');
+      expect(events.single['operation'], 'edit');
+    });
+
+    test('when the entry is deleted while its edit is saving, then the delete'
+        ' runs after the edit', () async {
+      final gate = Completer<void>();
+      hooks.prePutClientGroup = (group) async {
+        await gate.future;
+        saved.add('ClientGroup:${group.id}');
+      };
+
+      final edit = editRule(c, 'ClientGroup', {'id': id, 'label': 'New'});
+      await Future<void>.delayed(Duration.zero);
+      final delete = deleteRule(c, 'ClientGroup', id);
+      await Future<void>.delayed(Duration.zero);
+      gate.complete();
+
+      expect((await edit).respType, AtRpcRespType.success);
+      expect((await delete).respType, AtRpcRespType.success);
+      expect(cache.clientGroups, isEmpty);
+      expect(saved, isEmpty, reason: 'the edit does not save it again');
+    });
+  });
+
+  group('Changes are reported like every other policy change', () {
+    test("The event for a put carries the entry's label, tags and ref",
+        () async {
+      putNamedEntries();
+      final c = callbacks();
+      for (final MapEntry(key: target, :value) in entryValues.entries) {
+        events.clear();
+
+        final id = await putRule(c, target, {...value, ...described(target)});
+
+        expect(events.single['event'], 'ruleChanged', reason: target);
+        expect(events.single['rule'], {
+          'id': id,
+          ...value,
+          ...described(target),
+        }, reason: target);
+      }
+    });
+
+    test("The event for an edit names the entry's type and id and carries the"
+        ' new label and tags', () async {
+      putNamedEntries();
+      final c = callbacks();
+      for (final MapEntry(key: target, :value) in entryValues.entries) {
+        final id = await putRule(c, target, {...value, ...described(target)});
+        events.clear();
+
+        final response = await editRule(c, target, {
+          'id': id,
+          'label': 'New label',
+          'tags': ['new'],
+        }, reqId: 9);
+
+        expect(response.respType, AtRpcRespType.success, reason: target);
+        expect(events.single['event'], 'ruleChanged', reason: target);
+        expect(events.single['operation'], 'edit', reason: target);
+        expect(events.single['target'], target);
+        expect(events.single['reqId'], 9, reason: target);
+        expect(events.single['fromAtsign'], policy, reason: target);
+        expect(events.single['rule'], {
+          ...described(target),
+          'id': id,
+          ...value,
+          'label': 'New label',
+          'tags': ['new'],
+        }, reason: target);
+      }
+    });
+  });
 }

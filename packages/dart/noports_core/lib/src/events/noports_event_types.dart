@@ -142,8 +142,8 @@ enum PolicyEventType {
   rulesLoaded, // the policy service loaded its rules and is answering checks
   heartbeat, // the policy service is still running and answering checks
   stopped, // the policy service is shutting down
-  ruleChanged, // a manager RPC put or deleted a rule
-  ruleChangeFailed, // a manager RPC failed to put or delete a rule
+  ruleChanged, // a manager RPC put, edited or deleted a rule
+  ruleChangeFailed, // a manager RPC failed to put, edit or delete a rule
   managerRequestRefused, // an Atsign other than this service sent a manager RPC
 }
 
@@ -281,10 +281,10 @@ abstract class PolicyEvent {
     "uptime": uptime.inSeconds,
   };
 
-  /// A manager RPC changed a rule. `operation` is `put` or `delete`, `target`
-  /// is the kind of rule, and `rule` is the rule as the policy service now
-  /// holds it, in its cache and in any persistence, or as it was just before
-  /// it was deleted from both.
+  /// A manager RPC changed a rule. `operation` is `put`, `edit` or `delete`,
+  /// `target` is the kind of rule, and `rule` is the rule as the policy service
+  /// now holds it, in its cache and in any persistence, or as it was just
+  /// before it was deleted from both.
   static Map<String, dynamic> ruleChanged({
     required Atsign policyAtsign,
     required Atsign fromAtsign,

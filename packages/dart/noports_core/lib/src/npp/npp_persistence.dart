@@ -749,6 +749,26 @@ NppOperationHooks nppOperationHooksForAtServer({
   return nppOperationHooks;
 }
 
+/// Writes [text] to [file] through a sibling file renamed over it, so a write
+/// that fails leaves the file as it was and, where it can be deleted, no
+/// sibling behind.
+Future<void> _replaceFile(File file, String text) async {
+  final File incoming = File('${file.path}.incoming');
+  try {
+    await incoming.writeAsString(text, flush: true);
+    await incoming.rename(file.path);
+  } catch (_) {
+    try {
+      if (await incoming.exists()) {
+        await incoming.delete();
+      }
+    } on FileSystemException catch (e) {
+      _logger.warning('Could not delete ${incoming.path}: $e');
+    }
+    rethrow;
+  }
+}
+
 NppOperationHooks nppOperationHooksForFiles({
   required Directory policyDirectory,
 }) {
@@ -763,14 +783,14 @@ NppOperationHooks nppOperationHooksForFiles({
   nppOperationHooks.prePutClient = (Client client) async {
     final file = File('$directoryPath/${client.id}_client.json');
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(client.toJson()));
+    await _replaceFile(file, jsonEncode(client.toJson()));
     _logger.info('Pre-put hook for Client: wrote to ${file.path}');
   };
 
   nppOperationHooks.prePutClientGroup = (ClientGroup clientGroup) async {
     final file = File('$directoryPath/${clientGroup.id}_client_group.json');
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(clientGroup.toJson()));
+    await _replaceFile(file, jsonEncode(clientGroup.toJson()));
     _logger.info('Pre-put hook for ClientGroup: wrote to ${file.path}');
   };
 
@@ -780,28 +800,28 @@ NppOperationHooks nppOperationHooksForFiles({
       '$directoryPath/${clientGroupMember.id}_client_group_member.json',
     );
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(clientGroupMember.toJson()));
+    await _replaceFile(file, jsonEncode(clientGroupMember.toJson()));
     _logger.info('Pre-put hook for ClientGroupMember: wrote to ${file.path}');
   };
 
   nppOperationHooks.prePutDaemon = (Daemon daemon) async {
     final file = File('$directoryPath/${daemon.id}_daemon.json');
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(daemon.toJson()));
+    await _replaceFile(file, jsonEncode(daemon.toJson()));
     _logger.info('Pre-put hook for Daemon: wrote to ${file.path}');
   };
 
   nppOperationHooks.prePutService = (Service service) async {
     final file = File('$directoryPath/${service.id}_service.json');
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(service.toJson()));
+    await _replaceFile(file, jsonEncode(service.toJson()));
     _logger.info('Pre-put hook for Service: wrote to ${file.path}');
   };
 
   nppOperationHooks.prePutServiceACL = (ServiceACL serviceACL) async {
     final file = File('$directoryPath/${serviceACL.id}_service_acl.json');
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(serviceACL.toJson()));
+    await _replaceFile(file, jsonEncode(serviceACL.toJson()));
     _logger.info('Pre-put hook for ServiceACL: wrote to ${file.path}');
   };
 

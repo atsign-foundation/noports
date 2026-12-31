@@ -6,7 +6,18 @@ class PolicyEntry {
   // All PolicyEntries in the server cache should have an id
   // Server generated id
   String? id;  // Nullable and mutable - server-generated
-  PolicyEntry({this.id});
+
+  /// Text describing the entry, for people.
+  @JsonKey(includeIfNull: false)
+  String? label;
+
+  /// Short words to filter entries by, or null when there are none.
+  @JsonKey(includeIfNull: false)
+  List<String>? tags;
+
+  /// An empty [tags] list is held as null.
+  PolicyEntry({this.id, this.label, List<String>? tags})
+      : tags = tags == null || tags.isEmpty ? null : tags;
 }
 
 // represents an individual client (e.g. "@alice", "Alice")
@@ -18,6 +29,8 @@ class Client extends PolicyEntry {
 
   Client({
     super.id,
+    super.label,
+    super.tags,
     required this.name,
     required this.atSign});
 
@@ -28,10 +41,18 @@ class Client extends PolicyEntry {
 // represents a group of clients (e.g. "Atsign Engineers")
 @JsonSerializable()
 class ClientGroup extends PolicyEntry {
+  /// An opaque value for the program that owns this entry, set when the entry
+  /// is made.
+  @JsonKey(includeIfNull: false)
+  final String? ref;
+
   final String name;
 
   ClientGroup({
     super.id,
+    super.label,
+    super.tags,
+    this.ref,
     required this.name});
 
   factory ClientGroup.fromJson(Map<String, dynamic> json) => _$ClientGroupFromJson(json);
@@ -46,6 +67,8 @@ class ClientGroupMember extends PolicyEntry {
 
   ClientGroupMember({
     super.id,
+    super.label,
+    super.tags,
     required this.clientId,
     required this.clientGroupId});
 
@@ -61,6 +84,8 @@ class Daemon extends PolicyEntry {
 
   Daemon({
     super.id,
+    super.label,
+    super.tags,
     required this.atSign});
 
   factory Daemon.fromJson(Map<String, dynamic> json) => _$DaemonFromJson(json);
@@ -77,6 +102,8 @@ class Service extends PolicyEntry {
 
   Service({
     super.id,
+    super.label,
+    super.tags,
     required this.daemonId,
     required this.deviceName,
     required this.deviceGroupName});
@@ -89,12 +116,20 @@ class Service extends PolicyEntry {
 // each ServiceACL should have a unique serviceId+clientGroupId+permitOpen
 @JsonSerializable()
 class ServiceACL extends PolicyEntry {
+  /// An opaque value for the program that owns this entry, set when the entry
+  /// is made.
+  @JsonKey(includeIfNull: false)
+  final String? ref;
+
   final String serviceId;
   final String clientGroupId;
   final String permitOpen;
 
   ServiceACL({
     super.id,
+    super.label,
+    super.tags,
+    this.ref,
     required this.serviceId,
     required this.clientGroupId,
     required this.permitOpen});

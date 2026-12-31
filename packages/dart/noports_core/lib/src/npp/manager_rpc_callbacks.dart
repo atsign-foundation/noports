@@ -24,12 +24,12 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
   final Future<void> Function(Map<String, dynamic> event) onEvent;
   final AtSignLogger logger = AtSignLogger('ManagerRpcCallbacks');
 
-  /// Lets one put or delete run at a time, from checking it to sending its
+  /// Lets one put, edit or delete run at a time, from checking it to sending its
   /// events, so a put can't name a rule a delete is removing and events
   /// follow the changes in order. Reads aren't held by it.
   final Mutex _changes = Mutex();
 
-  /// Set by [stopChanges]: once true, puts and deletes are refused.
+  /// Set by [stopChanges]: once true, puts, edits and deletes are refused.
   bool _stopping = false;
 
   ManagerRpcCallbacks({
@@ -131,6 +131,88 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
     return null;
   }
 
+  /// The kinds of entry that can have a ref.
+  static const Set<String> _refTargets = {'ClientGroup', 'ServiceACL'};
+
+  /// The keys an edit's value may hold.
+  static const Set<String> _editKeys = {'id', 'label', 'tags'};
+
+  /// Why an edit's [value] is refused before its rule is looked up, or null
+  /// when it isn't.
+  String? _editValueProblem(Map<String, dynamic> value) {
+    final Iterable<String> others =
+        value.keys.where((key) => !_editKeys.contains(key));
+    if (others.isNotEmpty) {
+      return 'An edit changes only the label and tags, so it must not name '
+          '${others.join(' or ')}. Nothing is changed.';
+    }
+    if (value['id'] is! String) {
+      return 'An edit must name its id as a string, so nothing is changed.';
+    }
+    if (!value.containsKey('label') && !value.containsKey('tags')) {
+      return 'An edit that names neither a label nor tags has nothing to change.';
+    }
+    return null;
+  }
+
+  /// The first problem with the label, tags or ref [value] holds, or null when
+  /// there is none.
+  String? _descriptionProblem(Map<String, dynamic> value) {
+    final Object? label = value['label'];
+    if (label is! String?) {
+      return 'Invalid label: it must be a string.';
+    }
+    final Object? tags = value['tags'];
+    if (tags != null && (tags is! List || tags.any((tag) => tag is! String))) {
+      return 'Invalid tags: they must be a list of strings.';
+    }
+    final Object? ref = value['ref'];
+    if (ref is! String?) {
+      return 'Invalid ref: it must be a string.';
+    }
+    return labelProblem(label) ??
+        tagsProblem((tags as List?)?.cast<String>()) ??
+        refProblem(ref);
+  }
+
+  /// Gives [entry], a [target] rule, whichever of a label and tags [value]
+  /// holds, after [save] has saved a copy holding them, which [rule]
+  /// receives. Returns why the edit is refused or failed, leaving [entry] as it
+  /// was.
+  Future<String?> _edit<T extends PolicyEntry>({
+    required String target,
+    required T? entry,
+    required Map<String, dynamic> value,
+    required T Function(Map<String, dynamic>) fromJson,
+    required Map<String, dynamic> Function(T) toJson,
+    required Future<void> Function(T)? save,
+    required Map<String, dynamic> rule,
+  }) async {
+    if (entry == null) {
+      return 'No $target with id ${value['id']}, so nothing is changed.';
+    }
+    final Map<String, dynamic> changed = {...toJson(entry), ...value};
+    final String? problem = _descriptionProblem(value);
+    if (problem != null) {
+      rule.addAll(changed);
+      return problem;
+    }
+    final T edited = fromJson(changed);
+    rule.addAll(toJson(edited));
+    if (save != null) {
+      try {
+        await save(edited);
+      } catch (e, s) {
+        logger.severe(
+            'prePut$target hook failed for edited $target ${entry.id}', e, s);
+        return 'Pre-operation hook failed: $e';
+      }
+    }
+    entry.label = edited.label;
+    entry.tags = edited.tags;
+    return null;
+  }
+
   /// Builds an event with [build] and hands it to [onEvent]. A failure in
   /// either is logged and swallowed: the event log must never change the
   /// answer a manager gets.
@@ -143,7 +225,7 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
   }
 
   /// Answers [request], telling the event logging Atsign about each sender
-  /// refused and each attempt to put or delete a rule. `fromAtsign` in those
+  /// refused and each attempt to put, edit or delete a rule. `fromAtsign` in those
   /// events is [fromAtSign], which AtRpc takes from the notification, never
   /// from the payload. Reads change nothing, so they aren't logged.
   @override
@@ -163,7 +245,9 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
     }
     final Object? operation = request.payload['operation'];
     final Map<String, dynamic> rule = {};
-    if (operation != 'put' && operation != 'delete') {
+    if (operation != 'put' &&
+        operation != 'edit' &&
+        operation != 'delete') {
       return _handleRequest(request, fromAtSign, rule, (_, __) async {});
     }
 
@@ -224,14 +308,14 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
     });
   }
 
-  /// Refuses every later put and delete, after waiting for one already
+  /// Refuses every later put, edit and delete, after waiting for one already
   /// running to finish and send its event. Called when npp starts stopping,
   /// so no rule changes once the event log can no longer record it.
   Future<void> stopChanges() => _changes.protect(() async {
     _stopping = true;
   });
 
-  /// Carries out [request]. [rule] receives the rule a put or delete acts on;
+  /// Carries out [request]. [rule] receives the rule a change acts on;
   /// it is per request, since reads aren't held by [_changes]. A delete passes
   /// each rule it removes with the one requested to [logRemoved].
   Future<AtRpcResp> _handleRequest(
@@ -383,6 +467,16 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
         if (valueAsMap['id'] != null) {
           success = false;
           message = 'A put must not name an id: npp gives each new rule one.';
+          break;
+        }
+        final String? problem =
+            valueAsMap.containsKey('ref') && !_refTargets.contains(target)
+                ? 'Invalid ref: only a ClientGroup or a ServiceACL can have one.'
+                : _descriptionProblem(valueAsMap);
+        if (problem != null) {
+          rule.addAll(valueAsMap);
+          success = false;
+          message = problem;
           break;
         }
         switch (target) {
@@ -657,6 +751,91 @@ class ManagerRpcCallbacks implements AtRpcCallbacks {
             break;
           }
         }
+        break;
+      }
+      case 'edit': {
+        if(target == null || !requestPayload.containsKey('value')) {
+          success = false;
+          message = 'target or value JSON keys was not found in the payload.';
+          break;
+        }
+        final Object? value = requestPayload['value'];
+        if (value is! Map<String, dynamic>) {
+          success = false;
+          message = 'value must be a JSON object, so nothing is changed.';
+          break;
+        }
+        String? error = _editValueProblem(value);
+        if (error == null) {
+          final String id = value['id'];
+          switch(target) {
+            case 'Client':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findClient(id),
+                value: value,
+                fromJson: Client.fromJson,
+                toJson: (client) => client.toJson(),
+                save: nppOperationHooks?.prePutClient,
+                rule: rule,
+              );
+            case 'ClientGroup':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findClientGroup(id),
+                value: value,
+                fromJson: ClientGroup.fromJson,
+                toJson: (clientGroup) => clientGroup.toJson(),
+                save: nppOperationHooks?.prePutClientGroup,
+                rule: rule,
+              );
+            case 'ClientGroupMember':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findClientGroupMember(id),
+                value: value,
+                fromJson: ClientGroupMember.fromJson,
+                toJson: (member) => member.toJson(),
+                save: nppOperationHooks?.prePutClientGroupMember,
+                rule: rule,
+              );
+            case 'Daemon':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findDaemon(id),
+                value: value,
+                fromJson: Daemon.fromJson,
+                toJson: (daemon) => daemon.toJson(),
+                save: nppOperationHooks?.prePutDaemon,
+                rule: rule,
+              );
+            case 'Service':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findService(id),
+                value: value,
+                fromJson: Service.fromJson,
+                toJson: (service) => service.toJson(),
+                save: nppOperationHooks?.prePutService,
+                rule: rule,
+              );
+            case 'ServiceACL':
+              error = await _edit(
+                target: target,
+                entry: nppCache.findServiceACL(id),
+                value: value,
+                fromJson: ServiceACL.fromJson,
+                toJson: (serviceACL) => serviceACL.toJson(),
+                save: nppOperationHooks?.prePutServiceACL,
+                rule: rule,
+              );
+            default:
+              error = 'Unknown target for edit operation: $target';
+          }
+        }
+        success = error == null;
+        responsePayload['success'] = success;
+        message = error ?? '$target with id ${value['id']} edited successfully.';
         break;
       }
       case 'delete': {

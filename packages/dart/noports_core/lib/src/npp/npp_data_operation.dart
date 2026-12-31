@@ -144,6 +144,34 @@ class NppDataOperation {
     );
   }
 
+  /// Changes only what it is given of the [target] entry [id], where [target]
+  /// is a kind of entry such as `ClientGroup`: a null [label] or [tags] leaves
+  /// that field as it is, [clearLabel] clears the label and an empty [tags]
+  /// clears the tags. Giving [label] with [clearLabel] throws
+  /// [ArgumentError].
+  factory NppDataOperation.edit({
+    required final String target,
+    required final String id,
+    final String? label,
+    final bool clearLabel = false,
+    final List<String>? tags,
+  }) {
+    if (label != null && clearLabel) {
+      throw ArgumentError('An edit can\'t both set and clear the label.');
+    }
+    return NppDataOperation(
+      atRpcPayload: {
+        'operation': 'edit',
+        'target': target,
+        'value': {
+          'id': id,
+          if (label != null || clearLabel) 'label': label,
+          'tags': ?tags,
+        },
+      },
+    );
+  }
+
   factory NppDataOperation.deleteClient(final String clientId) {
     return NppDataOperation(
       atRpcPayload: {
