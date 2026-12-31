@@ -1,9 +1,16 @@
 import 'dart:io';
 
 import 'package:at_auth/at_auth.dart'
-    show AtEnrollmentDeniedException, AtEnrollmentExpiredException;
+    show
+        AtEnrollmentApprovalTimeoutException,
+        AtEnrollmentDeniedException,
+        AtEnrollmentExpiredException;
 import 'package:at_client/at_client_io.dart'
-    show AtClientPreference, FileAtKeysIo, PendingEnrollment;
+    show
+        AtClientPreference,
+        AtEnrollmentCancelledException,
+        FileAtKeysIo,
+        PendingEnrollment;
 import 'package:at_commons/at_commons.dart'
     show
         AtEnrollmentException,
@@ -179,6 +186,9 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
 
     final dest = paths.keysFileFor(atsign);
     _dest = dest;
+    // Which phase threw: filing the request, or waiting on its approval.
+    // _dropStubAfter reads a plain AtEnrollmentException by this.
+    var waiting = false;
     try {
       await dest.parent.create(recursive: true);
       final root = AtRootDomain.parse(rootDomain);
@@ -237,6 +247,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
 
       // Approval completes the keys in the file; no client is opened since
       // the daemon, not this app, is what will use them.
+      waiting = true;
       await pending.awaitApproval(
         retryInterval: retryInterval,
         maxRetries: maxRetries,
@@ -266,7 +277,7 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
       );
     } catch (e) {
       if (_cancelled) return;
-      await _dropStubAfter(e, dest);
+      await _dropStubAfter(e, dest, waiting: waiting);
       emit(
         state.copyWith(step: EnrollmentStep.enterDetails, error: _describe(e)),
       );
@@ -280,16 +291,27 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   /// is only a dead end: the next attempt would resume it and fail again
   /// at once. Remove it, unless the file holds real keys.
   ///
-  /// Only the exceptions that name such an outcome count. After anything
-  /// else — a timeout, a cancellation that failed, a network error, or a
-  /// plain [AtEnrollmentException] from a submit that went wrong — the
-  /// request may still be pending on the atServer, and the record is what
-  /// lets the next attempt resume it. Keep it then.
-  static Future<void> _dropStubAfter(Object error, File dest) async {
+  /// The typed outcomes name themselves. A plain [AtEnrollmentException]
+  /// is read by the phase that threw it, [waiting]: from the approval wait
+  /// it is the atServer refusing in a way more polling cannot resolve (an
+  /// enrollment revoked mid-wait; keys the atServer will not verify), so
+  /// resuming the record can never succeed — drop it. From filing the
+  /// request the outcome is still open, and the record is what lets the
+  /// next attempt resume it — keep it, as after a timeout, a failed
+  /// cancellation, or a network error (the wait rethrows those raw).
+  static Future<void> _dropStubAfter(
+    Object error,
+    File dest, {
+    required bool waiting,
+  }) async {
+    final stillPending =
+        error is AtEnrollmentApprovalTimeoutException ||
+        error is AtEnrollmentCancelledException;
     final decided =
         error is AtEnrollmentDeniedException ||
         error is AtEnrollmentExpiredException ||
-        error is AtEnrollmentRevokeException;
+        error is AtEnrollmentRevokeException ||
+        (waiting && !stillPending && error is AtEnrollmentException);
     if (!decided) return;
     await _dropIfHusk(dest);
   }
@@ -334,8 +356,11 @@ class EnrollmentCubit extends Cubit<EnrollmentState> {
   static String describeError(Object e) => _describe(e);
 
   /// [_dropStubAfter], reachable from tests.
-  static Future<void> dropStubAfter(Object error, File dest) =>
-      _dropStubAfter(error, dest);
+  static Future<void> dropStubAfter(
+    Object error,
+    File dest, {
+    required bool waiting,
+  }) => _dropStubAfter(error, dest, waiting: waiting);
 
   static String _describe(Object e) {
     // By type, not by words: "Permission denied" from the filesystem must

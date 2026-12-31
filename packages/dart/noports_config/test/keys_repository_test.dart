@@ -160,9 +160,14 @@ void main() {
     await EnrollmentCubit.dropStubAfter(
       const SocketException('network unreachable'),
       stub,
+      waiting: true,
     );
     expect(stub.existsSync(), isTrue, reason: 'a network failure may resolve');
-    await EnrollmentCubit.dropStubAfter(Exception('something else'), stub);
+    await EnrollmentCubit.dropStubAfter(
+      Exception('something else'),
+      stub,
+      waiting: true,
+    );
     expect(stub.existsSync(), isTrue);
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentApprovalTimeoutException(
@@ -171,30 +176,48 @@ void main() {
         const Duration(minutes: 1),
       ),
       stub,
+      waiting: true,
     );
     expect(stub.existsSync(), isTrue, reason: 'still pending on the atServer');
 
-    // A plain AtEnrollmentException names no outcome: a submit that went
-    // wrong leaves the request undecided, and the record is what lets the
+    // A plain AtEnrollmentException from filing the request names no
+    // outcome: the request may be pending, and the record is what lets the
     // next attempt resume it instead of filing a duplicate.
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentException('something went wrong talking to the server'),
       stub,
+      waiting: false,
     );
     expect(stub.existsSync(), isTrue, reason: 'the outcome is not decided');
 
+    // The same type from the approval wait is the atServer refusing in a
+    // way more polling cannot resolve — an enrollment revoked mid-wait
+    // arrives exactly like this (at_auth throws no Revoke type there).
+    // Resuming the record can never succeed, so it goes.
+    await EnrollmentCubit.dropStubAfter(
+      AtEnrollmentException(
+        'Enrollment 0000 was refused for a reason this wait cannot resolve',
+      ),
+      stub,
+      waiting: true,
+    );
+    expect(stub.existsSync(), isFalse, reason: 'revoked mid-wait is final');
+
     // A denial is final: the record would only fail again at once.
+    final stub2 = write('@al_key.atKeys', '{"enrollments":[]}');
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
-      stub,
+      stub2,
+      waiting: true,
     );
-    expect(stub.existsSync(), isFalse);
+    expect(stub2.existsSync(), isFalse);
 
     // A file with real keys is never deleted, whatever the outcome.
     final keys = write('@bo_key.atKeys', _keyfile);
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
       keys,
+      waiting: true,
     );
     expect(keys.existsSync(), isTrue);
 
@@ -208,6 +231,7 @@ void main() {
     await EnrollmentCubit.dropStubAfter(
       AtEnrollmentDeniedException('denied'),
       protected,
+      waiting: true,
     );
     expect(protected.existsSync(), isTrue);
   });
