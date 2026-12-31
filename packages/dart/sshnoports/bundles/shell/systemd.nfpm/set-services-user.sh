@@ -23,8 +23,11 @@ fi
 # Dots and capitals are legal in account names and safe everywhere this
 # name goes (a User= line, a sed replacement, a polkit rule's string);
 # what must stay out is anything that would break those: whitespace,
-# quotes, slashes, '&' and '\'.
-if ! printf '%s\n' "$name" | grep -Eqx '[a-zA-Z0-9_.][a-zA-Z0-9_.-]*[$]?'; then
+# quotes, slashes, '&' and '\'. No leading digit: systemd reads a fully
+# numeric User= as a uid, so an account named "1000" would hand the
+# services to whoever has uid 1000 (and chown reads it the same way);
+# systemd refuses other names starting with a digit.
+if ! printf '%s\n' "$name" | grep -Eqx '[a-zA-Z_.][a-zA-Z0-9_.-]*[$]?'; then
   echo "$0: the user name $name cannot be written into a unit or a polkit rule" >&2
   exit 1
 fi

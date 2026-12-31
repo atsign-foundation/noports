@@ -204,6 +204,30 @@ void main() {
       expect(m.adoptUserScript(), isNot(contains('Al Ice')));
     });
 
+    test('an account named like a uid is written as its own uid', () {
+      // systemd reads User=1000 as uid 1000, never as the account whose
+      // name is "1000"; so would chown. The account's real uid says the
+      // same thing unambiguously.
+      final m = managerFor(unitUid: 0, name: '1000', uid: 4321);
+      expect(m.adoptUserScript(), contains('User=4321'));
+      expect(m.adoptUserScript(), isNot(contains('User=1000')));
+    });
+
+    test('a uid fallback stays out of set-services-user.sh', () {
+      // The script resolves whatever it is given back to the account's
+      // name; handing it the uid would bring the unwritable name back.
+      final m = LinuxServiceManager(
+        runner: runner,
+        appUser: (uid: 4321, name: '1000', group: 'g1000'),
+        unitUid: () => 1000,
+      );
+      expect(
+        m.adoptUserScript(),
+        isNot(contains(LinuxServiceManager.setServicesUserScript)),
+      );
+      expect(m.adoptUserScript(), contains('User=4321'));
+    });
+
     test('dots and capitals are legal account names, taken as-is', () {
       final m = managerFor(unitUid: 1000, name: 'John.Smith', uid: 4321);
       expect(m.adoptUserScript(), contains('John.Smith'));

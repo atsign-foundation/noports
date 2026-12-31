@@ -160,6 +160,10 @@ class LinuxServiceManager extends ServiceManager {
     // override.conf with a User= line, as the package installs it; the
     // by-hand branch covers a test directory and everything else.
     if (_dropInDir != null) return byHand;
+    // The package's script resolves whatever it is given back to the
+    // account's name, so when the name itself is what cannot be written
+    // (and [user] is the uid), only the by-hand uid edit can do the job.
+    if (user != appUser.name) return byHand;
     final script = PrivilegedRunner.q(setServicesUserScript);
     return "if [ -x $script ] && [ -f $file ] && grep -q '^User=' $file; "
         "then $script '$user'; else $byHand; fi";
@@ -174,9 +178,12 @@ class LinuxServiceManager extends ServiceManager {
 
   /// A name systemd and the shell both take as-is (dots and capitals are
   /// legal in account names and fine there; see set-services-user.sh for
-  /// what is not); otherwise the uid.
+  /// what is not); otherwise the uid. No leading digit: systemd reads a
+  /// fully numeric User= as a uid, so an account named "1000" would run
+  /// the daemon as whoever has uid 1000, and systemd refuses other names
+  /// that start with a digit.
   static String _systemdUser(PosixUser u) =>
-      RegExp(r'^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(u.name)
+      RegExp(r'^[a-zA-Z_.][a-zA-Z0-9_.-]{0,31}\$?$').hasMatch(u.name)
       ? u.name
       : '${u.uid}';
 
