@@ -10,9 +10,14 @@
 // timeout in range
 #define SRV_MAX_TIMEOUT_SECONDS (365 * 24 * 60 * 60)
 
+// How long a connection under a negotiated cipher stays open with nothing relayed once
+// one of its directions has ended
+#define SRV_HALF_CLOSE_TIMEOUT_MS (2 * 60 * 1000)
+
 #include <argparse/argparse.h>
 #include <atchops/rsa_key.h>
 #include <getopt.h>
+#include <srv/tunnel_keys.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -64,6 +69,17 @@ typedef struct {
   char *session_aes_iv_c2d_string;
   char *session_aes_key_d2c_string;
   char *session_aes_iv_d2c_string;
+
+  // The session's negotiated cipher, whose four session strings are then
+  // each direction's record secret and IV; TUNNEL_CIPHER_UNKNOWN for an
+  // AES-CTR or unencrypted session
+  enum tunnel_cipher tunnel_cipher;
+  // With a negotiated cipher, the session's four values, decoded when parsed
+  srv_tunnel_keys_t tunnel_keys;
+
+  // For a connection under a negotiated cipher, how long it stays open with nothing
+  // relayed once one direction has ended; SRV_HALF_CLOSE_TIMEOUT_MS by default
+  int half_close_timeout_ms;
 
   // When not -1, srv also writes SRV_COMPLETION_STRING here once it has
   // reached the relay, for a parent that keeps srv's stderr as its log

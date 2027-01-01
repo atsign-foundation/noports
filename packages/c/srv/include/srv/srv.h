@@ -1,6 +1,7 @@
 #ifndef SRV_H
 #define SRV_H
 #include "srv/params.h"
+#include "srv/tunnel_keys.h"
 #include <atlogger/atlogger.h>
 #include <mbedtls/aes.h>
 
@@ -86,6 +87,7 @@ typedef struct {
     const char *auth_string;
     chunked_transformer_t *encrypter;
     chunked_transformer_t *decrypter;
+    srv_tunnel_keys_t *records;
     bool is_srv_ready;
 } socket_to_socket_params_t;
 
@@ -120,13 +122,16 @@ int run_srv_daemon_side_multi(srv_params_t *params);
  * @param auth_string an authentication string to send to the server at startup
  * @param encrypter a pointer to the encryption transformer used to encrypt messages sent to the server
  * @param decrypter a pointer to the decryption transformer used to decrypt messages from the server
+ * @param records when not NULL, the connection carries tunnel records under these keys and the encrypter and
+ * decrypter are unused
+ * @param is_srv_ready whether srv has already reported that it reached the relay
  * @return int 0 on success, non-zero on error
  *
  * Note: the server in this context is the far side defined by params->host and params->port
  * Note: params->bind_local_port is expected to be 0
  */
 int socket_to_socket(const srv_params_t *params, const char *auth_string, chunked_transformer_t *encrypter,
-                     chunked_transformer_t *decrypter, bool is_srv_ready);
+                     chunked_transformer_t *decrypter, const srv_tunnel_keys_t *records, bool is_srv_ready);
 
 /**
  * @brief Run a server to socket connection

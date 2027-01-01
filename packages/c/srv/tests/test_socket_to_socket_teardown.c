@@ -35,7 +35,7 @@ typedef struct {
 
 static void *run_socket_to_socket_thread(void *args) {
   runner_args_t *runner = (runner_args_t *)args;
-  runner->result = socket_to_socket(runner->params, NULL, NULL, NULL, true);
+  runner->result = socket_to_socket(runner->params, NULL, NULL, NULL, NULL, true);
   return NULL;
 }
 
