@@ -114,6 +114,10 @@ void sshnpd_srv_prepare(sshnpd_srv_args *args, const sshnpd_srv_session *session
   }
   if (session->encrypt) {
     args->argv[n++] = "--rv-e2ee";
+    if (session->tunnel_cipher != TUNNEL_CIPHER_UNKNOWN) {
+      args->argv[n++] = "--rv-cipher";
+      args->argv[n++] = tunnel_cipher_name(session->tunnel_cipher);
+    }
   }
   // --rv-auth (legacy) and --relay-auth-mode escr are mutually exclusive in
   // srv; pick exactly one, matching the auth env vars set above.

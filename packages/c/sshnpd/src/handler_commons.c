@@ -12,6 +12,7 @@
 #include <atclient/json.h>
 #include <atlogger/atlogger.h>
 #include <ctype.h>
+#include <mbedtls/platform_util.h>
 #include <sshnpd/handler_commons.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -456,11 +457,12 @@ int create_rvd_auth_string(cJSON *payload, atchops_rsa_key_private_key *signing_
   return 0;
 }
 
-int setup_rvd_session_encryption(cJSON *payload, unsigned char **session_aes_key, char **session_aes_key_base64,
-                                 unsigned char **session_iv, char **session_iv_base64) {
+// setup_rvd_session_encryption, generating into the caller's key and iv
+static int generate_session_key(cJSON *payload, unsigned char key[32], unsigned char iv[16], size_t iv_len,
+                                unsigned char **session_aes_key, char **session_aes_key_base64,
+                                unsigned char **session_iv, char **session_iv_base64) {
   cJSON *client_ephemeral_pk = cJSON_GetObjectItem(payload, "clientEphemeralPK");
   cJSON *client_ephemeral_pk_type = cJSON_GetObjectItem(payload, "clientEphemeralPKType");
-  unsigned char key[32], iv[16];
   unsigned char *session_aes_key_encrypted, *session_iv_encrypted;
   size_t session_aes_key_len, session_iv_len, session_aes_key_encrypted_len, session_iv_encrypted_len;
 
@@ -509,7 +511,7 @@ int setup_rvd_session_encryption(cJSON *payload, unsigned char **session_aes_key
   }
 
   memset(*session_iv, 0, BYTES(25));
-  res = atchops_base64_encode(iv, 16, (char *)*session_iv, 25, &session_iv_len);
+  res = atchops_base64_encode(iv, iv_len, (char *)*session_iv, 25, &session_iv_len);
   if (res != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to generate session iv\n");
     free(*session_aes_key);
@@ -667,8 +669,20 @@ int setup_rvd_session_encryption(cJSON *payload, unsigned char **session_aes_key
   return res;
 }
 
+int setup_rvd_session_encryption(cJSON *payload, enum tunnel_cipher cipher, unsigned char **session_aes_key,
+                                 char **session_aes_key_base64, unsigned char **session_iv, char **session_iv_base64) {
+  unsigned char key[32], iv[16];
+  size_t iv_len = cipher == TUNNEL_CIPHER_UNKNOWN ? sizeof(iv) : TUNNEL_RECORD_IV_LEN;
+  int res = generate_session_key(payload, key, iv, iv_len, session_aes_key, session_aes_key_base64, session_iv,
+                                 session_iv_base64);
+  mbedtls_platform_zeroize(key, sizeof(key));
+  mbedtls_platform_zeroize(iv, sizeof(iv));
+  return res;
+}
+
 cJSON *success_payload(cJSON *session_id, char *session_aes_key_c2d_base64, char *session_iv_c2d_base64,
-                       char *session_aes_key_d2c_base64, char *session_iv_d2c_base64) {
+                       char *session_aes_key_d2c_base64, char *session_iv_d2c_base64,
+                       enum tunnel_cipher tunnel_cipher) {
   bool twin_keys = session_aes_key_d2c_base64 != NULL && session_iv_d2c_base64 != NULL;
   cJSON *final_res_payload = cJSON_CreateObject();
   cJSON_AddStringToObject(final_res_payload, "status", "connected");
@@ -681,6 +695,9 @@ cJSON *success_payload(cJSON *session_id, char *session_aes_key_c2d_base64, char
   } else {
     cJSON_AddStringToObject(final_res_payload, "sessionAESKey", (char *)session_aes_key_c2d_base64);
     cJSON_AddStringToObject(final_res_payload, "sessionIV", (char *)session_iv_c2d_base64);
+  }
+  if (tunnel_cipher != TUNNEL_CIPHER_UNKNOWN) {
+    cJSON_AddStringToObject(final_res_payload, "tunnelCipher", tunnel_cipher_name(tunnel_cipher));
   }
   return final_res_payload;
 }
