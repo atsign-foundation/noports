@@ -1,11 +1,10 @@
 Feature: npp_client shows, sets and edits a policy entry's label, tags and ref
 
   npp_client's menu lists every policy entry with the label, tags and ref it
-  carries, asks for them when a person creates an entry, and has one option
-  that edits an entry's label and tags. It checks what was typed with the
-  policy service's own rules before it sends anything, and asks again for a
-  value those rules refuse. A ref is set when a client group or a service ACL
-  is created and is never asked for afterwards.
+  carries, asks for a label and tags when a person creates an entry, and has
+  one option that edits an entry's label and tags. It checks what was typed
+  with the policy service's own rules before it sends anything, and asks again
+  for a value those rules refuse. It shows a ref and never asks for one.
 
   Races: none of its own; the policy service applies changes one at a time,
   and an entry deleted between the listing and the edit is reported as the
@@ -58,18 +57,15 @@ Feature: npp_client shows, sets and edits a policy entry's label, tags and ref
       When the person creates a client and presses Enter at the label prompt and at the tags prompt
       Then the client is sent with no label and no tags
 
-    Scenario Outline: Creating a client group or a service ACL with a ref
-      When the person creates a <type> and types the ref "cc:g-17"
-      Then the <type> is sent with the ref "cc:g-17"
+    Scenario Outline: Creating an entry never asks for a ref
+      When the person creates a <type>
+      Then no ref is asked for
+      And the <type> is sent with no ref
 
       Examples:
         | type         |
         | client group |
         | service ACL  |
-
-    Scenario: Only a client group and a service ACL are asked for a ref
-      When the person creates a client, a client group member, a daemon or a service
-      Then no ref is asked for
 
     Scenario Outline: A value the policy service would refuse is asked for again
       When the person creates a client group and types <value> at the <field> prompt
@@ -81,7 +77,6 @@ Feature: npp_client shows, sets and edits a policy entry's label, tags and ref
         | label | a label of 501 characters |
         | tags  | "Finance"                |
         | tags  | ","                      |
-        | ref   | "has space"              |
 
     Scenario: Declining the confirmation sends nothing
       When the person creates a client with a label and answers No at the confirmation

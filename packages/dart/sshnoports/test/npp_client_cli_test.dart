@@ -432,7 +432,6 @@ void main() {
         final session = await _create(type, client, [
           'Finance laptops',
           'finance, emea',
-          if (_hasRef(type)) '',
           _yes,
         ]);
 
@@ -465,27 +464,14 @@ void main() {
     });
 
     for (final type in _creations.keys.where(_hasRef)) {
-      test('Creating a client group or a service ACL with a ref ($type)',
-          () async {
-        final client = _pickable();
-
-        final session = await _create(type, client, ['', '', 'cc:g-17', _yes]);
-
-        expect(session.printed, contains('  ref: cc:g-17'));
-        expect(_refOf(client.put.single), 'cc:g-17');
-      });
-    }
-
-    for (final type in _creations.keys.where((type) => !_hasRef(type))) {
-      test('Only a client group and a service ACL are asked for a ref ($type)',
-          () async {
+      test('Creating an entry never asks for a ref ($type)', () async {
         final client = _pickable();
 
         final session = await _create(type, client, ['', '', _yes]);
 
         expect(session.written, contains('Enter tags'));
         expect(session.written, isNot(contains('Enter ref')));
-        expect(client.put, hasLength(1));
+        expect(_refOf(client.put.single), isNull);
       });
     }
 
@@ -493,10 +479,9 @@ void main() {
       'a label of 501 characters': ('label', 'a' * 501),
       '"Finance"': ('tags', 'Finance'),
       '","': ('tags', ','),
-      '"has space"': ('ref', 'has space'),
     };
-    const prompts = ['label', 'tags', 'ref'];
-    const accepted = ['Finance laptops', 'finance', 'cc:g-17'];
+    const prompts = ['label', 'tags'];
+    const accepted = ['Finance laptops', 'finance'];
 
     for (final MapEntry(key: value, value: (field, typed))
         in refused.entries) {
@@ -504,13 +489,12 @@ void main() {
           '($field, $value)', () async {
         final problem = switch (field) {
           'label' => labelProblem(typed),
-          'tags' => tagsProblem(typed.split(',')),
-          _ => refProblem(typed),
+          _ => tagsProblem(typed.split(',')),
         }!;
         final at = prompts.indexOf(field);
 
         for (final last in ['', accepted[at]]) {
-          final answers = ['', '', ''];
+          final answers = ['', ''];
           answers[at] = last;
           final client = _pickable();
 
@@ -526,7 +510,7 @@ void main() {
           expect('Enter $field'.allMatches(session.written), hasLength(3));
           final sent = client.put.single;
           expect(
-            [sent.label, sent.tags?.join(), _refOf(sent)],
+            [sent.label, sent.tags?.join()],
             [for (final answer in answers) answer.isEmpty ? null : answer],
           );
         }
