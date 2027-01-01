@@ -336,8 +336,9 @@ static void start_npt_session(atclient *atclient, sshnpd_params *params, bool *i
       client_sessions_track(cJSON_GetStringValue(cJSON_GetObjectItem(payload, "sessionId")), client_signing_key, pid);
     }
 
-    res = send_success_payload(payload, atclient, params, session_aes_key_c2d_base64, session_iv_c2d_base64,
-                               session_aes_key_d2c_base64, session_iv_d2c_base64, &signing_key, requesting_atsign);
+    cJSON *response = success_payload(cJSON_GetObjectItem(payload, "sessionId"), session_aes_key_c2d_base64,
+                                      session_iv_c2d_base64, session_aes_key_d2c_base64, session_iv_d2c_base64);
+    res = send_success_payload(response, atclient, params, &signing_key, requesting_atsign);
     if (res != 0) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
                    "Failed to send success message to the requesting atsign: %s\n", requesting_atsign);
