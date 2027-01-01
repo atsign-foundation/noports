@@ -60,6 +60,14 @@ static void fatal(const char *what) {
   _exit(1);
 }
 
+static void *zeroed(size_t size) {
+  void *bytes = calloc(1, size);
+  if (bytes == NULL) {
+    fatal("out of memory");
+  }
+  return bytes;
+}
+
 // ---------------------------------------------------------------------------
 // How the local service socket ends
 
@@ -95,9 +103,17 @@ static void log_open(void) {
   atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_INFO);
 }
 
-static long log_mark(void) {
+static FILE *log_reader(void) {
   fflush(log_file);
   FILE *f = fopen(log_path, "r");
+  if (f == NULL) {
+    fatal("could not read the log file");
+  }
+  return f;
+}
+
+static long log_mark(void) {
+  FILE *f = log_reader();
   fseek(f, 0, SEEK_END);
   long at = ftell(f);
   fclose(f);
@@ -106,12 +122,11 @@ static long log_mark(void) {
 
 // What the srv has logged since mark; the caller frees it
 static char *log_since(long mark) {
-  fflush(log_file);
-  FILE *f = fopen(log_path, "r");
+  FILE *f = log_reader();
   fseek(f, 0, SEEK_END);
   long end = ftell(f);
   size_t len = end > mark ? (size_t)(end - mark) : 0;
-  char *text = malloc(len + 1);
+  char *text = zeroed(len + 1);
   fseek(f, mark, SEEK_SET);
   len = fread(text, 1, len, f);
   text[len] = '\0';
@@ -167,7 +182,7 @@ static void fill(unsigned char *bytes, size_t len, unsigned char seed) {
 }
 
 static record_keys_t *make_record_keys(unsigned char seed) {
-  record_keys_t *k = calloc(1, sizeof(record_keys_t));
+  record_keys_t *k = zeroed(sizeof(record_keys_t));
   fill(k->secret_c2d, sizeof(k->secret_c2d), seed);
   fill(k->iv_c2d, sizeof(k->iv_c2d), seed + 1);
   fill(k->secret_d2c, sizeof(k->secret_d2c), seed + 2);
@@ -180,7 +195,7 @@ static record_keys_t *make_record_keys(unsigned char seed) {
 }
 
 static ctr_keys_t *make_ctr_keys(unsigned char seed) {
-  ctr_keys_t *k = calloc(1, sizeof(ctr_keys_t));
+  ctr_keys_t *k = zeroed(sizeof(ctr_keys_t));
   unsigned char key[32], iv[16];
   fill(key, sizeof(key), seed);
   fill(iv, sizeof(iv), seed + 1);
@@ -650,7 +665,7 @@ static void *forward_c2d(void *arg) {
 // Accepts the srv's next relay connection and the client's, reads the srv's
 // relay authentication line, and starts forwarding between them
 static pair_t *relay_join(int daemon_listener, int client_listener, bool records, enum relay_action action, int at) {
-  pair_t *p = calloc(1, sizeof(pair_t));
+  pair_t *p = zeroed(sizeof(pair_t));
   p->records = records;
   p->action = action;
   p->at = at;
