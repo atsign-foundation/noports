@@ -20,6 +20,9 @@
 * feat: npp accepts an optional label and tags on every policy entry and a ref
   on client groups and service ACLs, and an edit request changes an entry's
   label and tags
+* feat: npp_client lists each policy entry's label, tags and ref, asks for a
+  label and tags when creating an entry, and has a menu option that edits an
+  entry's label and tags
 * build: releases carry a native Windows arm64 MSI (`NoPorts-<v>-arm64.msi`,
   experimental: a failure there cannot fail a release, and the bundle warns
   when the MSI is missing); the SBOM and checksums are produced on every

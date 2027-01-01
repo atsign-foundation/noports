@@ -156,92 +156,27 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       break;
     }
     case '3': { // getAllClients
-      final Set<Client> allClients = await nppClient.getAllClients();
-      print(chalk.green('\n✓ Obtained ${allClients.length} clients:'));
-      for(int i = 0; i < allClients.length; i++) {
-        final Client client = allClients.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(client.id ?? 'N/A')} | atSign: ${client.atSign} | name: ${client.name}');
-      }
+      await _listClients(nppClient);
       break;
     }
     case '4': { // getAllClientGroups
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      print(chalk.green('\n✓ Obtained ${allClientGroups.length} client groups:'));
-      for(int i = 0; i < allClientGroups.length; i++) {
-        final ClientGroup clientGroup = allClientGroups.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(clientGroup.id ?? 'N/A')} | name: ${clientGroup.name}');
-      }
+      await _listClientGroups(nppClient);
       break;
     }
     case '5': { // getAllClientGroupMembers
-      // Fetch all data for lookups
-      final Set<Client> allClients = await nppClient.getAllClients();
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      final Set<ClientGroupMember> allClientGroupMembers = await nppClient.getAllClientGroupMembers();
-
-      // Build lookup maps
-      final Map<String, Client> clientsById = {for (var c in allClients) if (c.id != null) c.id!: c};
-      final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
-
-      print(chalk.green('\n✓ Obtained ${allClientGroupMembers.length} client group members:'));
-      for(int i = 0; i < allClientGroupMembers.length; i++) {
-        final ClientGroupMember cgm = allClientGroupMembers.elementAt(i);
-        final Client? client = clientsById[cgm.clientId];
-        final ClientGroup? group = groupsById[cgm.clientGroupId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(cgm.id ?? 'N/A')} | '
-          'clientId: ${cgm.clientId} (${client?.atSign ?? '?'}) | '
-          'clientGroupId: ${cgm.clientGroupId} (${group?.name ?? '?'})');
-      }
+      await _listClientGroupMembers(nppClient);
       break;
     }
     case '6': { // getAllDaemons
-      final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
-      print(chalk.green('\n✓ Obtained ${allDaemons.length} daemons:'));
-      for(int i = 0; i < allDaemons.length; i++) {
-        final Daemon daemon = allDaemons.elementAt(i);
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(daemon.id ?? 'N/A')} | atSign: ${daemon.atSign}');
-      }
+      await _listDaemons(nppClient);
       break;
     }
     case '7': { // getAllServices
-      // Fetch all data for lookups
-      final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
-      final Set<Service> allServices = await nppClient.getAllServices();
-
-      // Build lookup map
-      final Map<String, Daemon> daemonsById = {for (var d in allDaemons) if (d.id != null) d.id!: d};
-
-      print(chalk.green('\n✓ Obtained ${allServices.length} services:'));
-      for(int i = 0; i < allServices.length; i++) {
-        final Service service = allServices.elementAt(i);
-        final Daemon? daemon = daemonsById[service.daemonId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(service.id ?? 'N/A')} | '
-          'deviceName: ${service.deviceName} | '
-          'deviceGroupName: ${service.deviceGroupName} | '
-          'daemonId: ${service.daemonId} (${daemon?.atSign ?? '?'})');
-      }
+      await _listServices(nppClient);
       break;
     }
     case '8': { // getAllServiceACLs
-      // Fetch all data for lookups
-      final Set<Service> allServices = await nppClient.getAllServices();
-      final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
-      final Set<ServiceACL> allServiceACLs = await nppClient.getAllServiceACLs();
-
-      // Build lookup maps
-      final Map<String, Service> servicesById = {for (var s in allServices) if (s.id != null) s.id!: s};
-      final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
-
-      print(chalk.green('\n✓ Obtained ${allServiceACLs.length} service ACLs:'));
-      for(int i = 0; i < allServiceACLs.length; i++) {
-        final ServiceACL acl = allServiceACLs.elementAt(i);
-        final Service? service = servicesById[acl.serviceId];
-        final ClientGroup? group = groupsById[acl.clientGroupId];
-        print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(acl.id ?? 'N/A')} | '
-          'serviceId: ${acl.serviceId} (${service?.deviceName ?? '?'}) | '
-          'clientGroupId: ${acl.clientGroupId} (${group?.name ?? '?'}) | '
-          'permitOpen: ${acl.permitOpen}');
-      }
+      await _listServiceACLs(nppClient);
       break;
     }
     case '9': { // putClient
@@ -257,10 +192,13 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid client atSign: $clientAtSign'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Client:'));
       print('  ${chalk.cyan('name')}: $clientName');
       print('  ${chalk.cyan('atSign')}: $clientAtSign');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Client?');
       if(!confirmed) {
@@ -270,7 +208,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final String clientId = await nppClient.putClient(Client(
           name: clientName,
-          atSign: clientAtSign));
+          atSign: clientAtSign,
+          label: label,
+          tags: tags));
       print(chalk.green('✓ Put client with generated id: $clientId'));
       break;
     }
@@ -281,9 +221,12 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid client group name: $clientGroupName'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of ClientGroup:'));
       print('  ${chalk.cyan('name')}: $clientGroupName');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this ClientGroup?');
       if(!confirmed) {
@@ -292,7 +235,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
 
       final String clientGroupId = await nppClient.putClientGroup(ClientGroup(
-        name: clientGroupName));
+        name: clientGroupName,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put client group with generated id: $clientGroupId'));
       break;
     }
@@ -329,9 +274,13 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final ClientGroup selectedClientGroup = clientGroupsList.firstWhere((cg) => cg.id == clientGroupId);
 
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
+
       print(chalk.bold.white('\nConfirm creation of ClientGroupMember:'));
       print('  ${chalk.cyan('clientId')}: $clientId (${selectedClient.atSign})');
       print('  ${chalk.cyan('clientGroupId')}: $clientGroupId (${selectedClientGroup.name})');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Add ${selectedClient.atSign} to ${selectedClientGroup.name}?');
       if(!confirmed) {
@@ -341,7 +290,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
 
       final String clientGroupMemberId = await nppClient.putClientGroupMember(ClientGroupMember(
         clientGroupId: clientGroupId,
-        clientId: clientId));
+        clientId: clientId,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put client group member with generated id: $clientGroupMemberId'));
       break;
     }
@@ -352,9 +303,12 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid daemon atSign: $daemonAtSign'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Daemon:'));
       print('  ${chalk.cyan('atSign')}: $daemonAtSign');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Daemon?');
       if(!confirmed) {
@@ -363,7 +317,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
 
       final String daemonId = await nppClient.putDaemon(Daemon(
-        atSign: daemonAtSign));
+        atSign: daemonAtSign,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put daemon with generated id: $daemonId'));
       break;
     }
@@ -403,11 +359,14 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       if(deviceGroupName.isEmpty) {
         deviceGroupName = '__none__';
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of Service:'));
       print('  ${chalk.cyan('daemonId')}: $daemonId (${selectedDaemon.atSign})');
       print('  ${chalk.cyan('deviceName')}: $deviceName');
       print('  ${chalk.cyan('deviceGroupName')}: $deviceGroupName');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Create this Service?');
       if(!confirmed) {
@@ -418,7 +377,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       final String serviceId = await nppClient.putService(Service(
         daemonId: daemonId,
         deviceName: deviceName,
-        deviceGroupName: deviceGroupName));
+        deviceGroupName: deviceGroupName,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put service with generated id: $serviceId'));
       break;
     }
@@ -461,11 +422,14 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
         print(chalk.red('Invalid permit open: $permitOpen'));
         break;
       }
+      final String? label = _askLabel();
+      final List<String>? tags = _askTags();
 
       print(chalk.bold.white('\nConfirm creation of ServiceACL:'));
       print('  ${chalk.cyan('serviceId')}: $serviceId (${selectedService.deviceName})');
       print('  ${chalk.cyan('clientGroupId')}: $clientGroupId (${selectedClientGroup.name})');
       print('  ${chalk.cyan('permitOpen')}: $permitOpen');
+      _printLabelAndTags(label, tags);
 
       final bool confirmed = CliMenuHelper.confirm('Grant ${selectedClientGroup.name} access to ${selectedService.deviceName} at $permitOpen?');
       if(!confirmed) {
@@ -476,7 +440,9 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       final String serviceACLId = await nppClient.putServiceACL(ServiceACL(
         serviceId: serviceId,
         clientGroupId: clientGroupId,
-        permitOpen: permitOpen));
+        permitOpen: permitOpen,
+        label: label,
+        tags: tags));
       print(chalk.green('✓ Put service ACL with generated id: $serviceACLId'));
       break;
     }
@@ -731,10 +697,250 @@ Future<void> _runMenuOption(String option, NppClient nppClient) async {
       }
       break;
     }
+    case '21': { // editLabelAndTags
+      await _editLabelAndTags(nppClient);
+      break;
+    }
     default: {
       print(chalk.red('✗ Invalid option: $option'));
       break;
     }
+  }
+}
+
+/// The tags, ref and label [entry] carries, as the end of its listing line.
+String _entrySuffix(PolicyEntry entry) {
+  final String? ref = switch(entry) {
+    ClientGroup() => entry.ref,
+    ServiceACL() => entry.ref,
+    _ => null,
+  };
+  return [
+    if(entry.tags != null) ' | tags: ${entry.tags!.join(', ')}',
+    if(ref != null) ' | ref: $ref',
+    if(entry.label != null) ' | label: ${entry.label}',
+  ].join();
+}
+
+/// Prints the clients and returns them in the order printed.
+Future<List<Client>> _listClients(NppClient nppClient) async {
+  final Set<Client> allClients = await nppClient.getAllClients();
+  print(chalk.green('\n✓ Obtained ${allClients.length} clients:'));
+  for(int i = 0; i < allClients.length; i++) {
+    final Client client = allClients.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(client.id ?? 'N/A')} | atSign: ${client.atSign} | name: ${client.name}${_entrySuffix(client)}');
+  }
+  return allClients.toList();
+}
+
+/// Prints the client groups and returns them in the order printed.
+Future<List<ClientGroup>> _listClientGroups(NppClient nppClient) async {
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  print(chalk.green('\n✓ Obtained ${allClientGroups.length} client groups:'));
+  for(int i = 0; i < allClientGroups.length; i++) {
+    final ClientGroup clientGroup = allClientGroups.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(clientGroup.id ?? 'N/A')} | name: ${clientGroup.name}${_entrySuffix(clientGroup)}');
+  }
+  return allClientGroups.toList();
+}
+
+/// Prints the client group members and returns them in the order printed.
+Future<List<ClientGroupMember>> _listClientGroupMembers(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Client> allClients = await nppClient.getAllClients();
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  final Set<ClientGroupMember> allClientGroupMembers = await nppClient.getAllClientGroupMembers();
+
+  // Build lookup maps
+  final Map<String, Client> clientsById = {for (var c in allClients) if (c.id != null) c.id!: c};
+  final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
+
+  print(chalk.green('\n✓ Obtained ${allClientGroupMembers.length} client group members:'));
+  for(int i = 0; i < allClientGroupMembers.length; i++) {
+    final ClientGroupMember cgm = allClientGroupMembers.elementAt(i);
+    final Client? client = clientsById[cgm.clientId];
+    final ClientGroup? group = groupsById[cgm.clientGroupId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(cgm.id ?? 'N/A')} | '
+      'clientId: ${cgm.clientId} (${client?.atSign ?? '?'}) | '
+      'clientGroupId: ${cgm.clientGroupId} (${group?.name ?? '?'})${_entrySuffix(cgm)}');
+  }
+  return allClientGroupMembers.toList();
+}
+
+/// Prints the daemons and returns them in the order printed.
+Future<List<Daemon>> _listDaemons(NppClient nppClient) async {
+  final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
+  print(chalk.green('\n✓ Obtained ${allDaemons.length} daemons:'));
+  for(int i = 0; i < allDaemons.length; i++) {
+    final Daemon daemon = allDaemons.elementAt(i);
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(daemon.id ?? 'N/A')} | atSign: ${daemon.atSign}${_entrySuffix(daemon)}');
+  }
+  return allDaemons.toList();
+}
+
+/// Prints the services and returns them in the order printed.
+Future<List<Service>> _listServices(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Daemon> allDaemons = await nppClient.getAllDaemons();
+  final Set<Service> allServices = await nppClient.getAllServices();
+
+  // Build lookup map
+  final Map<String, Daemon> daemonsById = {for (var d in allDaemons) if (d.id != null) d.id!: d};
+
+  print(chalk.green('\n✓ Obtained ${allServices.length} services:'));
+  for(int i = 0; i < allServices.length; i++) {
+    final Service service = allServices.elementAt(i);
+    final Daemon? daemon = daemonsById[service.daemonId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(service.id ?? 'N/A')} | '
+      'deviceName: ${service.deviceName} | '
+      'deviceGroupName: ${service.deviceGroupName} | '
+      'daemonId: ${service.daemonId} (${daemon?.atSign ?? '?'})${_entrySuffix(service)}');
+  }
+  return allServices.toList();
+}
+
+/// Prints the service ACLs and returns them in the order printed.
+Future<List<ServiceACL>> _listServiceACLs(NppClient nppClient) async {
+  // Fetch all data for lookups
+  final Set<Service> allServices = await nppClient.getAllServices();
+  final Set<ClientGroup> allClientGroups = await nppClient.getAllClientGroups();
+  final Set<ServiceACL> allServiceACLs = await nppClient.getAllServiceACLs();
+
+  // Build lookup maps
+  final Map<String, Service> servicesById = {for (var s in allServices) if (s.id != null) s.id!: s};
+  final Map<String, ClientGroup> groupsById = {for (var g in allClientGroups) if (g.id != null) g.id!: g};
+
+  print(chalk.green('\n✓ Obtained ${allServiceACLs.length} service ACLs:'));
+  for(int i = 0; i < allServiceACLs.length; i++) {
+    final ServiceACL acl = allServiceACLs.elementAt(i);
+    final Service? service = servicesById[acl.serviceId];
+    final ClientGroup? group = groupsById[acl.clientGroupId];
+    print('  ${chalk.cyan('[$i]')}: id: ${chalk.yellow(acl.id ?? 'N/A')} | '
+      'serviceId: ${acl.serviceId} (${service?.deviceName ?? '?'}) | '
+      'clientGroupId: ${acl.clientGroupId} (${group?.name ?? '?'}) | '
+      'permitOpen: ${acl.permitOpen}${_entrySuffix(acl)}');
+  }
+  return allServiceACLs.toList();
+}
+
+/// Writes [prompt] until the answer is empty, giving null, or [problem] finds
+/// nothing wrong with it.
+String? _ask(String prompt, String? Function(String) problem) {
+  while(true) {
+    stdout.write(chalk.white(prompt));
+    final String? answer = stdin.readLineSync();
+    if(answer == null || answer.isEmpty) {
+      return null;
+    }
+    final String? found = problem(answer);
+    if(found == null) {
+      return answer;
+    }
+    print(chalk.red(found));
+  }
+}
+
+/// The comma-separated tags in [line], empty ones included.
+List<String> _parseTags(String line) => [for(final tag in line.split(',')) tag.trim()];
+
+/// Asks for a new entry's label, giving null when it is skipped.
+String? _askLabel() => _ask('Enter label (press Enter to skip): ', labelProblem);
+
+/// Asks for a new entry's tags, giving null when they are skipped.
+List<String>? _askTags() {
+  final String? answer = _ask('Enter tags, comma-separated (press Enter to skip): ',
+    (line) => tagsProblem(_parseTags(line)));
+  return answer == null ? null : _parseTags(answer);
+}
+
+/// Prints whichever of a new entry's label and tags were given.
+void _printLabelAndTags(String? label, List<String>? tags) {
+  if(label != null) {
+    print('  ${chalk.cyan('label')}: $label');
+  }
+  if(tags != null) {
+    print('  ${chalk.cyan('tags')}: ${tags.join(', ')}');
+  }
+}
+
+/// Asks which entry to edit and for its new label and tags, and sends what
+/// changed once it is confirmed.
+Future<void> _editLabelAndTags(NppClient nppClient) async {
+  final Map<String, Future<List<PolicyEntry>> Function(NppClient)> listings = {
+    'Client': _listClients,
+    'ClientGroup': _listClientGroups,
+    'ClientGroupMember': _listClientGroupMembers,
+    'Daemon': _listDaemons,
+    'Service': _listServices,
+    'ServiceACL': _listServiceACLs,
+  };
+  print(chalk.white('\nSelect the type of entry to edit:'));
+  final int type = Menu([...listings.keys, chalk.red('✗ Cancel')]).choose().index;
+  if(type == listings.length) {
+    print(chalk.yellow('Cancelled edit'));
+    return;
+  }
+  final String target = listings.keys.elementAt(type);
+  final List<PolicyEntry> entries = await listings[target]!(nppClient);
+  if(entries.isEmpty) {
+    print(chalk.red('No $target entries found.'));
+    return;
+  }
+
+  stdout.write(chalk.white('\nEnter the number of the entry to edit (press Enter to cancel): '));
+  final String typedNumber = stdin.readLineSync() ?? '';
+  if(typedNumber.isEmpty) {
+    print(chalk.yellow('Cancelled edit'));
+    return;
+  }
+  final int? number = int.tryParse(typedNumber);
+  if(number == null || number < 0 || number >= entries.length) {
+    print(chalk.red('No entry is numbered "$typedNumber", so nothing is changed'));
+    return;
+  }
+  final PolicyEntry entry = entries[number];
+
+  final String oldLabel = entry.label ?? '(none)';
+  final String oldTags = entry.tags?.join(', ') ?? '(none)';
+  final String? newLabel = _ask('Label is $oldLabel. Enter a new one (Enter keeps it, - clears it): ',
+    (answer) => answer == '-' ? null : labelProblem(answer));
+  final String? newTags = _ask('Tags are $oldTags. Enter new ones, comma-separated (Enter keeps them, - clears them): ',
+    (answer) => answer.trim() == '-' ? null : tagsProblem(_parseTags(answer)));
+  if(newLabel == null && newTags == null) {
+    print(chalk.yellow('Nothing was changed'));
+    return;
+  }
+
+  final bool clearLabel = newLabel == '-';
+  final List<String>? tags = newTags == null
+    ? null
+    : newTags.trim() == '-' ? [] : _parseTags(newTags);
+
+  print(chalk.bold.white('\nConfirm edit of $target:'));
+  print('  ${chalk.cyan('id')}: ${entry.id}');
+  if(newLabel != null) {
+    print('  ${chalk.cyan('label')}: $oldLabel -> ${clearLabel ? '(none)' : newLabel}');
+  }
+  if(tags != null) {
+    print('  ${chalk.cyan('tags')}: $oldTags -> ${tags.isEmpty ? '(none)' : tags.join(', ')}');
+  }
+
+  final bool confirmed = CliMenuHelper.confirm('Edit this $target?');
+  if(!confirmed) {
+    print(chalk.yellow('Cancelled edit of $target'));
+    return;
+  }
+
+  final bool success = await nppClient.edit(
+    target: target,
+    id: entry.id!,
+    label: clearLabel ? null : newLabel,
+    clearLabel: clearLabel,
+    tags: tags);
+  if(success) {
+    print(chalk.green('✓ Edited $target with id: ${entry.id}'));
+  } else {
+    print(chalk.red('✗ Failed to edit $target with id: ${entry.id}'));
   }
 }
 
@@ -764,6 +970,7 @@ String showMenuAndGetSelection() {
     '${chalk.red('18. ')}deleteDaemon',
     '${chalk.red('19. ')}deleteService',
     '${chalk.red('20. ')}deleteServiceACL',
+    '${chalk.yellow('21. ')}editLabelAndTags',
   ];
 
   print(chalk.white('\nSelect an option (use arrow keys):'));
