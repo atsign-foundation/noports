@@ -264,9 +264,23 @@ static void start_npt_session(atclient *atclient, sshnpd_params *params, bool *i
       }
     }
 
-    run_srv_process(rvd_host_str, rvd_port_int, requested_host_str, requested_port_int, authenticate_to_rvd,
-                    rvd_auth_string, use_escr ? &escr_context : NULL, encrypt_rvd_traffic, multi, timeout_seconds,
-                    session_aes_key_c2d, session_iv_c2d, session_aes_key_d2c, session_iv_d2c, ready[1]);
+    sshnpd_srv_session session = {
+        .relay_host = rvd_host_str,
+        .relay_port = rvd_port_int,
+        .local_host = requested_host_str,
+        .local_port = requested_port_int,
+        .multi = multi,
+        .timeout_seconds = timeout_seconds,
+        .authenticate_to_rvd = authenticate_to_rvd,
+        .rvd_auth_string = rvd_auth_string,
+        .escr = use_escr ? &escr_context : NULL,
+        .encrypt = encrypt_rvd_traffic,
+        .key_c2d = session_aes_key_c2d,
+        .iv_c2d = session_iv_c2d,
+        .key_d2c = session_aes_key_d2c,
+        .iv_d2c = session_iv_d2c,
+    };
+    run_srv_process(&session, ready[1]);
 
     *is_child_process = true;
 

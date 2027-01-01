@@ -62,69 +62,73 @@ void sshnpd_close_inherited_fds(int from_fd) {
   }
 }
 
-int run_srv_process(const char *srvd_host, uint16_t srvd_port, const char *requested_host, uint16_t requested_port,
-                    bool authenticate_to_rvd, char *rvd_auth_string, const sshnpd_escr_context *escr,
-                    bool encrypt_rvd_traffic, bool multi, int timeout_seconds, unsigned char *session_aes_key_c2d,
-                    unsigned char *session_iv_c2d, unsigned char *session_aes_key_d2c, unsigned char *session_iv_d2c,
-                    int ready_fd) {
+// The local service's host: localhost when session names none
+static const char *local_host_of(const sshnpd_srv_session *session) {
+  return session->local_host != NULL ? session->local_host : "localhost";
+}
 
-  const char *local_host = requested_host != NULL ? requested_host : "localhost";
-  uint16_t local_port = requested_port != 0 ? requested_port : 22;
-  int timeout = timeout_seconds > 0 ? timeout_seconds : SRV_DEFAULT_TIMEOUT_SECONDS;
+void sshnpd_srv_prepare(sshnpd_srv_args *args, const sshnpd_srv_session *session) {
+  uint16_t local_port = session->local_port != 0 ? session->local_port : 22;
+  int timeout = session->timeout_seconds > 0 ? session->timeout_seconds : SRV_DEFAULT_TIMEOUT_SECONDS;
 
-  char srvd_port_str[6], local_port_str[6], timeout_str[16];
-  snprintf(srvd_port_str, sizeof(srvd_port_str), "%u", srvd_port);
-  snprintf(local_port_str, sizeof(local_port_str), "%u", local_port);
-  snprintf(timeout_str, sizeof(timeout_str), "%d", timeout);
+  snprintf(args->srvd_port, sizeof(args->srvd_port), "%u", session->relay_port);
+  snprintf(args->local_port, sizeof(args->local_port), "%u", local_port);
+  snprintf(args->timeout, sizeof(args->timeout), "%d", timeout);
 
   // Secrets go through the environment, never argv (argv is world-visible via
   // ps). These names are the contract parse_srv_params() reads.
+  const sshnpd_escr_context *escr = session->escr;
   if (escr != NULL) {
     setenv("REMOTE_AUTH_ESCR_SESSION_ID", escr->session_id, 1);
     setenv("REMOTE_AUTH_ESCR_AES_KEY", escr->aes_key_base64, 1);
     setenv("REMOTE_AUTH_ESCR_PUB_KEY_URI", escr->signing_key_uri, 1);
     setenv("REMOTE_AUTH_ESCR_SIGNING_PRIVKEY", escr->signing_key_base64, 1);
     setenv("REMOTE_AUTH_ESCR_IS_SIDE_A", "false", 1);
-  } else if (authenticate_to_rvd && rvd_auth_string != NULL) {
-    setenv("RV_AUTH", rvd_auth_string, 1);
+  } else if (session->authenticate_to_rvd && session->rvd_auth_string != NULL) {
+    setenv("RV_AUTH", session->rvd_auth_string, 1);
   }
-  if (encrypt_rvd_traffic) {
-    setenv("RV_AES_C2D", (char *)session_aes_key_c2d, 1);
-    setenv("RV_IV_C2D", (char *)session_iv_c2d, 1);
-    if (session_aes_key_d2c != NULL && session_iv_d2c != NULL) {
-      setenv("RV_AES_D2C", (char *)session_aes_key_d2c, 1);
-      setenv("RV_IV_D2C", (char *)session_iv_d2c, 1);
+  if (session->encrypt) {
+    setenv("RV_AES_C2D", (char *)session->key_c2d, 1);
+    setenv("RV_IV_C2D", (char *)session->iv_c2d, 1);
+    if (session->key_d2c != NULL && session->iv_d2c != NULL) {
+      setenv("RV_AES_D2C", (char *)session->key_d2c, 1);
+      setenv("RV_IV_D2C", (char *)session->iv_d2c, 1);
     }
   }
 
-  // Build the srv argument list (non-secret). Index 0 is filled in per exec
-  // target below (srv binary name, or the daemon path + worker flag).
-  const char *srv_args[24];
+  // Build the srv argument list (non-secret). The exec target goes in front of
+  // it: the daemon path and the worker flag
   int n = 0;
-  srv_args[n++] = "-h";
-  srv_args[n++] = srvd_host;
-  srv_args[n++] = "-p";
-  srv_args[n++] = srvd_port_str;
-  srv_args[n++] = "--local-port";
-  srv_args[n++] = local_port_str;
-  srv_args[n++] = "--local-host";
-  srv_args[n++] = local_host;
-  srv_args[n++] = "--timeout";
-  srv_args[n++] = timeout_str;
-  if (multi) {
-    srv_args[n++] = "--multi";
+  args->argv[n++] = "-h";
+  args->argv[n++] = session->relay_host;
+  args->argv[n++] = "-p";
+  args->argv[n++] = args->srvd_port;
+  args->argv[n++] = "--local-port";
+  args->argv[n++] = args->local_port;
+  args->argv[n++] = "--local-host";
+  args->argv[n++] = local_host_of(session);
+  args->argv[n++] = "--timeout";
+  args->argv[n++] = args->timeout;
+  if (session->multi) {
+    args->argv[n++] = "--multi";
   }
-  if (encrypt_rvd_traffic) {
-    srv_args[n++] = "--rv-e2ee";
+  if (session->encrypt) {
+    args->argv[n++] = "--rv-e2ee";
   }
   // --rv-auth (legacy) and --relay-auth-mode escr are mutually exclusive in
   // srv; pick exactly one, matching the auth env vars set above.
   if (escr != NULL) {
-    srv_args[n++] = "--relay-auth-mode";
-    srv_args[n++] = "escr";
-  } else if (authenticate_to_rvd) {
-    srv_args[n++] = "--rv-auth";
+    args->argv[n++] = "--relay-auth-mode";
+    args->argv[n++] = "escr";
+  } else if (session->authenticate_to_rvd) {
+    args->argv[n++] = "--rv-auth";
   }
+  args->argc = n;
+}
+
+int run_srv_process(const sshnpd_srv_session *session, int ready_fd) {
+  sshnpd_srv_args args;
+  sshnpd_srv_prepare(&args, session);
 
   char exe_path[PATH_MAX];
   if (sshnpd_own_exe_path(exe_path, sizeof(exe_path)) != 0) {
@@ -134,8 +138,8 @@ int run_srv_process(const char *srvd_host, uint16_t srvd_port, const char *reque
   }
 
   atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Starting srv\n");
-  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "relay: %s:%s\n", srvd_host, srvd_port_str);
-  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "requested: %s:%s\n", local_host, local_port_str);
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "relay: %s:%s\n", session->relay_host, args.srvd_port);
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "requested: %s:%s\n", local_host_of(session), args.local_port);
   fflush(stdout);
 
   if (ready_fd >= 0 && dup2(ready_fd, 3) == 3) {
@@ -150,12 +154,12 @@ int run_srv_process(const char *srvd_host, uint16_t srvd_port, const char *reque
   // add a plant/replace target in the install directory - and the daemon links
   // srv-lib, so the worker path runs the same relay code in a fresh image with
   // no inherited daemon keys or atServer sockets.
-  const char *argv[27];
+  const char *argv[SSHNPD_SRV_MAX_ARGS + 3];
   int i = 0;
   argv[i++] = exe_path;
   argv[i++] = SRV_WORKER_FLAG;
-  for (int j = 0; j < n; j++) {
-    argv[i++] = srv_args[j];
+  for (int j = 0; j < args.argc; j++) {
+    argv[i++] = args.argv[j];
   }
   argv[i] = NULL;
   execv(exe_path, (char *const *)argv);

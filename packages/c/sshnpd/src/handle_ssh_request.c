@@ -236,10 +236,23 @@ static void start_ssh_session(atclient *atclient, sshnpd_params *params, bool *i
     const bool multi = false;
 
     // ssh_request payloads don't carry a timeout - only npt session requests do
-    int res = run_srv_process(rvd_host_str, rvd_port_int, requested_host_str, requested_port_int, authenticate_to_rvd,
-                              rvd_auth_string, use_escr ? &escr_context : NULL, encrypt_rvd_traffic, multi,
-                              SRV_DEFAULT_TIMEOUT_SECONDS, session_aes_key_c2d, session_iv_c2d, session_aes_key_d2c,
-                              session_iv_d2c, ready[1]);
+    sshnpd_srv_session session = {
+        .relay_host = rvd_host_str,
+        .relay_port = rvd_port_int,
+        .local_host = requested_host_str,
+        .local_port = requested_port_int,
+        .multi = multi,
+        .timeout_seconds = SRV_DEFAULT_TIMEOUT_SECONDS,
+        .authenticate_to_rvd = authenticate_to_rvd,
+        .rvd_auth_string = rvd_auth_string,
+        .escr = use_escr ? &escr_context : NULL,
+        .encrypt = encrypt_rvd_traffic,
+        .key_c2d = session_aes_key_c2d,
+        .iv_c2d = session_iv_c2d,
+        .key_d2c = session_aes_key_d2c,
+        .iv_d2c = session_iv_d2c,
+    };
+    int res = run_srv_process(&session, ready[1]);
     if (res != 0) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "srv process exited with code: %d\n", res);
     }
