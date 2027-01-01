@@ -9,8 +9,7 @@
   watch the sshnpd service, enroll the device's keys through APKAM (approved
   from NoPorts Desktop) or import a key file, and run diagnostics. The MSI
   installs it with a Start Menu shortcut and an offer to open it when the
-  install finishes; the release build that ships it on Windows, Linux and
-  macOS is a separate change
+  install finishes; the build bullet below is what ships it
 * chore: on Linux the app offers to make the sshnpd unit run as the user who
   enrolled, as universal.sh does, asking before it changes the unit's
   account, and saves `/etc/noports/sshnpd.yaml` root-owned and readable
@@ -21,6 +20,16 @@
 * feat: npp accepts an optional label and tags on every policy entry and a ref
   on client groups and service ACLs, and an edit request changes an entry's
   label and tags
+* build: releases carry a native Windows arm64 MSI (`NoPorts-<v>-arm64.msi`,
+  experimental: a failure there cannot fail a release, and the bundle warns
+  when the MSI is missing); the SBOM and checksums are produced on every
+  multibuild, attestation and the release upload stay tag-only, and a
+  branch dispatch no longer fails on a `/` in the artifact name
+* build: the release ships the NoPorts Configuration app: inside the Windows
+  MSIs (its Flutter engine and plugin DLLs signed with the rest), as
+  `noports-config` deb and rpm for x64 and arm64 picked up by
+  apt.noports.com and rpm.noports.com, and as a signed, notarised universal
+  macOS app (`noports-config-macos-universal.zip`) for a Homebrew cask
 
 ## v6.2.1
 

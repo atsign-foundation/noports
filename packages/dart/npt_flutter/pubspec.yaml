@@ -71,7 +71,7 @@ dependencies:
   visibility_detector: ^0.4.0+2
   window_manager: ^0.4.2
   yaml: ^3.1.4
-  yaml_writer: ^2.0.0
+  yaml_writer: ^2.1.1
 
 dev_dependencies:
   bloc_test: ^10.0.2
