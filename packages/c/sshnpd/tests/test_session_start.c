@@ -4,6 +4,7 @@
 #include "sshnpd/handle_npt_request.h"
 #include "sshnpd/handle_ssh_request.h"
 #include "sshnpd/session_start.h"
+#include "sshnpd/tunnel_cipher_choice.h"
 #include <atchops/base64.h>
 #include <atchops/rsa.h>
 #include <atchops/rsa_key.h>
@@ -650,6 +651,28 @@ static void permit_open_test(void) {
   fake_free(f);
 }
 
+static FILE *log_file;
+
+// Keeps what the daemon logs at level and above, until log_end
+static void log_begin(enum atlogger_logging_level level) {
+  log_file = tmpfile();
+  if (log_file == NULL) {
+    printf("FAILED: could not open a log file\n");
+    exit(1);
+  }
+  atlogger_set_logging_stream(log_file);
+  atlogger_set_logging_level(level);
+}
+
+static void log_end(char *log, size_t log_size) {
+  atlogger_set_logging_stream(stdout);
+  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_NONE);
+  rewind(log_file);
+  size_t n = fread(log, 1, log_size - 1, log_file);
+  log[n] = '\0';
+  fclose(log_file);
+}
+
 // A policy service's decision allowing only entry
 static sshnpd_policy_decision policy_allowing(const char *entry) {
   static char *list[1];
@@ -727,6 +750,182 @@ static void watched_session_test(const request_kind *kind) {
   fake_free(f);
 }
 
+#define OFFER(names) ",\"tunnelCiphers\":" names
+
+static const char malformed_offer_refused[] = "This daemon refuses the session because its request's tunnelCiphers is "
+                                              "not a list of cipher names";
+
+// Whether the response names cipher as its tunnelCipher
+static bool response_names(const fake_session *f, const char *cipher) {
+  const char *named = response_field(f, "tunnelCipher");
+  return named != NULL && strcmp(named, cipher) == 0;
+}
+
+// A cipher this build supports, by name, or NULL when it has neither
+static const char *a_supported_cipher(void) {
+  enum tunnel_cipher order[SSHNPD_TUNNEL_CIPHER_COUNT];
+  return sshnpd_tunnel_cipher_order(true, order) > 0 ? tunnel_cipher_name(order[0]) : NULL;
+}
+
+// Whether base64 decodes to the len bytes at bytes
+static bool decodes_to(const char *base64, const unsigned char *bytes, size_t len) {
+  unsigned char out[64];
+  size_t out_len = 0;
+  return atchops_base64_decode(base64, strlen(base64), out, sizeof(out), &out_len) == 0 && out_len == len &&
+         memcmp(out, bytes, len) == 0;
+}
+
+// Whether the response carries, encrypted to the client's key, the secrets and
+// ivs the srv was started with
+static bool response_carries_srv_keys(const fake_session *f) {
+  return response_encrypts(f, "aesKeyC2D", f->key_c2d) && response_encrypts(f, "ivC2D", f->iv_c2d) &&
+         response_encrypts(f, "aesKeyD2C", f->key_d2c) && response_encrypts(f, "ivD2C", f->iv_d2c);
+}
+
+static int count_of(const char *text, const char *needle) {
+  int count = 0;
+  for (const char *at = strstr(text, needle); at != NULL; at = strstr(at + 1, needle)) {
+    count++;
+  }
+  return count;
+}
+
+// Runs kind's session start, keeping what it logs at info level and above
+static fake_session *run_logged(const request_kind *kind, const char *extra, char *log, size_t log_size) {
+  log_begin(ATLOGGER_LOGGING_LEVEL_INFO);
+  fake_session *f = run(kind, extra);
+  log_end(log, log_size);
+  return f;
+}
+
+// Whether log names one tunnel cipher, once, as name
+static bool logs_tunnel_cipher(const char *log, const char *name) {
+  char line[64];
+  snprintf(line, sizeof(line), "Tunnel cipher: %s\n", name);
+  return count_of(log, line) == 1 && count_of(log, "Tunnel cipher:") == 1;
+}
+
+static void negotiated_cipher_session_test(const request_kind *kind, enum tunnel_cipher parsed) {
+  if (!tunnel_cipher_is_supported(parsed)) {
+    return;
+  }
+  const char *cipher = tunnel_cipher_name(parsed);
+  char extra[128];
+  snprintf(extra, sizeof(extra), ENCRYPTED OFFER("[\"%s\"]"), cipher);
+  char log[8192];
+  fake_session *f = run_logged(kind, extra, log, sizeof(log));
+  const char *k = kind->name;
+  expect(logs_tunnel_cipher(log, parsed == TUNNEL_CIPHER_AES256GCM ? "AES-256-GCM" : "ChaCha20-Poly1305"), k,
+         "The daemon's log names the tunnel's cipher: one line, naming the negotiated cipher");
+  expect(answered(f) && !f->is_child_process && replied_to_client(f), k,
+         "Given a client that offers a cipher, when the daemon handles its request, then it starts one srv and sends "
+         "the client one response");
+  expect(decoded_len(f->key_c2d) == 32 && decoded_len(f->key_d2c) == 32 && decoded_len(f->iv_c2d) == 12 &&
+             decoded_len(f->iv_d2c) == 12,
+         k, "Given a negotiated cipher, when the srv is started, then each direction has a 32-byte secret and a "
+            "12-byte iv");
+  expect(strcmp(f->key_c2d, f->key_d2c) != 0 && strcmp(f->iv_c2d, f->iv_d2c) != 0, k,
+         "A session with a negotiated cipher always has a key for each direction: when a request without twinKeys "
+         "offers a cipher, then the two secrets and ivs differ");
+  int e2ee = index_of(f, "--rv-e2ee");
+  expect(e2ee >= 0 && e2ee + 2 < f->argc && strcmp(f->argv[e2ee + 1], "--rv-cipher") == 0 &&
+             strcmp(f->argv[e2ee + 2], cipher) == 0,
+         k, "Given a negotiated cipher, when the srv is started, then it gets --rv-cipher after --rv-e2ee");
+  const srv_tunnel_keys_t *keys = &f->srv_params.tunnel_keys;
+  expect(f->srv_parse_result == 0 && f->srv_params.tunnel_cipher == parsed && keys->cipher == parsed &&
+             decodes_to(f->key_c2d, keys->secret_c2d, sizeof(keys->secret_c2d)) &&
+             decodes_to(f->iv_c2d, keys->iv_c2d, sizeof(keys->iv_c2d)) &&
+             decodes_to(f->key_d2c, keys->secret_d2c, sizeof(keys->secret_d2c)) &&
+             decodes_to(f->iv_d2c, keys->iv_d2c, sizeof(keys->iv_d2c)),
+         k,
+         "Given a negotiated cipher, when the srv parses the arguments and environment the daemon prepares, then it "
+         "has that cipher and each direction's secret and iv");
+  const char *fields[] = {"status", "sessionId", "aesKeyC2D", "ivC2D", "aesKeyD2C", "ivD2C", "tunnelCipher"};
+  expect(fields_are(f->response, fields, 7) && response_names(f, cipher) && response_is_signed(f), k,
+         "Given a negotiated cipher, when the daemon answers, then its signed response names it as tunnelCipher, after "
+         "the keys");
+  expect(response_carries_srv_keys(f), k,
+         "Given a negotiated cipher, when the daemon answers, then the response carries the srv's secrets and ivs, "
+         "encrypted to the client's key");
+  fake_free(f);
+}
+
+// The choice rules are pinned by test_tunnel_cipher_choice; here, that this
+// daemon's own order is the one they are given
+static void daemon_order_test(const request_kind *kind) {
+  if (!tunnel_cipher_is_supported(TUNNEL_CIPHER_AES256GCM) ||
+      !tunnel_cipher_is_supported(TUNNEL_CIPHER_CHACHA20POLY1305)) {
+    return;
+  }
+  enum tunnel_cipher order[SSHNPD_TUNNEL_CIPHER_COUNT];
+  sshnpd_tunnel_cipher_order(sshnpd_aes_gcm_in_hardware(), order);
+  const char *daemon_first = tunnel_cipher_name(order[0]);
+  fake_session *f = run(kind, ENCRYPTED_TWIN OFFER("[\"aes256gcm\",\"chacha20poly1305\"]"));
+  expect(answered(f) && response_names(f, daemon_first) && arg_is(f, "--rv-cipher", daemon_first), kind->name,
+         "Two sides that both put AES-256-GCM first agree on it (where this daemon puts ChaCha20-Poly1305 first: A "
+         "client and a daemon that put different ciphers first agree on ChaCha20-Poly1305): when the client puts "
+         "aes256gcm first, then the daemon chooses the cipher it puts first itself");
+  fake_free(f);
+}
+
+static void aes_ctr_fallback_test(const request_kind *kind) {
+  const char *k = kind->name;
+  char log[8192];
+  fake_session *f = run_logged(kind, ENCRYPTED OFFER("[\"somethingnewer\"]"), log, sizeof(log));
+  const char *fields[] = {"status", "sessionId", "sessionAESKey", "sessionIV"};
+  expect(answered(f) && index_of(f, "--rv-cipher") < 0 && fields_are(f->response, fields, 4) &&
+             decoded_len(f->iv_c2d) == 16 && f->srv_parse_result == 0 &&
+             f->srv_params.tunnel_cipher == TUNNEL_CIPHER_UNKNOWN,
+         k,
+         "A session with a client that offers no cipher falls back to AES-CTR: when a request offers no cipher the "
+         "daemon knows, then the session uses AES-CTR");
+  expect(logs_tunnel_cipher(log, "AES-CTR"), k, "The daemon's log names the tunnel's cipher: one line, AES-CTR");
+  fake_free(f);
+}
+
+static void unencrypted_offer_test(const request_kind *kind) {
+  const char *k = kind->name;
+  char log[8192];
+  fake_session *f = run_logged(
+      kind, ",\"encryptRvdTraffic\":false" OFFER("[\"aes256gcm\",\"chacha20poly1305\"]"), log, sizeof(log));
+  const char *fields[] = {"status", "sessionId"};
+  expect(answered(f) && index_of(f, "--rv-e2ee") < 0 && index_of(f, "--rv-cipher") < 0 &&
+             fields_are(f->response, fields, 2) && f->env_key_c2d[0] == '\0',
+         k,
+         "Given a request with encryption off that offers a cipher, when the daemon handles it, then the session has "
+         "no cipher and no key");
+  expect(logs_tunnel_cipher(log, "none"), k, "The daemon's log names the tunnel's cipher: one line, none");
+  fake_free(f);
+}
+
+// Through the real handlers, whose signature check covers tunnelCiphers
+static void handled_offer_test(const request_kind *kind) {
+  const char *k = kind->name;
+  sshnpd_policy_decision allows = policy_allowing(kind->policy_entry);
+  const char *cipher = a_supported_cipher();
+  char extra[128];
+  fake_session *f;
+  if (cipher != NULL) {
+    snprintf(extra, sizeof(extra), ENCRYPTED_TWIN OFFER("[\"%s\"]"), cipher);
+    f = handle(kind, extra, &allows);
+    expect(process.forks == 1 && f->responses == 1 && f->errors == 0 && response_names(f, cipher) &&
+               response_is_signed(f),
+           k,
+           "Given a signed request that offers a cipher, when its notification is handled, then the daemon forks one "
+           "srv and its response names the cipher");
+    srv_starts_reaped(SRV_PID);
+    fake_free(f);
+  }
+
+  f = handle(kind, ENCRYPTED_TWIN OFFER("\"aes256gcm\""), &allows);
+  expect(process.forks == 0 && f->errors == 1 && f->responses == 0 && replied_to_client(f) &&
+             strcmp(f->error, malformed_offer_refused) == 0,
+         k,
+         "A daemon refuses an offer that is not a list of cipher names: when a signed request's notification is "
+         "handled, then the daemon tells the client it is malformed and forks nothing");
+  fake_free(f);
+}
+
 static const sshnpd_srv_session legacy_srv_session = {
     .relay_host = "relay.example", .relay_port = 443, .local_host = "localhost",      .local_port = 22,
     .timeout_seconds = 30,         .authenticate_to_rvd = true, .rvd_auth_string = "signed-auth"};
@@ -735,22 +934,11 @@ static const sshnpd_srv_session legacy_srv_session = {
 // what start_srv returned and what it logged
 static pid_t fork_faked(pid_t fork_result, enum wait_result wait, int wait_status, char *log, size_t log_size) {
   sshnpd_session_io io = sshnpd_session_io_for(&connection, NULL, "@client", &test_key);
-  FILE *log_file = tmpfile();
-  if (log_file == NULL) {
-    printf("FAILED: could not open a log file\n");
-    exit(1);
-  }
-  atlogger_set_logging_stream(log_file);
-  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_ERROR);
+  log_begin(ATLOGGER_LOGGING_LEVEL_ERROR);
   fake_process(fork_result, wait, wait_status);
   pid_t pid = io.start_srv(&io, &legacy_srv_session);
   process.faked = false;
-  atlogger_set_logging_stream(stdout);
-  atlogger_set_logging_level(ATLOGGER_LOGGING_LEVEL_NONE);
-  rewind(log_file);
-  size_t n = fread(log, 1, log_size - 1, log_file);
-  log[n] = '\0';
-  fclose(log_file);
+  log_end(log, log_size);
   return pid;
 }
 
@@ -877,7 +1065,14 @@ int main(int argc, char **argv) {
     unreadable_client_key_test(kinds[i]);
     watched_session_test(kinds[i]);
     handled_request_test(kinds[i]);
+    handled_offer_test(kinds[i]);
   }
+  // one of each through one handler, as the handlers share the session start
+  negotiated_cipher_session_test(&npt, TUNNEL_CIPHER_AES256GCM);
+  negotiated_cipher_session_test(&ssh, TUNNEL_CIPHER_CHACHA20POLY1305);
+  daemon_order_test(&npt);
+  aes_ctr_fallback_test(&ssh);
+  unencrypted_offer_test(&npt);
   timeout_test();
   permit_open_test();
   forked_srv_test();

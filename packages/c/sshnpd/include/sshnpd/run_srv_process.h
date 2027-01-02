@@ -3,6 +3,7 @@
 
 #include <atchops/rsa_key.h>
 #include <atclient/json.h>
+#include <srv/tunnel_records.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -37,8 +38,10 @@ typedef struct {
 
 // What an srv is started with for one session. Relay auth uses escr when it is
 // not NULL, else rvd_auth_string; keys and ivs are base64, and with no d2c pair
-// the c2d pair serves both directions. timeout_seconds is how long a multi srv
-// stays up with no connections.
+// the c2d pair serves both directions. Unless tunnel_cipher is
+// TUNNEL_CIPHER_UNKNOWN, each pair is a direction's record secret and iv under
+// that cipher. timeout_seconds is how long a multi srv stays up with no
+// connections.
 typedef struct {
   const char *relay_host;
   uint16_t relay_port;
@@ -54,6 +57,7 @@ typedef struct {
   unsigned char *iv_c2d;
   unsigned char *key_d2c;
   unsigned char *iv_d2c;
+  enum tunnel_cipher tunnel_cipher;
 } sshnpd_srv_session;
 
 // Sets the environment variables an srv reads session's secrets from, and

@@ -1,9 +1,11 @@
 #include <atlogger/atlogger.h>
 #include <errno.h>
+#include <mbedtls/platform_util.h>
 #include <sshnpd/client_sessions.h>
 #include <sshnpd/daemon.h>
 #include <sshnpd/handler_commons.h>
 #include <sshnpd/session_start.h>
+#include <sshnpd/tunnel_cipher_choice.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -94,14 +96,48 @@ typedef struct {
 } session_key;
 
 static void session_key_free(session_key *k) {
+  if (k->key != NULL) {
+    mbedtls_platform_zeroize(k->key, strlen((char *)k->key));
+  }
+  if (k->iv != NULL) {
+    mbedtls_platform_zeroize(k->iv, strlen((char *)k->iv));
+  }
   free(k->key);
   free(k->key_encrypted);
   free(k->iv);
   free(k->iv_encrypted);
 }
 
+// The name of a session's tunnel cipher, as the client's progress output gives it
+static const char *tunnel_cipher_display_name(bool encrypt, enum tunnel_cipher cipher) {
+  if (!encrypt) {
+    return "none";
+  }
+  switch (cipher) {
+  case TUNNEL_CIPHER_AES256GCM:
+    return "AES-256-GCM";
+  case TUNNEL_CIPHER_CHACHA20POLY1305:
+    return "ChaCha20-Poly1305";
+  default:
+    return "AES-CTR";
+  }
+}
+
 void sshnpd_start_session(const sshnpd_session_io *io, cJSON *payload, sshnpd_srv_session session,
                           const char *client_signing_key, bool *is_child_process) {
+  session.encrypt = cJSON_IsTrue(cJSON_GetObjectItem(payload, "encryptRvdTraffic"));
+  enum tunnel_cipher order[SSHNPD_TUNNEL_CIPHER_COUNT];
+  size_t order_len = sshnpd_tunnel_cipher_order(sshnpd_aes_gcm_in_hardware(), order);
+  const char *refusal =
+      sshnpd_session_tunnel_cipher(payload, session.encrypt, order, order_len, &session.tunnel_cipher);
+  if (refusal != NULL) {
+    char *session_id = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "sessionId"));
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Refusing session %s from %s: %s\n", session_id,
+                 io->requesting_atsign, refusal);
+    send_session_error(io->atclient, io->params, io->requesting_atsign, session_id, refusal);
+    return;
+  }
+
   session.authenticate_to_rvd = cJSON_IsTrue(cJSON_GetObjectItem(payload, "authenticateToRvd"));
   char *escr_signing_key_uri = NULL;
   sshnpd_escr_context escr_context;
@@ -135,22 +171,26 @@ void sshnpd_start_session(const sshnpd_session_io *io, cJSON *payload, sshnpd_sr
     }
   }
 
-  session.encrypt = cJSON_IsTrue(cJSON_GetObjectItem(payload, "encryptRvdTraffic"));
-  bool twin_keys = session.encrypt && cJSON_IsTrue(cJSON_GetObjectItem(payload, "twinKeys"));
+  // NOTE: a session with a negotiated cipher has a secret and iv for each direction
+  bool negotiated = session.tunnel_cipher != TUNNEL_CIPHER_UNKNOWN;
+  bool twin_keys = session.encrypt && (negotiated || cJSON_IsTrue(cJSON_GetObjectItem(payload, "twinKeys")));
   session_key c2d = {0}, d2c = {0};
 
   // NOTE: setup_rvd_session_encryption frees what it allocated when it fails,
   // so the pointers it leaves behind must not be freed again
-  if (session.encrypt &&
-      setup_rvd_session_encryption(payload, &c2d.key, &c2d.key_encrypted, &c2d.iv, &c2d.iv_encrypted) != 0) {
+  if (session.encrypt && setup_rvd_session_encryption(payload, session.tunnel_cipher, &c2d.key, &c2d.key_encrypted,
+                                                      &c2d.iv, &c2d.iv_encrypted) != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to setup rvd session encryption\n");
     memset(&c2d, 0, sizeof(c2d));
     goto exit;
   }
   if (twin_keys) {
     // A second key and iv for the daemon to client direction
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Session will use twinned keys\n");
-    if (setup_rvd_session_encryption(payload, &d2c.key, &d2c.key_encrypted, &d2c.iv, &d2c.iv_encrypted) != 0) {
+    if (!negotiated) {
+      atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Session will use twinned keys\n");
+    }
+    if (setup_rvd_session_encryption(payload, session.tunnel_cipher, &d2c.key, &d2c.key_encrypted, &d2c.iv,
+                                     &d2c.iv_encrypted) != 0) {
       atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Failed to setup rvd session d2c encryption\n");
       memset(&d2c, 0, sizeof(d2c));
       goto exit;
@@ -169,13 +209,15 @@ void sshnpd_start_session(const sshnpd_session_io *io, cJSON *payload, sshnpd_sr
   if (pid < 0) {
     goto exit;
   }
+  atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_INFO, "Tunnel cipher: %s\n",
+               tunnel_cipher_display_name(session.encrypt, session.tunnel_cipher));
 
   cJSON *session_id = cJSON_GetObjectItem(payload, "sessionId");
   if (client_signing_key != NULL) {
     client_sessions_track(cJSON_GetStringValue(session_id), client_signing_key, pid);
   }
   cJSON *response = success_payload(session_id, c2d.key_encrypted, c2d.iv_encrypted, d2c.key_encrypted,
-                                    d2c.iv_encrypted);
+                                    d2c.iv_encrypted, session.tunnel_cipher);
   if (send_success_payload(response, io->atclient, io->params, io->signing_key, io->requesting_atsign) != 0) {
     atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR,
                  "Failed to send success message to the requesting atsign: %s\n", io->requesting_atsign);

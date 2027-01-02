@@ -39,6 +39,8 @@ they share, otherwise ChaCha20-Poly1305.
   list, or a list naming no cipher it supports uses AES-CTR.
 - A daemon given a `tunnelCiphers` that is not an array of strings refuses
   the session and tells the client why.
+- A daemon given a well-formed offer in a request with tunnel encryption off
+  ignores it.
 - A client whose response has no `tunnelCipher` uses AES-CTR.
 - A client whose response names a cipher it did not offer, or carries a
   secret or IV of the wrong length, a missing direction, or two equal

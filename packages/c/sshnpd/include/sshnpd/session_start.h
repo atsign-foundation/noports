@@ -27,8 +27,9 @@ sshnpd_session_io sshnpd_session_io_for(atclient *atclient, sshnpd_params *param
                                         atchops_rsa_key_private_key *signing_key);
 
 // Starts the session an allowed request's payload asks for, and answers the
-// client. The caller leaves session's relay auth and keys zero; on return
-// *is_child_process is true in a child process whose srv did not start.
+// client, refusing an offer of tunnel ciphers it cannot read. The caller leaves
+// session's relay auth, cipher and keys zero; on return *is_child_process is
+// true in a child process whose srv did not start.
 void sshnpd_start_session(const sshnpd_session_io *io, cJSON *payload, sshnpd_srv_session session,
                           const char *client_signing_key, bool *is_child_process);
 

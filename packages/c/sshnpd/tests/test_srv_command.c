@@ -103,6 +103,42 @@ static void escr_start_test(void) {
   clear_session_environment();
 }
 
+// Base64 of 12 bytes, different in each direction
+static unsigned char record_iv_c2d[] = "AAAAAAAAAAAAAAAA";
+static unsigned char record_iv_d2c[] = "BBBBBBBBBBBBBBBB";
+
+static void negotiated_cipher_start_test(enum tunnel_cipher cipher) {
+  if (!tunnel_cipher_is_supported(cipher)) {
+    return;
+  }
+  clear_session_environment();
+  sshnpd_srv_args args;
+  sshnpd_srv_session session = {.relay_host = "relay.example", .relay_port = 443, .local_host = "localhost",
+                                .local_port = 22, .multi = true, .timeout_seconds = 30, .encrypt = true,
+                                .key_c2d = key_c2d, .iv_c2d = record_iv_c2d, .key_d2c = key_d2c,
+                                .iv_d2c = record_iv_d2c, .tunnel_cipher = cipher};
+  sshnpd_srv_prepare(&args, &session);
+  char expected[256];
+  snprintf(expected, sizeof(expected),
+           "-h relay.example -p 443 --local-port 22 --local-host localhost --timeout 30 --multi --rv-e2ee "
+           "--rv-cipher %s",
+           tunnel_cipher_name(cipher));
+  expect(args_are(&args, expected),
+         "Given a session with a negotiated cipher, when the srv is prepared, then its arguments have --rv-cipher and "
+         "the cipher's name after --rv-e2ee");
+  expect(env_is("RV_AES_C2D", key_c2d) && env_is("RV_IV_C2D", record_iv_c2d) && env_is("RV_AES_D2C", key_d2c) &&
+             env_is("RV_IV_D2C", record_iv_d2c),
+         "Given a session with a negotiated cipher, when the srv is prepared, then its environment holds each "
+         "direction's secret and iv");
+  srv_params_t params;
+  expect(parse_as_srv(&args, &params) == 0 && params.tunnel_cipher == cipher && params.tunnel_keys.cipher == cipher &&
+             params.tunnel_keys.secret_c2d[0] == 0x00 && params.tunnel_keys.secret_d2c[0] == 0x04 &&
+             params.tunnel_keys.iv_c2d[0] == 0x00 && params.tunnel_keys.iv_d2c[0] == 0x04,
+         "Given the arguments and environment of a session with a negotiated cipher, when the srv parses them, then "
+         "it has that cipher and each direction's secret and iv");
+  clear_session_environment();
+}
+
 static void defaults_test(void) {
   clear_session_environment();
   sshnpd_srv_args args;
@@ -117,6 +153,8 @@ int main(void) {
   twin_key_start_test();
   single_key_start_test();
   escr_start_test();
+  negotiated_cipher_start_test(TUNNEL_CIPHER_AES256GCM);
+  negotiated_cipher_start_test(TUNNEL_CIPHER_CHACHA20POLY1305);
   defaults_test();
   printf("Tests failed: %d\n", failures);
   return failures;
