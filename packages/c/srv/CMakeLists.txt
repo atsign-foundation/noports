@@ -14,6 +14,8 @@ set(
   ${CMAKE_CURRENT_LIST_DIR}/src/params.c
   ${CMAKE_CURRENT_LIST_DIR}/src/side.c
   ${CMAKE_CURRENT_LIST_DIR}/src/srv.c
+  ${CMAKE_CURRENT_LIST_DIR}/src/tunnel_keys.c
+  ${CMAKE_CURRENT_LIST_DIR}/src/tunnel_records.c
 )
 
 # 1b. Manually add your include directories here

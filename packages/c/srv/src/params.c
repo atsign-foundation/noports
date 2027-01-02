@@ -1,4 +1,5 @@
 #include <srv/params.h>
+#include <srv/tunnel_keys.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,9 @@ void apply_default_values_to_srv_params(srv_params_t *params) {
   params->session_aes_iv_c2d_string = NULL;
   params->session_aes_key_d2c_string = NULL;
   params->session_aes_iv_d2c_string = NULL;
+  params->tunnel_cipher = TUNNEL_CIPHER_UNKNOWN;
+  memset(&params->tunnel_keys, 0, sizeof(params->tunnel_keys));
+  params->half_close_timeout_ms = SRV_HALF_CLOSE_TIMEOUT_MS;
   params->escr_auth = false;
   params->escr_is_side_a = false;
   params->escr_session_id = NULL;
@@ -30,6 +34,7 @@ void apply_default_values_to_srv_params(srv_params_t *params) {
 int parse_srv_params(srv_params_t *params, int argc, const char **argv, srv_env_t *environment) {
 
   char *relay_auth_mode = NULL;
+  char *rv_cipher = NULL;
   // OPT_INTEGER writes a full int through the option pointer, so it must not
   // point at the adjacent uint16_t port fields directly (a 4-byte store
   // through &port also clobbered local_port)
@@ -58,6 +63,10 @@ int parse_srv_params(srv_params_t *params, int argc, const char **argv, srv_env_
       OPT_BOOLEAN(0, "rv-e2ee", &params->rv_e2ee,
                   "Whether this rv process will encrypt/decrypt all rvd socket "
                   "traffic"),
+      OPT_STRING(0, "rv-cipher", &rv_cipher,
+                 "With --rv-e2ee, carry the relay socket traffic in tunnel records under this cipher "
+                 "(aes256gcm or chacha20poly1305); RV_AES_C2D, RV_IV_C2D, RV_AES_D2C and RV_IV_D2C are then each "
+                 "direction's base64 32-byte secret and 12-byte IV"),
       OPT_BOOLEAN(0, "multi", &params->multi, "Whether to enable multiple connections or not"),
       OPT_INTEGER(0, "timeout", &params->timeout,
                   "How long to keep the socket connector open if there have been no connections"),
@@ -204,6 +213,40 @@ int parse_srv_params(srv_params_t *params, int argc, const char **argv, srv_env_
       printf("RV_AES_D2C and RV_IV_D2C must be provided together\n");
       return 1;
     }
+  }
+
+  if (rv_cipher != NULL) {
+    if (params->rv_e2ee != 1) {
+      argparse_usage(&argparse);
+      printf("--rv-cipher needs --rv-e2ee\n");
+      return 1;
+    }
+    enum tunnel_cipher cipher = tunnel_cipher_parse(rv_cipher);
+    if (cipher == TUNNEL_CIPHER_UNKNOWN) {
+      argparse_usage(&argparse);
+      printf("Unknown --rv-cipher\n");
+      return 1;
+    }
+    if (!tunnel_cipher_is_supported(cipher)) {
+      printf("--rv-cipher names a cipher this build does not support\n");
+      return 1;
+    }
+    int res = srv_tunnel_keys_decode(cipher, params->session_aes_key_c2d_string, params->session_aes_iv_c2d_string,
+                                     params->session_aes_key_d2c_string, params->session_aes_iv_d2c_string,
+                                     &params->tunnel_keys);
+    if (res == SRV_TUNNEL_KEYS_MISSING) {
+      printf("--rv-cipher needs RV_AES_C2D, RV_IV_C2D, RV_AES_D2C and RV_IV_D2C\n");
+      return 1;
+    }
+    if (res == SRV_TUNNEL_KEYS_ENCODING) {
+      printf("--rv-cipher needs each direction's secret and IV as base64 of 32 and 12 bytes\n");
+      return 1;
+    }
+    if (res != SRV_TUNNEL_KEYS_OK) {
+      printf("--rv-cipher needs a different secret for each direction\n");
+      return 1;
+    }
+    params->tunnel_cipher = cipher;
   }
   return 0;
 }

@@ -61,10 +61,10 @@ jobs:
           docker build -t srv-musl-tests \
             -f packages/c/sshnpd/tools/Dockerfile.unit-tests \
             packages/c/sshnpd/tools
-          docker run --rm -v "$PWD/packages/c:/src" srv-musl-tests sh -c '
+          docker run --rm -v "$PWD:/src" srv-musl-tests sh -c '
             configure() {
               rm -rf /build
-              cmake -S /src/srv -B /build -DSRV_BUILD_TESTS=ON -DCMAKE_C_COMPILER=clang \
+              cmake -S /src/packages/c/srv -B /build -DSRV_BUILD_TESTS=ON -DCMAKE_C_COMPILER=clang \
                 -DCMAKE_C_FLAGS="-Wno-error -pthread"
             }
             { configure || { sleep 20; configure; } || { sleep 60; configure; }; } &&

@@ -6,7 +6,10 @@
 #include <atlogger/atlogger.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/platform_util.h>
+#include <poll.h>
 #include <pthread.h>
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,9 +28,7 @@
 
 static void *run_socket_to_socket(void *args);
 
-// Send exactly len bytes, retrying on partial writes and EINTR
-// (MBEDTLS_ERR_SSL_WANT_WRITE). Returns 0 on success.
-static int srv_send_all(mbedtls_net_context *sock, const unsigned char *buf, size_t len) {
+int srv_send_all(mbedtls_net_context *sock, const unsigned char *buf, size_t len) {
   size_t sent = 0;
   while (sent < len) {
     int res = mbedtls_net_send(sock, buf + sent, len - sent);
@@ -85,6 +86,73 @@ static int parse_control_message(char *original, char **message_type, char **new
                                  char **new_session_aes_iv_c2d_string, char **new_session_aes_key_d2c_string,
                                  char **new_session_aes_iv_d2c_string);
 
+static bool accept_record_connect(enum tunnel_cipher cipher, char *line, srv_tunnel_keys_t *keys);
+
+static void refuse_connect(const char *reason);
+
+static char *trim_control_line(char *line);
+
+// Starts a connection's record state: the daemon seals what it sends under
+// the daemon-to-client secret and opens what it receives under the
+// client-to-daemon secret
+static int record_connection_init(srv_record_connection_t *conn, const srv_tunnel_keys_t *keys) {
+  int res = tunnel_record_sealer_init(&conn->sealer, keys->cipher, keys->secret_d2c, keys->iv_d2c);
+  if (res != 0) {
+    return res;
+  }
+  res = tunnel_record_opener_init(&conn->opener, keys->cipher, keys->secret_c2d, keys->iv_c2d, conn->frame,
+                                  sizeof(conn->frame));
+  if (res != 0) {
+    tunnel_record_sealer_free(&conn->sealer);
+    return res;
+  }
+  pthread_mutex_init(&conn->activity_mutex, NULL);
+  srv_record_activity(conn);
+  return 0;
+}
+
+static void record_connection_free(srv_record_connection_t *conn) {
+  tunnel_record_sealer_free(&conn->sealer);
+  tunnel_record_opener_free(&conn->opener);
+  pthread_mutex_destroy(&conn->activity_mutex);
+}
+
+// Once one direction of a record connection has ended, waits for the
+// other side thread to report on pipe_fd, for as long as something is relayed
+// within timeout_ms; returns whether it reported
+static bool other_side_ends(int pipe_fd, srv_record_connection_t *records, int timeout_ms) {
+  srv_record_activity(records);
+  for (;;) {
+    long remaining = timeout_ms - srv_record_idle_ms(records);
+    if (remaining <= 0) {
+      atlogger_log(TAG, INFO, "Tunnel connection closed: nothing relayed for %d ms after one direction ended\n",
+                   timeout_ms);
+      return false;
+    }
+    struct pollfd reported = {.fd = pipe_fd, .events = POLLIN};
+    int ready = poll(&reported, 1, (int)remaining);
+    if (ready > 0) {
+      return true;
+    }
+    if (ready < 0 && errno != EINTR) {
+      return false;
+    }
+  }
+}
+
+// Logs a record connection, both of whose side threads have been joined, as
+// cut short when either saw the relay socket end before the client's end
+// record verified
+static void log_if_cut_short(const side_t sides[2], const struct tunnel_record_opener *opener) {
+  const side_t *relay_ended = sides[1].end == SRV_SIDE_RELAY_ENDED   ? &sides[1]
+                              : sides[0].end == SRV_SIDE_RELAY_ENDED ? &sides[0]
+                                                                     : NULL;
+  if (relay_ended != NULL && !tunnel_record_opener_ended(opener)) {
+    atlogger_log(TAG, WARN, "Tunnel connection was cut short: the relay socket ended (%d) before its end record\n",
+                 relay_ended->relay_result);
+  }
+}
+
 // Tells sshnpd that srv has reached the relay: on stderr, and once on
 // params->ready_fd when it is set
 static void report_started(const srv_params_t *params) {
@@ -126,6 +194,7 @@ int run_srv(srv_params_t *params) {
       // res = run_srv_client_side_multi(params);
     }
   }
+  srv_tunnel_keys_free(&params->tunnel_keys);
   return res;
 }
 
@@ -135,6 +204,11 @@ int run_srv_daemon_side_single(srv_params_t *params) {
   chunked_transformer_t decrypter;
 
   int res;
+
+  if (params->tunnel_cipher != TUNNEL_CIPHER_UNKNOWN) {
+    atlogger_log(TAG, INFO, "Starting socket to socket srv\n");
+    return socket_to_socket(params, params->rvd_auth_string, NULL, NULL, &params->tunnel_keys, false);
+  }
 
   if (params->rv_e2ee == 1) {
     res = create_encrypter_and_decrypter(params->session_aes_key_c2d_string, params->session_aes_iv_c2d_string,
@@ -147,7 +221,7 @@ int run_srv_daemon_side_single(srv_params_t *params) {
   }
 
   atlogger_log(TAG, INFO, "Starting socket to socket srv\n");
-  res = socket_to_socket(params, params->rvd_auth_string, &encrypter, &decrypter, false);
+  res = socket_to_socket(params, params->rvd_auth_string, &encrypter, &decrypter, NULL, false);
 
   if (params->rv_e2ee == 1) {
     mbedtls_aes_free(&encrypter.aes_ctr.ctx);
@@ -157,15 +231,152 @@ int run_srv_daemon_side_single(srv_params_t *params) {
   return res;
 }
 
+// Frees the session-wide crypto of the multi-mode control channel
+static void free_control_crypto(bool aes_ctr, chunked_transformer_t *encrypter, chunked_transformer_t *decrypter,
+                                srv_record_connection_t *records) {
+  if (aes_ctr) {
+    mbedtls_aes_free(&encrypter->aes_ctr.ctx);
+    mbedtls_aes_free(&decrypter->aes_ctr.ctx);
+  }
+  if (records != NULL) {
+    record_connection_free(records);
+  }
+}
+
+// Appends n decrypted control bytes to the line buffer, first discarding what
+// it holds when the line would pass SRV_CONTROL_LINE_CAP; returns false when
+// the n bytes alone pass the cap and were discarded too
+static bool append_control_bytes(char *line_buf, size_t *line_len, const unsigned char *bytes, size_t n) {
+  if (*line_len + n > SRV_CONTROL_LINE_CAP) {
+    atlogger_log(TAG, WARN, "Control channel line exceeded %d bytes without a newline - discarding buffered data\n",
+                 SRV_CONTROL_LINE_CAP);
+    *line_len = 0;
+    if (n > SRV_CONTROL_LINE_CAP) {
+      return false;
+    }
+  }
+  memcpy(line_buf + *line_len, bytes, n);
+  *line_len += n;
+  return true;
+}
+
+// Opens the control channel records in the len bytes at in, appending each
+// verified record's bytes to the line buffer; returns 0, or the
+// tunnel_record_result of the record that failed
+static int open_control_records(struct tunnel_record_opener *opener, const unsigned char *in, size_t len,
+                                char *line_buf, size_t *line_len) {
+  size_t used = 0;
+  while (used < len) {
+    size_t consumed = 0;
+    const unsigned char *plaintext = NULL;
+    size_t plaintext_len = 0;
+    int opened = tunnel_record_open(opener, in + used, len - used, &consumed, &plaintext, &plaintext_len);
+    used += consumed;
+    if (opened == TUNNEL_RECORD_NEED_MORE) {
+      return 0;
+    }
+    if (opened != TUNNEL_RECORD_OK) {
+      return opened;
+    }
+    append_control_bytes(line_buf, line_len, plaintext, plaintext_len);
+  }
+  return 0;
+}
+
+// Starts the thread that bridges one new connection, which owns encrypter,
+// decrypter and records from here on; returns false when no thread could be
+// started, setting *res to pthread_create's error when that is why
+static bool start_connection(srv_params_t *params, chunked_transformer_t *encrypter, chunked_transformer_t *decrypter,
+                             srv_tunnel_keys_t *records, int *res) {
+  atlogger_log(TAG, INFO, "Starting socket to socket srv\n");
+
+  pthread_t sts_thread;
+  socket_to_socket_params_t *sts_thread_params = malloc(sizeof(socket_to_socket_params_t));
+  if (sts_thread_params == NULL) {
+    atlogger_log(TAG, ERROR, "Failed to allocate memory for thread parameters\n");
+    free(encrypter);
+    free(decrypter);
+    if (records != NULL) {
+      srv_tunnel_keys_free(records);
+      free(records);
+    }
+    return false;
+  }
+
+  sts_thread_params->params = params;
+  sts_thread_params->auth_string = params->rvd_auth_string;
+  sts_thread_params->encrypter = encrypter;
+  sts_thread_params->decrypter = decrypter;
+  sts_thread_params->records = records;
+  sts_thread_params->is_srv_ready = true;
+
+  // Count the session before the thread exists so the timeout check
+  // can't fire in the gap between accepting the request and the
+  // session becoming active
+  session_started();
+
+  *res = pthread_create(&sts_thread, NULL, run_socket_to_socket, (void *)sts_thread_params);
+  if (*res != 0) {
+    atlogger_log(TAG, ERROR, "Failed to create thread: %d\n", *res);
+    session_ended();
+    free(encrypter);
+    free(decrypter);
+    if (records != NULL) {
+      srv_tunnel_keys_free(records);
+      free(records);
+    }
+    free(sts_thread_params);
+    return false;
+  }
+
+  pthread_detach(sts_thread);
+  return true;
+}
+
+// Reject before allocating anything if we are at the session cap. Only
+// the control loop increments active_sessions, so reading it here and
+// calling session_started() later is not a TOCTOU (the count can only
+// fall in between, as worker threads finish).
+static bool at_session_capacity(void) {
+  pthread_mutex_lock(&session_mutex);
+  bool at_capacity = active_sessions >= SRV_MAX_SESSIONS;
+  pthread_mutex_unlock(&session_mutex);
+  if (at_capacity) {
+    atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Session cap (%d) reached - rejecting connect request\n",
+                 SRV_MAX_SESSIONS);
+  }
+  return at_capacity;
+}
+
+// Ends the daemon-to-client direction of a record control channel
+static void send_control_end_record(side_t *control_side, srv_record_connection_t *control_records) {
+  unsigned char end_record[TUNNEL_RECORD_OVERHEAD];
+  int len = tunnel_record_finish(&control_records->sealer, end_record, sizeof(end_record));
+  if (len < 0 || srv_send_all(&control_side->socket, end_record, (size_t)len) != 0) {
+    atlogger_log(TAG, WARN, "Failed to send the control channel's end record\n");
+  }
+}
+
 int run_srv_daemon_side_multi(srv_params_t *params) {
 
   chunked_transformer_t encrypter;
   chunked_transformer_t decrypter;
+  // A session with a negotiated cipher carries its control channel in records too
+  srv_record_connection_t control_records;
+  bool records = params->tunnel_cipher != TUNNEL_CIPHER_UNKNOWN;
+  bool aes_ctr = params->rv_e2ee == 1 && !records;
+  srv_record_connection_t *control_records_used = records ? &control_records : NULL;
 
   char **requests = NULL;
   int res = 0;
 
-  if (params->rv_e2ee == 1) {
+  if (records) {
+    res = record_connection_init(&control_records, &params->tunnel_keys);
+    if (res != 0) {
+      atlogger_log(TAG, ERROR, "run_srv_daemon_side_multi: Error starting the control channel's records: %d\n", res);
+      return res;
+    }
+  } else if (aes_ctr) {
     res = create_encrypter_and_decrypter(params->session_aes_key_c2d_string, params->session_aes_iv_c2d_string,
                                          params->session_aes_key_d2c_string, params->session_aes_iv_d2c_string,
                                          &encrypter, &decrypter);
@@ -179,8 +390,8 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
   // This socket will decrypt the messages comming from the other side
   // which provide the information to create new sockets
   side_t control_side;
-  side_hints_t hints_control = {1, 0, params->host, params->port, NULL};
-  if (params->rv_e2ee) {
+  side_hints_t hints_control = {1, 0, params->host, params->port, NULL, NULL};
+  if (aes_ctr) {
     hints_control.transformer = &decrypter;
   }
 
@@ -188,6 +399,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
   res = srv_side_init(&hints_control, &control_side);
   if (res != 0) {
     atlogger_log(TAG, ERROR, "Failed to initialize connection for control side\n");
+    free_control_crypto(aes_ctr, &encrypter, &decrypter, control_records_used);
     return res;
   }
 
@@ -198,6 +410,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
     if (res != 0) {
       atlogger_log(TAG, ERROR, "Failed to authenticate control channel to relay\n");
       mbedtls_net_close(&control_side.socket);
+      free_control_crypto(aes_ctr, &encrypter, &decrypter, control_records_used);
       return res;
     }
   } else if (params->rv_auth == 1) {
@@ -208,10 +421,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
         srv_send_all(&control_side.socket, (unsigned char *)"\n", 1) != 0) {
       atlogger_log(TAG, ERROR, "Failed to send auth string\n");
       mbedtls_net_close(&control_side.socket);
-      if (params->rv_e2ee == 1) {
-        mbedtls_aes_free(&encrypter.aes_ctr.ctx);
-        mbedtls_aes_free(&decrypter.aes_ctr.ctx);
-      }
+      free_control_crypto(aes_ctr, &encrypter, &decrypter, control_records_used);
       return -1;
     }
   }
@@ -233,10 +443,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
     free(line_buf);
     free(work);
     mbedtls_net_close(&control_side.socket);
-    if (params->rv_e2ee == 1) {
-      mbedtls_aes_free(&encrypter.aes_ctr.ctx);
-      mbedtls_aes_free(&decrypter.aes_ctr.ctx);
-    }
+    free_control_crypto(aes_ctr, &encrypter, &decrypter, control_records_used);
     return -1;
   }
   memset(buffer, 0, 4096 * sizeof(unsigned char));
@@ -250,6 +457,9 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
   for (;;) {
     if (connection_timeout_expired(timeout_seconds)) {
       atlogger_log(TAG, INFO, "No connections for %d seconds - closing srv\n", timeout_seconds);
+      if (records) {
+        send_control_end_record(&control_side, &control_records);
+      }
       res = 0;
       goto exit;
     }
@@ -264,39 +474,52 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
       if (res < 0) {
         atlogger_log("srv - control (side b)", ERROR, "Error reading data from control socket: %d\n", res);
       }
+      if (records) {
+        atlogger_log(TAG, WARN,
+                     "Tunnel control channel was cut short: the relay socket ended (%d) before its end record\n", res);
+        res = res < 0 ? res : -1;
+      }
       goto exit;
     }
     len = res;
     buffer[len] = '\0';
 
-    if (control_side.transformer != NULL) {
-      unsigned char *output = malloc(4096 * sizeof(unsigned char));
-      if (output == NULL) {
+    if (records) {
+      int opened = open_control_records(&control_records.opener, buffer, len, line_buf, &line_len);
+      if (opened != 0) {
+        srv_log_record_failure(TAG, "control channel", opened);
+        res = opened;
         goto exit;
       }
-      memset(output, 0, 4096 * sizeof(unsigned char));
-      res = (int)control_side.transformer->transform(control_side.transformer, len, buffer, output);
-      if (res != 0) {
-        free(output);
+      if (tunnel_record_opener_ended(&control_records.opener)) {
+        atlogger_log(TAG, INFO, "Tunnel control channel ended with its end record - closing srv\n");
+        res = 0;
         goto exit;
       }
-      free(buffer);
-      buffer = output;
-      buffer[len] = '\0';
-    }
+    } else {
+      if (control_side.transformer != NULL) {
+        unsigned char *output = malloc(4096 * sizeof(unsigned char));
+        if (output == NULL) {
+          goto exit;
+        }
+        memset(output, 0, 4096 * sizeof(unsigned char));
+        res = (int)control_side.transformer->transform(control_side.transformer, len, buffer, output);
+        if (res != 0) {
+          mbedtls_platform_zeroize(output, 4096);
+          free(output);
+          goto exit;
+        }
+        free(buffer);
+        buffer = output;
+        buffer[len] = '\0';
+      }
 
-    // Append the decrypted chunk to the line accumulator
-    if (line_len + len > SRV_CONTROL_LINE_CAP) {
-      atlogger_log(TAG, WARN, "Control channel line exceeded %d bytes without a newline - discarding buffered data\n",
-                   SRV_CONTROL_LINE_CAP);
-      line_len = 0;
-      if (len > SRV_CONTROL_LINE_CAP) {
+      // Append the decrypted chunk to the line accumulator
+      if (!append_control_bytes(line_buf, &line_len, buffer, len)) {
         memset(buffer, 0, 4096);
         continue;
       }
     }
-    memcpy(line_buf + line_len, buffer, len);
-    line_len += len;
 
     // Only parse up to the last complete (newline-terminated) line; keep any
     // trailing partial line buffered for the next recv
@@ -315,9 +538,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
     work[complete_len] = '\0';
     memmove(line_buf, line_buf + complete_len, line_len - complete_len);
     line_len -= complete_len;
-
-    char *messagetype = NULL, *new_session_aes_key_c2d_string = NULL, *new_session_aes_iv_c2d_string = NULL,
-         *new_session_aes_key_d2c_string = NULL, *new_session_aes_iv_d2c_string = NULL;
+    mbedtls_platform_zeroize(line_buf + line_len, complete_len);
 
     // Never log the buffer content: connect: lines carry live session AES
     // keys and IVs
@@ -332,6 +553,32 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
     }
 
     for (size_t i = 0; i < nrequests; i++) {
+      if (records) {
+        srv_tunnel_keys_t connect_keys;
+        if (!accept_record_connect(params->tunnel_cipher, requests[i], &connect_keys)) {
+          continue;
+        }
+        if (at_session_capacity()) {
+          srv_tunnel_keys_free(&connect_keys);
+          continue;
+        }
+        srv_tunnel_keys_t *new_socket_records = malloc(sizeof(srv_tunnel_keys_t));
+        if (new_socket_records == NULL) {
+          atlogger_log(TAG, ERROR, "Failed to allocate memory for the new connection's keys\n");
+          srv_tunnel_keys_free(&connect_keys);
+          goto exit;
+        }
+        *new_socket_records = connect_keys;
+        srv_tunnel_keys_free(&connect_keys);
+        if (!start_connection(params, NULL, NULL, new_socket_records, &res)) {
+          goto exit;
+        }
+        continue;
+      }
+
+      char *messagetype = NULL, *new_session_aes_key_c2d_string = NULL, *new_session_aes_iv_c2d_string = NULL,
+           *new_session_aes_key_d2c_string = NULL, *new_session_aes_iv_d2c_string = NULL;
+
       // Now process each of those requests
       res = parse_control_message(requests[i], &messagetype, &new_session_aes_key_c2d_string, &new_session_aes_iv_c2d_string,
                                   &new_session_aes_key_d2c_string, &new_session_aes_iv_d2c_string);
@@ -346,16 +593,7 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
                    new_session_aes_key_d2c_string != NULL ? "twinned keys" : "single key");
 
       if (strcmp(messagetype, "connect") == 0) {
-        // Reject before allocating anything if we are at the session cap. Only
-        // this control loop increments active_sessions, so reading it here and
-        // calling session_started() below is not a TOCTOU (the count can only
-        // fall in between, as worker threads finish).
-        pthread_mutex_lock(&session_mutex);
-        bool at_capacity = active_sessions >= SRV_MAX_SESSIONS;
-        pthread_mutex_unlock(&session_mutex);
-        if (at_capacity) {
-          atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_WARN, "Session cap (%d) reached - rejecting connect request\n",
-                       SRV_MAX_SESSIONS);
+        if (at_session_capacity()) {
           continue;
         }
 
@@ -396,43 +634,9 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
             continue;
           }
         }
-        atlogger_log(TAG, INFO, "Starting socket to socket srv\n");
-
-        pthread_t sts_thread;
-        socket_to_socket_params_t *sts_thread_params = malloc(sizeof(socket_to_socket_params_t));
-        if (sts_thread_params == NULL) {
-          atlogger_log(TAG, ERROR, "Failed to allocate memory for thread parameters\n");
-          if (!no_encrypt) {
-            free(new_socket_encrypter);
-            free(new_socket_decrypter);
-          }
+        if (!start_connection(params, new_socket_encrypter, new_socket_decrypter, NULL, &res)) {
           goto exit;
         }
-
-        sts_thread_params->params = params;
-        sts_thread_params->auth_string = params->rvd_auth_string;
-        sts_thread_params->encrypter = new_socket_encrypter;
-        sts_thread_params->decrypter = new_socket_decrypter;
-        sts_thread_params->is_srv_ready = true;
-
-        // Count the session before the thread exists so the timeout check
-        // can't fire in the gap between accepting the request and the
-        // session becoming active
-        session_started();
-
-        res = pthread_create(&sts_thread, NULL, run_socket_to_socket, (void *)sts_thread_params);
-        if (res != 0) {
-          atlogger_log(TAG, ERROR, "Failed to create thread: %d\n", res);
-          session_ended();
-          if (!no_encrypt) {
-            free(new_socket_encrypter);
-            free(new_socket_decrypter);
-          }
-          free(sts_thread_params);
-          goto exit;
-        }
-
-        pthread_detach(sts_thread);
 
       } else {
         atlogger_log(TAG, ATLOGGER_LOGGING_LEVEL_DEBUG, "Unknown request to control channel: %s\n", requests[i]);
@@ -440,29 +644,41 @@ int run_srv_daemon_side_multi(srv_params_t *params) {
     }
     // Clean buffer for next iteration and free previous requests
     memset(buffer, 0, 4096);
+    mbedtls_platform_zeroize(work, complete_len);
     free(requests);
     requests = NULL;
   }
 
 exit:
+  mbedtls_platform_zeroize(buffer, 4096);
   free(buffer);
+  mbedtls_platform_zeroize(line_buf, SRV_CONTROL_LINE_CAP);
   free(line_buf);
+  mbedtls_platform_zeroize(work, SRV_CONTROL_LINE_CAP + 1);
   free(work);
   if (requests)
     free(requests);
   mbedtls_net_close(&control_side.socket);
-  if (params->rv_e2ee == 1) {
-    mbedtls_aes_free(&encrypter.aes_ctr.ctx);
-    mbedtls_aes_free(&decrypter.aes_ctr.ctx);
-  }
+  free_control_crypto(aes_ctr, &encrypter, &decrypter, control_records_used);
   return res;
 }
 
 int socket_to_socket(const srv_params_t *params, const char *auth_string, chunked_transformer_t *encrypter,
-                     chunked_transformer_t *decrypter, bool is_srv_ready) {
+                     chunked_transformer_t *decrypter, const srv_tunnel_keys_t *records, bool is_srv_ready) {
+  srv_record_connection_t record_state;
+  srv_record_connection_t *record_connection = NULL;
+  if (records != NULL) {
+    int res = record_connection_init(&record_state, records);
+    if (res != 0) {
+      atlogger_log(TAG, ERROR, "Failed to start the connection's tunnel records: %d\n", res);
+      return res;
+    }
+    record_connection = &record_state;
+  }
+
   side_t sides[2];
-  side_hints_t hints_a = {1, 0, params->local_host, params->local_port, NULL};
-  side_hints_t hints_b = {0, 0, params->host, params->port, NULL};
+  side_hints_t hints_a = {1, 0, params->local_host, params->local_port, NULL, record_connection};
+  side_hints_t hints_b = {0, 0, params->host, params->port, NULL, record_connection};
 
   // encrypter/decrypter may be NULL even when rv_e2ee is set: a multi-mode
   // client can request an unencrypted socket with 'connect:no:encrypt'
@@ -475,6 +691,9 @@ int socket_to_socket(const srv_params_t *params, const char *auth_string, chunke
   int res = srv_side_init(&hints_a, &sides[0]);
   if (res != 0) {
     atlogger_log(TAG, ERROR, "Failed to initialize connection for side a\n");
+    if (record_connection != NULL) {
+      record_connection_free(record_connection);
+    }
     return res;
   }
 
@@ -491,6 +710,9 @@ int socket_to_socket(const srv_params_t *params, const char *auth_string, chunke
       mbedtls_aes_free(&encrypter->aes_ctr.ctx);
       mbedtls_aes_free(&decrypter->aes_ctr.ctx);
     }
+    if (record_connection != NULL) {
+      record_connection_free(record_connection);
+    }
     return res;
   }
 
@@ -506,10 +728,15 @@ int socket_to_socket(const srv_params_t *params, const char *auth_string, chunke
       mbedtls_aes_free(&encrypter->aes_ctr.ctx);
       mbedtls_aes_free(&decrypter->aes_ctr.ctx);
     }
+    if (record_connection != NULL) {
+      record_connection_free(record_connection);
+    }
     return -1;
   }
 
   srv_link_sides(&sides[0], &sides[1], fds);
+  sides[0].end = SRV_SIDE_STOPPED;
+  sides[1].end = SRV_SIDE_STOPPED;
 
   atlogger_log(TAG, INFO, "Starting threads\n");
   // Authenticate side b (the relay side) - every socket to the relay
@@ -592,6 +819,15 @@ cancel:
     tidx = 0;
   }
 
+  // A record connection whose first direction ended normally goes on
+  // in the other direction until that ends too, or nothing is relayed for the
+  // half-close timeout
+  if (sides[1 - tidx].end == SRV_SIDE_ENDED &&
+      other_side_ends(fds[0], record_connection, params->half_close_timeout_ms)) {
+    pthread_join(threads[tidx], NULL);
+    goto exit;
+  }
+
   // Then cancel the other thread
   atlogger_log(TAG, DEBUG, "Cancelling remaining open thread: %d\n", tidx);
   if (pthread_cancel(threads[tidx]) != 0) {
@@ -606,6 +842,9 @@ cancel:
 exit:
   close(fds[0]);
   close(fds[1]);
+  if (record_connection != NULL) {
+    log_if_cut_short(sides, &record_connection->opener);
+  }
 
   // Both sockets are closed here and only here, after both relay threads have
   // been joined: a thread closing its own socket while the peer thread could
@@ -618,6 +857,9 @@ exit:
   if (transform) {
     mbedtls_aes_free(&encrypter->aes_ctr.ctx);
     mbedtls_aes_free(&decrypter->aes_ctr.ctx);
+  }
+  if (record_connection != NULL) {
+    record_connection_free(record_connection);
   }
 
   if (exit_res != 0) {
@@ -812,13 +1054,96 @@ static int parse_control_message(char *original, char **message_type, char **new
 exit: { return ret; }
 }
 
+// Splits line in place at every ':' into at most max fields, empty ones
+// included; returns how many there are, or max + 1 when there are more
+static size_t split_control_fields(char *line, char *fields[], size_t max) {
+  size_t count = 0;
+  char *field = line;
+  for (;;) {
+    if (count == max) {
+      return max + 1;
+    }
+    fields[count++] = field;
+    char *colon = strchr(field, ':');
+    if (colon == NULL) {
+      return count;
+    }
+    *colon = '\0';
+    field = colon + 1;
+  }
+}
+
+static void refuse_connect(const char *reason) {
+  atlogger_log(TAG, WARN, "Refused a connect control message: %s\n", reason);
+}
+
+// Strips leading and trailing whitespace from line in place
+static char *trim_control_line(char *line) {
+  while (isspace((unsigned char)*line)) {
+    line++;
+  }
+  size_t len = strlen(line);
+  while (len > 0 && isspace((unsigned char)line[len - 1])) {
+    line[--len] = '\0';
+  }
+  return line;
+}
+
+// Whether line is a connect message that a session with a negotiated cipher accepts:
+// connect:<secretC2D>:<ivC2D>:<secretD2C>:<ivD2C>, which then sets *keys.
+// Logs why it refuses a connect message, naming no value; any other message,
+// such as a heartbeat, is passed over with a debug line naming nothing in it.
+static bool accept_record_connect(enum tunnel_cipher cipher, char *line, srv_tunnel_keys_t *keys) {
+  line = trim_control_line(line);
+
+  char *fields[6];
+  size_t count = split_control_fields(line, fields, 6);
+  if (strcmp(fields[0], "connect") != 0) {
+    atlogger_log(TAG, DEBUG, "Unknown request to control channel\n");
+    return false;
+  }
+  size_t values = count - 1;
+  if (values == 2 && strcmp(fields[1], "no") == 0 && strcmp(fields[2], "encrypt") == 0) {
+    refuse_connect("it asks for no encryption");
+    return false;
+  }
+  bool any_value = false;
+  for (size_t i = 1; i < count && i < 6; i++) {
+    if (fields[i][0] != '\0') {
+      any_value = true;
+    }
+  }
+  if (!any_value) {
+    refuse_connect("it carries no keys");
+    return false;
+  }
+  if (values != 4) {
+    refuse_connect("it does not carry exactly four values");
+    return false;
+  }
+  int res = srv_tunnel_keys_decode(cipher, fields[1], fields[2], fields[3], fields[4], keys);
+  if (res == SRV_TUNNEL_KEYS_SAME_SECRET) {
+    refuse_connect("both directions carry the same secret");
+    return false;
+  }
+  if (res != SRV_TUNNEL_KEYS_OK) {
+    refuse_connect("its values are not base64 of 32-byte secrets and 12-byte IVs");
+    return false;
+  }
+  return true;
+}
+
 static void *run_socket_to_socket(void *args) {
   socket_to_socket_params_t *sts_thread_params = (socket_to_socket_params_t *)args;
   socket_to_socket(sts_thread_params->params, sts_thread_params->auth_string, sts_thread_params->encrypter,
-                   sts_thread_params->decrypter, sts_thread_params->is_srv_ready);
+                   sts_thread_params->decrypter, sts_thread_params->records, sts_thread_params->is_srv_ready);
 
   free(sts_thread_params->encrypter);
   free(sts_thread_params->decrypter);
+  if (sts_thread_params->records != NULL) {
+    srv_tunnel_keys_free(sts_thread_params->records);
+    free(sts_thread_params->records);
+  }
   free(sts_thread_params);
 
   session_ended();
