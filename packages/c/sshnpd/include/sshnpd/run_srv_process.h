@@ -22,20 +22,50 @@ typedef struct {
   const char *signing_key_base64;  // the daemon's PKAM private key, base64
 } sshnpd_escr_context;
 
-// The d2c key and iv may be NULL, in which case the session uses a single key
-// (the c2d key) for both directions of traffic.
-// timeout_seconds: how long the srv stays alive with no active connections
-// before exiting (multi mode only); pass SRV_DEFAULT_TIMEOUT_SECONDS when the
-// request doesn't specify one.
-// escr: non-NULL to authenticate to the relay with ESCR instead of the legacy
-// rvd_auth_string.
-// ready_fd: the write end of a pipe srv reports on once it has reached the
-// relay (see srv_starts_watch), or -1.
-int run_srv_process(const char *srvd_host, uint16_t srvd_port, const char *requested_host, uint16_t requested_port,
-                    bool authenticate_to_rvd, char *rvd_auth_string, const sshnpd_escr_context *escr,
-                    bool encrypt_rvd_traffic, bool multi, int timeout_seconds, unsigned char *session_aes_key_c2d,
-                    unsigned char *session_iv_c2d, unsigned char *session_aes_key_d2c, unsigned char *session_iv_d2c,
-                    int ready_fd);
+// The size of the argument list sshnpd_srv_prepare writes into
+#define SSHNPD_SRV_MAX_ARGS 24
+
+// The arguments of an srv worker, after the worker flag; argv points into the
+// strings here and at the values sshnpd_srv_prepare was given
+typedef struct {
+  char srvd_port[6];
+  char local_port[6];
+  char timeout[16];
+  const char *argv[SSHNPD_SRV_MAX_ARGS];
+  int argc;
+} sshnpd_srv_args;
+
+// What an srv is started with for one session. Relay auth uses escr when it is
+// not NULL, else rvd_auth_string; keys and ivs are base64, and with no d2c pair
+// the c2d pair serves both directions. timeout_seconds is how long a multi srv
+// stays up with no connections.
+typedef struct {
+  const char *relay_host;
+  uint16_t relay_port;
+  const char *local_host;
+  uint16_t local_port;
+  bool multi;
+  int timeout_seconds;
+  bool authenticate_to_rvd;
+  char *rvd_auth_string;
+  const sshnpd_escr_context *escr;
+  bool encrypt;
+  unsigned char *key_c2d;
+  unsigned char *iv_c2d;
+  unsigned char *key_d2c;
+  unsigned char *iv_d2c;
+} sshnpd_srv_session;
+
+// Sets the environment variables an srv reads session's secrets from, and
+// writes its other settings into args.
+// NOTE: call it only in the forked child: it puts the session keys and, for
+// escr relay auth, the daemon's PKAM private key in the caller's environment
+void sshnpd_srv_prepare(sshnpd_srv_args *args, const sshnpd_srv_session *session);
+
+// Runs srv for session in place of this process. ready_fd is the write end
+// of a pipe srv reports on once it has reached the relay (see
+// srv_starts_watch), or -1. Returns only when srv could not be started.
+int run_srv_process(const sshnpd_srv_session *session, int ready_fd);
 
 // How long srv may take to reach the relay, as the Dart daemon allows
 #define SRV_START_TIMEOUT_MS 15000

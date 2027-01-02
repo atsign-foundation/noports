@@ -29,6 +29,7 @@ set(
   ${CMAKE_CURRENT_LIST_DIR}/src/policy_limits.c
   ${CMAKE_CURRENT_LIST_DIR}/src/public_lookup.c
   ${CMAKE_CURRENT_LIST_DIR}/src/run_srv_process.c
+  ${CMAKE_CURRENT_LIST_DIR}/src/session_start.c
 )
 
 if(SSHNPD_ENABLE_TESTING_SHUTDOWN_NOTIFICATION)

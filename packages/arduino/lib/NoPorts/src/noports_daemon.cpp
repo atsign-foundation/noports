@@ -7,6 +7,7 @@
  *   - packages/c/sshnpd/src/daemon.c   (main_loop / notification dispatch)
  *   - packages/c/sshnpd/src/handle_ping.c
  *   - packages/c/sshnpd/src/handle_npt_request.c
+ *   - packages/c/sshnpd/src/session_start.c
  *   - packages/c/sshnpd/src/handler_commons.c
  *
  * Key adaptations from the C sshnpd:
