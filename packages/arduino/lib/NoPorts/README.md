@@ -292,6 +292,7 @@ daemon.c (main_loop)             -->   NoPortsDaemon::loop()
 handle_ping.c                    -->   NoPortsDaemon::_handlePing()
 handle_npt_request.c             -->   NoPortsDaemon::_handleNptRequest()
 handle_ssh_request.c             -->   NOT IMPLEMENTED (no SSH on ESP32)
+session_start.c                  -->   NoPortsDaemon::_continueNptRequest()
 handler_commons.c                -->   NoPortsDaemon::_verifyEnvelope*()
 policy.c + policy_limits.c       -->   NoPortsDaemon::_handlePolicyResponse() + noports_policy_limits.c
 run_srv_process.c + srv/srv.c    -->   noports_relay.cpp (FreeRTOS tasks)

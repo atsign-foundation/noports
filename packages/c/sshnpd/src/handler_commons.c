@@ -667,17 +667,9 @@ int setup_rvd_session_encryption(cJSON *payload, unsigned char **session_aes_key
   return res;
 }
 
-int send_success_payload(cJSON *payload, atclient *atclient, sshnpd_params *params, char *session_aes_key_c2d_base64,
-                         char *session_iv_c2d_base64, char *session_aes_key_d2c_base64, char *session_iv_d2c_base64,
-                         atchops_rsa_key_private_key *signing_key, char *requesting_atsign) {
-  int res = 0;
+cJSON *success_payload(cJSON *session_id, char *session_aes_key_c2d_base64, char *session_iv_c2d_base64,
+                       char *session_aes_key_d2c_base64, char *session_iv_d2c_base64) {
   bool twin_keys = session_aes_key_d2c_base64 != NULL && session_iv_d2c_base64 != NULL;
-  cJSON *session_id = cJSON_GetObjectItem(payload, "sessionId");
-  char *identifier = cJSON_GetStringValue(session_id);
-  if (identifier == NULL) {
-    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Payload is missing a valid sessionId\n");
-    return 1;
-  }
   cJSON *final_res_payload = cJSON_CreateObject();
   cJSON_AddStringToObject(final_res_payload, "status", "connected");
   cJSON_AddItemReferenceToObject(final_res_payload, "sessionId", session_id);
@@ -689,6 +681,18 @@ int send_success_payload(cJSON *payload, atclient *atclient, sshnpd_params *para
   } else {
     cJSON_AddStringToObject(final_res_payload, "sessionAESKey", (char *)session_aes_key_c2d_base64);
     cJSON_AddStringToObject(final_res_payload, "sessionIV", (char *)session_iv_c2d_base64);
+  }
+  return final_res_payload;
+}
+
+int send_success_payload(cJSON *final_res_payload, atclient *atclient, sshnpd_params *params,
+                         atchops_rsa_key_private_key *signing_key, char *requesting_atsign) {
+  int res = 0;
+  char *identifier = cJSON_GetStringValue(cJSON_GetObjectItem(final_res_payload, "sessionId"));
+  if (identifier == NULL) {
+    atlogger_log(LOGGER_TAG, ATLOGGER_LOGGING_LEVEL_ERROR, "Payload is missing a valid sessionId\n");
+    cJSON_Delete(final_res_payload);
+    return 1;
   }
 
   cJSON *final_res_envelope = cJSON_CreateObject();
