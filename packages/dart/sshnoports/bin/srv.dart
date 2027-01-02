@@ -242,8 +242,9 @@ Future<void> main(List<String> args) async {
     /// and stderr no longer exists
     fileLoggingHandler.logToStderr = false;
 
-    /// Wait for socket connector to close
-    await sc.done;
+    /// Wait for every socket to be destroyed, which follows the sending of
+    /// what it holds or the end of the connector's wait for that
+    await sc.connectionClosedStream.drain<void>();
 
     /// We will clean up the log file in /tmp since we are exiting normally
     try {
